@@ -1,0 +1,258 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import App from '../App';
+
+const fetchMock = vi.fn<typeof fetch>();
+
+describe('catalog routes', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', fetchMock);
+  });
+
+  afterEach(() => {
+    fetchMock.mockReset();
+  });
+
+  test('browse route renders live catalog sections', async () => {
+    mockApi();
+
+    renderAt('/browse');
+
+    expect(await screen.findByText('The Quiet Hour')).toBeInTheDocument();
+    expect(await screen.findByText('Lantern Road')).toBeInTheDocument();
+  });
+
+  test('media route renders detail and episodes from the backend', async () => {
+    mockApi();
+
+    renderAt('/media/tv/202');
+
+    expect(await screen.findByRole('heading', { name: 'Northwind' })).toBeInTheDocument();
+    expect(await screen.findByText('Pilot')).toBeInTheDocument();
+  });
+
+  test('person route renders biography and known credits', async () => {
+    mockApi();
+
+    renderAt('/people/303');
+
+    expect(await screen.findByRole('heading', { name: 'Elaine Vosse' })).toBeInTheDocument();
+    expect(await screen.findByText('Award-winning actor.')).toBeInTheDocument();
+    expect(await screen.findByText('Northwind')).toBeInTheDocument();
+  });
+
+  test('navbar search supports media and people navigation', async () => {
+    mockApi();
+    const user = userEvent.setup();
+
+    renderAt('/');
+
+    await user.type(screen.getByPlaceholderText('Search shows, movies, people…'), 'elaine');
+    await user.click(await screen.findByRole('button', { name: /Elaine Vosse/i }));
+
+    expect(await screen.findByRole('heading', { name: 'Elaine Vosse' })).toBeInTheDocument();
+
+    await user.clear(screen.getByPlaceholderText('Search shows, movies, people…'));
+    await user.type(screen.getByPlaceholderText('Search shows, movies, people…'), 'north');
+    await user.click(await screen.findByRole('button', { name: /Northwind/i }));
+
+    expect(await screen.findByRole('heading', { name: 'Northwind' })).toBeInTheDocument();
+  });
+});
+
+function renderAt(route: string) {
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: {
+        retry: false,
+      },
+    },
+  });
+
+  render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={[route]}>
+        <App />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+function mockApi() {
+  fetchMock.mockImplementation(async (input) => {
+    const requestUrl =
+      typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.toString()
+          : input.url;
+    const url = new URL(requestUrl, 'http://localhost');
+
+    if (url.pathname === '/api/search/multi') {
+      const query = (url.searchParams.get('q') || '').toLowerCase();
+      if (query.includes('elaine')) {
+        return jsonResponse({
+          content: [
+            {
+              resultType: 'person',
+              id: 303,
+              title: 'Elaine Vosse',
+              profilePath: '/elaine.jpg',
+              knownForDepartment: 'Acting',
+            },
+          ],
+          page: 1,
+          size: 1,
+          totalElements: 1,
+          totalPages: 1,
+          last: true,
+        });
+      }
+
+      return jsonResponse({
+        content: [
+          {
+            resultType: 'media',
+            id: 202,
+            mediaType: 'tv',
+            title: 'Northwind',
+            releaseYear: 2025,
+            posterPath: '/northwind.jpg',
+            rating10: 8.4,
+            communityScore100: 84,
+          },
+        ],
+        page: 1,
+        size: 1,
+        totalElements: 1,
+        totalPages: 1,
+        last: true,
+      });
+    }
+
+    if (url.pathname === '/api/media/trending') {
+      return jsonResponse({
+        content: [
+          {
+            id: 101,
+            mediaType: 'movie',
+            title: 'The Quiet Hour',
+            releaseYear: 2024,
+            posterPath: '/quiet.jpg',
+            backdropPath: '/quiet-bg.jpg',
+            genreNames: ['Drama'],
+            rating10: 7.8,
+            communityScore100: 78,
+            voteCount: 900,
+          },
+        ],
+        page: 1,
+        size: 1,
+        totalElements: 1,
+        totalPages: 1,
+        last: true,
+      });
+    }
+
+    if (url.pathname === '/api/media/discover') {
+      return jsonResponse({
+        content: [
+          {
+            id: 102,
+            mediaType: 'movie',
+            title: 'Lantern Road',
+            releaseYear: 2024,
+            posterPath: '/lantern.jpg',
+            backdropPath: '/lantern-bg.jpg',
+            genreNames: ['Drama'],
+            rating10: 8.1,
+            communityScore100: 81,
+            voteCount: 400,
+          },
+        ],
+        page: 1,
+        size: 1,
+        totalElements: 1,
+        totalPages: 1,
+        last: true,
+      });
+    }
+
+    if (url.pathname === '/api/media/tv/202') {
+      return jsonResponse({
+        id: 202,
+        mediaType: 'tv',
+        title: 'Northwind',
+        originalTitle: 'Northwind',
+        overview: 'Cold open mystery.',
+        status: 'Returning Series',
+        genres: ['Mystery'],
+        runtime: 52,
+        seasonCount: 2,
+        episodeCount: 16,
+        networkOrStudio: 'Lumen+',
+        country: 'US',
+        certification: 'TV-MA',
+        posterPath: '/northwind.jpg',
+        backdropPath: '/northwind-bg.jpg',
+        rating10: 8.4,
+        communityScore100: 84,
+        voteCount: 1200,
+        cast: [{ id: 1, name: 'Jude Okafor', character: 'Samuel Reyes', profilePath: '/jude.jpg' }],
+        tags: ['ice storm'],
+        seasons: [{ seasonNumber: 1, name: 'Season 1', episodeCount: 8, posterPath: '/s1.jpg' }],
+      });
+    }
+
+    if (url.pathname === '/api/media/tv/202/episodes') {
+      return jsonResponse([
+        {
+          id: 1,
+          episodeNumber: 1,
+          title: 'Pilot',
+          airDate: '2025-01-10',
+          runtime: 52,
+          rating10: 8.4,
+          stillPath: '/ep1.jpg',
+        },
+      ]);
+    }
+
+    if (url.pathname === '/api/people/303') {
+      return jsonResponse({
+        id: 303,
+        name: 'Elaine Vosse',
+        profilePath: '/elaine.jpg',
+        knownForDepartment: 'Acting',
+        biography: 'Award-winning actor.',
+        combinedCredits: [
+          {
+            id: 202,
+            mediaType: 'tv',
+            title: 'Northwind',
+            releaseYear: 2025,
+            posterPath: '/northwind.jpg',
+            rating10: 8.4,
+            communityScore100: 84,
+          },
+        ],
+      });
+    }
+
+    throw new Error(`Unhandled request: ${url.pathname}${url.search}`);
+  });
+}
+
+function jsonResponse(data: unknown) {
+  return Promise.resolve(
+    new Response(JSON.stringify(data), {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json',
+      },
+    }),
+  );
+}

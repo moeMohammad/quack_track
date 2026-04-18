@@ -1,121 +1,118 @@
-import { useState } from 'react'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import heroImg from './assets/hero.png'
-import './App.css'
+import { useEffect, useState } from 'react';
+import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import type { PageId, Theme } from './types';
+import { Navbar } from './components/Navbar';
+import { DuckMark } from './components/DuckMark';
+import { HomePage } from './pages/HomePage';
+import { ProfilePage } from './pages/ProfilePage';
+import { ShowPage } from './pages/ShowPage';
+import { BrowsePage } from './pages/BrowsePage';
+import { ShowsListPage, MoviesListPage } from './pages/MyListPage';
+import { MediaPage } from './pages/MediaPage';
+import { PersonPage } from './pages/PersonPage';
 
-function App() {
-  const [count, setCount] = useState(0)
+const STORAGE_THEME = 'qt-theme';
+const ACCENT_HUE = 60;
+const ACCENT_CHROMA = 0.15;
 
-  return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.tsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
-
-      <div className="ticks"></div>
-
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
-  )
+function pageForPath(pathname: string): PageId {
+  if (pathname === '/profile') return 'profile';
+  if (pathname === '/browse') return 'browse';
+  if (pathname === '/shows') return 'shows';
+  if (pathname === '/movies') return 'movies';
+  if (pathname === '/show') return 'show';
+  if (pathname.startsWith('/media/') || pathname.startsWith('/people/')) return 'browse';
+  return 'home';
 }
 
-export default App
+function pathForPage(page: PageId) {
+  switch (page) {
+    case 'profile':
+      return '/profile';
+    case 'browse':
+      return '/browse';
+    case 'shows':
+      return '/shows';
+    case 'movies':
+      return '/movies';
+    case 'show':
+      return '/show';
+    case 'home':
+    default:
+      return '/';
+  }
+}
+
+function App() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [theme, setTheme] = useState<Theme>(() => {
+    const stored = localStorage.getItem(STORAGE_THEME);
+    return stored === 'dark' ? 'dark' : 'light';
+  });
+
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [location.pathname]);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    localStorage.setItem(STORAGE_THEME, theme);
+    const root = document.documentElement;
+    const L = theme === 'dark' ? 75 : 62;
+    root.style.setProperty('--accent', `oklch(${L}% ${ACCENT_CHROMA} ${ACCENT_HUE})`);
+    root.style.setProperty('--accent-soft', `oklch(${Math.min(L + 12, 92)}% ${ACCENT_CHROMA * 0.8} ${ACCENT_HUE})`);
+    root.style.setProperty('--accent-deep', `oklch(${L - 15}% ${ACCENT_CHROMA} ${ACCENT_HUE})`);
+  }, [theme]);
+
+  const toggleTheme = () => setTheme((t) => (t === 'dark' ? 'light' : 'dark'));
+  const nav = (page: PageId) => navigate(pathForPage(page));
+  const currentPage = pageForPath(location.pathname);
+
+  return (
+    <div>
+      <Navbar current={currentPage} onNav={nav} theme={theme} onToggleTheme={toggleTheme} />
+      <Routes>
+        <Route path="/" element={<HomePage onNav={nav} />} />
+        <Route path="/profile" element={<ProfilePage onNav={nav} />} />
+        <Route path="/show" element={<ShowPage onNav={nav} />} />
+        <Route path="/browse" element={<BrowsePage />} />
+        <Route path="/shows" element={<ShowsListPage onNav={nav} />} />
+        <Route path="/movies" element={<MoviesListPage onNav={nav} />} />
+        <Route path="/media/:mediaType/:tmdbId" element={<MediaPage />} />
+        <Route path="/people/:personId" element={<PersonPage />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+
+      <footer
+        style={{
+          borderTop: '1px solid var(--border-soft)',
+          padding: '28px 0',
+          marginTop: 40,
+          color: 'var(--text-mute)',
+          fontSize: 12,
+        }}
+      >
+        <div
+          className="container"
+          style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span style={{ color: 'var(--accent)', display: 'inline-flex' }}>
+              <DuckMark size={14} />
+            </span>
+            <span>QuackTrack · 2026</span>
+          </div>
+          <div style={{ display: 'flex', gap: 18 }}>
+            <span>About</span>
+            <span>API</span>
+            <span>Terms</span>
+            <span>Privacy</span>
+          </div>
+        </div>
+      </footer>
+    </div>
+  );
+}
+
+export default App;
