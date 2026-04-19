@@ -1,5 +1,6 @@
 import type {
   MediaDetail,
+  MediaReview,
   MediaSummary,
   MediaType,
   PagedResponse,
@@ -93,4 +94,8 @@ export function getSeasonEpisodes(mediaType: MediaType, tmdbId: number, season: 
 
 export function getPersonDetail(personId: number) {
   return apiFetch<PersonDetail>(`/api/people/${personId}`);
+}
+
+export function getMediaReviews(mediaType: MediaType, tmdbId: number, page = 1) {
+  return apiFetch<PagedResponse<MediaReview>>(`/api/media/${mediaType}/${tmdbId}/reviews`, { page });
 }

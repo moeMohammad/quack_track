@@ -4,7 +4,9 @@
       "Bash(npm run *)",
       "Bash(npm test *)",
       "Bash(npx vite *)",
-      "Bash(npx tsc *)"
+      "Bash(npx tsc *)",
+      "Bash(./mvnw -q -DskipTests compile)",
+      "Bash(git stash *)"
     ]
   }
 }
