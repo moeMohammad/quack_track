@@ -39,13 +39,13 @@ TMDB_READ_ACCESS_TOKEN=your_tmdb_read_access_token_here
 TMDB_BASE_URL=https://api.themoviedb.org/3
 TMDB_LANGUAGE=en-US
 SERVER_PORT=8080
+APP_CORS_ALLOWED_ORIGINS=http://localhost:5173
 ```
 
-Start it from the `backend/` folder:
+Start it from the repo root:
 
 ```powershell
-cd backend
-.\mvnw.cmd spring-boot:run
+npm run backend
 ```
 
 ### Authentication Model
@@ -63,6 +63,8 @@ For local frontend development, the only environment value needed is:
 ```properties
 VITE_API_BASE_URL=http://localhost:8080
 ```
+
+When the frontend calls the backend directly on another port, the backend also needs to allow that browser origin. By default the app allows common local Vite origins (`http://localhost:5173`, `http://127.0.0.1:5173`, `http://localhost:4173`, and `http://127.0.0.1:4173`). Override `APP_CORS_ALLOWED_ORIGINS` in `backend/.env` if you use a different frontend origin.
 
 ### Frontend
 

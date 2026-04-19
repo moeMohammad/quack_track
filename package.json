@@ -1,0 +1,7 @@
+{
+  "name": "quack-track",
+  "private": true,
+  "scripts": {
+    "backend": "node ./scripts/run-backend.cjs"
+  }
+}
