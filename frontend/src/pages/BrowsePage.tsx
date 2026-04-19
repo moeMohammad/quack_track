@@ -122,10 +122,6 @@ function BrowseToolbar({
           Browse the live TMDB catalog
         </div>
         <h1 style={{ margin: 0, fontSize: 34, lineHeight: 1.08, letterSpacing: '-0.03em' }}>Discover movies and TV in a poster-first layout.</h1>
-        <p style={{ margin: '10px 0 0', color: 'var(--text-dim)', maxWidth: 760, lineHeight: 1.6 }}>
-          The oversized cards were coming from grid sizing, so this view now keeps the artwork uniform, lets you filter what is on screen,
-          and falls back to other TMDB art before showing a placeholder.
-        </p>
       </div>
 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 18, alignItems: 'flex-end' }}>
