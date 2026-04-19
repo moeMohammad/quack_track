@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import type { MediaSummary } from '../types';
-import { formatCommunityScore, formatRating10, formatReleaseYear, getMediaHref, tmdbImageUrl } from '../catalog/utils';
+import { formatReleaseYear, getMediaHref, tmdbArtworkUrl } from '../catalog/utils';
 import { posterHatch } from '../utils';
 
 interface Props {
@@ -9,7 +9,8 @@ interface Props {
 }
 
 export function CatalogPosterCard({ media, rank }: Props) {
-  const posterUrl = tmdbImageUrl(media.posterPath, 'w342');
+  const artUrl = tmdbArtworkUrl(media.posterPath, media.backdropPath, 'w342', 'w780');
+  const isBackdropFallback = !media.posterPath && Boolean(media.backdropPath);
 
   return (
     <Link
@@ -18,30 +19,42 @@ export function CatalogPosterCard({ media, rank }: Props) {
         color: 'inherit',
         textDecoration: 'none',
         display: 'block',
+        minWidth: 0,
+        height: '100%',
       }}
     >
       <article
-        className="card"
         style={{
-          overflow: 'hidden',
+          minWidth: 0,
           height: '100%',
           position: 'relative',
+          display: 'flex',
+          flexDirection: 'column',
         }}
       >
         <div
           style={{
             aspectRatio: '2 / 3',
-            background: 'var(--bg-card)',
+            background: 'var(--bg-elev)',
             position: 'relative',
             overflow: 'hidden',
-            ...(!posterUrl ? posterHatch(media.mediaType === 'movie' ? 24 : 210) : {}),
+            borderRadius: 'var(--radius-lg)',
+            border: '1px solid var(--border-soft)',
+            boxShadow: 'var(--shadow)',
+            ...(!artUrl ? posterHatch(media.mediaType === 'movie' ? 24 : 210) : {}),
           }}
         >
-          {posterUrl ? (
+          {artUrl ? (
             <img
-              src={posterUrl}
+              src={artUrl}
               alt={media.title}
-              style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+              style={{
+                width: '100%',
+                height: '100%',
+                objectFit: 'cover',
+                display: 'block',
+                transform: isBackdropFallback ? 'scale(1.08)' : undefined,
+              }}
             />
           ) : (
             <div
@@ -56,9 +69,11 @@ export function CatalogPosterCard({ media, rank }: Props) {
                 color: 'rgba(255,255,255,0.78)',
                 letterSpacing: '0.06em',
                 textTransform: 'uppercase',
+                padding: 12,
+                textAlign: 'center',
               }}
             >
-              Poster
+              TMDB art pending
             </div>
           )}
 
@@ -82,11 +97,47 @@ export function CatalogPosterCard({ media, rank }: Props) {
           )}
         </div>
 
-        <div style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <div>
-            <div style={{ fontSize: 14, fontWeight: 600, lineHeight: 1.3 }}>{media.title}</div>
-            <div style={{ fontSize: 11, color: 'var(--text-dim)', marginTop: 4 }}>
-              {media.mediaType.toUpperCase()} · {formatReleaseYear(media.releaseYear)}
+        <div style={{ paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
+          <div style={{ minWidth: 0 }}>
+            <div
+              style={{
+                fontSize: 14,
+                fontWeight: 600,
+                lineHeight: 1.4,
+                minWidth: 0,
+                display: '-webkit-box',
+                WebkitLineClamp: 2,
+                WebkitBoxOrient: 'vertical',
+                overflow: 'hidden',
+                minHeight: 40,
+              }}
+            >
+              {media.title}
+            </div>
+            <div
+              style={{
+                fontSize: 11,
+                color: 'var(--text-dim)',
+                marginTop: 4,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 7,
+                minWidth: 0,
+              }}
+            >
+              <span
+                aria-hidden
+                style={{
+                  width: 8,
+                  height: 8,
+                  borderRadius: 999,
+                  background: media.mediaType === 'movie' ? 'var(--accent)' : '#55b2ff',
+                  flexShrink: 0,
+                }}
+              />
+              <span style={{ minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                {media.mediaType === 'movie' ? 'Movie' : 'TV'} · {formatReleaseYear(media.releaseYear)}
+              </span>
             </div>
           </div>
 
@@ -103,11 +154,6 @@ export function CatalogPosterCard({ media, rank }: Props) {
               {media.genreNames.join(', ')}
             </div>
           )}
-
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', fontSize: 11 }}>
-            <span className="pill">{formatRating10(media.rating10)} / 10</span>
-            <span className="pill pill-accent">{formatCommunityScore(media.communityScore100)}</span>
-          </div>
         </div>
       </article>
     </Link>

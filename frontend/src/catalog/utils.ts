@@ -2,9 +2,19 @@ import type { MediaSummary, MediaType, PersonSearchResult, SearchResult } from '
 import { posterHatch } from '../utils';
 
 const TMDB_IMAGE_BASE = 'https://image.tmdb.org/t/p';
+type TmdbImageSize = 'w185' | 'w342' | 'w500' | 'w780';
 
-export function tmdbImageUrl(path: string | null | undefined, size: 'w185' | 'w342' | 'w500' | 'w780' = 'w500') {
+export function tmdbImageUrl(path: string | null | undefined, size: TmdbImageSize = 'w500') {
   return path ? `${TMDB_IMAGE_BASE}/${size}${path}` : null;
+}
+
+export function tmdbArtworkUrl(
+  posterPath: string | null | undefined,
+  backdropPath: string | null | undefined,
+  posterSize: TmdbImageSize = 'w500',
+  backdropSize: TmdbImageSize = 'w780',
+) {
+  return tmdbImageUrl(posterPath, posterSize) ?? tmdbImageUrl(backdropPath, backdropSize);
 }
 
 export function formatRating10(score: number | null | undefined) {

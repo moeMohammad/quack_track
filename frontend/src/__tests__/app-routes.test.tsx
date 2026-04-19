@@ -23,6 +23,14 @@ describe('catalog routes', () => {
 
     expect(await screen.findByText('The Quiet Hour')).toBeInTheDocument();
     expect(await screen.findByText('Lantern Road')).toBeInTheDocument();
+
+    const trendingHeading = screen.getByRole('heading', { name: 'Trending now' });
+    const trendingSection = trendingHeading.closest('section');
+    const trendingGrid = Array.from(trendingSection?.children ?? []).find((child) => child !== trendingHeading.parentElement);
+
+    expect(trendingGrid).toHaveStyle({
+      gridTemplateColumns: 'repeat(5, minmax(0, 1fr))',
+    });
   });
 
   test('media route renders detail and episodes from the backend', async () => {
@@ -72,7 +80,7 @@ function renderAt(route: string) {
     },
   });
 
-  render(
+  return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[route]}>
         <App />

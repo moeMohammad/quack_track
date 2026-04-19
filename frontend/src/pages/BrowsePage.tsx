@@ -1,15 +1,17 @@
-import { Link } from 'react-router-dom';
+import { useState } from 'react';
 import { CatalogPosterCard } from '../components/CatalogPosterCard';
 import { useDiscoveredCatalog, useTrendingCatalog } from '../catalog/queryHooks';
-import { formatCommunityScore, formatRating10, getMediaHref, formatReleaseYear, tmdbImageUrl } from '../catalog/utils';
 import type { MediaSummary } from '../types';
-import { posterHatch } from '../utils';
 
 export function BrowsePage() {
-  const trendingQuery = useTrendingCatalog();
+  const trendingQuery = useTrendingCatalog('movie');
   const topRatedQuery = useDiscoveredCatalog('movie', 'vote_average.desc');
   const recentlyAddedQuery = useDiscoveredCatalog('movie', 'primary_release_date.desc');
   const seasonalQuery = useDiscoveredCatalog('tv', 'popularity.desc');
+  const [searchValue, setSearchValue] = useState('');
+  const [genreValue, setGenreValue] = useState('all');
+  const [yearValue, setYearValue] = useState('all');
+  const [formatValue, setFormatValue] = useState<'all' | 'movie' | 'tv'>('all');
 
   const trending = trendingQuery.data?.content ?? [];
   const topRated = uniqueMedia(topRatedQuery.data?.content ?? [], trending);
@@ -18,85 +20,233 @@ export function BrowsePage() {
     (seasonalQuery.data?.content ?? []).filter((item) => item.mediaType === 'tv'),
     [...trending, ...topRated, ...recentlyAdded],
   );
+  const allSections = [...trending, ...topRated, ...recentlyAdded, ...seasonal];
+  const genreOptions = uniqueGenres(allSections);
+  const yearOptions = uniqueYears(allSections);
+  const hasActiveFilters =
+    searchValue.trim().length > 0 || genreValue !== 'all' || yearValue !== 'all' || formatValue !== 'all';
 
   return (
     <div className="container" style={{ paddingTop: 32, paddingBottom: 80 }}>
-      <section className="card" style={{ padding: 32, marginBottom: 40 }}>
-        <div style={{ maxWidth: 720 }}>
-          <div>
-            <div className="pill pill-accent" style={{ marginBottom: 14 }}>
-              TMDB catalog · Live now
-            </div>
-            <h1
-              style={{
-                margin: 0,
-                fontSize: 38,
-                fontWeight: 700,
-                letterSpacing: '-0.02em',
-                lineHeight: 1.08,
-                textWrap: 'balance',
-              }}
-            >
-              Browse real movies, TV, and people instead of the prototype placeholders.
-            </h1>
-            <p style={{ marginTop: 12, fontSize: 14, color: 'var(--text-dim)', lineHeight: 1.6, textWrap: 'pretty' }}>
-              This first catalog slice is now backed by TMDB through the QuackTrack backend. Search from the navbar,
-              open live detail pages, and follow people through to their credits.
-            </p>
-            <div style={{ display: 'flex', gap: 10, marginTop: 20, flexWrap: 'wrap' }}>
-              <a className="btn btn-primary" href="#seasonal-calendar">
-                Explore seasonal
-              </a>
-              <Link className="btn" to={trending[0] ? getMediaHref(trending[0]) : '/browse'}>
-                Open a live title
-              </Link>
-            </div>
-          </div>
+      <BrowseToolbar
+        searchValue={searchValue}
+        genreValue={genreValue}
+        yearValue={yearValue}
+        formatValue={formatValue}
+        genreOptions={genreOptions}
+        yearOptions={yearOptions}
+        onSearchChange={setSearchValue}
+        onGenreChange={setGenreValue}
+        onYearChange={setYearValue}
+        onFormatChange={(value) => setFormatValue(value as 'all' | 'movie' | 'tv')}
+        onReset={() => {
+          setSearchValue('');
+          setGenreValue('all');
+          setYearValue('all');
+          setFormatValue('all');
+        }}
+        showReset={hasActiveFilters}
+      />
+
+      <CatalogSection
+        title="Trending now"
+        moreLabel="Live from TMDB"
+        items={filterBrowseItems(trending, { searchValue, genreValue, yearValue, formatValue })}
+        isLoading={trendingQuery.isLoading}
+        isError={trendingQuery.isError}
+        emptyLabel="No trending titles match the current filters."
+        ranked
+      />
+
+      <CatalogSection
+        title="Top rated"
+        moreLabel="Fan favorites"
+        items={filterBrowseItems(topRated, { searchValue, genreValue, yearValue, formatValue })}
+        isLoading={topRatedQuery.isLoading}
+        isError={topRatedQuery.isError}
+        emptyLabel="No top-rated titles match the current filters."
+      />
+
+      <CatalogSection
+        title="Recently added"
+        moreLabel="Latest releases"
+        items={filterBrowseItems(recentlyAdded, { searchValue, genreValue, yearValue, formatValue })}
+        isLoading={recentlyAddedQuery.isLoading}
+        isError={recentlyAddedQuery.isError}
+        emptyLabel="No recent releases match the current filters."
+      />
+
+      <CatalogSection
+        title="Popular this season"
+        moreLabel="TV spotlight"
+        items={filterBrowseItems(seasonal, { searchValue, genreValue, yearValue, formatValue })}
+        isLoading={seasonalQuery.isLoading}
+        isError={seasonalQuery.isError}
+        emptyLabel="No seasonal titles match the current filters."
+      />
+    </div>
+  );
+}
+
+function BrowseToolbar({
+  searchValue,
+  genreValue,
+  yearValue,
+  formatValue,
+  genreOptions,
+  yearOptions,
+  onSearchChange,
+  onGenreChange,
+  onYearChange,
+  onFormatChange,
+  onReset,
+  showReset,
+}: {
+  searchValue: string;
+  genreValue: string;
+  yearValue: string;
+  formatValue: 'all' | 'movie' | 'tv';
+  genreOptions: string[];
+  yearOptions: number[];
+  onSearchChange: (value: string) => void;
+  onGenreChange: (value: string) => void;
+  onYearChange: (value: string) => void;
+  onFormatChange: (value: string) => void;
+  onReset: () => void;
+  showReset: boolean;
+}) {
+  return (
+    <section style={{ marginBottom: 42 }}>
+      <div style={{ marginBottom: 14 }}>
+        <div className="pill pill-accent" style={{ marginBottom: 12 }}>
+          Browse the live TMDB catalog
         </div>
-      </section>
-
-      <section style={{ marginBottom: 48 }}>
-        <div className="section-head">
-          <h2>Trending now</h2>
-          <span className="more">Live from TMDB</span>
-        </div>
-        <CatalogGrid items={trending} isLoading={trendingQuery.isLoading} isError={trendingQuery.isError} ranked />
-      </section>
-
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 32, marginBottom: 48 }}>
-        <section>
-          <div className="section-head">
-            <h2>Top rated</h2>
-          </div>
-          <CatalogList
-            items={topRated}
-            isLoading={topRatedQuery.isLoading}
-            isError={topRatedQuery.isError}
-            emptyLabel="No top-rated titles yet."
-          />
-        </section>
-
-        <section>
-          <div className="section-head">
-            <h2>Recently added</h2>
-          </div>
-          <CatalogList
-            items={recentlyAdded}
-            isLoading={recentlyAddedQuery.isLoading}
-            isError={recentlyAddedQuery.isError}
-            emptyLabel="No recent titles yet."
-          />
-        </section>
+        <h1 style={{ margin: 0, fontSize: 34, lineHeight: 1.08, letterSpacing: '-0.03em' }}>Discover movies and TV in a poster-first layout.</h1>
+        <p style={{ margin: '10px 0 0', color: 'var(--text-dim)', maxWidth: 760, lineHeight: 1.6 }}>
+          The oversized cards were coming from grid sizing, so this view now keeps the artwork uniform, lets you filter what is on screen,
+          and falls back to other TMDB art before showing a placeholder.
+        </p>
       </div>
 
-      <section id="seasonal-calendar">
-        <div className="section-head">
-          <h2>Seasonal calendar</h2>
-          <span className="more">Spring-ready prototype</span>
-        </div>
-        <CatalogCalendar items={seasonal} isLoading={seasonalQuery.isLoading} isError={seasonalQuery.isError} />
-      </section>
-    </div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 18, alignItems: 'flex-end' }}>
+        <FilterField label="Search" style={{ flex: '1 1 220px' }}>
+          <div style={{ position: 'relative' }}>
+            <span
+              aria-hidden
+              style={{
+                position: 'absolute',
+                left: 14,
+                top: '50%',
+                transform: 'translateY(-50%)',
+                color: 'var(--text-mute)',
+                fontSize: 13,
+              }}
+            >
+              /
+            </span>
+            <input
+              value={searchValue}
+              onChange={(event) => onSearchChange(event.target.value)}
+              placeholder="Search titles"
+              style={{
+                width: '100%',
+                borderRadius: 'var(--radius)',
+                border: '1px solid var(--border-soft)',
+                background: 'var(--bg-elev)',
+                color: 'var(--text)',
+                padding: '13px 14px 13px 34px',
+                fontSize: 14,
+                outline: 'none',
+                boxShadow: 'var(--shadow)',
+              }}
+            />
+          </div>
+        </FilterField>
+
+        <FilterField label="Genres" style={{ flex: '1 1 180px' }}>
+          <select value={genreValue} onChange={(event) => onGenreChange(event.target.value)} style={selectStyle}>
+            <option value="all">Any</option>
+            {genreOptions.map((genre) => (
+              <option key={genre} value={genre}>
+                {genre}
+              </option>
+            ))}
+          </select>
+        </FilterField>
+
+        <FilterField label="Year" style={{ flex: '1 1 160px' }}>
+          <select value={yearValue} onChange={(event) => onYearChange(event.target.value)} style={selectStyle}>
+            <option value="all">Any</option>
+            {yearOptions.map((year) => (
+              <option key={year} value={String(year)}>
+                {year}
+              </option>
+            ))}
+          </select>
+        </FilterField>
+
+        <FilterField label="Format" style={{ flex: '1 1 160px' }}>
+          <select value={formatValue} onChange={(event) => onFormatChange(event.target.value)} style={selectStyle}>
+            <option value="all">Any</option>
+            <option value="movie">Movie</option>
+            <option value="tv">TV</option>
+          </select>
+        </FilterField>
+
+        {showReset ? (
+          <button className="btn" type="button" onClick={onReset} style={{ height: 46 }}>
+            Reset
+          </button>
+        ) : null}
+      </div>
+    </section>
+  );
+}
+
+function FilterField({
+  label,
+  style,
+  children,
+}: {
+  label: string;
+  style?: React.CSSProperties;
+  children: React.ReactNode;
+}) {
+  return (
+    <label style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0, ...style }}>
+      <span style={{ fontSize: 12, fontWeight: 600, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--text-dim)' }}>
+        {label}
+      </span>
+      {children}
+    </label>
+  );
+}
+
+function CatalogSection({
+  title,
+  moreLabel,
+  items,
+  isLoading,
+  isError,
+  emptyLabel,
+  ranked = false,
+}: {
+  title: string;
+  moreLabel: string;
+  items: MediaSummary[];
+  isLoading: boolean;
+  isError: boolean;
+  emptyLabel: string;
+  ranked?: boolean;
+}) {
+  return (
+    <section style={{ marginBottom: 52 }}>
+      <div className="section-head" style={{ marginBottom: 18 }}>
+        <h2>{title}</h2>
+        <span className="more">{moreLabel}</span>
+      </div>
+      <CatalogGrid items={items} isLoading={isLoading} isError={isError} emptyLabel={emptyLabel} ranked={ranked} />
+    </section>
   );
 }
 
@@ -104,11 +254,13 @@ function CatalogGrid({
   items,
   isLoading,
   isError,
+  emptyLabel,
   ranked = false,
 }: {
   items: MediaSummary[];
   isLoading: boolean;
   isError: boolean;
+  emptyLabel: string;
   ranked?: boolean;
 }) {
   if (isLoading) {
@@ -119,213 +271,15 @@ function CatalogGrid({
     return <CatalogState label="That TMDB section failed to load." />;
   }
 
-  return (
-    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 14 }}>
-      {items.map((item, index) => (
-        <CatalogPosterCard key={`${item.mediaType}-${item.id}`} media={item} rank={ranked ? index + 1 : undefined} />
-      ))}
-    </div>
-  );
-}
-
-function CatalogList({
-  items,
-  isLoading,
-  isError,
-  emptyLabel,
-}: {
-  items: MediaSummary[];
-  isLoading: boolean;
-  isError: boolean;
-  emptyLabel: string;
-}) {
-  if (isLoading) {
-    return <CatalogState label="Loading this section…" />;
-  }
-
-  if (isError) {
-    return <CatalogState label="This section couldn't be loaded from TMDB." />;
-  }
-
   if (items.length === 0) {
     return <CatalogState label={emptyLabel} />;
   }
 
   return (
-    <div className="card" style={{ padding: 10, display: 'flex', flexDirection: 'column' }}>
-      {items.map((item, index) => {
-        const posterUrl = tmdbImageUrl(item.posterPath, 'w185');
-        return (
-          <Link
-            key={`${item.mediaType}-${item.id}`}
-            to={getMediaHref(item)}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 12,
-              padding: 10,
-              borderRadius: 8,
-              color: 'inherit',
-              textDecoration: 'none',
-            }}
-          >
-            <div
-              style={{
-                width: 24,
-                textAlign: 'center',
-                fontFamily: 'var(--font-mono)',
-                color: 'var(--text-mute)',
-                fontSize: 12,
-                fontWeight: 700,
-              }}
-            >
-              {index + 1}
-            </div>
-            <div
-              style={{
-                width: 40,
-                height: 58,
-                borderRadius: 6,
-                overflow: 'hidden',
-                flexShrink: 0,
-                background: 'var(--bg-hover)',
-                ...(!posterUrl ? posterHatch(item.mediaType === 'movie' ? 24 : 210) : {}),
-              }}
-            >
-              {posterUrl ? (
-                <img src={posterUrl} alt={item.title} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-              ) : null}
-            </div>
-
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontSize: 13, fontWeight: 600 }}>{item.title}</div>
-              <div style={{ fontSize: 11, color: 'var(--text-dim)', marginTop: 3 }}>
-                {item.mediaType.toUpperCase()} · {formatReleaseYear(item.releaseYear)}
-              </div>
-            </div>
-
-            <div style={{ textAlign: 'right' }}>
-              <div
-                style={{
-                  fontSize: 13,
-                  fontWeight: 700,
-                  color: 'var(--accent)',
-                  fontFamily: 'var(--font-mono)',
-                }}
-              >
-                {formatRating10(item.rating10)}
-              </div>
-              <div style={{ fontSize: 10, color: 'var(--text-mute)', marginTop: 3 }}>
-                {formatCommunityScore(item.communityScore100)}
-              </div>
-            </div>
-          </Link>
-        );
-      })}
-    </div>
-  );
-}
-
-function CatalogCalendar({
-  items,
-  isLoading,
-  isError,
-}: {
-  items: MediaSummary[];
-  isLoading: boolean;
-  isError: boolean;
-}) {
-  const weekdayLabels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-
-  if (isLoading) {
-    return <CatalogState label="Loading the seasonal calendar…" />;
-  }
-
-  if (isError) {
-    return <CatalogState label="The seasonal calendar is waiting on a TMDB response." />;
-  }
-
-  return (
-    <div className="card" style={{ padding: 20 }}>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 0 }}>
-        {weekdayLabels.map((day) => (
-          <div
-            key={day}
-            style={{
-              fontSize: 11,
-              fontWeight: 600,
-              color: 'var(--text-mute)',
-              letterSpacing: '0.08em',
-              textTransform: 'uppercase',
-              padding: '0 10px 12px',
-              borderBottom: '1px solid var(--border-soft)',
-            }}
-          >
-            {day}
-          </div>
-        ))}
-
-        {weekdayLabels.map((_, index) => {
-          const dayItems = items.slice(index, index + 2);
-          return (
-            <div
-              key={index}
-              style={{
-                minHeight: 144,
-                borderRight: index < weekdayLabels.length - 1 ? '1px solid var(--border-soft)' : 'none',
-                padding: '12px 10px',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 8,
-              }}
-            >
-              {dayItems.map((item) => (
-                <Link
-                  key={`${item.mediaType}-${item.id}`}
-                  to={getMediaHref(item)}
-                  style={{ display: 'flex', gap: 8, color: 'inherit', textDecoration: 'none', alignItems: 'center' }}
-                >
-                  <div
-                    style={{
-                      width: 22,
-                      height: 32,
-                      borderRadius: 3,
-                      overflow: 'hidden',
-                      flexShrink: 0,
-                      background: 'var(--bg-hover)',
-                      ...(!item.posterPath ? posterHatch(item.mediaType === 'movie' ? 24 : 210) : {}),
-                    }}
-                  >
-                    {item.posterPath ? (
-                      <img
-                        src={tmdbImageUrl(item.posterPath, 'w185') || undefined}
-                        alt={item.title}
-                        style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                      />
-                    ) : null}
-                  </div>
-                  <div style={{ minWidth: 0 }}>
-                    <div
-                      style={{
-                        fontSize: 11,
-                        fontWeight: 600,
-                        whiteSpace: 'nowrap',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                      }}
-                    >
-                      {item.title}
-                    </div>
-                    <div style={{ fontSize: 10, color: 'var(--text-mute)', fontFamily: 'var(--font-mono)' }}>
-                      {item.mediaType.toUpperCase()}
-                    </div>
-                  </div>
-                </Link>
-              ))}
-            </div>
-          );
-        })}
-      </div>
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', gap: 22, alignItems: 'start' }}>
+      {items.map((item, index) => (
+        <CatalogPosterCard key={`${item.mediaType}-${item.id}`} media={item} rank={ranked ? index + 1 : undefined} />
+      ))}
     </div>
   );
 }
@@ -342,3 +296,57 @@ function uniqueMedia(items: MediaSummary[], seenItems: MediaSummary[]) {
   const seen = new Set(seenItems.map((item) => `${item.mediaType}-${item.id}`));
   return items.filter((item) => !seen.has(`${item.mediaType}-${item.id}`));
 }
+
+function uniqueGenres(items: MediaSummary[]) {
+  return [...new Set(items.flatMap((item) => item.genreNames ?? []))].sort((left, right) => left.localeCompare(right));
+}
+
+function uniqueYears(items: MediaSummary[]) {
+  return [...new Set(items.map((item) => item.releaseYear).filter((value): value is number => typeof value === 'number'))].sort(
+    (left, right) => right - left,
+  );
+}
+
+function filterBrowseItems(
+  items: MediaSummary[],
+  filters: {
+    searchValue: string;
+    genreValue: string;
+    yearValue: string;
+    formatValue: 'all' | 'movie' | 'tv';
+  },
+) {
+  const search = filters.searchValue.trim().toLowerCase();
+
+  return items.filter((item) => {
+    if (filters.formatValue !== 'all' && item.mediaType !== filters.formatValue) {
+      return false;
+    }
+
+    if (filters.genreValue !== 'all' && !(item.genreNames ?? []).includes(filters.genreValue)) {
+      return false;
+    }
+
+    if (filters.yearValue !== 'all' && String(item.releaseYear ?? '') !== filters.yearValue) {
+      return false;
+    }
+
+    if (search.length > 0 && !item.title.toLowerCase().includes(search)) {
+      return false;
+    }
+
+    return true;
+  });
+}
+
+const selectStyle: React.CSSProperties = {
+  width: '100%',
+  borderRadius: 'var(--radius)',
+  border: '1px solid var(--border-soft)',
+  background: 'var(--bg-elev)',
+  color: 'var(--text)',
+  padding: '13px 14px',
+  fontSize: 14,
+  outline: 'none',
+  boxShadow: 'var(--shadow)',
+};
