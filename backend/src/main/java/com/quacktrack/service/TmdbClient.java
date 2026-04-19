@@ -90,7 +90,8 @@ public class TmdbClient implements TmdbGateway {
         URI uri = UriComponentsBuilder.fromUriString(properties.baseUrl())
                 .path(path)
                 .queryParams(params)
-                .build(true)
+                .encode()
+                .build()
                 .toUri();
 
         HttpHeaders headers = new HttpHeaders();
