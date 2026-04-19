@@ -39,6 +39,7 @@ function buildQuery(params: Record<string, string | number | undefined>) {
 
 async function apiFetch<T>(path: string, params?: Record<string, string | number | undefined>): Promise<T> {
   const response = await fetch(`${API_BASE_URL}${path}${params ? buildQuery(params) : ''}`, {
+    credentials: 'include',
     headers: {
       Accept: 'application/json',
     },

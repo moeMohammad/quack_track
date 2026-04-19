@@ -1,0 +1,106 @@
+package com.quacktrack.controller;
+
+import com.quacktrack.dto.request.LoginRequest;
+import com.quacktrack.dto.request.RegisterRequest;
+import com.quacktrack.dto.response.AuthUserResponse;
+import com.quacktrack.entity.UserEntity;
+import com.quacktrack.security.SessionPrincipal;
+import com.quacktrack.service.AuthService;
+import com.quacktrack.service.SessionService;
+import jakarta.servlet.http.Cookie;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.validation.Valid;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
+
+@RestController
+@RequestMapping("/api/auth")
+public class AuthController {
+
+    private final AuthService authService;
+    private final SessionService sessionService;
+
+    public AuthController(AuthService authService, SessionService sessionService) {
+        this.authService = authService;
+        this.sessionService = sessionService;
+    }
+
+    @PostMapping("/register")
+    public AuthUserResponse register(
+            @Valid @RequestBody RegisterRequest request,
+            HttpServletRequest httpRequest,
+            HttpServletResponse httpResponse
+    ) {
+        UserEntity user = authService.register(request);
+        return issueSession(user, httpRequest, httpResponse);
+    }
+
+    @PostMapping("/login")
+    public AuthUserResponse login(
+            @Valid @RequestBody LoginRequest request,
+            HttpServletRequest httpRequest,
+            HttpServletResponse httpResponse
+    ) {
+        UserEntity user = authService.login(request);
+        return issueSession(user, httpRequest, httpResponse);
+    }
+
+    @PostMapping("/logout")
+    public void logout(HttpServletRequest request, jakarta.servlet.http.HttpServletResponse response) {
+        String rawToken = readCookie(request, sessionService.cookieName());
+        if (rawToken != null && !rawToken.isBlank()) {
+            sessionService.revoke(rawToken);
+        }
+        response.addHeader(HttpHeaders.SET_COOKIE, sessionService.clearSessionCookie().toString());
+    }
+
+    @GetMapping("/me")
+    public AuthUserResponse me(Authentication authentication) {
+        if (authentication == null || !(authentication.getPrincipal() instanceof SessionPrincipal principal)) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+
+        return new AuthUserResponse(
+                principal.userId(),
+                principal.email(),
+                principal.handle(),
+                principal.displayName(),
+                principal.bio(),
+                principal.avatarUrl(),
+                principal.bannerUrl()
+        );
+    }
+
+    private AuthUserResponse issueSession(UserEntity user, HttpServletRequest httpRequest, HttpServletResponse httpResponse) {
+        SessionService.IssuedSession issuedSession = sessionService.issueSession(
+                user,
+                httpRequest.getRemoteAddr(),
+                httpRequest.getHeader(HttpHeaders.USER_AGENT)
+        );
+        httpResponse.addHeader(HttpHeaders.SET_COOKIE, sessionService.buildSessionCookie(issuedSession.token()).toString());
+        return authService.toResponse(user);
+    }
+
+    private String readCookie(HttpServletRequest request, String cookieName) {
+        Cookie[] cookies = request.getCookies();
+        if (cookies == null) {
+            return null;
+        }
+
+        for (Cookie cookie : cookies) {
+            if (cookieName.equals(cookie.getName())) {
+                return cookie.getValue();
+            }
+        }
+
+        return null;
+    }
+}

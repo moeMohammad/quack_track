@@ -118,10 +118,7 @@ function BrowseToolbar({
   return (
     <section style={{ marginBottom: 42 }}>
       <div style={{ marginBottom: 14 }}>
-        <div className="pill pill-accent" style={{ marginBottom: 12 }}>
-          Browse the live TMDB catalog
-        </div>
-        <h1 style={{ margin: 0, fontSize: 34, lineHeight: 1.08, letterSpacing: '-0.03em' }}>Discover movies and TV in a poster-first layout.</h1>
+        <h1 style={{ margin: 0, fontSize: 34, lineHeight: 1.08, letterSpacing: '-0.03em' }}>Discover movies and TV</h1>
       </div>
 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 18, alignItems: 'flex-end' }}>
