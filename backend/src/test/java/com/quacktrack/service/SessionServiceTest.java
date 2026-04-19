@@ -25,7 +25,7 @@ class SessionServiceTest {
         AuthProperties properties = new AuthProperties("qt_session", "", false, "Lax", 14, "pepper");
         SessionService service = new SessionService(sessionRepository, properties);
 
-        UserEntity user = new UserEntity("duck@example.com", "duckfan", "Duck Fan", "", null, null);
+        UserEntity user = new UserEntity("duck@example.com", "Duck Fan", "", null, null);
         String rawToken = service.issueSession(user, "127.0.0.1", "JUnit").token();
         String tokenHash = service.hashToken(rawToken);
 
@@ -36,7 +36,7 @@ class SessionServiceTest {
         ResponseCookie cookie = service.buildSessionCookie(rawToken);
 
         assertTrue(cookie.toString().contains("HttpOnly"));
-        assertEquals("duckfan", service.findPrincipal(rawToken).orElseThrow().handle());
+        assertEquals("Duck Fan", service.findPrincipal(rawToken).orElseThrow().username());
         verify(sessionRepository).findActiveSession(any(), any());
     }
 

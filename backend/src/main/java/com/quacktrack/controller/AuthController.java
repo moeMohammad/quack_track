@@ -71,8 +71,7 @@ public class AuthController {
         return new AuthUserResponse(
                 principal.userId(),
                 principal.email(),
-                principal.handle(),
-                principal.displayName(),
+                principal.username(),
                 principal.bio(),
                 principal.avatarUrl(),
                 principal.bannerUrl()

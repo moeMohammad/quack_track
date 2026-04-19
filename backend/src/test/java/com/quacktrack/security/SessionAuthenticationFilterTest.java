@@ -26,7 +26,7 @@ class SessionAuthenticationFilterTest {
     void validCookiePopulatesSecurityContext() throws Exception {
         SessionService sessionService = mock(SessionService.class);
         when(sessionService.findPrincipal("raw-token")).thenReturn(Optional.of(
-                new SessionPrincipal(UUID.randomUUID(), "duck@example.com", "duckfan", "Duck Fan", "", null, null)
+                new SessionPrincipal(UUID.randomUUID(), "duck@example.com", "Duck Fan", "", null, null)
         ));
 
         SessionAuthenticationFilter filter = new SessionAuthenticationFilter(sessionService, "qt_session");
@@ -36,7 +36,7 @@ class SessionAuthenticationFilterTest {
         filter.doFilter(request, new MockHttpServletResponse(), new MockFilterChain());
 
         SessionPrincipal principal = (SessionPrincipal) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
-        assertEquals("duckfan", principal.handle());
+        assertEquals("Duck Fan", principal.username());
     }
 
     @Test

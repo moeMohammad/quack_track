@@ -27,7 +27,6 @@ class UserRepositoryTest {
     void findsUsersCaseInsensitivelyByEmail() {
         UserEntity saved = userRepository.save(new UserEntity(
                 "duck@example.com",
-                "duckfan",
                 "Duck Fan",
                 "",
                 null,
@@ -35,14 +34,13 @@ class UserRepositoryTest {
         ));
 
         assertTrue(userRepository.findByEmailIgnoreCase("DUCK@EXAMPLE.COM").isPresent());
-        assertEquals(saved.getId(), userRepository.findByHandle("duckfan").orElseThrow().getId());
+        assertEquals(saved.getId(), userRepository.findByUsernameIgnoreCase("duck fan").orElseThrow().getId());
     }
 
     @Test
     void findsOnlyActiveUnrevokedSessions() {
         UserEntity user = userRepository.save(new UserEntity(
                 "session@example.com",
-                "sessionfan",
                 "Session Fan",
                 "",
                 null,

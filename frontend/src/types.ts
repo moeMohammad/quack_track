@@ -223,7 +223,7 @@ export interface PersonSearchResult {
 
 export type SearchResult = MediaSearchResult | PersonSearchResult;
 
-export type PageId = 'home' | 'profile' | 'show' | 'browse' | 'shows' | 'movies';
+export type PageId = 'home' | 'profile' | 'show' | 'browse' | 'shows' | 'movies' | 'login' | 'signup';
 export type Theme = 'dark' | 'light';
 
 export type NavFn = (p: PageId) => void;

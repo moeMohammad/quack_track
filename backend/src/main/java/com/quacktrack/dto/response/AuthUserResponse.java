@@ -5,8 +5,7 @@ import java.util.UUID;
 public record AuthUserResponse(
         UUID id,
         String email,
-        String handle,
-        String displayName,
+        String username,
         String bio,
         String avatarUrl,
         String bannerUrl

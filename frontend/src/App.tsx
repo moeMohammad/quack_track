@@ -10,6 +10,8 @@ import { BrowsePage } from './pages/BrowsePage';
 import { ShowsListPage, MoviesListPage } from './pages/MyListPage';
 import { MediaPage } from './pages/MediaPage';
 import { PersonPage } from './pages/PersonPage';
+import { LoginPage } from './pages/LoginPage';
+import { SignupPage } from './pages/SignupPage';
 
 const STORAGE_THEME = 'qt-theme';
 const ACCENT_HUE = 60;
@@ -21,6 +23,8 @@ function pageForPath(pathname: string): PageId {
   if (pathname === '/shows') return 'shows';
   if (pathname === '/movies') return 'movies';
   if (pathname === '/show') return 'show';
+  if (pathname === '/login') return 'login';
+  if (pathname === '/signup') return 'signup';
   if (pathname.startsWith('/media/') || pathname.startsWith('/people/')) return 'browse';
   return 'home';
 }
@@ -37,6 +41,10 @@ function pathForPage(page: PageId) {
       return '/movies';
     case 'show':
       return '/show';
+    case 'login':
+      return '/login';
+    case 'signup':
+      return '/signup';
     case 'home':
     default:
       return '/';
@@ -81,6 +89,8 @@ function App() {
         <Route path="/movies" element={<MoviesListPage onNav={nav} />} />
         <Route path="/media/:mediaType/:tmdbId" element={<MediaPage />} />
         <Route path="/people/:personId" element={<PersonPage />} />
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="/signup" element={<SignupPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
 

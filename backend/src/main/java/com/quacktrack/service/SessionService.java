@@ -47,8 +47,7 @@ public class SessionService {
                 .map(user -> new SessionPrincipal(
                         user.getId(),
                         user.getEmail(),
-                        user.getHandle(),
-                        user.getDisplayName(),
+                        user.getUsername(),
                         user.getBio(),
                         user.getAvatarUrl(),
                         user.getBannerUrl()

@@ -29,7 +29,6 @@ class AuthControllerTest {
         SessionService sessionService = mock(SessionService.class);
         UserEntity registeredUser = new UserEntity(
                 "duck@example.com",
-                "duckfan",
                 "Duck Fan",
                 "",
                 null,
@@ -39,7 +38,6 @@ class AuthControllerTest {
         when(authService.toResponse(registeredUser)).thenReturn(new AuthUserResponse(
                 UUID.randomUUID(),
                 "duck@example.com",
-                "duckfan",
                 "Duck Fan",
                 "",
                 null,
@@ -61,14 +59,13 @@ class AuthControllerTest {
                         .content("""
                                 {
                                   "email": "duck@example.com",
-                                  "handle": "duckfan",
-                                  "displayName": "Duck Fan",
+                                  "username": "Duck Fan",
                                   "password": "Password123!"
                                 }
                                 """))
                 .andExpect(status().isOk())
                 .andExpect(header().string("Set-Cookie", org.hamcrest.Matchers.containsString("qt_session=raw-token")))
-                .andExpect(jsonPath("$.handle").value("duckfan"));
+                .andExpect(jsonPath("$.username").value("Duck Fan"));
     }
 
     @Test

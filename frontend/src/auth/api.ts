@@ -1,0 +1,63 @@
+import type { AuthUser, LoginInput, RegisterInput } from './types';
+
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+
+async function parseError(response: Response): Promise<string> {
+  try {
+    const payload = (await response.json()) as { message?: string };
+    return payload.message || response.statusText || 'Request failed';
+  } catch {
+    return response.statusText || 'Request failed';
+  }
+}
+
+async function apiPost<T>(path: string, body: unknown): Promise<T> {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(body),
+  });
+
+  if (!response.ok) {
+    throw new Error(await parseError(response));
+  }
+
+  if (response.status === 204) {
+    return undefined as T;
+  }
+
+  return (await response.json()) as T;
+}
+
+export function register(input: RegisterInput): Promise<AuthUser> {
+  return apiPost<AuthUser>('/api/auth/register', input);
+}
+
+export function login(input: LoginInput): Promise<AuthUser> {
+  return apiPost<AuthUser>('/api/auth/login', input);
+}
+
+export function logout(): Promise<void> {
+  return apiPost<void>('/api/auth/logout', {});
+}
+
+export async function getMe(): Promise<AuthUser | null> {
+  const response = await fetch(`${API_BASE_URL}/api/auth/me`, {
+    credentials: 'include',
+    headers: { Accept: 'application/json' },
+  });
+
+  if (response.status === 401) {
+    return null;
+  }
+
+  if (!response.ok) {
+    throw new Error(await parseError(response));
+  }
+
+  return (await response.json()) as AuthUser;
+}

@@ -36,20 +36,23 @@ public class AuthService {
 
     public UserEntity register(RegisterRequest request) {
         String normalizedEmail = request.email().trim().toLowerCase(Locale.ROOT);
-        String normalizedHandle = request.handle().trim().toLowerCase(Locale.ROOT);
+        String normalizedUsername = request.username().trim().replaceAll(" +", " ");
+
+        if (normalizedUsername.length() < 3 || normalizedUsername.length() > 30) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Username must be 3-30 characters");
+        }
 
         if (userRepository.existsByEmailIgnoreCase(normalizedEmail)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Email is already in use");
         }
 
-        if (userRepository.existsByHandleIgnoreCase(normalizedHandle)) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Handle is already in use");
+        if (userRepository.existsByUsernameIgnoreCase(normalizedUsername)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Username is already taken");
         }
 
         UserEntity user = userRepository.save(new UserEntity(
                 normalizedEmail,
-                normalizedHandle,
-                request.displayName().trim(),
+                normalizedUsername,
                 "",
                 null,
                 null
@@ -82,8 +85,7 @@ public class AuthService {
         return new AuthUserResponse(
                 user.getId(),
                 user.getEmail(),
-                user.getHandle(),
-                user.getDisplayName(),
+                user.getUsername(),
                 user.getBio(),
                 user.getAvatarUrl(),
                 user.getBannerUrl()

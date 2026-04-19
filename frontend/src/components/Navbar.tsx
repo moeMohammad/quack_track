@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useState } from 'react';
+import { useDeferredValue, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import type { NavFn, PageId, Theme } from '../types';
 import { useCatalogSearch } from '../catalog/queryHooks';
@@ -11,7 +11,7 @@ import {
   searchResultPosterStyle,
   tmdbImageUrl,
 } from '../catalog/utils';
-import { QT_DATA } from '../data';
+import { useLogout, useMe } from '../auth/queryHooks';
 import { DuckMark } from './DuckMark';
 import { Avatar } from './Avatar';
 
@@ -31,10 +31,27 @@ export function Navbar({ current, onNav, theme, onToggleTheme }: Props) {
   const searchQuery = useCatalogSearch(deferredSearchQ);
   const results = searchQuery.data?.content ?? [];
 
+  const meQuery = useMe();
+  const logoutMutation = useLogout();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     setSearchQ('');
     setSearchFocus(false);
+    setMenuOpen(false);
   }, [location.pathname]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onMouseDown = (event: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onMouseDown);
+    return () => document.removeEventListener('mousedown', onMouseDown);
+  }, [menuOpen]);
 
   const items: { id: PageId; label: string }[] = [
     { id: 'home', label: 'Home' },
@@ -267,9 +284,88 @@ export function Navbar({ current, onNav, theme, onToggleTheme }: Props) {
               }}
             />
           </button>
-          <Avatar name={QT_DATA.user.avatar} hue={28} size={30} onClick={() => onNav('profile')} />
+          {meQuery.isPending ? (
+            <div style={{ width: 30, height: 30 }} />
+          ) : !meQuery.data ? (
+            <>
+              <button className="btn btn-ghost" onClick={() => onNav('login')} style={{ padding: '6px 12px', fontSize: 13 }}>
+                Log in
+              </button>
+              <button className="btn btn-primary" onClick={() => onNav('signup')} style={{ padding: '6px 14px', fontSize: 13 }}>
+                Sign up
+              </button>
+            </>
+          ) : (
+            <div ref={menuRef} style={{ position: 'relative' }}>
+              <button
+                onClick={() => setMenuOpen((o) => !o)}
+                style={{ display: 'inline-flex', borderRadius: '50%' }}
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+              >
+                <Avatar name={meQuery.data.username} hue={28} size={30} />
+              </button>
+              {menuOpen && (
+                <div
+                  role="menu"
+                  style={{
+                    position: 'absolute',
+                    top: 'calc(100% + 8px)',
+                    right: 0,
+                    minWidth: 180,
+                    background: 'var(--bg-elev)',
+                    border: '1px solid var(--border)',
+                    borderRadius: 10,
+                    boxShadow: 'var(--shadow)',
+                    padding: 6,
+                    zIndex: 200,
+                  }}
+                >
+                  <div style={{ padding: '8px 10px', borderBottom: '1px solid var(--border-soft)', marginBottom: 4 }}>
+                    <div style={{ fontSize: 13, fontWeight: 600 }}>{meQuery.data.username}</div>
+                    <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>{meQuery.data.email}</div>
+                  </div>
+                  <button
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onNav('profile');
+                    }}
+                    style={menuItemStyle}
+                  >
+                    Profile
+                  </button>
+                  <button
+                    role="menuitem"
+                    disabled={logoutMutation.isPending}
+                    onClick={() => {
+                      logoutMutation.mutate(undefined, {
+                        onSettled: () => {
+                          setMenuOpen(false);
+                          navigate('/');
+                        },
+                      });
+                    }}
+                    style={menuItemStyle}
+                  >
+                    {logoutMutation.isPending ? 'Logging out…' : 'Log out'}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </nav>
   );
 }
+
+const menuItemStyle: React.CSSProperties = {
+  display: 'block',
+  width: '100%',
+  textAlign: 'left',
+  padding: '8px 10px',
+  borderRadius: 6,
+  fontSize: 13,
+  color: 'var(--text)',
+};

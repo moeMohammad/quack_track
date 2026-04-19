@@ -24,10 +24,7 @@ public class UserEntity {
     private String email;
 
     @Column(nullable = false)
-    private String handle;
-
-    @Column(name = "display_name", nullable = false)
-    private String displayName;
+    private String username;
 
     @Column(nullable = false)
     private String bio;
@@ -50,10 +47,9 @@ public class UserEntity {
     protected UserEntity() {
     }
 
-    public UserEntity(String email, String handle, String displayName, String bio, String avatarUrl, String bannerUrl) {
+    public UserEntity(String email, String username, String bio, String avatarUrl, String bannerUrl) {
         this.email = email;
-        this.handle = handle;
-        this.displayName = displayName;
+        this.username = username;
         this.bio = bio;
         this.avatarUrl = avatarUrl;
         this.bannerUrl = bannerUrl;
@@ -80,12 +76,8 @@ public class UserEntity {
         return email;
     }
 
-    public String getHandle() {
-        return handle;
-    }
-
-    public String getDisplayName() {
-        return displayName;
+    public String getUsername() {
+        return username;
     }
 
     public String getBio() {

@@ -31,19 +31,18 @@ class AuthServiceTest {
         );
 
         when(userRepository.existsByEmailIgnoreCase("duck@example.com")).thenReturn(false);
-        when(userRepository.existsByHandleIgnoreCase("duckfan")).thenReturn(false);
+        when(userRepository.existsByUsernameIgnoreCase("Duck Fan")).thenReturn(false);
         when(userRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
         when(credentialRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
 
         UserEntity response = authService.register(new RegisterRequest(
                 "duck@example.com",
-                "duckfan",
                 "Duck Fan",
                 "Password123!"
         ));
 
         assertEquals("duck@example.com", response.getEmail());
-        assertEquals("duckfan", response.getHandle());
+        assertEquals("Duck Fan", response.getUsername());
     }
 
     @Test
@@ -58,7 +57,7 @@ class AuthServiceTest {
                 new AuthProperties("qt_session", "", false, "Lax", 14, "pepper")
         );
 
-        UserEntity user = new UserEntity("duck@example.com", "duckfan", "Duck Fan", "", null, null);
+        UserEntity user = new UserEntity("duck@example.com", "Duck Fan", "", null, null);
         when(userRepository.findByEmailIgnoreCase("duck@example.com")).thenReturn(java.util.Optional.of(user));
         when(credentialRepository.findById(any())).thenReturn(java.util.Optional.of(
                 new UserCredentialEntity(user, encoder.encode("CorrectPassword123!pepper"))
