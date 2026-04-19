@@ -1,5 +1,13 @@
 import { useQuery } from '@tanstack/react-query';
-import { discoverMedia, getMediaDetail, getPersonDetail, getSeasonEpisodes, getTrendingMedia, searchMulti } from './api';
+import {
+  discoverMedia,
+  getMediaDetail,
+  getMediaReviews,
+  getPersonDetail,
+  getSeasonEpisodes,
+  getTrendingMedia,
+  searchMulti,
+} from './api';
 import type { MediaType } from '../types';
 
 export function useCatalogSearch(query: string) {
@@ -68,5 +76,14 @@ export function usePersonDetail(personId: number | null) {
     queryFn: () => getPersonDetail(personId as number),
     enabled: personId !== null && Number.isFinite(personId),
     staleTime: 60_000,
+  });
+}
+
+export function useMediaReviews(mediaType: MediaType | null, tmdbId: number | null) {
+  return useQuery({
+    queryKey: ['catalog', 'reviews', mediaType, tmdbId],
+    queryFn: () => getMediaReviews(mediaType as MediaType, tmdbId as number),
+    enabled: mediaType !== null && tmdbId !== null && Number.isFinite(tmdbId),
+    staleTime: 30_000,
   });
 }

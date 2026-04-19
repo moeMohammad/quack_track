@@ -53,13 +53,19 @@ export function Navbar({ current, onNav, theme, onToggleTheme }: Props) {
     return () => document.removeEventListener('mousedown', onMouseDown);
   }, [menuOpen]);
 
-  const items: { id: PageId; label: string }[] = [
-    { id: 'home', label: 'Home' },
-    { id: 'profile', label: 'Profile' },
-    { id: 'shows', label: 'Shows List' },
-    { id: 'movies', label: 'Movies List' },
-    { id: 'browse', label: 'Browse' },
-  ];
+  const items: { id: PageId; label: string }[] = meQuery.data
+    ? [
+        { id: 'home', label: 'Home' },
+        { id: 'profile', label: 'Profile' },
+        { id: 'shows', label: 'Shows List' },
+        { id: 'movies', label: 'Movies List' },
+        { id: 'browse', label: 'Browse' },
+        { id: 'social', label: 'Social' },
+      ]
+    : [
+        { id: 'browse', label: 'Browse' },
+        { id: 'social', label: 'Social' },
+      ];
 
   return (
     <nav

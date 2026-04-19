@@ -5,13 +5,14 @@ import { Navbar } from './components/Navbar';
 import { DuckMark } from './components/DuckMark';
 import { HomePage } from './pages/HomePage';
 import { ProfilePage } from './pages/ProfilePage';
-import { ShowPage } from './pages/ShowPage';
 import { BrowsePage } from './pages/BrowsePage';
 import { ShowsListPage, MoviesListPage } from './pages/MyListPage';
 import { MediaPage } from './pages/MediaPage';
 import { PersonPage } from './pages/PersonPage';
 import { LoginPage } from './pages/LoginPage';
 import { SignupPage } from './pages/SignupPage';
+import { SocialPage } from './pages/SocialPage';
+import { useMe } from './auth/queryHooks';
 
 const STORAGE_THEME = 'qt-theme';
 const ACCENT_HUE = 60;
@@ -22,7 +23,7 @@ function pageForPath(pathname: string): PageId {
   if (pathname === '/browse') return 'browse';
   if (pathname === '/shows') return 'shows';
   if (pathname === '/movies') return 'movies';
-  if (pathname === '/show') return 'show';
+  if (pathname === '/social') return 'social';
   if (pathname === '/login') return 'login';
   if (pathname === '/signup') return 'signup';
   if (pathname.startsWith('/media/') || pathname.startsWith('/people/')) return 'browse';
@@ -39,8 +40,8 @@ function pathForPage(page: PageId) {
       return '/shows';
     case 'movies':
       return '/movies';
-    case 'show':
-      return '/show';
+    case 'social':
+      return '/social';
     case 'login':
       return '/login';
     case 'signup':
@@ -49,6 +50,17 @@ function pathForPage(page: PageId) {
     default:
       return '/';
   }
+}
+
+function RequireAuth({ children }: { children: React.ReactElement }) {
+  const me = useMe();
+  if (me.isLoading) {
+    return null;
+  }
+  if (!me.data) {
+    return <Navigate to="/browse" replace />;
+  }
+  return children;
 }
 
 function App() {
@@ -81,12 +93,40 @@ function App() {
     <div>
       <Navbar current={currentPage} onNav={nav} theme={theme} onToggleTheme={toggleTheme} />
       <Routes>
-        <Route path="/" element={<HomePage onNav={nav} />} />
-        <Route path="/profile" element={<ProfilePage onNav={nav} />} />
-        <Route path="/show" element={<ShowPage onNav={nav} />} />
+        <Route
+          path="/"
+          element={
+            <RequireAuth>
+              <HomePage onNav={nav} />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/profile"
+          element={
+            <RequireAuth>
+              <ProfilePage onNav={nav} />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/shows"
+          element={
+            <RequireAuth>
+              <ShowsListPage onNav={nav} />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/movies"
+          element={
+            <RequireAuth>
+              <MoviesListPage onNav={nav} />
+            </RequireAuth>
+          }
+        />
         <Route path="/browse" element={<BrowsePage />} />
-        <Route path="/shows" element={<ShowsListPage onNav={nav} />} />
-        <Route path="/movies" element={<MoviesListPage onNav={nav} />} />
+        <Route path="/social" element={<SocialPage onNav={nav} />} />
         <Route path="/media/:mediaType/:tmdbId" element={<MediaPage />} />
         <Route path="/people/:personId" element={<PersonPage />} />
         <Route path="/login" element={<LoginPage />} />
