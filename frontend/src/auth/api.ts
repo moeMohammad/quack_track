@@ -30,7 +30,12 @@ async function apiPost<T>(path: string, body: unknown): Promise<T> {
     return undefined as T;
   }
 
-  return (await response.json()) as T;
+  const text = await response.text();
+  if (!text) {
+    return undefined as T;
+  }
+
+  return JSON.parse(text) as T;
 }
 
 export function register(input: RegisterInput): Promise<AuthUser> {

@@ -67,15 +67,18 @@ public class AuthService {
     }
 
     public UserEntity login(LoginRequest request) {
-        UserEntity user = userRepository.findByEmailIgnoreCase(request.email().trim())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid email or password"));
+        String identifier = request.identifier().trim();
+        UserEntity user = (identifier.contains("@")
+                ? userRepository.findByEmailIgnoreCase(identifier)
+                : userRepository.findByUsernameIgnoreCase(identifier))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid credentials"));
 
         UserCredentialEntity credentials = credentialRepository.findById(user.getId())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid email or password"));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid credentials"));
 
         boolean matches = passwordEncoder.matches(request.password() + authProperties.passwordPepper(), credentials.getPasswordHash());
         if (!matches) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid email or password");
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid credentials");
         }
 
         return user;

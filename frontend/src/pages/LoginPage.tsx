@@ -6,13 +6,13 @@ import { PasswordInput } from '../components/PasswordInput';
 export function LoginPage() {
   const navigate = useNavigate();
   const loginMutation = useLogin();
-  const [email, setEmail] = useState('');
+  const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     loginMutation.mutate(
-      { email: email.trim(), password },
+      { identifier: identifier.trim(), password },
       {
         onSuccess: () => navigate('/'),
       },
@@ -29,13 +29,13 @@ export function LoginPage() {
       </p>
 
       <form onSubmit={handleSubmit} className="card" style={{ padding: 24, display: 'grid', gap: 16 }}>
-        <Field label="Email">
+        <Field label="Email or username">
           <input
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            type="text"
+            value={identifier}
+            onChange={(e) => setIdentifier(e.target.value)}
             required
-            autoComplete="email"
+            autoComplete="username"
             style={inputStyle}
           />
         </Field>
