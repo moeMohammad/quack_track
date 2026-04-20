@@ -1,5 +1,7 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { NavFn } from '../types';
+import { MarkdownContent } from '../components/MarkdownContent';
+import { MarkdownToolbar } from '../components/MarkdownToolbar';
 import { useMe, useUpdateMe } from '../auth/queryHooks';
 
 const BIO_MAX_LENGTH = 280;
@@ -155,6 +157,7 @@ function ReviewsTab() {
 function EditableBio({ bio }: { bio: string | null }) {
   const [isEditing, setIsEditing] = useState(false);
   const [draft, setDraft] = useState(bio ?? '');
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const updateMe = useUpdateMe();
 
   const startEdit = () => {
@@ -181,33 +184,42 @@ function EditableBio({ bio }: { bio: string | null }) {
 
   if (!isEditing) {
     return (
-      <button
-        type="button"
+      <div
         onClick={startEdit}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            startEdit();
+          }
+        }}
         style={{
           margin: '4px 0 10px',
           padding: '4px 8px 4px 0',
-          background: 'transparent',
-          border: 'none',
           color: bio ? 'var(--text-dim)' : 'var(--text-mute)',
           fontSize: 14,
-          fontFamily: 'inherit',
-          textAlign: 'left',
-          cursor: 'pointer',
           maxWidth: 520,
-          lineHeight: 1.5,
+          cursor: 'pointer',
           fontStyle: bio ? 'normal' : 'italic',
         }}
         title="Click to edit bio"
       >
-        {bio || 'Add a bio'}
-      </button>
+        {bio ? <MarkdownContent content={bio} /> : 'Add a bio'}
+      </div>
     );
   }
 
   return (
     <div style={{ margin: '4px 0 10px', maxWidth: 520, display: 'grid', gap: 8 }}>
+      <MarkdownToolbar
+        textareaRef={textareaRef}
+        value={draft}
+        onChange={setDraft}
+        maxLength={BIO_MAX_LENGTH}
+      />
       <textarea
+        ref={textareaRef}
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
         autoFocus
