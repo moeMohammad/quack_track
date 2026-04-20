@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import type { NavFn } from '../types';
-import { useMe } from '../auth/queryHooks';
+import { useMe, useUpdateMe } from '../auth/queryHooks';
+
+const BIO_MAX_LENGTH = 280;
 
 type ProfileTab = 'overview' | 'shows' | 'movies' | 'stats' | 'social' | 'reviews';
 
@@ -78,22 +80,7 @@ export function ProfilePage({ onNav }: Props) {
             <h1 style={{ margin: 0, fontSize: 30, fontWeight: 700, letterSpacing: '-0.02em' }}>
               {displayName}
             </h1>
-            {user?.bio && (
-              <p
-                style={{
-                  margin: '4px 0 10px',
-                  color: 'var(--text-dim)',
-                  fontSize: 14,
-                  maxWidth: 520,
-                  textWrap: 'pretty',
-                }}
-              >
-                {user.bio}
-              </p>
-            )}
-            <div style={{ display: 'flex', gap: 14, fontSize: 12, color: 'var(--text-mute)' }}>
-              {user?.email && <span>{user.email}</span>}
-            </div>
+            {user && <EditableBio bio={user.bio} />}
           </div>
         </div>
 
@@ -161,6 +148,122 @@ function ReviewsTab() {
   return (
     <div style={{ paddingBottom: 80, color: 'var(--text-dim)', fontSize: 14 }}>
       You haven't written any reviews yet.
+    </div>
+  );
+}
+
+function EditableBio({ bio }: { bio: string | null }) {
+  const [isEditing, setIsEditing] = useState(false);
+  const [draft, setDraft] = useState(bio ?? '');
+  const updateMe = useUpdateMe();
+
+  const startEdit = () => {
+    setDraft(bio ?? '');
+    updateMe.reset();
+    setIsEditing(true);
+  };
+
+  const cancel = () => {
+    setDraft(bio ?? '');
+    updateMe.reset();
+    setIsEditing(false);
+  };
+
+  const save = () => {
+    updateMe.mutate(
+      { bio: draft.trim() },
+      { onSuccess: () => setIsEditing(false) }
+    );
+  };
+
+  const overLimit = draft.length > BIO_MAX_LENGTH;
+  const unchanged = draft.trim() === (bio ?? '').trim();
+
+  if (!isEditing) {
+    return (
+      <button
+        type="button"
+        onClick={startEdit}
+        style={{
+          margin: '4px 0 10px',
+          padding: '4px 8px 4px 0',
+          background: 'transparent',
+          border: 'none',
+          color: bio ? 'var(--text-dim)' : 'var(--text-mute)',
+          fontSize: 14,
+          fontFamily: 'inherit',
+          textAlign: 'left',
+          cursor: 'pointer',
+          maxWidth: 520,
+          lineHeight: 1.5,
+          fontStyle: bio ? 'normal' : 'italic',
+        }}
+        title="Click to edit bio"
+      >
+        {bio || 'Add a bio'}
+      </button>
+    );
+  }
+
+  return (
+    <div style={{ margin: '4px 0 10px', maxWidth: 520, display: 'grid', gap: 8 }}>
+      <textarea
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        autoFocus
+        rows={3}
+        placeholder="Tell people a little about yourself..."
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            cancel();
+          } else if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !overLimit && !unchanged) {
+            e.preventDefault();
+            save();
+          }
+        }}
+        style={{
+          padding: '8px 10px',
+          background: 'var(--bg-card)',
+          border: `1px solid ${overLimit ? 'salmon' : 'var(--border)'}`,
+          borderRadius: 8,
+          color: 'var(--text)',
+          fontSize: 14,
+          fontFamily: 'inherit',
+          outline: 'none',
+          resize: 'vertical',
+          minHeight: 72,
+          lineHeight: 1.5,
+        }}
+      />
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        <span style={{ fontSize: 12, color: overLimit ? 'salmon' : 'var(--text-mute)' }}>
+          {draft.length} / {BIO_MAX_LENGTH}
+        </span>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={cancel}
+            disabled={updateMe.isPending}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={save}
+            disabled={overLimit || unchanged || updateMe.isPending}
+          >
+            {updateMe.isPending ? 'Saving…' : 'Save'}
+          </button>
+        </div>
+      </div>
+      {updateMe.isError && (
+        <div style={{ fontSize: 12, color: 'salmon' }}>
+          {updateMe.error instanceof Error ? updateMe.error.message : 'Failed to save'}
+        </div>
+      )}
     </div>
   );
 }

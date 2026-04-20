@@ -2,6 +2,7 @@ package com.quacktrack.controller;
 
 import com.quacktrack.dto.request.LoginRequest;
 import com.quacktrack.dto.request.RegisterRequest;
+import com.quacktrack.dto.request.UpdateProfileRequest;
 import com.quacktrack.dto.response.AuthUserResponse;
 import com.quacktrack.entity.UserEntity;
 import com.quacktrack.security.SessionPrincipal;
@@ -15,6 +16,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -78,6 +80,19 @@ public class AuthController {
                 principal.avatarUrl(),
                 principal.bannerUrl()
         );
+    }
+
+    @PatchMapping("/me")
+    public AuthUserResponse updateMe(
+            Authentication authentication,
+            @Valid @RequestBody UpdateProfileRequest request
+    ) {
+        if (authentication == null || !(authentication.getPrincipal() instanceof SessionPrincipal principal)) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+
+        UserEntity updated = authService.updateProfile(principal.userId(), request);
+        return authService.toResponse(updated);
     }
 
     private AuthUserResponse issueSession(UserEntity user, HttpServletRequest httpRequest, HttpServletResponse httpResponse) {

@@ -8,7 +8,8 @@
       "Bash(./mvnw -q -DskipTests compile)",
       "Bash(git stash *)",
       "Bash(nslookup db.tolmscomuxzurpykscet.supabase.co)",
-      "Bash(nc -zv -G 5 db.tolmscomuxzurpykscet.supabase.co 5432)"
+      "Bash(nc -zv -G 5 db.tolmscomuxzurpykscet.supabase.co 5432)",
+      "Bash(./mvnw -q -o compile)"
     ]
   }
 }

@@ -3,15 +3,18 @@ package com.quacktrack.service;
 import com.quacktrack.config.AuthProperties;
 import com.quacktrack.dto.request.LoginRequest;
 import com.quacktrack.dto.request.RegisterRequest;
+import com.quacktrack.dto.request.UpdateProfileRequest;
 import com.quacktrack.dto.response.AuthUserResponse;
 import com.quacktrack.entity.UserCredentialEntity;
 import com.quacktrack.entity.UserEntity;
 import com.quacktrack.repository.UserCredentialRepository;
 import com.quacktrack.repository.UserRepository;
 import java.util.Locale;
+import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 @Service
@@ -82,6 +85,18 @@ public class AuthService {
         }
 
         return user;
+    }
+
+    @Transactional
+    public UserEntity updateProfile(UUID userId, UpdateProfileRequest request) {
+        UserEntity user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+
+        if (request.bio() != null) {
+            user.setBio(request.bio().trim());
+        }
+
+        return userRepository.save(user);
     }
 
     public AuthUserResponse toResponse(UserEntity user) {

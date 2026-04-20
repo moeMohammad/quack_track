@@ -84,6 +84,10 @@ public class UserEntity {
         return bio;
     }
 
+    public void setBio(String bio) {
+        this.bio = bio;
+    }
+
     public String getAvatarUrl() {
         return avatarUrl;
     }

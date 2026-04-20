@@ -1,4 +1,4 @@
-import type { AuthUser, LoginInput, RegisterInput } from './types';
+import type { AuthUser, LoginInput, RegisterInput, UpdateProfileInput } from './types';
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 
@@ -48,6 +48,24 @@ export function login(input: LoginInput): Promise<AuthUser> {
 
 export function logout(): Promise<void> {
   return apiPost<void>('/api/auth/logout', {});
+}
+
+export async function updateMe(input: UpdateProfileInput): Promise<AuthUser> {
+  const response = await fetch(`${API_BASE_URL}/api/auth/me`, {
+    method: 'PATCH',
+    credentials: 'include',
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(input),
+  });
+
+  if (!response.ok) {
+    throw new Error(await parseError(response));
+  }
+
+  return (await response.json()) as AuthUser;
 }
 
 export async function getMe(): Promise<AuthUser | null> {
