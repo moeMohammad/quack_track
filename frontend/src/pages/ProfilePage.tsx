@@ -3,6 +3,7 @@ import type { NavFn } from '../types';
 import { MarkdownContent } from '../components/MarkdownContent';
 import { MarkdownToolbar } from '../components/MarkdownToolbar';
 import { useMe, useUpdateMe } from '../auth/queryHooks';
+import { useFollowUser, useUnfollowUser, useUserProfile } from '../users/queryHooks';
 
 const BIO_MAX_LENGTH = 280;
 
@@ -10,12 +11,18 @@ type ProfileTab = 'overview' | 'shows' | 'movies' | 'stats' | 'social' | 'review
 
 interface Props {
   onNav: NavFn;
+  username?: string;
 }
 
-export function ProfilePage({ onNav }: Props) {
+export function ProfilePage({ onNav, username }: Props) {
   const [tab, setTab] = useState<ProfileTab>('overview');
   const me = useMe();
-  const user = me.data;
+  const viewerUsername = me.data?.username ?? null;
+  const targetUsername = username ?? viewerUsername;
+  const profileQuery = useUserProfile(targetUsername);
+  const profile = profileQuery.data;
+  const user = profile ?? me.data ?? null;
+  const isSelf = profile?.isSelf ?? (!username || username.toLowerCase() === viewerUsername?.toLowerCase());
   const displayName = user?.username || '—';
   const avatarInitials = user?.username ? user.username.slice(0, 2).toUpperCase() : '··';
 
@@ -41,7 +48,7 @@ export function ProfilePage({ onNav }: Props) {
         )}
       </div>
 
-      <div className="container" style={{ marginTop: -72, position: 'relative', zIndex: 10 }}>
+      <div className="container" style={{ marginTop: -40, position: 'relative', zIndex: 10 }}>
         <div style={{ display: 'flex', alignItems: 'flex-end', gap: 24, marginBottom: 32 }}>
           <div
             style={{
@@ -82,9 +89,30 @@ export function ProfilePage({ onNav }: Props) {
             <h1 style={{ margin: 0, fontSize: 30, fontWeight: 700, letterSpacing: '-0.02em' }}>
               {displayName}
             </h1>
-            {user && <EditableBio bio={user.bio} />}
+            {user && (isSelf ? <EditableBio bio={user.bio} /> : <ReadOnlyBio bio={user.bio} />)}
+            {profile && (
+              <div style={{ display: 'flex', gap: 14, fontSize: 12, color: 'var(--text-mute)' }}>
+                <span>
+                  <strong style={{ color: 'var(--text)', fontVariantNumeric: 'tabular-nums' }}>
+                    {profile.followingCount.toLocaleString()}
+                  </strong>{' '}
+                  following
+                </span>
+                <span>
+                  <strong style={{ color: 'var(--text)', fontVariantNumeric: 'tabular-nums' }}>
+                    {profile.followersCount.toLocaleString()}
+                  </strong>{' '}
+                  {profile.followersCount === 1 ? 'follower' : 'followers'}
+                </span>
+              </div>
+            )}
           </div>
+          {profile && !isSelf && (
+            <ProfileActions username={profile.username} isFollowing={profile.isFollowing} />
+          )}
         </div>
+
+        <StatsBar />
 
         <div style={{ display: 'flex', gap: 4, borderBottom: '1px solid var(--border-soft)', marginBottom: 28 }}>
           {tabs.map((t) => (
@@ -113,6 +141,106 @@ export function ProfilePage({ onNav }: Props) {
         {tab === 'social' && <SocialTab />}
         {tab === 'reviews' && <ReviewsTab />}
       </div>
+    </div>
+  );
+}
+
+function ProfileActions({ username, isFollowing }: { username: string; isFollowing: boolean }) {
+  const follow = useFollowUser(username);
+  const unfollow = useUnfollowUser(username);
+  const pending = follow.isPending || unfollow.isPending;
+
+  return (
+    <div style={{ display: 'flex', gap: 8, paddingBottom: 8 }}>
+      <button className="btn" disabled>
+        Message
+      </button>
+      <button
+        className={isFollowing ? 'btn' : 'btn btn-primary'}
+        onClick={() => (isFollowing ? unfollow.mutate() : follow.mutate())}
+        disabled={pending}
+      >
+        {isFollowing ? 'Following' : 'Follow'}
+      </button>
+    </div>
+  );
+}
+
+function ReadOnlyBio({ bio }: { bio: string | null }) {
+  if (!bio) {
+    return null;
+  }
+  return (
+    <div
+      style={{
+        margin: '4px 0 10px',
+        color: 'var(--text-dim)',
+        fontSize: 14,
+        maxWidth: 520,
+      }}
+    >
+      <MarkdownContent content={bio} />
+    </div>
+  );
+}
+
+interface Stat {
+  label: string;
+  val: string | number;
+  mono?: boolean;
+  accent?: boolean;
+}
+
+function StatsBar() {
+  const stats: Stat[] = [
+    { label: 'Total Shows', val: 0 },
+    { label: 'Total Episodes', val: '0', mono: true },
+    { label: 'Total Movies', val: 0 },
+    { label: 'Days Watched', val: '0.0', mono: true },
+    { label: 'Mean Score', val: '—', mono: true, accent: true },
+  ];
+
+  return (
+    <div
+      className="card"
+      style={{
+        display: 'grid',
+        gridTemplateColumns: 'repeat(5, 1fr)',
+        marginBottom: 32,
+      }}
+    >
+      {stats.map((s, i) => (
+        <div
+          key={s.label}
+          style={{
+            padding: '18px 20px',
+            borderLeft: i === 0 ? 'none' : '1px solid var(--border-soft)',
+          }}
+        >
+          <div
+            style={{
+              fontSize: 10,
+              color: 'var(--text-mute)',
+              textTransform: 'uppercase',
+              letterSpacing: '0.08em',
+              marginBottom: 6,
+            }}
+          >
+            {s.label}
+          </div>
+          <div
+            style={{
+              fontSize: 22,
+              fontWeight: 600,
+              fontFamily: s.mono ? 'var(--font-mono)' : 'inherit',
+              color: s.accent ? 'var(--accent)' : 'var(--text)',
+              letterSpacing: '-0.02em',
+            }}
+          >
+            {s.val}
+          </div>
+        </div>
+      ))}
     </div>
   );
 }
