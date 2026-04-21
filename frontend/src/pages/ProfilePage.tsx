@@ -1,21 +1,47 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import type { NavFn } from '../types';
 import { MarkdownContent } from '../components/MarkdownContent';
 import { MarkdownToolbar } from '../components/MarkdownToolbar';
 import { useMe, useUpdateMe } from '../auth/queryHooks';
 import { useFollowUser, useUnfollowUser, useUserProfile } from '../users/queryHooks';
+import {
+  useMarkNextEpisode,
+  useNextAiredEpisode,
+  useUpsertLibraryItem,
+  useUserLibrary,
+} from '../library/queryHooks';
+import type { LibraryEntryDetail, LibrarySeasonSummary, LibraryStatus } from '../library/api';
+import { tmdbImageUrl } from '../catalog/utils';
+import { posterHatch } from '../utils';
+import type { ProfileStats } from '../users/api';
 
 const BIO_MAX_LENGTH = 280;
 
-type ProfileTab = 'overview' | 'shows' | 'movies' | 'stats' | 'social' | 'reviews';
+export type ProfileTab = 'overview' | 'shows' | 'movies' | 'stats' | 'social' | 'reviews';
+
+const PROFILE_TABS: ProfileTab[] = ['overview', 'shows', 'movies', 'stats', 'social', 'reviews'];
+
+const JOINED_FORMAT = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' });
+
+function formatJoinedDate(iso: string): string {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? '—' : JOINED_FORMAT.format(date);
+}
 
 interface Props {
   onNav: NavFn;
   username?: string;
+  tab?: ProfileTab;
 }
 
-export function ProfilePage({ onNav, username }: Props) {
-  const [tab, setTab] = useState<ProfileTab>('overview');
+export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
+  const navigate = useNavigate();
+  const tab: ProfileTab = tabProp && PROFILE_TABS.includes(tabProp) ? tabProp : 'overview';
+  const setTab = (next: ProfileTab) => {
+    const base = username ? `/u/${encodeURIComponent(username)}` : '/profile';
+    navigate(next === 'overview' ? base : `${base}/${next}`);
+  };
   const me = useMe();
   const viewerUsername = me.data?.username ?? null;
   const targetUsername = username ?? viewerUsername;
@@ -26,7 +52,6 @@ export function ProfilePage({ onNav, username }: Props) {
   const displayName = user?.username || '—';
   const avatarInitials = user?.username ? user.username.slice(0, 2).toUpperCase() : '··';
 
-  const tabs: ProfileTab[] = ['overview', 'shows', 'movies', 'stats', 'social', 'reviews'];
 
   return (
     <div>
@@ -48,7 +73,7 @@ export function ProfilePage({ onNav, username }: Props) {
         )}
       </div>
 
-      <div className="container" style={{ marginTop: -40, position: 'relative', zIndex: 10 }}>
+      <div className="container" style={{ marginTop: -72, position: 'relative', zIndex: 10 }}>
         <div style={{ display: 'flex', alignItems: 'flex-end', gap: 24, marginBottom: 32 }}>
           <div
             style={{
@@ -92,6 +117,8 @@ export function ProfilePage({ onNav, username }: Props) {
             {user && (isSelf ? <EditableBio bio={user.bio} /> : <ReadOnlyBio bio={user.bio} />)}
             {profile && (
               <div style={{ display: 'flex', gap: 14, fontSize: 12, color: 'var(--text-mute)' }}>
+                <span>Joined {formatJoinedDate(profile.createdAt)}</span>
+                <span>·</span>
                 <span>
                   <strong style={{ color: 'var(--text)', fontVariantNumeric: 'tabular-nums' }}>
                     {profile.followingCount.toLocaleString()}
@@ -112,10 +139,10 @@ export function ProfilePage({ onNav, username }: Props) {
           )}
         </div>
 
-        <StatsBar />
+        <StatsBar stats={profile?.stats ?? null} />
 
         <div style={{ display: 'flex', gap: 4, borderBottom: '1px solid var(--border-soft)', marginBottom: 28 }}>
-          {tabs.map((t) => (
+          {PROFILE_TABS.map((t) => (
             <button
               key={t}
               onClick={() => setTab(t)}
@@ -134,10 +161,10 @@ export function ProfilePage({ onNav, username }: Props) {
           ))}
         </div>
 
-        {tab === 'overview' && <OverviewTab onNav={onNav} />}
-        {tab === 'shows' && <ShowListTab onNav={onNav} />}
-        {tab === 'movies' && <ShowListTab onNav={onNav} moviesOnly />}
-        {tab === 'stats' && <StatsTab />}
+        {tab === 'overview' && <OverviewTab onNav={onNav} username={targetUsername} isSelf={isSelf} />}
+        {tab === 'shows' && <ShowListTab onNav={onNav} username={targetUsername} isSelf={isSelf} />}
+        {tab === 'movies' && <ShowListTab onNav={onNav} username={targetUsername} isSelf={isSelf} moviesOnly />}
+        {tab === 'stats' && <StatsTab onNav={onNav} username={targetUsername} />}
         {tab === 'social' && <SocialTab />}
         {tab === 'reviews' && <ReviewsTab />}
       </div>
@@ -191,13 +218,23 @@ interface Stat {
   accent?: boolean;
 }
 
-function StatsBar() {
+function StatsBar({ stats: data }: { stats: ProfileStats | null }) {
+  const mean = data?.meanScore;
   const stats: Stat[] = [
-    { label: 'Total Shows', val: 0 },
-    { label: 'Total Episodes', val: '0', mono: true },
-    { label: 'Total Movies', val: 0 },
-    { label: 'Days Watched', val: '0.0', mono: true },
-    { label: 'Mean Score', val: '—', mono: true, accent: true },
+    { label: 'Total Shows', val: data?.totalShows ?? 0 },
+    {
+      label: 'Episodes Watched',
+      val: (data?.episodesWatched ?? 0).toLocaleString(),
+      mono: true,
+    },
+    { label: 'Total Movies', val: data?.totalMovies ?? 0 },
+    { label: 'Days Watched', val: (data?.daysWatched ?? 0).toFixed(1), mono: true },
+    {
+      label: 'Mean Score',
+      val: mean == null ? '—' : mean.toFixed(1),
+      mono: true,
+      accent: true,
+    },
   ];
 
   return (
@@ -245,23 +282,1172 @@ function StatsBar() {
   );
 }
 
-function OverviewTab({ onNav }: { onNav: NavFn }) {
-  return <EmptyState label="Nothing in your overview yet" onNav={onNav} />;
-}
+function OverviewTab({
+  onNav,
+  username,
+  isSelf,
+}: {
+  onNav: NavFn;
+  username: string | null;
+  isSelf: boolean;
+}) {
+  const query = useUserLibrary(username);
+  const entries = query.data ?? [];
+  const favorites = entries.filter((e) => e.favorite).slice(0, 6);
+  const watching = entries.filter((e) => e.status === 'watching').slice(0, 6);
+  const recentlyCompleted = entries
+    .filter((e) => e.status === 'completed')
+    .slice(0, 6);
 
-export function ShowListTab({ onNav, moviesOnly = false }: { onNav: NavFn; moviesOnly?: boolean }) {
+  const scoreDistribution = useMemo(() => buildScoreDistribution(entries), [entries]);
+  const genreBreakdown = useMemo(() => buildGenreBreakdown(entries), [entries]);
+
+  if (query.isLoading) {
+    return (
+      <div style={{ paddingBottom: 80, color: 'var(--text-dim)', fontSize: 14 }}>
+        Loading overview…
+      </div>
+    );
+  }
+
+  if (entries.length === 0) {
+    return <EmptyState label="Nothing in your overview yet" onNav={onNav} />;
+  }
+
   return (
-    <EmptyState
-      label={moviesOnly ? "You haven't added any movies yet" : "You haven't added any shows yet"}
-      onNav={onNav}
-    />
+    <div
+      style={{
+        display: 'grid',
+        gridTemplateColumns: '2fr 1fr',
+        gap: 32,
+        paddingBottom: 80,
+        alignItems: 'start',
+      }}
+    >
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 32 }}>
+        {favorites.length > 0 && (
+          <section>
+            <div className="section-head"><h2>Favorites</h2></div>
+            <PosterGrid entries={favorites} />
+          </section>
+        )}
+        {watching.length > 0 && (
+          <section>
+            <div className="section-head"><h2>Currently watching</h2></div>
+            <PosterGrid entries={watching} canMarkNext={isSelf} />
+          </section>
+        )}
+        {recentlyCompleted.length > 0 && (
+          <section>
+            <div className="section-head"><h2>Recently completed</h2></div>
+            <PosterGrid entries={recentlyCompleted} />
+          </section>
+        )}
+      </div>
+
+      <aside style={{ display: 'flex', flexDirection: 'column', gap: 28 }}>
+        {genreBreakdown.length > 0 && (
+          <section>
+            <div className="section-head"><h2>Genre breakdown</h2></div>
+            <div className="card" style={{ padding: 20 }}>
+              <GenreBreakdownChart genres={genreBreakdown} />
+            </div>
+          </section>
+        )}
+        <section>
+          <div className="section-head"><h2>Score distribution</h2></div>
+          <div className="card" style={{ padding: 20 }}>
+            <ScoreDistributionChart buckets={scoreDistribution} />
+          </div>
+        </section>
+      </aside>
+    </div>
   );
 }
 
-function StatsTab() {
+interface GenreSlice {
+  name: string;
+  count: number;
+  pct: number;
+}
+
+function buildGenreBreakdown(entries: LibraryEntryDetail[]): GenreSlice[] {
+  const counts = new Map<string, number>();
+  for (const e of entries) {
+    for (const g of e.genres) {
+      counts.set(g, (counts.get(g) ?? 0) + 1);
+    }
+  }
+  if (counts.size === 0) return [];
+  const total = Array.from(counts.values()).reduce((a, b) => a + b, 0);
+  return Array.from(counts.entries())
+    .map(([name, count]) => ({ name, count, pct: (count / total) * 100 }))
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 8);
+}
+
+function GenreBreakdownChart({ genres }: { genres: GenreSlice[] }) {
+  const max = Math.max(1, ...genres.map((g) => g.pct));
   return (
-    <div style={{ paddingBottom: 80, color: 'var(--text-dim)', fontSize: 14 }}>
-      Stats will appear here once you start tracking shows and movies.
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      {genres.map((g, i) => (
+        <div key={g.name}>
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              fontSize: 12,
+              marginBottom: 4,
+            }}
+          >
+            <span>{g.name}</span>
+            <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--text-dim)' }}>
+              {g.count}
+            </span>
+          </div>
+          <div
+            style={{
+              height: 6,
+              background: 'var(--bg-hover)',
+              borderRadius: 3,
+              overflow: 'hidden',
+            }}
+          >
+            <div
+              style={{
+                width: `${(g.pct / max) * 100}%`,
+                height: '100%',
+                background: `oklch(${60 + i * 3}% 0.12 ${40 + i * 30})`,
+                borderRadius: 3,
+              }}
+            />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function buildScoreDistribution(entries: LibraryEntryDetail[]): number[] {
+  const buckets = new Array(10).fill(0) as number[];
+  for (const e of entries) {
+    if (e.score == null) continue;
+    const idx = Math.max(0, Math.min(9, Math.ceil(e.score) - 1));
+    buckets[idx] = (buckets[idx] ?? 0) + 1;
+  }
+  return buckets;
+}
+
+function ScoreDistributionChart({ buckets }: { buckets: number[] }) {
+  const max = Math.max(1, ...buckets);
+  return (
+    <div>
+      <div style={{ display: 'flex', alignItems: 'flex-end', gap: 6, height: 120 }}>
+        {buckets.map((v, i) => (
+          <div
+            key={i}
+            style={{
+              flex: 1,
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              gap: 6,
+            }}
+          >
+            <div
+              style={{
+                width: '100%',
+                height: `${(v / max) * 100}%`,
+                background: i >= 7 ? 'var(--accent)' : `oklch(55% 0.04 ${200 + i * 5})`,
+                borderRadius: '3px 3px 0 0',
+                minHeight: 4,
+              }}
+              title={`${v} titles`}
+            />
+          </div>
+        ))}
+      </div>
+      <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+        {buckets.map((_, i) => (
+          <div
+            key={i}
+            style={{
+              flex: 1,
+              textAlign: 'center',
+              fontSize: 10,
+              color: 'var(--text-mute)',
+              fontFamily: 'var(--font-mono)',
+            }}
+          >
+            {i + 1}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+type ShowListFilter = 'all' | LibraryStatus;
+
+type PosterButtonKind = 'tv-next' | 'movie-complete' | 'none';
+
+function posterButtonKind(
+  entry: LibraryEntryDetail,
+  allowed: boolean,
+): PosterButtonKind {
+  if (!allowed) return 'none';
+  if (entry.mediaType === 'tv') {
+    if (entry.status === 'watching' || entry.status === 'planning') return 'tv-next';
+    return 'none';
+  }
+  // movie
+  if (entry.status === 'planning') return 'movie-complete';
+  return 'none';
+}
+
+const LIST_STATUSES: Array<{ id: ShowListFilter; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'watching', label: 'Watching' },
+  { id: 'completed', label: 'Completed' },
+  { id: 'planning', label: 'Planning' },
+  { id: 'paused', label: 'Paused' },
+  { id: 'dropped', label: 'Dropped' },
+];
+
+const MOVIE_HIDDEN_STATUSES: ShowListFilter[] = ['watching'];
+
+const GROUP_ORDER: LibraryStatus[] = ['watching', 'completed', 'planning', 'paused', 'dropped'];
+
+type ShowListView = 'grid' | 'list';
+
+export function ShowListTab({
+  onNav,
+  username,
+  isSelf,
+  moviesOnly = false,
+}: {
+  onNav: NavFn;
+  username: string | null;
+  isSelf: boolean;
+  moviesOnly?: boolean;
+}) {
+  const [filter, setFilter] = useState<ShowListFilter>('all');
+  const [view, setView] = useState<ShowListView>('grid');
+  const query = useUserLibrary(username, { mediaType: moviesOnly ? 'movie' : 'tv' });
+  const entries = query.data ?? [];
+  const filtered = filter === 'all' ? entries : entries.filter((e) => e.status === filter);
+
+  const counts = useMemo(() => {
+    const map = new Map<ShowListFilter, number>();
+    map.set('all', entries.length);
+    for (const status of GROUP_ORDER) {
+      map.set(status, entries.filter((e) => e.status === status).length);
+    }
+    return map;
+  }, [entries]);
+
+  const grouped = useMemo(() => {
+    const byStatus = new Map<LibraryStatus, LibraryEntryDetail[]>();
+    for (const entry of filtered) {
+      if (!entry.status) continue;
+      const list = byStatus.get(entry.status) ?? [];
+      list.push(entry);
+      byStatus.set(entry.status, list);
+    }
+    return byStatus;
+  }, [filtered]);
+
+  if (query.isLoading) {
+    return (
+      <div style={{ paddingBottom: 80, color: 'var(--text-dim)', fontSize: 14 }}>Loading your list…</div>
+    );
+  }
+
+  if (entries.length === 0) {
+    return (
+      <EmptyState
+        label={moviesOnly ? "No movies in your list yet" : "No shows in your list yet"}
+        onNav={onNav}
+      />
+    );
+  }
+
+  return (
+    <div style={{ display: 'grid', gridTemplateColumns: '220px 1fr', gap: 28, paddingBottom: 80 }}>
+      <aside>
+        <div style={{ position: 'sticky', top: 76, display: 'flex', flexDirection: 'column', gap: 18 }}>
+          <div>
+            <div
+              style={{
+                fontSize: 10,
+                textTransform: 'uppercase',
+                letterSpacing: '0.08em',
+                color: 'var(--text-mute)',
+                marginBottom: 10,
+              }}
+            >
+              Lists
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+              {LIST_STATUSES
+                .filter((s) => !moviesOnly || !MOVIE_HIDDEN_STATUSES.includes(s.id))
+                .map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => setFilter(s.id)}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    padding: '8px 12px',
+                    borderRadius: 6,
+                    fontSize: 13,
+                    background: filter === s.id ? 'var(--bg-hover)' : 'transparent',
+                    color: filter === s.id ? 'var(--text)' : 'var(--text-dim)',
+                    border: 'none',
+                    cursor: 'pointer',
+                    fontFamily: 'inherit',
+                    textAlign: 'left',
+                  }}
+                >
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                    {s.id !== 'all' && (
+                      <span
+                        className={`status-dot status-${s.id}`}
+                        style={{ width: 6, height: 6, border: 'none', position: 'static' }}
+                      />
+                    )}
+                    {s.label}
+                  </span>
+                  <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--text-mute)' }}>
+                    {counts.get(s.id) ?? 0}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <div>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            marginBottom: 18,
+          }}
+        >
+          <div style={{ fontSize: 12, color: 'var(--text-dim)' }}>
+            <span style={{ color: 'var(--text)', fontWeight: 600 }}>{filtered.length}</span>{' '}
+            {moviesOnly ? 'movies' : 'shows'}
+          </div>
+          <ViewToggle view={view} onChange={setView} />
+        </div>
+
+        {GROUP_ORDER.map((gk) => {
+          const group = grouped.get(gk);
+          if (!group || group.length === 0) return null;
+          return (
+            <section key={gk} style={{ marginBottom: 36 }}>
+              <h3
+                style={{
+                  fontSize: 13,
+                  fontWeight: 500,
+                  letterSpacing: '0.06em',
+                  textTransform: 'uppercase',
+                  color: 'var(--text-dim)',
+                  margin: '0 0 14px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                }}
+              >
+                <span
+                  className={`status-dot status-${gk}`}
+                  style={{ width: 8, height: 8, border: 'none', position: 'static' }}
+                />
+                {gk}
+                <span
+                  style={{ fontFamily: 'var(--font-mono)', color: 'var(--text-mute)', fontSize: 11 }}
+                >
+                  {group.length}
+                </span>
+              </h3>
+              {view === 'grid' ? (
+                <PosterGrid entries={group} canMarkNext={isSelf} />
+              ) : (
+                <LibraryListView
+                  entries={group}
+                  showsSeasons={!moviesOnly}
+                  canMarkNext={isSelf}
+                />
+              )}
+            </section>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function ViewToggle({
+  view,
+  onChange,
+}: {
+  view: ShowListView;
+  onChange: (next: ShowListView) => void;
+}) {
+  return (
+    <div
+      style={{
+        display: 'flex',
+        background: 'var(--bg-card)',
+        borderRadius: 6,
+        padding: 2,
+        border: '1px solid var(--border-soft)',
+      }}
+    >
+      {(['grid', 'list'] as ShowListView[]).map((v) => (
+        <button
+          key={v}
+          type="button"
+          onClick={() => onChange(v)}
+          aria-label={v === 'grid' ? 'Grid view' : 'List view'}
+          style={{
+            padding: '5px 10px',
+            borderRadius: 4,
+            background: view === v ? 'var(--bg-hover)' : 'transparent',
+            color: view === v ? 'var(--text)' : 'var(--text-dim)',
+            border: 'none',
+            cursor: 'pointer',
+            fontFamily: 'inherit',
+            display: 'inline-flex',
+            alignItems: 'center',
+          }}
+        >
+          {v === 'grid' ? (
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <rect x="3" y="3" width="7" height="7" />
+              <rect x="14" y="3" width="7" height="7" />
+              <rect x="3" y="14" width="7" height="7" />
+              <rect x="14" y="14" width="7" height="7" />
+            </svg>
+          ) : (
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <line x1="8" y1="6" x2="21" y2="6" />
+              <line x1="8" y1="12" x2="21" y2="12" />
+              <line x1="8" y1="18" x2="21" y2="18" />
+              <line x1="3" y1="6" x2="3.01" y2="6" />
+              <line x1="3" y1="12" x2="3.01" y2="12" />
+              <line x1="3" y1="18" x2="3.01" y2="18" />
+            </svg>
+          )}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function LibraryListView({
+  entries,
+  showsSeasons,
+  canMarkNext,
+}: {
+  entries: LibraryEntryDetail[];
+  showsSeasons: boolean;
+  canMarkNext: boolean;
+}) {
+  return (
+    <div className="card" style={{ overflow: 'hidden' }}>
+      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+        <thead>
+          <tr style={{ borderBottom: '1px solid var(--border-soft)' }}>
+            <HeaderCell>Title</HeaderCell>
+            <HeaderCell>Score</HeaderCell>
+            <HeaderCell>{showsSeasons ? 'Progress' : 'Status'}</HeaderCell>
+            <HeaderCell>Year</HeaderCell>
+          </tr>
+        </thead>
+        <tbody>
+          {entries.map((entry) => (
+            <LibraryListRow
+              key={`${entry.mediaType}-${entry.tmdbId}`}
+              entry={entry}
+              showsSeasons={showsSeasons}
+              canMarkNext={canMarkNext}
+            />
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function HeaderCell({ children }: { children: React.ReactNode }) {
+  return (
+    <th
+      style={{
+        textAlign: 'left',
+        padding: '10px 14px',
+        fontSize: 11,
+        fontWeight: 500,
+        color: 'var(--text-mute)',
+        textTransform: 'uppercase',
+        letterSpacing: '0.08em',
+      }}
+    >
+      {children}
+    </th>
+  );
+}
+
+function LibraryListRow({
+  entry,
+  showsSeasons,
+  canMarkNext,
+}: {
+  entry: LibraryEntryDetail;
+  showsSeasons: boolean;
+  canMarkNext: boolean;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const hasSeasons = showsSeasons && entry.seasons.length > 0;
+  const totalEpisodes = entry.seasons.reduce(
+    (sum, s) => sum + (s.totalEpisodeCount ?? 0),
+    0,
+  );
+  const markNext = useMarkNextEpisode(entry.mediaType, entry.tmdbId);
+  const upsert = useUpsertLibraryItem(entry.mediaType, entry.tmdbId);
+  const kind = posterButtonKind(entry, canMarkNext);
+  const showMarkButton = kind !== 'none';
+  const isTvPlusButton = kind === 'tv-next';
+  const isMovieCheckButton = kind === 'movie-complete';
+
+  const nextAired = useNextAiredEpisode(entry.mediaType, entry.tmdbId, showMarkButton);
+  const canAdvance = nextAired.data?.canAdvance === true;
+  const lastWatched = nextAired.data?.lastWatched ?? null;
+  const checking = nextAired.isLoading;
+
+  const buttonDisabled = isTvPlusButton
+    ? markNext.isPending || checking || (lastWatched != null && !canAdvance)
+    : upsert.isPending || checking || !canAdvance;
+
+  const onMark = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (isMovieCheckButton) {
+      upsert.mutate(
+        { status: 'completed' },
+        {
+          onError: (err) => {
+            window.alert(err instanceof Error ? err.message : 'Could not mark completed');
+          },
+        },
+      );
+      return;
+    }
+    markNext.mutate();
+  };
+
+  return (
+    <>
+      <tr
+        onClick={() => hasSeasons && setExpanded((v) => !v)}
+        style={{
+          cursor: hasSeasons ? 'pointer' : 'default',
+          borderBottom: '1px solid var(--border-soft)',
+        }}
+      >
+        <td style={{ padding: '10px 14px', display: 'flex', alignItems: 'center', gap: 10 }}>
+          <PosterThumb entry={entry} />
+          <Link
+            to={`/media/${entry.mediaType}/${entry.tmdbId}`}
+            style={{ fontWeight: 500, color: 'inherit', textDecoration: 'none' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {entry.title}
+          </Link>
+          {hasSeasons && (
+            <span
+              aria-hidden
+              style={{
+                marginLeft: 'auto',
+                fontSize: 10,
+                color: 'var(--text-mute)',
+                fontFamily: 'var(--font-mono)',
+              }}
+            >
+              {expanded ? '▾' : '▸'}
+            </span>
+          )}
+        </td>
+        <td
+          style={{
+            padding: '10px 14px',
+            color: entry.score != null ? 'var(--accent)' : 'var(--text-mute)',
+            fontFamily: 'var(--font-mono)',
+            fontWeight: 600,
+          }}
+        >
+          {entry.score != null ? entry.score.toFixed(1) : '—'}
+        </td>
+        <td
+          style={{
+            padding: '10px 14px',
+            fontFamily: 'var(--font-mono)',
+            color: 'var(--text-dim)',
+          }}
+        >
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+            <span>
+              {showsSeasons
+                ? `${entry.watchedEpisodeCount}${totalEpisodes > 0 ? `/${totalEpisodes}` : ''}`
+                : entry.status ?? '—'}
+            </span>
+            {showMarkButton && (
+              <button
+                type="button"
+                onClick={onMark}
+                disabled={buttonDisabled}
+                title={
+                  isMovieCheckButton
+                    ? !canAdvance && !checking
+                      ? 'Not released yet'
+                      : 'Mark as completed'
+                    : !canAdvance && !checking && lastWatched != null
+                      ? 'No new episodes aired yet'
+                      : 'Mark next episode'
+                }
+                aria-label={isMovieCheckButton ? 'Mark completed' : 'Mark next episode'}
+                style={{
+                  width: 22,
+                  height: 22,
+                  borderRadius: 5,
+                  border: '1px solid var(--border)',
+                  background: 'transparent',
+                  color: 'var(--text-dim)',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: buttonDisabled
+                    ? !canAdvance && !checking
+                      ? 'not-allowed'
+                      : 'wait'
+                    : 'pointer',
+                  opacity: buttonDisabled ? 0.45 : 1,
+                }}
+                onMouseEnter={(e) => {
+                  if (buttonDisabled) return;
+                  e.currentTarget.style.background = 'var(--accent)';
+                  e.currentTarget.style.color = '#1a1409';
+                  e.currentTarget.style.borderColor = 'var(--accent)';
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.background = 'transparent';
+                  e.currentTarget.style.color = 'var(--text-dim)';
+                  e.currentTarget.style.borderColor = 'var(--border)';
+                }}
+              >
+                {isMovieCheckButton ? (
+                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
+                    <path d="m5 12 5 5L20 7" />
+                  </svg>
+                ) : (
+                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
+                    <path d="M12 5v14M5 12h14" />
+                  </svg>
+                )}
+              </button>
+            )}
+          </div>
+        </td>
+        <td style={{ padding: '10px 14px', color: 'var(--text-dim)', fontFamily: 'var(--font-mono)' }}>
+          {entry.releaseYear ?? '—'}
+        </td>
+      </tr>
+      {hasSeasons && expanded && (
+        <tr>
+          <td colSpan={4} style={{ padding: 0, background: 'var(--bg-card)' }}>
+            <SeasonBreakdown seasons={entry.seasons} />
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
+
+function SeasonBreakdown({ seasons }: { seasons: LibrarySeasonSummary[] }) {
+  return (
+    <div style={{ padding: '12px 16px 16px 60px' }}>
+      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+        <thead>
+          <tr style={{ color: 'var(--text-mute)' }}>
+            <th style={{ textAlign: 'left', padding: '6px 10px', fontWeight: 500 }}>Season</th>
+            <th style={{ textAlign: 'left', padding: '6px 10px', fontWeight: 500 }}>Status</th>
+            <th style={{ textAlign: 'left', padding: '6px 10px', fontWeight: 500 }}>Score</th>
+            <th style={{ textAlign: 'left', padding: '6px 10px', fontWeight: 500 }}>Episodes</th>
+            <th style={{ textAlign: 'left', padding: '6px 10px', fontWeight: 500 }}>Rewatches</th>
+          </tr>
+        </thead>
+        <tbody>
+          {seasons.map((s) => (
+            <tr key={s.seasonNumber}>
+              <td style={{ padding: '6px 10px', fontFamily: 'var(--font-mono)' }}>S{s.seasonNumber}</td>
+              <td style={{ padding: '6px 10px' }}>
+                {s.status ? (
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <span
+                      className={`status-dot status-${s.status}`}
+                      style={{ width: 6, height: 6, border: 'none', position: 'static' }}
+                    />
+                    <span style={{ textTransform: 'capitalize' }}>{s.status}</span>
+                  </span>
+                ) : (
+                  <span style={{ color: 'var(--text-mute)' }}>—</span>
+                )}
+              </td>
+              <td
+                style={{
+                  padding: '6px 10px',
+                  fontFamily: 'var(--font-mono)',
+                  color: s.score != null ? 'var(--accent)' : 'var(--text-mute)',
+                  fontWeight: 600,
+                }}
+              >
+                {s.score != null ? s.score.toFixed(1) : '—'}
+              </td>
+              <td style={{ padding: '6px 10px', fontFamily: 'var(--font-mono)', color: 'var(--text-dim)' }}>
+                {s.watchedEpisodeCount}
+                {s.totalEpisodeCount != null ? `/${s.totalEpisodeCount}` : ''}
+              </td>
+              <td style={{ padding: '6px 10px', fontFamily: 'var(--font-mono)', color: 'var(--text-dim)' }}>
+                {s.rewatches}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function PosterThumb({ entry }: { entry: LibraryEntryDetail }) {
+  const posterUrl = tmdbImageUrl(entry.posterPath, 'w92');
+  const hue = entry.mediaType === 'movie' ? 24 : 210;
+  return (
+    <div
+      style={{
+        width: 30,
+        height: 44,
+        borderRadius: 3,
+        overflow: 'hidden',
+        flexShrink: 0,
+        background: 'var(--bg-hover)',
+        ...(posterUrl ? {} : posterHatch(hue)),
+      }}
+    >
+      {posterUrl && (
+        <img
+          src={posterUrl}
+          alt={entry.title}
+          style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+        />
+      )}
+    </div>
+  );
+}
+
+function PosterGrid({
+  entries,
+  canMarkNext = false,
+}: {
+  entries: LibraryEntryDetail[];
+  canMarkNext?: boolean;
+}) {
+  return (
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: 14 }}>
+      {entries.map((entry) => (
+        <LibraryPoster
+          key={`${entry.mediaType}-${entry.tmdbId}`}
+          entry={entry}
+          canMarkNext={canMarkNext}
+        />
+      ))}
+    </div>
+  );
+}
+
+function LibraryPoster({
+  entry,
+  canMarkNext = false,
+}: {
+  entry: LibraryEntryDetail;
+  canMarkNext?: boolean;
+}) {
+  const posterUrl = tmdbImageUrl(entry.posterPath, 'w342');
+  const hue = entry.mediaType === 'movie' ? 24 : 210;
+  const [hovered, setHovered] = useState(false);
+  const markNext = useMarkNextEpisode(entry.mediaType, entry.tmdbId);
+  const upsert = useUpsertLibraryItem(entry.mediaType, entry.tmdbId);
+  const kind = posterButtonKind(entry, canMarkNext);
+  const isTvPlusButton = kind === 'tv-next';
+  const isMovieCheckButton = kind === 'movie-complete';
+  const showOverlay = kind !== 'none';
+
+  const nextAired = useNextAiredEpisode(entry.mediaType, entry.tmdbId, showOverlay);
+  const lastWatched = nextAired.data?.lastWatched ?? null;
+  const currentLabel = lastWatched
+    ? `S${lastWatched.seasonNumber}E${lastWatched.episodeNumber}`
+    : null;
+  const canAdvance = nextAired.data?.canAdvance === true;
+  const checking = nextAired.isLoading;
+
+  const buttonDisabled = isTvPlusButton
+    ? markNext.isPending || checking || (lastWatched != null && !canAdvance)
+    : upsert.isPending || checking || !canAdvance;
+
+  const onMark = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (isMovieCheckButton) {
+      upsert.mutate(
+        { status: 'completed' },
+        {
+          onError: (err) => {
+            window.alert(err instanceof Error ? err.message : 'Could not mark completed');
+          },
+        },
+      );
+      return;
+    }
+    markNext.mutate();
+  };
+
+  return (
+    <Link
+      to={`/media/${entry.mediaType}/${entry.tmdbId}`}
+      style={{ textDecoration: 'none', color: 'inherit', display: 'block' }}
+      title={entry.title}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+    >
+      <div
+        style={{
+          aspectRatio: '2 / 3',
+          borderRadius: 6,
+          overflow: 'hidden',
+          background: 'var(--bg-hover)',
+          position: 'relative',
+          ...(posterUrl ? {} : posterHatch(hue)),
+        }}
+      >
+        {posterUrl && (
+          <img
+            src={posterUrl}
+            alt={entry.title}
+            style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+          />
+        )}
+        {showOverlay && hovered && (
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              display: 'flex',
+              flexDirection: 'column',
+              justifyContent: 'flex-end',
+              padding: 10,
+              background:
+                'linear-gradient(180deg, rgba(0,0,0,0) 40%, rgba(0,0,0,0.82) 100%)',
+              color: '#fff',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 6,
+              }}
+            >
+              <div
+                style={{
+                  fontSize: 11,
+                  fontFamily: 'var(--font-mono)',
+                  fontWeight: 600,
+                }}
+              >
+                {isMovieCheckButton
+                  ? 'Planning'
+                  : checking
+                    ? '…'
+                    : currentLabel ?? 'Not started'}
+              </div>
+              <button
+                type="button"
+                onClick={onMark}
+                disabled={buttonDisabled}
+                title={
+                  isMovieCheckButton
+                    ? !canAdvance && !checking
+                      ? 'Not released yet'
+                      : 'Mark as completed'
+                    : !canAdvance && !checking && lastWatched != null
+                      ? 'No new episodes aired yet'
+                      : 'Mark next episode'
+                }
+                aria-label={isMovieCheckButton ? 'Mark completed' : 'Mark next episode'}
+                style={{
+                  width: 26,
+                  height: 26,
+                  borderRadius: 6,
+                  border: '1px solid rgba(255,255,255,0.35)',
+                  background: 'rgba(0,0,0,0.55)',
+                  color: '#fff',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: buttonDisabled
+                    ? !canAdvance && !checking
+                      ? 'not-allowed'
+                      : 'wait'
+                    : 'pointer',
+                  opacity: buttonDisabled ? 0.5 : 1,
+                }}
+                onMouseEnter={(e) => {
+                  if (buttonDisabled) return;
+                  e.currentTarget.style.background = 'var(--accent)';
+                  e.currentTarget.style.color = '#1a1409';
+                  e.currentTarget.style.borderColor = 'var(--accent)';
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.background = 'rgba(0,0,0,0.55)';
+                  e.currentTarget.style.color = '#fff';
+                  e.currentTarget.style.borderColor = 'rgba(255,255,255,0.35)';
+                }}
+              >
+                {isMovieCheckButton ? (
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
+                    <path d="m5 12 5 5L20 7" />
+                  </svg>
+                ) : (
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
+                    <path d="M12 5v14M5 12h14" />
+                  </svg>
+                )}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+      <div
+        style={{
+          fontSize: 12,
+          marginTop: 6,
+          color: 'var(--text-dim)',
+          whiteSpace: 'nowrap',
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+        }}
+      >
+        {entry.title}
+      </div>
+      {entry.score != null && (
+        <div
+          style={{
+            fontSize: 11,
+            fontFamily: 'var(--font-mono)',
+            color: 'var(--accent)',
+            fontWeight: 600,
+          }}
+        >
+          {entry.score.toFixed(1)}
+        </div>
+      )}
+    </Link>
+  );
+}
+
+
+function StatsTab({ onNav, username }: { onNav: NavFn; username: string | null }) {
+  const query = useUserLibrary(username);
+  const entries = query.data ?? [];
+
+  const scoreDistribution = useMemo(() => buildScoreDistribution(entries), [entries]);
+  const genreBreakdown = useMemo(() => buildGenreBreakdown(entries), [entries]);
+  const heatmap = useMemo(() => buildActivityHeatmap(entries), [entries]);
+
+  if (query.isLoading) {
+    return (
+      <div style={{ paddingBottom: 80, color: 'var(--text-dim)', fontSize: 14 }}>
+        Loading stats…
+      </div>
+    );
+  }
+
+  if (entries.length === 0) {
+    return <EmptyState label="No stats to show yet" onNav={onNav} />;
+  }
+
+  return (
+    <div
+      style={{
+        display: 'grid',
+        gridTemplateColumns: '1fr 1fr',
+        gap: 24,
+        paddingBottom: 80,
+      }}
+    >
+      <section>
+        <div className="section-head"><h2>Genres watched</h2></div>
+        <div className="card" style={{ padding: 24 }}>
+          {genreBreakdown.length > 0 ? (
+            <GenreBreakdownChart genres={genreBreakdown} />
+          ) : (
+            <EmptyPanel>No genre data yet.</EmptyPanel>
+          )}
+        </div>
+      </section>
+      <section>
+        <div className="section-head"><h2>Score distribution</h2></div>
+        <div className="card" style={{ padding: 24 }}>
+          {scoreDistribution.some((v) => v > 0) ? (
+            <ScoreDistributionChart buckets={scoreDistribution} />
+          ) : (
+            <EmptyPanel>Rate titles to see your score distribution.</EmptyPanel>
+          )}
+        </div>
+      </section>
+      <section style={{ gridColumn: '1 / -1' }}>
+        <div className="section-head"><h2>Watching activity</h2></div>
+        <ActivityHeatmap days={heatmap.days} endDate={heatmap.endDate} />
+      </section>
+    </div>
+  );
+}
+
+function EmptyPanel({ children }: { children: React.ReactNode }) {
+  return (
+    <div style={{ color: 'var(--text-mute)', fontSize: 13, padding: '12px 0' }}>
+      {children}
+    </div>
+  );
+}
+
+const HEATMAP_WEEKS = 17;
+const HEATMAP_DAYS = HEATMAP_WEEKS * 7;
+
+interface ActivityHeatmapData {
+  days: number[];
+  endDate: Date;
+}
+
+function startOfDay(d: Date): Date {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+}
+
+function buildActivityHeatmap(entries: LibraryEntryDetail[]): ActivityHeatmapData {
+  const end = startOfDay(new Date());
+  const start = new Date(end);
+  start.setDate(start.getDate() - (HEATMAP_DAYS - 1));
+  const days = new Array(HEATMAP_DAYS).fill(0) as number[];
+
+  const bump = (iso: string | null) => {
+    if (!iso) return;
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) return;
+    const day = startOfDay(date);
+    const diff = Math.floor((day.getTime() - start.getTime()) / 86_400_000);
+    if (diff < 0 || diff >= HEATMAP_DAYS) return;
+    days[diff] = (days[diff] ?? 0) + 1;
+  };
+
+  for (const e of entries) {
+    bump(e.completedAt);
+    if (e.startedAt && e.startedAt !== e.completedAt) {
+      bump(e.startedAt);
+    }
+  }
+
+  return { days, endDate: end };
+}
+
+function ActivityHeatmap({ days, endDate }: ActivityHeatmapData) {
+  const max = Math.max(1, ...days);
+  const level = (count: number) => {
+    if (count <= 0) return 0;
+    const ratio = count / max;
+    if (ratio > 0.75) return 4;
+    if (ratio > 0.5) return 3;
+    if (ratio > 0.25) return 2;
+    return 1;
+  };
+  const colorFor = (lvl: number) => {
+    if (lvl === 0) return 'var(--bg-hover)';
+    return `oklch(${45 + lvl * 8}% ${0.05 + lvl * 0.04} 60)`;
+  };
+
+  const start = new Date(endDate);
+  start.setDate(start.getDate() - (HEATMAP_DAYS - 1));
+
+  const formatDay = (offset: number) => {
+    const d = new Date(start);
+    d.setDate(d.getDate() + offset);
+    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  };
+
+  const startLabel = start.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const endLabel = endDate.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+
+  return (
+    <div className="card" style={{ padding: 20 }}>
+      <div style={{ display: 'flex', gap: 3 }}>
+        {Array.from({ length: HEATMAP_WEEKS }, (_, w) => (
+          <div key={w} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+            {Array.from({ length: 7 }, (_, d) => {
+              const idx = w * 7 + d;
+              const count = days[idx] ?? 0;
+              return (
+                <div
+                  key={d}
+                  title={`${formatDay(idx)} · ${count} ${count === 1 ? 'event' : 'events'}`}
+                  style={{
+                    width: 14,
+                    height: 14,
+                    borderRadius: 3,
+                    background: colorFor(level(count)),
+                  }}
+                />
+              );
+            })}
+          </div>
+        ))}
+      </div>
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          marginTop: 14,
+          fontSize: 11,
+          color: 'var(--text-mute)',
+        }}
+      >
+        <span>{startLabel}</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <span>Less</span>
+          {[0, 1, 2, 3, 4].map((l) => (
+            <div
+              key={l}
+              style={{ width: 11, height: 11, borderRadius: 3, background: colorFor(l) }}
+            />
+          ))}
+          <span>More</span>
+        </div>
+        <span>{endLabel}</span>
+      </div>
     </div>
   );
 }

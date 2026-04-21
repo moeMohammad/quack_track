@@ -1,0 +1,979 @@
+package com.quacktrack.service;
+
+import com.quacktrack.dto.request.EpisodeProgressRequest;
+import com.quacktrack.dto.request.LibraryItemRequest;
+import com.quacktrack.dto.request.SeasonEntryRequest;
+import com.quacktrack.dto.response.EpisodeProgressEntry;
+import com.quacktrack.dto.response.EpisodeProgressItem;
+import com.quacktrack.dto.response.EpisodeProgressResponse;
+import com.quacktrack.dto.response.FavoriteResponse;
+import com.quacktrack.dto.response.LibraryItemDetailResponse;
+import com.quacktrack.dto.response.LibraryItemResponse;
+import com.quacktrack.dto.response.SeasonEntryResponse;
+import com.quacktrack.entity.EpisodeProgressEntity;
+import com.quacktrack.entity.LibraryEntryEntity;
+import com.quacktrack.entity.MediaEntity;
+import com.quacktrack.entity.SeasonProgressEntity;
+import com.quacktrack.entity.enums.LibraryStatus;
+import com.quacktrack.entity.enums.MediaKind;
+import com.quacktrack.repository.EpisodeProgressRepository;
+import com.quacktrack.repository.LibraryEntryRepository;
+import com.quacktrack.repository.MediaRepository;
+import com.quacktrack.repository.SeasonProgressRepository;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
+import org.springframework.jdbc.core.JdbcTemplate;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeParseException;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.stream.Collectors;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+@Service
+public class LibraryService {
+
+    private final MediaCatalogService mediaCatalogService;
+    private final MediaRepository mediaRepository;
+    private final LibraryEntryRepository libraryEntryRepository;
+    private final EpisodeProgressRepository episodeProgressRepository;
+    private final SeasonProgressRepository seasonProgressRepository;
+    private final ActivityPostService activityPostService;
+    private final CatalogService catalogService;
+    private final TmdbGateway tmdbGateway;
+    private final JdbcTemplate jdbcTemplate;
+
+    @PersistenceContext
+    private EntityManager entityManager;
+
+    public LibraryService(
+            MediaCatalogService mediaCatalogService,
+            MediaRepository mediaRepository,
+            LibraryEntryRepository libraryEntryRepository,
+            EpisodeProgressRepository episodeProgressRepository,
+            SeasonProgressRepository seasonProgressRepository,
+            ActivityPostService activityPostService,
+            CatalogService catalogService,
+            TmdbGateway tmdbGateway,
+            JdbcTemplate jdbcTemplate
+    ) {
+        this.mediaCatalogService = mediaCatalogService;
+        this.mediaRepository = mediaRepository;
+        this.libraryEntryRepository = libraryEntryRepository;
+        this.episodeProgressRepository = episodeProgressRepository;
+        this.seasonProgressRepository = seasonProgressRepository;
+        this.activityPostService = activityPostService;
+        this.catalogService = catalogService;
+        this.tmdbGateway = tmdbGateway;
+        this.jdbcTemplate = jdbcTemplate;
+    }
+
+    @Transactional(readOnly = true)
+    public LibraryItemResponse getLibraryItem(UUID userId, String mediaType, long tmdbId) {
+        MediaKind kind = parseMediaKind(mediaType);
+        Optional<MediaEntity> media = findMedia(kind, tmdbId);
+        if (media.isEmpty()) {
+            return emptyLibraryResponse(mediaType, tmdbId);
+        }
+        Optional<LibraryEntryEntity> entry = libraryEntryRepository.findByUserIdAndMediaId(userId, media.get().getId());
+        return entry
+                .map(e -> toLibraryResponse(mediaType, tmdbId, e))
+                .orElseGet(() -> emptyLibraryResponse(mediaType, tmdbId));
+    }
+
+    @Transactional
+    public LibraryItemResponse upsertLibraryItem(
+            UUID userId, String mediaType, long tmdbId, LibraryItemRequest request) {
+        MediaKind kind = parseMediaKind(mediaType);
+        LibraryStatus newStatus = parseStatus(request.status());
+        if (newStatus == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "status is required");
+        }
+        if (kind == MediaKind.movie && newStatus == LibraryStatus.watching) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Movies do not support 'watching' — use planning or completed"
+            );
+        }
+        if (newStatus == LibraryStatus.completed) {
+            requireFullyReleased(kind, (int) tmdbId);
+        }
+        MediaEntity media = mediaCatalogService.resolveOrCreate(kind, tmdbId);
+        Optional<LibraryEntryEntity> existing = libraryEntryRepository.findByUserIdAndMediaId(userId, media.getId());
+
+        LibraryEntryEntity entry = existing.orElseGet(
+                () -> new LibraryEntryEntity(userId, media.getId(), newStatus));
+
+        LibraryStatus previousStatus = existing.map(LibraryEntryEntity::getStatus).orElse(null);
+        boolean statusChanged = previousStatus != newStatus;
+        entry.setStatus(newStatus);
+
+        if (request.score() != null) {
+            entry.setScore(BigDecimal.valueOf(request.score()).setScale(1, RoundingMode.HALF_UP));
+        }
+        OffsetDateTime parsedStart = parseDateTime(request.startedAt());
+        if (parsedStart != null) {
+            entry.setStartedAt(parsedStart);
+        } else if (entry.getStartedAt() == null && newStatus == LibraryStatus.watching) {
+            entry.setStartedAt(OffsetDateTime.now());
+        }
+        if (newStatus == LibraryStatus.completed && entry.getCompletedAt() == null) {
+            entry.setCompletedAt(OffsetDateTime.now());
+        }
+        entry.setLastInteractedAt(OffsetDateTime.now());
+
+        LibraryEntryEntity saved = libraryEntryRepository.save(entry);
+
+        if (newStatus == LibraryStatus.completed && kind == MediaKind.tv) {
+            silentlyCompleteEverySeason(saved, (int) tmdbId);
+        }
+
+        if (statusChanged) {
+            activityPostService.postLibraryStatusChange(userId, media, saved, previousStatus, newStatus);
+        }
+
+        return toLibraryResponse(mediaType, tmdbId, saved);
+    }
+
+    /**
+     * Bulk-marks every episode of every season as watched and flips every
+     * season_progress row to completed, without emitting per-season or
+     * per-episode posts. Uses one TMDB detail call (the season endpoints
+     * are not needed since the show detail already carries each season's
+     * episode_count) and batched JDBC upserts to keep a 200-episode show
+     * under ~half a second.
+     */
+    private void silentlyCompleteEverySeason(LibraryEntryEntity entry, int tmdbId) {
+        com.quacktrack.dto.response.MediaDetailResponse detail;
+        try {
+            detail = catalogService.getMediaDetail("tv", tmdbId);
+        } catch (RuntimeException ex) {
+            return;
+        }
+        if (detail.seasons().isEmpty()) return;
+
+        // Flush pending JPA writes (the library_entry + media rows created
+        // earlier in this transaction) so the DB triggers fired by our
+        // JdbcTemplate batch can see them.
+        entityManager.flush();
+
+        OffsetDateTime now = OffsetDateTime.now();
+        java.sql.Timestamp ts = java.sql.Timestamp.from(now.toInstant());
+
+        List<Object[]> episodeBatch = new java.util.ArrayList<>();
+        for (var season : detail.seasons()) {
+            int seasonNumber = season.seasonNumber();
+            for (int ep = 1; ep <= season.episodeCount(); ep++) {
+                episodeBatch.add(new Object[]{
+                        UUID.randomUUID(),
+                        entry.getId(),
+                        seasonNumber,
+                        ep,
+                        true,  // watched
+                        1,     // watch_count
+                        ts, ts, ts, ts
+                });
+            }
+        }
+
+        if (!episodeBatch.isEmpty()) {
+            jdbcTemplate.batchUpdate(
+                    """
+                    insert into public.episode_progress (
+                        id, library_entry_id, season_number, episode_number,
+                        watched, watch_count,
+                        first_watched_at, last_watched_at, created_at, updated_at
+                    )
+                    values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    on conflict (library_entry_id, season_number, episode_number)
+                    do update set
+                        watched = true,
+                        watch_count = greatest(public.episode_progress.watch_count, 1),
+                        first_watched_at = coalesce(
+                            public.episode_progress.first_watched_at, excluded.first_watched_at),
+                        last_watched_at = excluded.last_watched_at,
+                        updated_at = now()
+                    """,
+                    episodeBatch
+            );
+        }
+
+        List<Object[]> seasonBatch = new java.util.ArrayList<>();
+        for (var season : detail.seasons()) {
+            seasonBatch.add(new Object[]{
+                    UUID.randomUUID(),
+                    entry.getId(),
+                    season.seasonNumber(),
+                    "completed",
+                    true,
+                    season.episodeCount(),
+                    season.episodeCount(),
+                    ts, ts
+            });
+        }
+        jdbcTemplate.batchUpdate(
+                """
+                insert into public.season_progress (
+                    id, library_entry_id, season_number,
+                    status, is_completed, watched_episode_count, total_episode_count,
+                    created_at, updated_at
+                )
+                values (?, ?, ?, ?::public.library_status, ?, ?, ?, ?, ?)
+                on conflict (library_entry_id, season_number)
+                do update set
+                    status = excluded.status,
+                    is_completed = true,
+                    watched_episode_count = coalesce(
+                        excluded.watched_episode_count, public.season_progress.watched_episode_count),
+                    total_episode_count = coalesce(
+                        excluded.total_episode_count, public.season_progress.total_episode_count),
+                    updated_at = now()
+                """,
+                seasonBatch
+        );
+    }
+
+    @Transactional
+    public void deleteLibraryItem(UUID userId, String mediaType, long tmdbId) {
+        MediaKind kind = parseMediaKind(mediaType);
+        Optional<MediaEntity> media = findMedia(kind, tmdbId);
+        if (media.isEmpty()) return;
+        libraryEntryRepository.findByUserIdAndMediaId(userId, media.get().getId())
+                .ifPresent(libraryEntryRepository::delete);
+    }
+
+    @Transactional
+    public FavoriteResponse toggleFavorite(UUID userId, String mediaType, long tmdbId) {
+        MediaKind kind = parseMediaKind(mediaType);
+        MediaEntity media = mediaCatalogService.resolveOrCreate(kind, tmdbId);
+        LibraryEntryEntity entry = libraryEntryRepository.findByUserIdAndMediaId(userId, media.getId())
+                .orElseGet(() -> {
+                    LibraryEntryEntity e = new LibraryEntryEntity(userId, media.getId(), LibraryStatus.planning);
+                    e.setLastInteractedAt(OffsetDateTime.now());
+                    LibraryEntryEntity saved = libraryEntryRepository.save(e);
+                    activityPostService.postLibraryStatusChange(
+                            userId, media, saved, null, LibraryStatus.planning);
+                    return saved;
+                });
+        entry.setFavorite(!entry.isFavorite());
+        entry.setLastInteractedAt(OffsetDateTime.now());
+        LibraryEntryEntity saved = libraryEntryRepository.save(entry);
+        return new FavoriteResponse(mediaType, tmdbId, saved.isFavorite());
+    }
+
+    @Transactional(readOnly = true)
+    public EpisodeProgressResponse getEpisodeProgress(
+            UUID userId, String mediaType, long tmdbId, int seasonNumber) {
+        MediaKind kind = parseMediaKind(mediaType);
+        requireTv(kind);
+        Optional<LibraryEntryEntity> entry = findEntry(userId, kind, tmdbId);
+        if (entry.isEmpty()) {
+            return new EpisodeProgressResponse(mediaType, tmdbId, seasonNumber, List.of());
+        }
+        List<EpisodeProgressItem> items = episodeProgressRepository
+                .findByLibraryEntryIdAndSeasonNumber(entry.get().getId(), seasonNumber)
+                .stream()
+                .map(ep -> new EpisodeProgressItem(ep.getEpisodeNumber(), ep.isWatched()))
+                .toList();
+        return new EpisodeProgressResponse(mediaType, tmdbId, seasonNumber, items);
+    }
+
+    @Transactional
+    public EpisodeProgressEntry setEpisodeWatched(
+            UUID userId,
+            String mediaType,
+            long tmdbId,
+            int seasonNumber,
+            int episodeNumber,
+            EpisodeProgressRequest request
+    ) {
+        MediaKind kind = parseMediaKind(mediaType);
+        requireTv(kind);
+        if (request.watched()) {
+            requireEpisodeAired((int) tmdbId, seasonNumber, episodeNumber);
+        }
+        MediaEntity media = mediaCatalogService.resolveOrCreate(kind, tmdbId);
+        LibraryEntryEntity entry = libraryEntryRepository.findByUserIdAndMediaId(userId, media.getId())
+                .orElseGet(() -> {
+                    LibraryEntryEntity e = new LibraryEntryEntity(userId, media.getId(), LibraryStatus.watching);
+                    e.setStartedAt(OffsetDateTime.now());
+                    e.setLastInteractedAt(OffsetDateTime.now());
+                    LibraryEntryEntity saved = libraryEntryRepository.save(e);
+                    activityPostService.postLibraryStatusChange(
+                            userId, media, saved, null, LibraryStatus.watching);
+                    return saved;
+                });
+
+        EpisodeProgressEntity ep = episodeProgressRepository
+                .findByLibraryEntryIdAndSeasonNumberAndEpisodeNumber(
+                        entry.getId(), seasonNumber, episodeNumber)
+                .orElseGet(() -> new EpisodeProgressEntity(entry.getId(), seasonNumber, episodeNumber));
+
+        boolean wasWatched = ep.isWatched();
+        ep.setWatched(request.watched());
+        OffsetDateTime now = OffsetDateTime.now();
+        if (request.watched()) {
+            if (ep.getFirstWatchedAt() == null) ep.setFirstWatchedAt(now);
+            ep.setLastWatchedAt(now);
+            ep.setWatchCount(ep.getWatchCount() + (wasWatched ? 0 : 1));
+        }
+        episodeProgressRepository.save(ep);
+        entry.setLastInteractedAt(now);
+        libraryEntryRepository.save(entry);
+
+        if (!wasWatched && request.watched()) {
+            boolean seasonJustCompleted = maybeCompleteSeason(
+                    userId, media, entry, (int) tmdbId, seasonNumber);
+            if (!seasonJustCompleted) {
+                activityPostService.postEpisodeWatched(
+                        userId, media, entry, seasonNumber, episodeNumber);
+            }
+        }
+
+        return new EpisodeProgressEntry(mediaType, tmdbId, seasonNumber, episodeNumber, request.watched());
+    }
+
+    @Transactional(readOnly = true)
+    public SeasonEntryResponse getSeasonEntry(
+            UUID userId, String mediaType, long tmdbId, int seasonNumber) {
+        MediaKind kind = parseMediaKind(mediaType);
+        requireTv(kind);
+        Optional<LibraryEntryEntity> entry = findEntry(userId, kind, tmdbId);
+        if (entry.isEmpty()) {
+            return emptySeasonResponse(mediaType, tmdbId, seasonNumber);
+        }
+        Optional<SeasonProgressEntity> season = seasonProgressRepository
+                .findByLibraryEntryIdAndSeasonNumber(entry.get().getId(), seasonNumber);
+        return season.map(s -> toSeasonResponse(mediaType, tmdbId, s))
+                .orElseGet(() -> emptySeasonResponse(mediaType, tmdbId, seasonNumber));
+    }
+
+    @Transactional
+    public SeasonEntryResponse upsertSeasonEntry(
+            UUID userId,
+            String mediaType,
+            long tmdbId,
+            int seasonNumber,
+            SeasonEntryRequest request
+    ) {
+        MediaKind kind = parseMediaKind(mediaType);
+        requireTv(kind);
+        LibraryStatus newStatus = parseStatus(request.status());
+        if (newStatus == LibraryStatus.completed) {
+            requireSeasonFullyAired((int) tmdbId, seasonNumber);
+        }
+        MediaEntity media = mediaCatalogService.resolveOrCreate(kind, tmdbId);
+        LibraryEntryEntity entry = libraryEntryRepository.findByUserIdAndMediaId(userId, media.getId())
+                .orElseGet(() -> {
+                    LibraryEntryEntity e = new LibraryEntryEntity(userId, media.getId(), LibraryStatus.watching);
+                    e.setStartedAt(OffsetDateTime.now());
+                    e.setLastInteractedAt(OffsetDateTime.now());
+                    LibraryEntryEntity saved = libraryEntryRepository.save(e);
+                    activityPostService.postLibraryStatusChange(
+                            userId, media, saved, null, LibraryStatus.watching);
+                    return saved;
+                });
+
+        SeasonProgressEntity season = seasonProgressRepository
+                .findByLibraryEntryIdAndSeasonNumber(entry.getId(), seasonNumber)
+                .orElseGet(() -> new SeasonProgressEntity(entry.getId(), seasonNumber));
+
+        LibraryStatus previousSeasonStatus = season.getStatus();
+        boolean seasonStatusChanged = newStatus != null && newStatus != previousSeasonStatus;
+        if (newStatus != null) {
+            season.setStatus(newStatus);
+        }
+        if (request.score() != null) {
+            season.setScore(BigDecimal.valueOf(request.score()).setScale(1, RoundingMode.HALF_UP));
+        }
+        if (request.rewatches() != null) {
+            season.setRewatches(Math.max(0, request.rewatches()));
+        }
+        SeasonProgressEntity saved = seasonProgressRepository.save(season);
+
+        if (seasonStatusChanged) {
+            activityPostService.postSeasonStatusChange(
+                    userId, media, entry, seasonNumber, previousSeasonStatus, newStatus);
+        }
+
+        if (newStatus == LibraryStatus.completed) {
+            silentlyMarkSeasonEpisodesWatched(entry.getId(), mediaType, (int) tmdbId, seasonNumber);
+            maybeCompleteShow(userId, media, entry, (int) tmdbId);
+        }
+
+        entry.setLastInteractedAt(OffsetDateTime.now());
+        libraryEntryRepository.save(entry);
+
+        return toSeasonResponse(mediaType, tmdbId, saved);
+    }
+
+    /**
+     * If every season of the show has been marked completed, promote the
+     * show-level library entry to completed too and emit the show-level post.
+     * Relies on the TMDB detail for the canonical season count.
+     */
+    /**
+     * If every episode of the season has been watched (and every episode has
+     * aired), promotes the season to completed, emits the season post, and
+     * cascades into {@link #maybeCompleteShow}. Returns true when it fired,
+     * which lets callers suppress the per-episode post for the final mark.
+     */
+    private boolean maybeCompleteSeason(
+            UUID userId,
+            MediaEntity media,
+            LibraryEntryEntity entry,
+            int tmdbId,
+            int seasonNumber
+    ) {
+        var spOpt = seasonProgressRepository.findByLibraryEntryIdAndSeasonNumber(
+                entry.getId(), seasonNumber);
+        if (spOpt.isEmpty()) return false;
+        var season = spOpt.get();
+        if (season.getStatus() == LibraryStatus.completed) return false;
+
+        List<com.quacktrack.dto.response.SeasonEpisodeResponse> episodes;
+        try {
+            episodes = catalogService.getSeasonEpisodes("tv", tmdbId, seasonNumber);
+        } catch (RuntimeException ex) {
+            return false;
+        }
+        if (episodes.isEmpty()) return false;
+
+        java.time.LocalDate today = java.time.LocalDate.now();
+        for (var ep : episodes) {
+            if (ep.airDate() == null || ep.airDate().isBlank()) return false;
+            try {
+                if (java.time.LocalDate.parse(ep.airDate()).isAfter(today)) return false;
+            } catch (java.time.format.DateTimeParseException ex) {
+                return false;
+            }
+        }
+
+        long watched = episodeProgressRepository
+                .countByLibraryEntryIdAndSeasonNumberAndWatchedTrue(entry.getId(), seasonNumber);
+        if (watched < episodes.size()) return false;
+
+        LibraryStatus previous = season.getStatus();
+        season.setStatus(LibraryStatus.completed);
+        season.setCompleted(true);
+        season.setTotalEpisodeCount(episodes.size());
+        seasonProgressRepository.save(season);
+
+        activityPostService.postSeasonStatusChange(
+                userId, media, entry, seasonNumber, previous, LibraryStatus.completed);
+        maybeCompleteShow(userId, media, entry, tmdbId);
+        return true;
+    }
+
+    private void maybeCompleteShow(
+            UUID userId, MediaEntity media, LibraryEntryEntity entry, int tmdbId) {
+        if (entry.getStatus() == LibraryStatus.completed) return;
+        int seasonCount;
+        String tmdbStatus;
+        try {
+            var detail = catalogService.getMediaDetail("tv", tmdbId);
+            seasonCount = detail.seasonCount();
+            tmdbStatus = detail.status();
+        } catch (RuntimeException ex) {
+            return;
+        }
+        if (seasonCount <= 0) return;
+        // Only auto-promote when the show itself is finished on TMDB. Shows
+        // like "Returning Series" keep adding seasons, so completing every
+        // currently-aired season does not mean the show is done.
+        if (!isTvEnded(tmdbStatus)) return;
+        long completed = seasonProgressRepository
+                .countByLibraryEntryIdAndStatus(entry.getId(), LibraryStatus.completed);
+        if (completed < seasonCount) return;
+
+        LibraryStatus previousShowStatus = entry.getStatus();
+        entry.setStatus(LibraryStatus.completed);
+        if (entry.getCompletedAt() == null) entry.setCompletedAt(OffsetDateTime.now());
+        libraryEntryRepository.save(entry);
+        activityPostService.postLibraryStatusChange(
+                userId, media, entry, previousShowStatus, LibraryStatus.completed);
+    }
+
+    private void requireFullyReleased(MediaKind kind, int tmdbId) {
+        String status;
+        try {
+            status = catalogService.getMediaDetail(kind.name(), tmdbId).status();
+        } catch (RuntimeException ex) {
+            // TMDB hiccup — don't block the user. The frontend already does
+            // its own disabling, so reaching this point with bad data is rare.
+            return;
+        }
+        if (kind == MediaKind.tv) {
+            if (!isTvEnded(status)) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Cannot mark a show as completed until it has finished airing"
+                );
+            }
+        } else {
+            if (!isMovieReleased(status)) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Cannot mark a movie as completed before it has been released"
+                );
+            }
+        }
+    }
+
+    private void requireEpisodeAired(int tmdbId, int seasonNumber, int episodeNumber) {
+        List<com.quacktrack.dto.response.SeasonEpisodeResponse> episodes;
+        try {
+            episodes = catalogService.getSeasonEpisodes("tv", tmdbId, seasonNumber);
+        } catch (RuntimeException ex) {
+            return;
+        }
+        var match = episodes.stream()
+                .filter(e -> e.episodeNumber() == episodeNumber)
+                .findFirst();
+        if (match.isEmpty()) return;
+        String airDate = match.get().airDate();
+        if (airDate == null || airDate.isBlank()) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "This episode has no air date yet"
+            );
+        }
+        try {
+            if (java.time.LocalDate.parse(airDate).isAfter(java.time.LocalDate.now())) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "This episode has not aired yet"
+                );
+            }
+        } catch (java.time.format.DateTimeParseException ex) {
+            // Malformed TMDB date — allow through.
+        }
+    }
+
+    private void requireSeasonFullyAired(int tmdbId, int seasonNumber) {
+        List<com.quacktrack.dto.response.SeasonEpisodeResponse> episodes;
+        try {
+            episodes = catalogService.getSeasonEpisodes("tv", tmdbId, seasonNumber);
+        } catch (RuntimeException ex) {
+            return;
+        }
+        if (episodes.isEmpty()) return;
+        java.time.LocalDate today = java.time.LocalDate.now();
+        for (var ep : episodes) {
+            String airDate = ep.airDate();
+            if (airDate == null || airDate.isBlank()) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Cannot complete this season — some episodes have no air date yet"
+                );
+            }
+            java.time.LocalDate aired;
+            try {
+                aired = java.time.LocalDate.parse(airDate);
+            } catch (java.time.format.DateTimeParseException ex) {
+                continue;
+            }
+            if (aired.isAfter(today)) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Cannot complete this season until all episodes have aired"
+                );
+            }
+        }
+    }
+
+    private static boolean isTvEnded(String status) {
+        return status != null && ("Ended".equalsIgnoreCase(status) || "Canceled".equalsIgnoreCase(status));
+    }
+
+    private static boolean isMovieReleased(String status) {
+        return status != null && "Released".equalsIgnoreCase(status);
+    }
+
+    /**
+     * Marks every episode in the given season as watched without firing a
+     * per-episode post. Used when the user marks the whole season as
+     * completed — the season-level post is enough.
+     */
+    private void silentlyMarkSeasonEpisodesWatched(
+            UUID libraryEntryId, String mediaType, int tmdbId, int seasonNumber) {
+        List<com.quacktrack.dto.response.SeasonEpisodeResponse> episodes;
+        try {
+            episodes = catalogService.getSeasonEpisodes(mediaType, tmdbId, seasonNumber);
+        } catch (RuntimeException ex) {
+            return; // TMDB miss — don't block the status change
+        }
+        OffsetDateTime now = OffsetDateTime.now();
+        for (var ep : episodes) {
+            var row = episodeProgressRepository
+                    .findByLibraryEntryIdAndSeasonNumberAndEpisodeNumber(
+                            libraryEntryId, seasonNumber, ep.episodeNumber())
+                    .orElseGet(() -> new EpisodeProgressEntity(
+                            libraryEntryId, seasonNumber, ep.episodeNumber()));
+            if (row.isWatched()) continue;
+            row.setWatched(true);
+            if (row.getFirstWatchedAt() == null) row.setFirstWatchedAt(now);
+            row.setLastWatchedAt(now);
+            row.setWatchCount(row.getWatchCount() + 1);
+            episodeProgressRepository.save(row);
+        }
+    }
+
+    /**
+     * Finds the next unwatched, already-aired episode across the show's
+     * seasons and marks it as watched. Returns the episode that was
+     * marked, or empty if nothing is left to watch.
+     */
+    @Transactional
+    public java.util.Optional<com.quacktrack.dto.response.EpisodeProgressEntry> markNextEpisode(
+            UUID userId, String mediaType, long tmdbId) {
+        MediaKind kind = parseMediaKind(mediaType);
+        requireTv(kind);
+        MediaEntity media = mediaCatalogService.resolveOrCreate(kind, tmdbId);
+        LibraryEntryEntity entry = libraryEntryRepository.findByUserIdAndMediaId(userId, media.getId())
+                .orElseGet(() -> {
+                    LibraryEntryEntity e = new LibraryEntryEntity(
+                            userId, media.getId(), LibraryStatus.watching);
+                    e.setStartedAt(OffsetDateTime.now());
+                    e.setLastInteractedAt(OffsetDateTime.now());
+                    LibraryEntryEntity saved = libraryEntryRepository.save(e);
+                    activityPostService.postLibraryStatusChange(
+                            userId, media, saved, null, LibraryStatus.watching);
+                    return saved;
+                });
+
+        var candidate = findNextAiredEpisode(entry.getId(), (int) tmdbId);
+        if (candidate == null) return java.util.Optional.empty();
+
+        // If the user was only "planning" the show, mark-next implicitly
+        // promotes them to "watching". The episode-watched post is enough —
+        // no separate "started watching" post.
+        if (entry.getStatus() == LibraryStatus.planning) {
+            entry.setStatus(LibraryStatus.watching);
+            if (entry.getStartedAt() == null) entry.setStartedAt(OffsetDateTime.now());
+        }
+
+        int seasonNumber = candidate.seasonNumber;
+        int episodeNumber = candidate.episodeNumber;
+        EpisodeProgressEntity row = episodeProgressRepository
+                .findByLibraryEntryIdAndSeasonNumberAndEpisodeNumber(
+                        entry.getId(), seasonNumber, episodeNumber)
+                .orElseGet(() -> new EpisodeProgressEntity(entry.getId(), seasonNumber, episodeNumber));
+        OffsetDateTime now = OffsetDateTime.now();
+        row.setWatched(true);
+        if (row.getFirstWatchedAt() == null) row.setFirstWatchedAt(now);
+        row.setLastWatchedAt(now);
+        row.setWatchCount(row.getWatchCount() + 1);
+        episodeProgressRepository.save(row);
+        entry.setLastInteractedAt(now);
+        libraryEntryRepository.save(entry);
+        boolean seasonJustCompleted = maybeCompleteSeason(
+                userId, media, entry, (int) tmdbId, seasonNumber);
+        if (!seasonJustCompleted) {
+            activityPostService.postEpisodeWatched(userId, media, entry, seasonNumber, episodeNumber);
+        }
+        return java.util.Optional.of(new com.quacktrack.dto.response.EpisodeProgressEntry(
+                mediaType, tmdbId, seasonNumber, episodeNumber, true));
+    }
+
+    /**
+     * Returns progress info used by the UI to decide whether to enable the
+     * advance-progress button (per-episode for TV, mark-completed for movies)
+     * and what position to display.
+     */
+    @Transactional(readOnly = true)
+    public com.quacktrack.dto.response.NextEpisodeInfoResponse peekNextEpisode(
+            UUID userId, String mediaType, long tmdbId) {
+        MediaKind kind = parseMediaKind(mediaType);
+        var media = findMedia(kind, tmdbId);
+        if (media.isEmpty()) {
+            return new com.quacktrack.dto.response.NextEpisodeInfoResponse(false, null);
+        }
+        var entry = libraryEntryRepository.findByUserIdAndMediaId(userId, media.get().getId());
+        if (entry.isEmpty()) {
+            return new com.quacktrack.dto.response.NextEpisodeInfoResponse(false, null);
+        }
+
+        if (kind == MediaKind.movie) {
+            if (entry.get().getStatus() == LibraryStatus.completed) {
+                return new com.quacktrack.dto.response.NextEpisodeInfoResponse(false, null);
+            }
+            boolean released;
+            try {
+                released = isMovieReleased(catalogService.getMediaDetail("movie", (int) tmdbId).status());
+            } catch (RuntimeException ex) {
+                released = false;
+            }
+            return new com.quacktrack.dto.response.NextEpisodeInfoResponse(released, null);
+        }
+
+        UUID entryId = entry.get().getId();
+        var next = findNextAiredEpisode(entryId, (int) tmdbId);
+        var last = findLastWatchedEpisode(entryId);
+        return new com.quacktrack.dto.response.NextEpisodeInfoResponse(next != null, last);
+    }
+
+    private com.quacktrack.dto.response.NextEpisodeInfoResponse.EpisodePosition
+            findLastWatchedEpisode(UUID libraryEntryId) {
+        return episodeProgressRepository
+                .findFirstByLibraryEntryIdAndWatchedTrueOrderBySeasonNumberDescEpisodeNumberDesc(libraryEntryId)
+                .map(ep -> new com.quacktrack.dto.response.NextEpisodeInfoResponse.EpisodePosition(
+                        ep.getSeasonNumber(), ep.getEpisodeNumber()))
+                .orElse(null);
+    }
+
+    private record NextEpisode(int seasonNumber, int episodeNumber) {
+    }
+
+    /**
+     * Returns upcoming episodes for every TV show the user is currently
+     * watching, sorted by soonest air date first. Uses TMDB's
+     * {@code next_episode_to_air} field so we only need one TMDB call
+     * per show rather than walking season detail endpoints.
+     */
+    @Transactional(readOnly = true)
+    public List<com.quacktrack.dto.response.AiringSoonResponse> airingSoon(UUID userId) {
+        List<LibraryEntryEntity> watching = libraryEntryRepository
+                .findByUserIdAndStatus(userId, LibraryStatus.watching);
+        if (watching.isEmpty()) return List.of();
+
+        List<UUID> mediaIds = watching.stream().map(LibraryEntryEntity::getMediaId).toList();
+        Map<UUID, MediaEntity> mediaById = mediaRepository.findAllById(mediaIds).stream()
+                .collect(Collectors.toMap(MediaEntity::getId, m -> m, (a, b) -> a, HashMap::new));
+
+        List<com.quacktrack.dto.response.AiringSoonResponse> out = new java.util.ArrayList<>();
+        for (LibraryEntryEntity entry : watching) {
+            MediaEntity media = mediaById.get(entry.getMediaId());
+            if (media == null || media.getMediaType() != MediaKind.tv) continue;
+            tools.jackson.databind.JsonNode detail;
+            try {
+                detail = tmdbGateway.getMediaDetail("tv", (int) media.getTmdbId());
+            } catch (RuntimeException ex) {
+                continue;
+            }
+            tools.jackson.databind.JsonNode next = detail.path("next_episode_to_air");
+            if (next.isMissingNode() || next.isNull()) continue;
+            String airDate = textField(next, "air_date");
+            if (airDate == null || airDate.isBlank()) continue;
+            out.add(new com.quacktrack.dto.response.AiringSoonResponse(
+                    "tv",
+                    media.getTmdbId(),
+                    media.getTitle(),
+                    media.getPosterPath(),
+                    next.path("season_number").asInt(),
+                    next.path("episode_number").asInt(),
+                    airDate
+            ));
+        }
+        out.sort(Comparator.comparing(com.quacktrack.dto.response.AiringSoonResponse::airDate));
+        return out;
+    }
+
+    private static String textField(tools.jackson.databind.JsonNode node, String field) {
+        tools.jackson.databind.JsonNode value = node.path(field);
+        return value.isMissingNode() || value.isNull() ? null : value.asText();
+    }
+
+    private NextEpisode findNextAiredEpisode(UUID libraryEntryId, int tmdbId) {
+        com.quacktrack.dto.response.MediaDetailResponse detail;
+        try {
+            detail = catalogService.getMediaDetail("tv", tmdbId);
+        } catch (RuntimeException ex) {
+            return null;
+        }
+        java.time.LocalDate today = java.time.LocalDate.now();
+        for (var season : detail.seasons()) {
+            int seasonNumber = season.seasonNumber();
+            var watchedNumbers = episodeProgressRepository
+                    .findByLibraryEntryIdAndSeasonNumber(libraryEntryId, seasonNumber)
+                    .stream()
+                    .filter(EpisodeProgressEntity::isWatched)
+                    .map(EpisodeProgressEntity::getEpisodeNumber)
+                    .collect(java.util.stream.Collectors.toSet());
+            List<com.quacktrack.dto.response.SeasonEpisodeResponse> episodes;
+            try {
+                episodes = catalogService.getSeasonEpisodes("tv", tmdbId, seasonNumber);
+            } catch (RuntimeException ex) {
+                continue;
+            }
+            for (var ep : episodes) {
+                if (watchedNumbers.contains(ep.episodeNumber())) continue;
+                if (ep.airDate() == null || ep.airDate().isBlank()) continue;
+                java.time.LocalDate air;
+                try {
+                    air = java.time.LocalDate.parse(ep.airDate());
+                } catch (java.time.format.DateTimeParseException ex) {
+                    continue;
+                }
+                if (air.isAfter(today)) continue;
+                return new NextEpisode(seasonNumber, ep.episodeNumber());
+            }
+        }
+        return null;
+    }
+
+    @Transactional(readOnly = true)
+    public List<LibraryItemDetailResponse> listForUser(
+            UUID userId, MediaKind mediaKindFilter, LibraryStatus statusFilter) {
+        List<LibraryEntryEntity> entries = statusFilter == null
+                ? libraryEntryRepository.findByUserId(userId)
+                : libraryEntryRepository.findByUserIdAndStatus(userId, statusFilter);
+        if (entries.isEmpty()) return List.of();
+
+        List<UUID> mediaIds = entries.stream().map(LibraryEntryEntity::getMediaId).toList();
+        Map<UUID, MediaEntity> mediaById = mediaRepository.findAllById(mediaIds).stream()
+                .collect(Collectors.toMap(MediaEntity::getId, m -> m, (a, b) -> a, HashMap::new));
+
+        List<UUID> entryIds = entries.stream().map(LibraryEntryEntity::getId).toList();
+        Map<UUID, List<com.quacktrack.entity.SeasonProgressEntity>> seasonsByEntry = new HashMap<>();
+        for (var s : seasonProgressRepository.findByLibraryEntryIdInOrderBySeasonNumberAsc(entryIds)) {
+            seasonsByEntry.computeIfAbsent(s.getLibraryEntryId(), k -> new java.util.ArrayList<>()).add(s);
+        }
+        Map<UUID, Integer> watchedByEntry = new HashMap<>();
+        for (Object[] row : episodeProgressRepository.countWatchedByLibraryEntryIds(entryIds)) {
+            watchedByEntry.put((UUID) row[0], ((Number) row[1]).intValue());
+        }
+
+        return entries.stream()
+                .map(e -> {
+                    MediaEntity m = mediaById.get(e.getMediaId());
+                    if (m == null) return null;
+                    if (mediaKindFilter != null && m.getMediaType() != mediaKindFilter) return null;
+                    return toDetailResponse(
+                            e,
+                            m,
+                            seasonsByEntry.getOrDefault(e.getId(), List.of()),
+                            watchedByEntry.getOrDefault(e.getId(), 0)
+                    );
+                })
+                .filter(r -> r != null)
+                .sorted(Comparator.comparing(
+                        LibraryItemDetailResponse::lastInteractedAt,
+                        Comparator.nullsLast(Comparator.reverseOrder())))
+                .toList();
+    }
+
+    private LibraryItemDetailResponse toDetailResponse(
+            LibraryEntryEntity entry,
+            MediaEntity media,
+            List<com.quacktrack.entity.SeasonProgressEntity> seasons,
+            int watchedEpisodes
+    ) {
+        List<LibraryItemDetailResponse.SeasonSummary> seasonSummaries = seasons.stream()
+                .map(s -> new LibraryItemDetailResponse.SeasonSummary(
+                        s.getSeasonNumber(),
+                        s.getStatus() == null ? null : s.getStatus().name(),
+                        s.getScore() == null ? null : s.getScore().doubleValue(),
+                        s.isCompleted(),
+                        s.getWatchedEpisodeCount(),
+                        s.getTotalEpisodeCount(),
+                        s.getRewatches()
+                ))
+                .toList();
+        String[] genres = media.getGenres();
+        List<String> genreList = genres == null ? List.of() : java.util.Arrays.asList(genres);
+        return new LibraryItemDetailResponse(
+                media.getMediaType().name(),
+                media.getTmdbId(),
+                media.getTitle(),
+                media.getReleaseYear(),
+                media.getPosterPath(),
+                media.getBackdropPath(),
+                media.getRating10() == null ? null : media.getRating10().doubleValue(),
+                entry.getStatus() == null ? null : entry.getStatus().name(),
+                entry.isFavorite(),
+                entry.getScore() == null ? null : entry.getScore().doubleValue(),
+                entry.getStartedAt() == null ? null : entry.getStartedAt().toString(),
+                entry.getCompletedAt() == null ? null : entry.getCompletedAt().toString(),
+                entry.getLastInteractedAt() == null ? null : entry.getLastInteractedAt().toString(),
+                seasonSummaries,
+                watchedEpisodes,
+                genreList
+        );
+    }
+
+    private Optional<LibraryEntryEntity> findEntry(UUID userId, MediaKind kind, long tmdbId) {
+        return findMedia(kind, tmdbId)
+                .flatMap(m -> libraryEntryRepository.findByUserIdAndMediaId(userId, m.getId()));
+    }
+
+    private Optional<MediaEntity> findMedia(MediaKind kind, long tmdbId) {
+        return mediaRepository.findByMediaTypeAndTmdbId(kind, tmdbId);
+    }
+
+    private LibraryItemResponse toLibraryResponse(String mediaType, long tmdbId, LibraryEntryEntity entry) {
+        return new LibraryItemResponse(
+                mediaType,
+                tmdbId,
+                entry.getStatus() == null ? null : entry.getStatus().name(),
+                entry.isFavorite(),
+                entry.getScore() == null ? null : entry.getScore().doubleValue(),
+                entry.getStartedAt() == null ? null : entry.getStartedAt().toString(),
+                0
+        );
+    }
+
+    private LibraryItemResponse emptyLibraryResponse(String mediaType, long tmdbId) {
+        return new LibraryItemResponse(mediaType, tmdbId, null, false, null, null, 0);
+    }
+
+    private SeasonEntryResponse toSeasonResponse(String mediaType, long tmdbId, SeasonProgressEntity season) {
+        return new SeasonEntryResponse(
+                mediaType,
+                tmdbId,
+                season.getSeasonNumber(),
+                season.getStatus() == null ? null : season.getStatus().name(),
+                season.getScore() == null ? null : season.getScore().doubleValue(),
+                season.getWatchedEpisodeCount(),
+                season.getTotalEpisodeCount(),
+                season.isCompleted(),
+                season.getFirstWatchedAt() == null ? null : season.getFirstWatchedAt().toString(),
+                season.getRewatches()
+        );
+    }
+
+    private SeasonEntryResponse emptySeasonResponse(String mediaType, long tmdbId, int seasonNumber) {
+        return new SeasonEntryResponse(mediaType, tmdbId, seasonNumber, null, null, 0, null, false, null, 0);
+    }
+
+    private MediaKind parseMediaKind(String raw) {
+        try {
+            return MediaKind.fromString(raw);
+        } catch (IllegalArgumentException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported mediaType: " + raw);
+        }
+    }
+
+    private LibraryStatus parseStatus(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        try {
+            return LibraryStatus.fromString(raw);
+        } catch (IllegalArgumentException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported status: " + raw);
+        }
+    }
+
+    private void requireTv(MediaKind kind) {
+        if (kind != MediaKind.tv) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Episodes/seasons are TV-only");
+        }
+    }
+
+    private OffsetDateTime parseDateTime(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        try {
+            return OffsetDateTime.parse(raw);
+        } catch (DateTimeParseException ex) {
+            return null;
+        }
+    }
+}

@@ -1,15 +1,30 @@
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 
+export interface ProfileStats {
+  totalShows: number;
+  totalMovies: number;
+  episodesWatched: number;
+  meanScore: number | null;
+  daysWatched: number;
+  watchingCount: number;
+  completedCount: number;
+  planningCount: number;
+  pausedCount: number;
+  droppedCount: number;
+}
+
 export interface UserProfile {
   id: string;
   username: string;
   bio: string | null;
   avatarUrl: string | null;
   bannerUrl: string | null;
+  createdAt: string;
   followersCount: number;
   followingCount: number;
   isFollowing: boolean;
   isSelf: boolean;
+  stats: ProfileStats;
 }
 
 async function parseError(response: Response): Promise<string> {

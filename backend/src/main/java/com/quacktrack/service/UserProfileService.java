@@ -1,9 +1,11 @@
 package com.quacktrack.service;
 
+import com.quacktrack.dto.response.ProfileStatsResponse;
 import com.quacktrack.dto.response.UserProfileResponse;
 import com.quacktrack.entity.FollowEntity;
 import com.quacktrack.entity.UserEntity;
 import com.quacktrack.repository.FollowRepository;
+import com.quacktrack.repository.ProfileStatsRepository;
 import com.quacktrack.repository.UserRepository;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -16,10 +18,16 @@ public class UserProfileService {
 
     private final UserRepository userRepository;
     private final FollowRepository followRepository;
+    private final ProfileStatsRepository profileStatsRepository;
 
-    public UserProfileService(UserRepository userRepository, FollowRepository followRepository) {
+    public UserProfileService(
+            UserRepository userRepository,
+            FollowRepository followRepository,
+            ProfileStatsRepository profileStatsRepository
+    ) {
         this.userRepository = userRepository;
         this.followRepository = followRepository;
+        this.profileStatsRepository = profileStatsRepository;
     }
 
     public UserProfileResponse getProfile(String username, UUID viewerId) {
@@ -59,16 +67,19 @@ public class UserProfileService {
         boolean isSelf = viewerId != null && viewerId.equals(user.getId());
         boolean isFollowing = viewerId != null && !isSelf
                 && followRepository.existsByIdFollowerIdAndIdFolloweeId(viewerId, user.getId());
+        ProfileStatsResponse stats = profileStatsRepository.statsFor(user.getId());
         return new UserProfileResponse(
                 user.getId(),
                 user.getUsername(),
                 user.getBio(),
                 user.getAvatarUrl(),
                 user.getBannerUrl(),
+                user.getCreatedAt(),
                 followers,
                 following,
                 isFollowing,
-                isSelf
+                isSelf,
+                stats
         );
     }
 }

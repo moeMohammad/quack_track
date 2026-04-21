@@ -99,4 +99,8 @@ public class UserEntity {
     public boolean isActive() {
         return active;
     }
+
+    public OffsetDateTime getCreatedAt() {
+        return createdAt;
+    }
 }

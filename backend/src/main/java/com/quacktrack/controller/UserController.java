@@ -1,8 +1,15 @@
 package com.quacktrack.controller;
 
+import com.quacktrack.dto.response.LibraryItemDetailResponse;
 import com.quacktrack.dto.response.UserProfileResponse;
+import com.quacktrack.entity.UserEntity;
+import com.quacktrack.entity.enums.LibraryStatus;
+import com.quacktrack.entity.enums.MediaKind;
+import com.quacktrack.repository.UserRepository;
 import com.quacktrack.security.SessionPrincipal;
+import com.quacktrack.service.LibraryService;
 import com.quacktrack.service.UserProfileService;
+import java.util.List;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
@@ -11,6 +18,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -19,9 +27,17 @@ import org.springframework.web.server.ResponseStatusException;
 public class UserController {
 
     private final UserProfileService userProfileService;
+    private final LibraryService libraryService;
+    private final UserRepository userRepository;
 
-    public UserController(UserProfileService userProfileService) {
+    public UserController(
+            UserProfileService userProfileService,
+            LibraryService libraryService,
+            UserRepository userRepository
+    ) {
         this.userProfileService = userProfileService;
+        this.libraryService = libraryService;
+        this.userRepository = userRepository;
     }
 
     @GetMapping("/{username}")
@@ -37,6 +53,37 @@ public class UserController {
     @DeleteMapping("/{username}/follow")
     public UserProfileResponse unfollow(@PathVariable String username, Authentication authentication) {
         return userProfileService.unfollow(username, requireViewerId(authentication));
+    }
+
+    @GetMapping("/{username}/library")
+    public List<LibraryItemDetailResponse> getUserLibrary(
+            @PathVariable String username,
+            @RequestParam(value = "mediaType", required = false) String mediaType,
+            @RequestParam(value = "status", required = false) String status
+    ) {
+        UserEntity user = userRepository.findByUsernameIgnoreCase(username)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+        MediaKind kind = parseMediaKind(mediaType);
+        LibraryStatus libraryStatus = parseLibraryStatus(status);
+        return libraryService.listForUser(user.getId(), kind, libraryStatus);
+    }
+
+    private MediaKind parseMediaKind(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        try {
+            return MediaKind.fromString(raw);
+        } catch (IllegalArgumentException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported mediaType: " + raw);
+        }
+    }
+
+    private LibraryStatus parseLibraryStatus(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        try {
+            return LibraryStatus.fromString(raw);
+        } catch (IllegalArgumentException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported status: " + raw);
+        }
     }
 
     private UUID viewerIdOrNull(Authentication authentication) {

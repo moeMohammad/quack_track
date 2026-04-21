@@ -66,6 +66,40 @@ export interface SeasonEntryInput {
   rewatches?: number;
 }
 
+export interface LibrarySeasonSummary {
+  seasonNumber: number;
+  status: LibraryStatus | null;
+  score: number | null;
+  completed: boolean;
+  watchedEpisodeCount: number;
+  totalEpisodeCount: number | null;
+  rewatches: number;
+}
+
+export interface LibraryEntryDetail {
+  mediaType: MediaType;
+  tmdbId: number;
+  title: string;
+  releaseYear: number | null;
+  posterPath: string | null;
+  backdropPath: string | null;
+  rating10: number | null;
+  status: LibraryStatus | null;
+  favorite: boolean;
+  score: number | null;
+  startedAt: string | null;
+  completedAt: string | null;
+  lastInteractedAt: string | null;
+  seasons: LibrarySeasonSummary[];
+  watchedEpisodeCount: number;
+  genres: string[];
+}
+
+export interface ListUserLibraryOptions {
+  mediaType?: MediaType;
+  status?: LibraryStatus;
+}
+
 async function parseError(response: Response): Promise<string> {
   try {
     const payload = (await response.json()) as { message?: string };
@@ -115,6 +149,38 @@ export function toggleFavorite(mediaType: MediaType, tmdbId: number) {
   return apiFetch<FavoriteResult>(`/api/library/${mediaType}/${tmdbId}/favorite`, { method: 'POST' });
 }
 
+export function markNextEpisode(mediaType: MediaType, tmdbId: number) {
+  return apiFetch<EpisodeProgressEntry | null>(
+    `/api/library/${mediaType}/${tmdbId}/mark-next-episode`,
+    { method: 'POST' },
+  );
+}
+
+export interface NextEpisodeInfo {
+  canAdvance: boolean;
+  lastWatched: { seasonNumber: number; episodeNumber: number } | null;
+}
+
+export function peekNextEpisode(mediaType: MediaType, tmdbId: number) {
+  return apiFetch<NextEpisodeInfo>(
+    `/api/library/${mediaType}/${tmdbId}/next-episode`,
+  );
+}
+
+export interface AiringSoonItem {
+  mediaType: MediaType;
+  tmdbId: number;
+  title: string;
+  posterPath: string | null;
+  seasonNumber: number;
+  episodeNumber: number;
+  airDate: string;
+}
+
+export function listAiringSoon() {
+  return apiFetch<AiringSoonItem[]>(`/api/library/airing-soon`);
+}
+
 export function getEpisodeProgress(mediaType: MediaType, tmdbId: number, season: number) {
   return apiFetch<EpisodeProgress>(`/api/library/${mediaType}/${tmdbId}/episodes?season=${season}`);
 }
@@ -137,6 +203,17 @@ export function setEpisodeWatched(
 
 export function getSeasonEntry(mediaType: MediaType, tmdbId: number, seasonNumber: number) {
   return apiFetch<SeasonEntry>(`/api/library/${mediaType}/${tmdbId}/seasons/${seasonNumber}`);
+}
+
+export function listUserLibrary(username: string, options: ListUserLibraryOptions = {}) {
+  const params = new URLSearchParams();
+  if (options.mediaType) params.set('mediaType', options.mediaType);
+  if (options.status) params.set('status', options.status);
+  const query = params.toString();
+  const suffix = query ? `?${query}` : '';
+  return apiFetch<LibraryEntryDetail[]>(
+    `/api/users/${encodeURIComponent(username)}/library${suffix}`,
+  );
 }
 
 export function upsertSeasonEntry(

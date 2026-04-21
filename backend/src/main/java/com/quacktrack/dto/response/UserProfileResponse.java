@@ -1,5 +1,6 @@
 package com.quacktrack.dto.response;
 
+import java.time.OffsetDateTime;
 import java.util.UUID;
 
 public record UserProfileResponse(
@@ -8,9 +9,11 @@ public record UserProfileResponse(
         String bio,
         String avatarUrl,
         String bannerUrl,
+        OffsetDateTime createdAt,
         long followersCount,
         long followingCount,
         boolean isFollowing,
-        boolean isSelf
+        boolean isSelf,
+        ProfileStatsResponse stats
 ) {
 }

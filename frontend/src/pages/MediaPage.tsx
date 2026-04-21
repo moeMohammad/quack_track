@@ -32,6 +32,17 @@ const STATUS_OPTIONS: Array<{ value: LibraryStatus; label: string }> = [
   { value: 'dropped', label: 'Dropped' },
 ];
 
+function formatStartedDate(value: string | null | undefined): string {
+  if (!value) return '—';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleDateString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  });
+}
+
 export function MediaPage() {
   const params = useParams();
   const mediaType = isMediaType(params.mediaType) ? params.mediaType : null;
@@ -114,6 +125,17 @@ export function MediaPage() {
   const episodes = episodesQuery.data || [];
   const seasonWatched = watchedSet.size;
   const seasonTotal = episodes.length;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const showCanBeCompleted = isTv
+    ? detail.status === 'Ended' || detail.status === 'Canceled'
+    : detail.status === 'Released';
+  const hasUnairedEpisode = episodes.some((ep) => {
+    if (!ep.airDate) return true;
+    const air = new Date(ep.airDate);
+    return Number.isNaN(air.getTime()) ? false : air > today;
+  });
+  const seasonCanBeCompleted = !hasUnairedEpisode && episodes.length > 0;
   const seasonEntry = seasonEntryQuery.data;
   const seasonStatus = seasonEntry?.status ?? '';
   const seasonScore = seasonEntry?.score ?? 0;
@@ -127,7 +149,15 @@ export function MediaPage() {
 
   const handleShowStatusChange = (value: string) => {
     if (!value) return;
-    upsertLibrary.mutate({ status: value as LibraryStatus });
+    upsertLibrary.mutate(
+      { status: value as LibraryStatus },
+      {
+        onError: (err) => {
+          const message = err instanceof Error ? err.message : 'Could not update status';
+          window.alert(message);
+        },
+      },
+    );
   };
 
   const handleShowScoreChange = (value: number) => {
@@ -136,7 +166,15 @@ export function MediaPage() {
 
   const handleSeasonStatusChange = (value: string) => {
     if (!value || !isTv || selectedSeason === null) return;
-    upsertSeason.mutate({ status: value as LibraryStatus });
+    upsertSeason.mutate(
+      { status: value as LibraryStatus },
+      {
+        onError: (err) => {
+          const message = err instanceof Error ? err.message : 'Could not update season status';
+          window.alert(message);
+        },
+      },
+    );
   };
 
   const handleSeasonScoreChange = (value: number) => {
@@ -247,7 +285,7 @@ export function MediaPage() {
             </div>
 
             <div style={{ marginTop: 16 }}>
-              {loggedIn && !isTv && (
+              {loggedIn && (
                 <div
                   style={{
                     display: 'flex',
@@ -274,11 +312,14 @@ export function MediaPage() {
                     }}
                   >
                     {!showStatus && <option value="">+ Add to list…</option>}
-                    {STATUS_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
+                    {STATUS_OPTIONS
+                      .filter((opt) => isTv || opt.value !== 'watching')
+                      .filter((opt) => opt.value !== 'completed' || showCanBeCompleted)
+                      .map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
                   </select>
                 </div>
               )}
@@ -287,7 +328,7 @@ export function MediaPage() {
                 style={{
                   display: 'flex',
                   gap: 6,
-                  marginTop: loggedIn && !isTv ? 8 : 0,
+                  marginTop: loggedIn ? 8 : 0,
                 }}
               >
                 {loggedIn && (
@@ -354,7 +395,7 @@ export function MediaPage() {
           </aside>
 
           <main style={{ minWidth: 0 }}>
-            <div style={{ marginBottom: 28 }}>
+            <div style={{ marginTop: 32, marginBottom: 28 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10, flexWrap: 'wrap' }}>
                 <span className="pill pill-accent">{detail.mediaType.toUpperCase()}</span>
                 <span className="pill">{detail.status || 'Catalog'}</span>
@@ -381,7 +422,7 @@ export function MediaPage() {
               )}
 
               {detail.genres.length > 0 && (
-                <div style={{ display: 'flex', gap: 8, marginTop: 16, flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', gap: 8, marginTop: 20, flexWrap: 'wrap' }}>
                   {detail.genres.map((genre) => (
                     <span key={genre} className="pill">
                       {genre}
@@ -435,7 +476,9 @@ export function MediaPage() {
                   </div>
                   <div>
                     <StatLabel>Started</StatLabel>
-                    <div style={{ fontFamily: 'var(--font-mono)', fontSize: 14 }}>{showStartedAt || '—'}</div>
+                    <div style={{ fontFamily: 'var(--font-mono)', fontSize: 14 }}>
+                      {formatStartedDate(showStartedAt)}
+                    </div>
                   </div>
                   <div>
                     <StatLabel>Total rewatches</StatLabel>
@@ -527,11 +570,13 @@ export function MediaPage() {
                         }}
                       >
                         {!seasonStatus && <option value="">+ Add this season…</option>}
-                        {STATUS_OPTIONS.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
+                        {STATUS_OPTIONS
+                          .filter((opt) => opt.value !== 'completed' || seasonCanBeCompleted)
+                          .map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
                       </select>
                     </div>
                   </div>
@@ -587,7 +632,7 @@ export function MediaPage() {
                       <div>
                         <StatLabel>Started</StatLabel>
                         <div style={{ fontFamily: 'var(--font-mono)', fontSize: 14 }}>
-                          {seasonStartedAt || '—'}
+                          {formatStartedDate(seasonStartedAt)}
                         </div>
                       </div>
                       <div>
@@ -611,11 +656,17 @@ export function MediaPage() {
 
                   {episodes.map((episode, index) => {
                     const watched = watchedSet.has(episode.episodeNumber);
+                    const unaired = (() => {
+                      if (!episode.airDate) return true;
+                      const air = new Date(episode.airDate);
+                      return Number.isNaN(air.getTime()) ? false : air > today;
+                    })();
+                    const interactive = loggedIn && !unaired;
                     return (
                       <div
                         key={episode.id}
                         onClick={
-                          loggedIn
+                          interactive
                             ? () =>
                                 setEpisodeWatched.mutate({
                                   episodeNumber: episode.episodeNumber,
@@ -623,14 +674,15 @@ export function MediaPage() {
                                 })
                             : undefined
                         }
+                        title={unaired ? 'This episode has not aired yet' : undefined}
                         style={{
                           display: 'flex',
                           alignItems: 'center',
                           gap: 14,
                           padding: '12px 16px',
                           borderBottom: index < episodes.length - 1 ? '1px solid var(--border-soft)' : 'none',
-                          cursor: loggedIn ? 'pointer' : 'default',
-                          opacity: loggedIn && !watched ? 0.92 : 1,
+                          cursor: unaired ? 'not-allowed' : loggedIn ? 'pointer' : 'default',
+                          opacity: unaired ? 0.55 : loggedIn && !watched ? 0.92 : 1,
                         }}
                       >
                         {loggedIn && (
@@ -645,6 +697,7 @@ export function MediaPage() {
                               alignItems: 'center',
                               justifyContent: 'center',
                               flexShrink: 0,
+                              cursor: unaired ? 'not-allowed' : 'pointer',
                             }}
                           >
                             {watched && (

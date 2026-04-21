@@ -24,6 +24,7 @@
   --font-mono: 'Geist Mono', ui-monospace, monospace;
 
   zoom: 1.25;
+  color-scheme: dark;
 }
 
 [data-theme='light'] {
@@ -37,6 +38,12 @@
   --text-dim: #6a7280;
   --text-mute: #9aa2b0;
   --shadow: 0 2px 16px rgba(20, 24, 30, 0.06);
+  color-scheme: light;
+}
+
+select option {
+  background: var(--bg-card);
+  color: var(--text);
 }
 
 * {

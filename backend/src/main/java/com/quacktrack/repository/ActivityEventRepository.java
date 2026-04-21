@@ -1,0 +1,8 @@
+package com.quacktrack.repository;
+
+import com.quacktrack.entity.ActivityEventEntity;
+import java.util.UUID;
+import org.springframework.data.jpa.repository.JpaRepository;
+
+public interface ActivityEventRepository extends JpaRepository<ActivityEventEntity, UUID> {
+}

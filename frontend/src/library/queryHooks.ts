@@ -1,11 +1,13 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import type { MediaType } from '../types';
 import { useMe } from '../auth/queryHooks';
 import type {
   EpisodeProgress,
   EpisodeProgressItem,
+  LibraryEntryDetail,
   LibraryItem,
   LibraryItemInput,
+  ListUserLibraryOptions,
   SeasonEntry,
   SeasonEntryInput,
 } from './api';
@@ -13,11 +15,16 @@ import {
   getEpisodeProgress,
   getLibraryItem,
   getSeasonEntry,
+  listAiringSoon,
+  listUserLibrary,
+  markNextEpisode,
+  peekNextEpisode,
   setEpisodeWatched,
   toggleFavorite,
   upsertLibraryItem,
   upsertSeasonEntry,
 } from './api';
+import type { AiringSoonItem, NextEpisodeInfo } from './api';
 
 function libraryKey(mediaType: MediaType, tmdbId: number) {
   return ['library', mediaType, tmdbId] as const;
@@ -25,6 +32,81 @@ function libraryKey(mediaType: MediaType, tmdbId: number) {
 
 function episodeProgressKey(mediaType: MediaType, tmdbId: number, season: number) {
   return ['library-episodes', mediaType, tmdbId, season] as const;
+}
+
+function userLibraryKey(username: string, options: ListUserLibraryOptions) {
+  return [
+    'user-library',
+    username.toLowerCase(),
+    options.mediaType ?? null,
+    options.status ?? null,
+  ] as const;
+}
+
+function invalidateUserDerived(qc: QueryClient, username: string | null | undefined) {
+  qc.invalidateQueries({ queryKey: ['user-library'] });
+  qc.invalidateQueries({ queryKey: ['feed'] });
+  if (username) {
+    qc.invalidateQueries({ queryKey: ['user-profile', username.toLowerCase()] });
+  }
+}
+
+function nextEpisodeKey(mediaType: MediaType, tmdbId: number) {
+  return ['library-next-episode', mediaType, tmdbId] as const;
+}
+
+export function useNextAiredEpisode(
+  mediaType: MediaType,
+  tmdbId: number,
+  enabled: boolean,
+) {
+  return useQuery<NextEpisodeInfo>({
+    queryKey: nextEpisodeKey(mediaType, tmdbId),
+    queryFn: () => peekNextEpisode(mediaType, tmdbId),
+    enabled,
+    staleTime: 60_000,
+  });
+}
+
+export function useMarkNextEpisode(mediaType: MediaType, tmdbId: number) {
+  const qc = useQueryClient();
+  const me = useMe();
+  return useMutation({
+    mutationFn: () => markNextEpisode(mediaType, tmdbId),
+    onSuccess: (data) => {
+      if (data) {
+        qc.invalidateQueries({
+          queryKey: episodeProgressKey(mediaType, tmdbId, data.seasonNumber),
+        });
+      }
+      qc.invalidateQueries({ queryKey: libraryKey(mediaType, tmdbId) });
+      qc.invalidateQueries({ queryKey: nextEpisodeKey(mediaType, tmdbId) });
+      invalidateUserDerived(qc, me.data?.username ?? null);
+    },
+  });
+}
+
+export function useAiringSoon(enabled: boolean) {
+  return useQuery<AiringSoonItem[]>({
+    queryKey: ['airing-soon'],
+    queryFn: listAiringSoon,
+    enabled,
+    staleTime: 5 * 60_000,
+  });
+}
+
+export function useUserLibrary(
+  username: string | null | undefined,
+  options: ListUserLibraryOptions = {},
+) {
+  return useQuery<LibraryEntryDetail[]>({
+    queryKey: username
+      ? userLibraryKey(username, options)
+      : ['user-library', 'none', options.mediaType ?? null, options.status ?? null],
+    queryFn: () => listUserLibrary(username as string, options),
+    enabled: Boolean(username),
+    staleTime: 30_000,
+  });
 }
 
 export function useLibraryItem(mediaType: MediaType | null, tmdbId: number | null) {
@@ -58,6 +140,7 @@ export function useEpisodeProgress(
 
 export function useUpsertLibraryItem(mediaType: MediaType, tmdbId: number) {
   const qc = useQueryClient();
+  const me = useMe();
   const key = libraryKey(mediaType, tmdbId);
   return useMutation({
     mutationFn: (input: LibraryItemInput) => upsertLibraryItem(mediaType, tmdbId, input),
@@ -83,12 +166,14 @@ export function useUpsertLibraryItem(mediaType: MediaType, tmdbId: number) {
     },
     onSuccess: (data) => {
       qc.setQueryData(key, data);
+      invalidateUserDerived(qc, me.data?.username ?? null);
     },
   });
 }
 
 export function useToggleFavorite(mediaType: MediaType, tmdbId: number) {
   const qc = useQueryClient();
+  const me = useMe();
   const key = libraryKey(mediaType, tmdbId);
   return useMutation({
     mutationFn: () => toggleFavorite(mediaType, tmdbId),
@@ -110,6 +195,7 @@ export function useToggleFavorite(mediaType: MediaType, tmdbId: number) {
       if (previous) {
         qc.setQueryData(key, { ...previous, favorite: data.favorite });
       }
+      invalidateUserDerived(qc, me.data?.username ?? null);
     },
   });
 }
@@ -137,6 +223,7 @@ export function useSeasonEntry(
 
 export function useUpsertSeasonEntry(mediaType: MediaType, tmdbId: number, seasonNumber: number) {
   const qc = useQueryClient();
+  const me = useMe();
   const key = ['library-season', mediaType, tmdbId, seasonNumber] as const;
   return useMutation({
     mutationFn: (input: SeasonEntryInput) =>
@@ -157,6 +244,19 @@ export function useUpsertSeasonEntry(mediaType: MediaType, tmdbId: number, seaso
         rewatches: input.rewatches ?? previous?.rewatches ?? 0,
       };
       qc.setQueryData(key, next);
+      // When the user marks the season completed, optimistically flip every
+      // known episode to watched so the checklist updates instantly. The
+      // server does the authoritative backfill; we revalidate below.
+      if (input.status === 'completed') {
+        const episodeKey = episodeProgressKey(mediaType, tmdbId, seasonNumber);
+        const currentProgress = qc.getQueryData<EpisodeProgress>(episodeKey);
+        if (currentProgress) {
+          qc.setQueryData<EpisodeProgress>(episodeKey, {
+            ...currentProgress,
+            episodes: currentProgress.episodes.map((e) => ({ ...e, watched: true })),
+          });
+        }
+      }
       return { previous };
     },
     onError: (_err, _vars, ctx) => {
@@ -166,12 +266,16 @@ export function useUpsertSeasonEntry(mediaType: MediaType, tmdbId: number, seaso
     },
     onSuccess: (data) => {
       qc.setQueryData(key, data);
+      qc.invalidateQueries({ queryKey: episodeProgressKey(mediaType, tmdbId, seasonNumber) });
+      qc.invalidateQueries({ queryKey: libraryKey(mediaType, tmdbId) });
+      invalidateUserDerived(qc, me.data?.username ?? null);
     },
   });
 }
 
 export function useSetEpisodeWatched(mediaType: MediaType, tmdbId: number, season: number) {
   const qc = useQueryClient();
+  const me = useMe();
   const key = episodeProgressKey(mediaType, tmdbId, season);
   return useMutation({
     mutationFn: ({ episodeNumber, watched }: { episodeNumber: number; watched: boolean }) =>
@@ -198,6 +302,9 @@ export function useSetEpisodeWatched(mediaType: MediaType, tmdbId: number, seaso
       if (ctx?.previous) {
         qc.setQueryData(key, ctx.previous);
       }
+    },
+    onSuccess: () => {
+      invalidateUserDerived(qc, me.data?.username ?? null);
     },
   });
 }

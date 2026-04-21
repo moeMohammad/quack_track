@@ -1,0 +1,104 @@
+package com.quacktrack.service;
+
+import com.quacktrack.dto.response.ActorSummaryResponse;
+import com.quacktrack.dto.response.FeedItemResponse;
+import com.quacktrack.dto.response.FeedMediaSummaryResponse;
+import com.quacktrack.dto.response.PagedResponse;
+import java.sql.Timestamp;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+
+@Service
+public class FeedService {
+
+    private final JdbcTemplate jdbc;
+
+    public FeedService(JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    public PagedResponse<FeedItemResponse> feed(UUID viewerId, String scope, int page, int size) {
+        boolean following = "following".equalsIgnoreCase(scope);
+        int safePage = Math.max(0, page);
+        int safeSize = size <= 0 ? 20 : Math.min(size, 100);
+        int offset = safePage * safeSize;
+
+        if (following && viewerId == null) {
+            return new PagedResponse<>(List.of(), safePage, 0, 0L, 0, true);
+        }
+
+        StringBuilder sql = new StringBuilder("""
+                select
+                  f.feed_item_id, f.feed_item_type, f.actor_id,
+                  u.username as actor_username, u.avatar_url as actor_avatar,
+                  m.media_type as m_type, m.tmdb_id as m_tmdb, m.title as m_title, m.poster_path as m_poster,
+                  f.post_id, f.body, f.activity_type, f.season_number, f.episode_number, f.created_at
+                from public.feed_items_v f
+                join public.users u on u.id = f.actor_id
+                left join public.media m on m.id = f.media_id
+                where (f.feed_item_type = 'post' or f.post_id is null)
+                """);
+
+        List<Object> args = new ArrayList<>();
+        if (following) {
+            sql.append(" and (f.actor_id = ? or f.actor_id in (select followee_id from public.follows where follower_id = ?))");
+            args.add(viewerId);
+            args.add(viewerId);
+        }
+        sql.append(" order by f.created_at desc limit ? offset ?");
+        args.add(safeSize);
+        args.add(offset);
+
+        List<FeedItemResponse> items = jdbc.query(sql.toString(), (rs, idx) -> mapRow(rs), args.toArray());
+
+        // We don't compute total here to avoid an extra query. UI paginates until empty.
+        boolean last = items.size() < safeSize;
+        return new PagedResponse<>(items, safePage, items.size(), (long) items.size(), last ? safePage + 1 : safePage + 2, last);
+    }
+
+    private FeedItemResponse mapRow(java.sql.ResultSet rs) throws java.sql.SQLException {
+        UUID feedId = (UUID) rs.getObject("feed_item_id");
+        String type = rs.getString("feed_item_type");
+        UUID actorId = (UUID) rs.getObject("actor_id");
+        ActorSummaryResponse actor = new ActorSummaryResponse(
+                actorId,
+                rs.getString("actor_username"),
+                rs.getString("actor_avatar")
+        );
+        FeedMediaSummaryResponse media = null;
+        String mediaType = rs.getString("m_type");
+        if (mediaType != null) {
+            media = new FeedMediaSummaryResponse(
+                    mediaType,
+                    rs.getLong("m_tmdb"),
+                    rs.getString("m_title"),
+                    rs.getString("m_poster")
+            );
+        }
+        String body = rs.getString("body");
+        String activityType = rs.getString("activity_type");
+        Integer seasonNumber = (Integer) rs.getObject("season_number");
+        Integer episodeNumber = (Integer) rs.getObject("episode_number");
+        Timestamp createdAt = rs.getTimestamp("created_at");
+        OffsetDateTime createdOffset = createdAt == null
+                ? null
+                : createdAt.toInstant().atOffset(ZoneOffset.UTC);
+
+        return new FeedItemResponse(
+                feedId,
+                type,
+                actor,
+                media,
+                body,
+                activityType,
+                seasonNumber,
+                episodeNumber,
+                createdOffset
+        );
+    }
+}

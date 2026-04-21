@@ -4,9 +4,8 @@ import type { PageId, Theme } from './types';
 import { Navbar } from './components/Navbar';
 import { DuckMark } from './components/DuckMark';
 import { HomePage } from './pages/HomePage';
-import { ProfilePage } from './pages/ProfilePage';
+import { ProfilePage, type ProfileTab } from './pages/ProfilePage';
 import { BrowsePage } from './pages/BrowsePage';
-import { ShowsListPage, MoviesListPage } from './pages/MyListPage';
 import { MediaPage } from './pages/MediaPage';
 import { PersonPage } from './pages/PersonPage';
 import { LoginPage } from './pages/LoginPage';
@@ -19,10 +18,10 @@ const ACCENT_HUE = 60;
 const ACCENT_CHROMA = 0.15;
 
 function pageForPath(pathname: string): PageId {
-  if (pathname === '/profile') return 'profile';
+  if (pathname.startsWith('/profile/shows')) return 'shows';
+  if (pathname.startsWith('/profile/movies')) return 'movies';
+  if (pathname === '/profile' || pathname.startsWith('/profile/')) return 'profile';
   if (pathname === '/browse') return 'browse';
-  if (pathname === '/shows') return 'shows';
-  if (pathname === '/movies') return 'movies';
   if (pathname === '/social') return 'social';
   if (pathname === '/login') return 'login';
   if (pathname === '/signup') return 'signup';
@@ -37,9 +36,9 @@ function pathForPage(page: PageId) {
     case 'browse':
       return '/browse';
     case 'shows':
-      return '/shows';
+      return '/profile/shows';
     case 'movies':
-      return '/movies';
+      return '/profile/movies';
     case 'social':
       return '/social';
     case 'login':
@@ -52,9 +51,15 @@ function pathForPage(page: PageId) {
   }
 }
 
+function ProfileTabRoute({ onNav, requireAuth }: { onNav: (page: PageId) => void; requireAuth?: boolean }) {
+  const { tab } = useParams<{ tab?: string }>();
+  const node = <ProfilePage onNav={onNav} tab={tab as ProfileTab | undefined} />;
+  return requireAuth ? <RequireAuth>{node}</RequireAuth> : node;
+}
+
 function UserProfileRoute({ onNav }: { onNav: (page: PageId) => void }) {
-  const { username } = useParams<{ username: string }>();
-  return <ProfilePage onNav={onNav} username={username} />;
+  const { username, tab } = useParams<{ username: string; tab?: string }>();
+  return <ProfilePage onNav={onNav} username={username} tab={tab as ProfileTab | undefined} />;
 }
 
 function RequireAuth({ children }: { children: React.ReactElement }) {
@@ -73,7 +78,7 @@ function App() {
   const navigate = useNavigate();
   const [theme, setTheme] = useState<Theme>(() => {
     const stored = localStorage.getItem(STORAGE_THEME);
-    return stored === 'dark' ? 'dark' : 'light';
+    return stored === 'light' ? 'light' : 'dark';
   });
 
   useEffect(() => {
@@ -114,23 +119,11 @@ function App() {
             </RequireAuth>
           }
         />
+        <Route path="/profile/:tab" element={<ProfileTabRoute onNav={nav} requireAuth />} />
         <Route path="/u/:username" element={<UserProfileRoute onNav={nav} />} />
-        <Route
-          path="/shows"
-          element={
-            <RequireAuth>
-              <ShowsListPage onNav={nav} />
-            </RequireAuth>
-          }
-        />
-        <Route
-          path="/movies"
-          element={
-            <RequireAuth>
-              <MoviesListPage onNav={nav} />
-            </RequireAuth>
-          }
-        />
+        <Route path="/u/:username/:tab" element={<UserProfileRoute onNav={nav} />} />
+        <Route path="/shows" element={<Navigate to="/profile/shows" replace />} />
+        <Route path="/movies" element={<Navigate to="/profile/movies" replace />} />
         <Route path="/browse" element={<BrowsePage />} />
         <Route path="/social" element={<SocialPage onNav={nav} />} />
         <Route path="/media/:mediaType/:tmdbId" element={<MediaPage />} />
