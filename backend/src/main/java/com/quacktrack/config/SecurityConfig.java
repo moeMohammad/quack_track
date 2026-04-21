@@ -47,6 +47,8 @@ public class SecurityConfig {
                         .requestMatchers("/api/search/**", "/api/media/**", "/api/people/**").permitAll()
                         .requestMatchers("/api/auth/me", "/api/auth/logout").authenticated()
                         .requestMatchers("/api/library/**").authenticated()
+                        .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/users/*").permitAll()
+                        .requestMatchers("/api/users/**").authenticated()
                         .anyRequest().permitAll()
                 )
                 .headers(headers -> headers.frameOptions(Customizer.withDefaults()));

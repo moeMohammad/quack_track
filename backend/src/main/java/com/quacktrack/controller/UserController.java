@@ -1,0 +1,55 @@
+package com.quacktrack.controller;
+
+import com.quacktrack.dto.response.UserProfileResponse;
+import com.quacktrack.security.SessionPrincipal;
+import com.quacktrack.service.UserProfileService;
+import java.util.UUID;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
+
+@RestController
+@RequestMapping("/api/users")
+public class UserController {
+
+    private final UserProfileService userProfileService;
+
+    public UserController(UserProfileService userProfileService) {
+        this.userProfileService = userProfileService;
+    }
+
+    @GetMapping("/{username}")
+    public UserProfileResponse getProfile(@PathVariable String username, Authentication authentication) {
+        return userProfileService.getProfile(username, viewerIdOrNull(authentication));
+    }
+
+    @PostMapping("/{username}/follow")
+    public UserProfileResponse follow(@PathVariable String username, Authentication authentication) {
+        return userProfileService.follow(username, requireViewerId(authentication));
+    }
+
+    @DeleteMapping("/{username}/follow")
+    public UserProfileResponse unfollow(@PathVariable String username, Authentication authentication) {
+        return userProfileService.unfollow(username, requireViewerId(authentication));
+    }
+
+    private UUID viewerIdOrNull(Authentication authentication) {
+        if (authentication != null && authentication.getPrincipal() instanceof SessionPrincipal principal) {
+            return principal.userId();
+        }
+        return null;
+    }
+
+    private UUID requireViewerId(Authentication authentication) {
+        if (authentication == null || !(authentication.getPrincipal() instanceof SessionPrincipal principal)) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        return principal.userId();
+    }
+}

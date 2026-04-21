@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import type { PageId, Theme } from './types';
 import { Navbar } from './components/Navbar';
 import { DuckMark } from './components/DuckMark';
@@ -50,6 +50,11 @@ function pathForPage(page: PageId) {
     default:
       return '/';
   }
+}
+
+function UserProfileRoute({ onNav }: { onNav: (page: PageId) => void }) {
+  const { username } = useParams<{ username: string }>();
+  return <ProfilePage onNav={onNav} username={username} />;
 }
 
 function RequireAuth({ children }: { children: React.ReactElement }) {
@@ -109,6 +114,7 @@ function App() {
             </RequireAuth>
           }
         />
+        <Route path="/u/:username" element={<UserProfileRoute onNav={nav} />} />
         <Route
           path="/shows"
           element={
