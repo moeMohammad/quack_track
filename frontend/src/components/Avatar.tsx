@@ -2,10 +2,11 @@ interface Props {
   name: string;
   hue?: number;
   size?: number;
+  imageUrl?: string | null;
   onClick?: () => void;
 }
 
-export function Avatar({ name, hue = 28, size = 32, onClick }: Props) {
+export function Avatar({ name, hue = 28, size = 32, imageUrl, onClick }: Props) {
   const initials = (name || '??').slice(0, 2).toUpperCase();
   return (
     <div
@@ -15,6 +16,7 @@ export function Avatar({ name, hue = 28, size = 32, onClick }: Props) {
         height: size,
         borderRadius: '50%',
         background: `oklch(55% 0.08 ${hue})`,
+        overflow: 'hidden',
         display: 'inline-flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -25,7 +27,20 @@ export function Avatar({ name, hue = 28, size = 32, onClick }: Props) {
         cursor: onClick ? 'pointer' : 'default',
       }}
     >
-      {initials}
+      {imageUrl ? (
+        <img
+          src={imageUrl}
+          alt={name}
+          style={{
+            width: '100%',
+            height: '100%',
+            objectFit: 'cover',
+            display: 'block',
+          }}
+        />
+      ) : (
+        initials
+      )}
     </div>
   );
 }

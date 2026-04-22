@@ -891,7 +891,7 @@ function CommunityReviewsSection({
           {reviews.map((r) => (
             <div key={r.id} className="card" style={{ padding: 18 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
-                <Avatar name={r.username} hue={(r.id * 47) % 360} size={32} />
+                <Avatar name={r.username} imageUrl={r.avatarUrl} hue={(r.id * 47) % 360} size={32} />
                 <div style={{ flex: 1 }}>
                   <div style={{ fontSize: 13, fontWeight: 600 }}>{r.username}</div>
                   <div style={{ fontSize: 11, color: 'var(--text-mute)' }}>{r.timeAgo}</div>

@@ -54,8 +54,10 @@ describe('ProfilePage media editing', () => {
   test('shows avatar and banner edit controls on your own profile', async () => {
     renderProfilePage();
 
-    expect(await screen.findByRole('button', { name: 'Edit banner' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Edit avatar' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Change banner image' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Change avatar image' })).toBeInTheDocument();
+    expect(screen.queryByText('Edit banner')).not.toBeInTheDocument();
+    expect(screen.queryByText('Edit avatar')).not.toBeInTheDocument();
     expect(screen.getByLabelText('Choose avatar image')).toBeInTheDocument();
     expect(screen.getByLabelText('Choose banner image')).toBeInTheDocument();
   });
@@ -82,14 +84,14 @@ describe('ProfilePage media editing', () => {
 
     renderProfilePage();
 
-    await screen.findByRole('button', { name: 'Edit avatar' });
+    await screen.findByRole('button', { name: 'Change avatar image' });
 
     const input = screen.getByLabelText('Choose avatar image') as HTMLInputElement;
     await user.upload(input, new File(['source'], 'avatar.png', { type: 'image/png' }));
 
-    expect(await screen.findByRole('dialog', { name: 'Edit avatar image' })).toBeInTheDocument();
+    expect(await screen.findByRole('dialog', { name: 'Edit image' })).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Save avatar' }));
+    await user.click(screen.getByRole('button', { name: 'Apply' }));
 
     await waitFor(() => {
       expect(profileApiMocks.createProfileMediaUpload).toHaveBeenCalledWith({

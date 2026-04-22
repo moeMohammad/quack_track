@@ -309,7 +309,12 @@ export function Navbar({ current, onNav, theme, onToggleTheme }: Props) {
                 aria-haspopup="menu"
                 aria-expanded={menuOpen}
               >
-                <Avatar name={meQuery.data.username} hue={28} size={30} />
+                <Avatar
+                  name={meQuery.data.username}
+                  imageUrl={meQuery.data.avatarUrl}
+                  hue={28}
+                  size={30}
+                />
               </button>
               {menuOpen && (
                 <div

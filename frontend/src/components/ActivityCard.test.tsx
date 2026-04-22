@@ -33,4 +33,33 @@ describe('ActivityCard', () => {
     expect(screen.queryByText('**test**')).not.toBeInTheDocument();
     expect(screen.queryByText('||I am testing||')).not.toBeInTheDocument();
   });
+
+  test('renders the actor avatar image when avatarUrl is available', () => {
+    const item: FeedItem = {
+      id: 'post-2',
+      feedItemType: 'post',
+      actor: {
+        id: 'user-2',
+        username: 'reviewer',
+        avatarUrl: 'https://cdn.quacktrack.test/users/user-2/profile/avatar.webp',
+      },
+      media: null,
+      body: 'Avatar check',
+      activityType: null,
+      seasonNumber: null,
+      episodeNumber: null,
+      createdAt: '2026-04-22T18:00:00Z',
+    };
+
+    render(
+      <MemoryRouter>
+        <ActivityCard item={item} />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByAltText('reviewer')).toHaveAttribute(
+      'src',
+      'https://cdn.quacktrack.test/users/user-2/profile/avatar.webp',
+    );
+  });
 });

@@ -103,7 +103,7 @@ export function ActivityCard({ item }: { item: FeedItem }) {
         </div>
 
         <div>
-          <Avatar name={item.actor.username} hue={28} size={24} />
+          <Avatar name={item.actor.username} imageUrl={item.actor.avatarUrl} hue={28} size={24} />
         </div>
       </div>
 

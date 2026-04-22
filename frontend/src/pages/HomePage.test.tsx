@@ -56,6 +56,25 @@ describe('HomePage status composer', () => {
     expect(await screen.findByText('Server said no.')).toBeInTheDocument();
     expect(textarea).toHaveValue('**hello**');
   });
+
+  test('uses the signed-in avatar image in the composer and markdown preview', async () => {
+    const user = userEvent.setup();
+    mockHomeApi({
+      avatarUrl: 'https://cdn.quacktrack.test/users/user-1/profile/avatar.webp',
+    });
+
+    renderHomePage();
+
+    await screen.findByText('No activity from people you follow');
+    expect(screen.getByAltText('duckfan')).toHaveAttribute(
+      'src',
+      'https://cdn.quacktrack.test/users/user-1/profile/avatar.webp',
+    );
+
+    await user.type(screen.getByPlaceholderText('Write a status…'), 'hello');
+
+    expect(screen.getAllByAltText('duckfan')).toHaveLength(2);
+  });
 });
 
 function renderHomePage() {
@@ -79,7 +98,7 @@ function renderHomePage() {
   );
 }
 
-function mockHomeApi(options: { failPostMessage?: string } = {}) {
+function mockHomeApi(options: { failPostMessage?: string; avatarUrl?: string | null } = {}) {
   let feedItems: Array<{
     id: string;
     feedItemType: 'post';
@@ -107,7 +126,7 @@ function mockHomeApi(options: { failPostMessage?: string } = {}) {
         email: 'duck@example.com',
         username: 'duckfan',
         bio: '',
-        avatarUrl: null,
+        avatarUrl: options.avatarUrl ?? null,
         bannerUrl: null,
       });
     }

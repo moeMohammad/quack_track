@@ -2,10 +2,12 @@ import { useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import type { NavFn } from '../types';
+import type { PagedResponse, MediaReview } from '../types';
 import { MarkdownContent } from '../components/MarkdownContent';
 import { MarkdownToolbar } from '../components/MarkdownToolbar';
 import { useMe, useUpdateMe } from '../auth/queryHooks';
 import { useFollowUser, useUnfollowUser, useUserProfile } from '../users/queryHooks';
+import type { FeedItem } from '../feed/api';
 import {
   useMarkNextEpisode,
   useNextAiredEpisode,
@@ -124,10 +126,10 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
       });
 
       queryClient.setQueryData(['auth', 'me'], updatedUser);
-      queryClient.setQueryData<UserProfile>(
-        ['user-profile', updatedUser.username.toLowerCase()],
+      queryClient.setQueriesData<UserProfile>(
+        { queryKey: ['user-profile'] },
         (current) =>
-          current
+          current && current.id === updatedUser.id
             ? {
                 ...current,
                 avatarUrl: updatedUser.avatarUrl,
@@ -135,6 +137,46 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
               }
             : current,
       );
+
+      if (slot === 'avatar') {
+        queryClient.setQueriesData<PagedResponse<FeedItem>>(
+          { queryKey: ['feed'] },
+          (current) =>
+            current
+              ? {
+                  ...current,
+                  content: current.content.map((item) =>
+                    item.actor.id === updatedUser.id
+                      ? {
+                          ...item,
+                          actor: {
+                            ...item.actor,
+                            avatarUrl: updatedUser.avatarUrl,
+                          },
+                        }
+                      : item,
+                  ),
+                }
+              : current,
+        );
+        queryClient.setQueriesData<PagedResponse<MediaReview>>(
+          { queryKey: ['catalog', 'reviews'] },
+          (current) =>
+            current
+              ? {
+                  ...current,
+                  content: current.content.map((review) =>
+                    review.username.toLowerCase() === updatedUser.username.toLowerCase()
+                      ? {
+                          ...review,
+                          avatarUrl: updatedUser.avatarUrl,
+                        }
+                      : review,
+                  ),
+                }
+              : current,
+        );
+      }
 
       closeEditor();
     } catch (error) {
@@ -185,11 +227,25 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
             />
             <button
               type="button"
-              className="btn"
+              className="btn btn-ghost"
+              aria-label="Change banner image"
+              title="Change banner image"
               onClick={() => bannerInputRef.current?.click()}
-              style={{ position: 'absolute', top: 16, right: 16, zIndex: 2 }}
+              style={{
+                position: 'absolute',
+                top: 16,
+                right: 16,
+                zIndex: 2,
+                width: 32,
+                height: 32,
+                padding: 0,
+                background: 'transparent',
+                border: 'none',
+                color: '#fff',
+                filter: 'drop-shadow(0 1px 4px rgba(0,0,0,0.75))',
+              }}
             >
-              Edit banner
+              <PencilIcon />
             </button>
           </>
         )}
@@ -244,18 +300,25 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
                 />
                 <button
                   type="button"
-                  className="btn"
+                  className="btn btn-ghost"
+                  aria-label="Change avatar image"
+                  title="Change avatar image"
                   onClick={() => avatarInputRef.current?.click()}
                   style={{
                     position: 'absolute',
                     right: 6,
                     bottom: 6,
-                    padding: '6px 10px',
-                    fontSize: 12,
+                    width: 32,
+                    height: 32,
+                    padding: 0,
                     zIndex: 2,
+                    background: 'transparent',
+                    border: 'none',
+                    color: '#fff',
+                    filter: 'drop-shadow(0 1px 4px rgba(0,0,0,0.8))',
                   }}
                 >
-                  Edit avatar
+                  <PencilIcon />
                 </button>
               </>
             )}
@@ -356,6 +419,25 @@ function ProfileActions({ username, isFollowing }: { username: string; isFollowi
         {isFollowing ? 'Following' : 'Follow'}
       </button>
     </div>
+  );
+}
+
+function PencilIcon() {
+  return (
+    <svg
+      width="19"
+      height="19"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.1"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="m15.2 5.2 3.6 3.6" />
+      <path d="m4 20 4.1-1 9.8-9.8a2.5 2.5 0 1 0-3.5-3.5L4.6 15.5 4 20Z" />
+    </svg>
   );
 }
 

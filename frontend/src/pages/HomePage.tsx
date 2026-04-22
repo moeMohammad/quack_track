@@ -29,6 +29,7 @@ const MAX_LEN = 280;
 export function HomePage({ onNav }: Props) {
   const me = useMe();
   const username = me.data?.username ?? '';
+  const avatarUrl = me.data?.avatarUrl ?? null;
   const [feedTab, setFeedTab] = useState<FeedTab>('following');
 
   return (
@@ -87,7 +88,7 @@ export function HomePage({ onNav }: Props) {
           </div>
 
           <div style={{ marginBottom: 20 }}>
-            <StatusComposer username={username} />
+            <StatusComposer username={username} avatarUrl={avatarUrl} />
           </div>
 
           <FeedList tab={feedTab} onNav={onNav} />
@@ -320,7 +321,7 @@ function AiringCard({ item }: { item: AiringSoonItem }) {
   );
 }
 
-function StatusComposer({ username }: { username: string }) {
+function StatusComposer({ username, avatarUrl }: { username: string; avatarUrl: string | null }) {
   const [draft, setDraft] = useState('');
   const [error, setError] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -342,7 +343,7 @@ function StatusComposer({ username }: { username: string }) {
       className="card"
       style={{ padding: 14, display: 'flex', gap: 12, alignItems: 'flex-start' }}
     >
-      <Avatar name={username || '??'} hue={28} size={36} />
+      <Avatar name={username || '??'} imageUrl={avatarUrl} hue={28} size={36} />
       <div style={{ flex: 1, minWidth: 0 }}>
         <textarea
           ref={textareaRef}
@@ -437,7 +438,7 @@ function StatusComposer({ username }: { username: string }) {
                   marginBottom: 10,
                 }}
               >
-                <Avatar name={username || '??'} hue={28} size={32} />
+                <Avatar name={username || '??'} imageUrl={avatarUrl} hue={28} size={32} />
                 <div
                   style={{
                     color: 'var(--accent)',
