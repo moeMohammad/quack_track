@@ -50,6 +50,7 @@ public class SecurityConfig {
                         .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/feed").permitAll()
                         .requestMatchers(org.springframework.http.HttpMethod.POST, "/api/feed").authenticated()
                         .requestMatchers("/api/auth/me", "/api/auth/logout").authenticated()
+                        .requestMatchers("/api/profile-media/**").authenticated()
                         .requestMatchers("/api/library/**").authenticated()
                         .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/users/*", "/api/users/*/library").permitAll()
                         .requestMatchers("/api/users/**").authenticated()

@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import type { NavFn } from '../types';
 import { MarkdownContent } from '../components/MarkdownContent';
@@ -14,9 +15,17 @@ import {
 import type { LibraryEntryDetail, LibrarySeasonSummary, LibraryStatus } from '../library/api';
 import { tmdbImageUrl } from '../catalog/utils';
 import { posterHatch } from '../utils';
-import type { ProfileStats } from '../users/api';
+import type { ProfileStats, UserProfile } from '../users/api';
+import {
+  completeProfileMediaUpload,
+  createProfileMediaUpload,
+  uploadProfileMediaBlob,
+  type ProfileMediaSlot,
+} from '../profile/api';
+import { ProfileMediaEditor } from '../profile/ProfileMediaEditor';
 
 const BIO_MAX_LENGTH = 280;
+const ACCEPTED_PROFILE_MEDIA_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
 export type ProfileTab = 'overview' | 'shows' | 'movies' | 'stats' | 'social' | 'reviews';
 
@@ -29,6 +38,11 @@ function formatJoinedDate(iso: string): string {
   return Number.isNaN(date.getTime()) ? '—' : JOINED_FORMAT.format(date);
 }
 
+interface ProfileMediaEditorState {
+  slot: ProfileMediaSlot;
+  sourceUrl: string;
+}
+
 interface Props {
   onNav: NavFn;
   username?: string;
@@ -37,6 +51,7 @@ interface Props {
 
 export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const tab: ProfileTab = tabProp && PROFILE_TABS.includes(tabProp) ? tabProp : 'overview';
   const setTab = (next: ProfileTab) => {
     const base = username ? `/u/${encodeURIComponent(username)}` : '/profile';
@@ -51,6 +66,83 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
   const isSelf = profile?.isSelf ?? (!username || username.toLowerCase() === viewerUsername?.toLowerCase());
   const displayName = user?.username || '—';
   const avatarInitials = user?.username ? user.username.slice(0, 2).toUpperCase() : '··';
+  const avatarInputRef = useRef<HTMLInputElement>(null);
+  const bannerInputRef = useRef<HTMLInputElement>(null);
+  const [editor, setEditor] = useState<ProfileMediaEditorState | null>(null);
+  const [mediaError, setMediaError] = useState<string | null>(null);
+  const [savingMedia, setSavingMedia] = useState(false);
+
+  const closeEditor = () => {
+    if (editor) {
+      URL.revokeObjectURL(editor.sourceUrl);
+    }
+    setEditor(null);
+    setMediaError(null);
+  };
+
+  const openEditor = (slot: ProfileMediaSlot, file: File | null) => {
+    if (!file) {
+      return;
+    }
+    if (!ACCEPTED_PROFILE_MEDIA_TYPES.has(file.type)) {
+      setMediaError('Choose a JPG, PNG, or WebP image.');
+      return;
+    }
+    if (editor) {
+      URL.revokeObjectURL(editor.sourceUrl);
+    }
+    setMediaError(null);
+    setEditor({
+      slot,
+      sourceUrl: URL.createObjectURL(file),
+    });
+  };
+
+  const onAvatarFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    openEditor('avatar', event.currentTarget.files?.[0] ?? null);
+    event.currentTarget.value = '';
+  };
+
+  const onBannerFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    openEditor('banner', event.currentTarget.files?.[0] ?? null);
+    event.currentTarget.value = '';
+  };
+
+  const saveProfileMedia = async (slot: ProfileMediaSlot, blob: Blob) => {
+    setSavingMedia(true);
+    setMediaError(null);
+    try {
+      const upload = await createProfileMediaUpload({
+        slot,
+        contentType: blob.type || 'image/webp',
+        fileSize: blob.size,
+      });
+      await uploadProfileMediaBlob(upload.uploadUrl, blob, upload.uploadHeaders);
+      const updatedUser = await completeProfileMediaUpload({
+        slot,
+        objectKey: upload.objectKey,
+      });
+
+      queryClient.setQueryData(['auth', 'me'], updatedUser);
+      queryClient.setQueryData<UserProfile>(
+        ['user-profile', updatedUser.username.toLowerCase()],
+        (current) =>
+          current
+            ? {
+                ...current,
+                avatarUrl: updatedUser.avatarUrl,
+                bannerUrl: updatedUser.bannerUrl,
+              }
+            : current,
+      );
+
+      closeEditor();
+    } catch (error) {
+      setMediaError(error instanceof Error ? error.message : 'Could not update profile image');
+    } finally {
+      setSavingMedia(false);
+    }
+  };
 
 
   return (
@@ -64,12 +156,42 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
           overflow: 'hidden',
         }}
       >
+        {!user?.bannerUrl && (
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              background:
+                'linear-gradient(135deg, oklch(28% 0.03 240) 0%, oklch(34% 0.05 75) 100%)',
+            }}
+          />
+        )}
         {user?.bannerUrl && (
           <img
             src={user.bannerUrl}
             alt=""
             style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }}
           />
+        )}
+        {isSelf && (
+          <>
+            <input
+              ref={bannerInputRef}
+              aria-label="Choose banner image"
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              onChange={onBannerFileChange}
+              style={{ display: 'none' }}
+            />
+            <button
+              type="button"
+              className="btn"
+              onClick={() => bannerInputRef.current?.click()}
+              style={{ position: 'absolute', top: 16, right: 16, zIndex: 2 }}
+            >
+              Edit banner
+            </button>
+          </>
         )}
       </div>
 
@@ -84,6 +206,7 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
               background: 'var(--bg-elev)',
               overflow: 'hidden',
               flexShrink: 0,
+              position: 'relative',
             }}
           >
             {user?.avatarUrl ? (
@@ -109,12 +232,44 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
                 {avatarInitials}
               </div>
             )}
+            {isSelf && (
+              <>
+                <input
+                  ref={avatarInputRef}
+                  aria-label="Choose avatar image"
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  onChange={onAvatarFileChange}
+                  style={{ display: 'none' }}
+                />
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => avatarInputRef.current?.click()}
+                  style={{
+                    position: 'absolute',
+                    right: 6,
+                    bottom: 6,
+                    padding: '6px 10px',
+                    fontSize: 12,
+                    zIndex: 2,
+                  }}
+                >
+                  Edit avatar
+                </button>
+              </>
+            )}
           </div>
           <div style={{ flex: 1, paddingBottom: 8 }}>
             <h1 style={{ margin: 0, fontSize: 30, fontWeight: 700, letterSpacing: '-0.02em' }}>
               {displayName}
             </h1>
             {user && (isSelf ? <EditableBio bio={user.bio} /> : <ReadOnlyBio bio={user.bio} />)}
+            {isSelf && mediaError && !editor && (
+              <div style={{ margin: '0 0 10px', fontSize: 12, color: 'salmon' }}>
+                {mediaError}
+              </div>
+            )}
             {profile && (
               <div style={{ display: 'flex', gap: 14, fontSize: 12, color: 'var(--text-mute)' }}>
                 <span>Joined {formatJoinedDate(profile.createdAt)}</span>
@@ -168,6 +323,17 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
         {tab === 'social' && <SocialTab />}
         {tab === 'reviews' && <ReviewsTab />}
       </div>
+
+      {editor && (
+        <ProfileMediaEditor
+          slot={editor.slot}
+          sourceUrl={editor.sourceUrl}
+          saving={savingMedia}
+          error={mediaError}
+          onCancel={closeEditor}
+          onSave={saveProfileMedia}
+        />
+      )}
     </div>
   );
 }
