@@ -6,7 +6,7 @@ import { MarkdownContent } from '../components/MarkdownContent';
 import { MarkdownToolbar } from '../components/MarkdownToolbar';
 import { ActivityCard } from '../components/ActivityCard';
 import { useMe } from '../auth/queryHooks';
-import { useFeed } from '../feed/queryHooks';
+import { useCreatePost, useFeed } from '../feed/queryHooks';
 import {
   useAiringSoon,
   useMarkNextEpisode,
@@ -322,11 +322,19 @@ function AiringCard({ item }: { item: AiringSoonItem }) {
 
 function StatusComposer({ username }: { username: string }) {
   const [draft, setDraft] = useState('');
+  const [error, setError] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const createPost = useCreatePost();
 
-  const handlePost = () => {
+  const handlePost = async () => {
     if (!draft.trim()) return;
-    setDraft('');
+    setError(null);
+    try {
+      await createPost.mutateAsync(draft);
+      setDraft('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not post right now.');
+    }
   };
 
   return (
@@ -339,7 +347,10 @@ function StatusComposer({ username }: { username: string }) {
         <textarea
           ref={textareaRef}
           value={draft}
-          onChange={(e) => setDraft(e.target.value.slice(0, MAX_LEN))}
+          onChange={(e) => {
+            if (error) setError(null);
+            setDraft(e.target.value.slice(0, MAX_LEN));
+          }}
           placeholder="Write a status…"
           style={{
             width: '100%',
@@ -378,13 +389,26 @@ function StatusComposer({ username }: { username: string }) {
                 type="button"
                 className="btn btn-primary"
                 style={{ padding: '6px 14px' }}
+                disabled={createPost.isPending || !draft.trim()}
                 onClick={handlePost}
               >
-                Post
+                {createPost.isPending ? 'Posting…' : 'Post'}
               </button>
             </div>
           )}
         </div>
+        {error && (
+          <div
+            role="alert"
+            style={{
+              marginTop: 10,
+              fontSize: 12,
+              color: '#f2a4a4',
+            }}
+          >
+            {error}
+          </div>
+        )}
         {draft.trim() && (
           <div style={{ marginTop: 16 }}>
             <div

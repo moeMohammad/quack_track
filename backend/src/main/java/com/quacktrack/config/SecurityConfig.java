@@ -37,6 +37,8 @@ public class SecurityConfig {
                 .cors(Customizer.withDefaults())
                 .formLogin(AbstractHttpConfigurer::disable)
                 .httpBasic(AbstractHttpConfigurer::disable)
+                .exceptionHandling(exceptions -> exceptions.authenticationEntryPoint((request, response, authException) ->
+                        response.sendError(org.springframework.http.HttpStatus.UNAUTHORIZED.value())))
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .addFilterBefore(
                         new SessionAuthenticationFilter(sessionService, authProperties.cookieName()),
@@ -46,6 +48,7 @@ public class SecurityConfig {
                         .requestMatchers("/api/auth/register", "/api/auth/login").permitAll()
                         .requestMatchers("/api/search/**", "/api/media/**", "/api/people/**").permitAll()
                         .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/feed").permitAll()
+                        .requestMatchers(org.springframework.http.HttpMethod.POST, "/api/feed").authenticated()
                         .requestMatchers("/api/auth/me", "/api/auth/logout").authenticated()
                         .requestMatchers("/api/library/**").authenticated()
                         .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/users/*", "/api/users/*/library").permitAll()

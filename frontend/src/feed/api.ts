@@ -29,17 +29,43 @@ export interface FeedItem {
   createdAt: string;
 }
 
-async function apiFetch<T>(path: string): Promise<T> {
+async function parseError(response: Response): Promise<string> {
+  try {
+    const payload = (await response.json()) as { message?: string };
+    return payload.message || response.statusText || 'Request failed';
+  } catch {
+    return response.statusText || 'Request failed';
+  }
+}
+
+async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     credentials: 'include',
-    headers: { Accept: 'application/json' },
+    headers: {
+      Accept: 'application/json',
+      ...(init?.headers ?? {}),
+    },
+    ...init,
   });
   if (!response.ok) {
-    throw new Error(response.statusText || 'Request failed');
+    throw new Error(await parseError(response));
+  }
+  if (response.status === 204) {
+    return undefined as T;
   }
   return (await response.json()) as T;
 }
 
 export function listFeed(scope: FeedScope, page = 0, size = 20) {
   return apiFetch<PagedResponse<FeedItem>>(`/api/feed?scope=${scope}&page=${page}&size=${size}`);
+}
+
+export function createPost(body: string) {
+  return apiFetch<FeedItem>('/api/feed', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ body }),
+  });
 }
