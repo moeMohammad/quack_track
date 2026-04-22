@@ -14,6 +14,7 @@ import {
   useUserLibrary,
 } from '../library/queryHooks';
 import type { AiringSoonItem, LibraryEntryDetail } from '../library/api';
+import { timeUntilAir } from '../library/airDates';
 import { tmdbImageUrl } from '../catalog/utils';
 import { posterHatch } from '../utils';
 
@@ -268,19 +269,6 @@ function AiringSoonSection({ username }: { username: string }) {
       )}
     </section>
   );
-}
-
-function timeUntilAir(airDate: string): string {
-  // Treat air date as start-of-day in local time
-  const target = new Date(`${airDate}T00:00:00`).getTime();
-  const diff = target - Date.now();
-  if (diff <= 0) return 'Today';
-  const minutes = Math.floor(diff / 60_000);
-  const hours = Math.floor(minutes / 60);
-  const days = Math.floor(hours / 24);
-  if (days > 0) return `${days}d ${hours % 24}h ${minutes % 60}m`;
-  if (hours > 0) return `${hours}h ${minutes % 60}m`;
-  return `${minutes}m`;
 }
 
 function AiringCard({ item }: { item: AiringSoonItem }) {
@@ -577,4 +565,3 @@ function InProgressCard({ entry }: { entry: LibraryEntryDetail }) {
     </Link>
   );
 }
-

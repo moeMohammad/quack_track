@@ -21,6 +21,7 @@ import {
   useUpsertLibraryItem,
   useUpsertSeasonEntry,
 } from '../library/queryHooks';
+import { isEpisodeUnaired } from '../library/airDates';
 import type { LibraryStatus } from '../library/api';
 import type { MediaReview, MediaType } from '../types';
 
@@ -125,16 +126,11 @@ export function MediaPage() {
   const episodes = episodesQuery.data || [];
   const seasonWatched = watchedSet.size;
   const seasonTotal = episodes.length;
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  const now = new Date();
   const showCanBeCompleted = isTv
     ? detail.status === 'Ended' || detail.status === 'Canceled'
     : detail.status === 'Released';
-  const hasUnairedEpisode = episodes.some((ep) => {
-    if (!ep.airDate) return true;
-    const air = new Date(ep.airDate);
-    return Number.isNaN(air.getTime()) ? false : air > today;
-  });
+  const hasUnairedEpisode = episodes.some((ep) => isEpisodeUnaired(ep.airDate, now));
   const seasonCanBeCompleted = !hasUnairedEpisode && episodes.length > 0;
   const seasonEntry = seasonEntryQuery.data;
   const seasonStatus = seasonEntry?.status ?? '';
@@ -656,11 +652,7 @@ export function MediaPage() {
 
                   {episodes.map((episode, index) => {
                     const watched = watchedSet.has(episode.episodeNumber);
-                    const unaired = (() => {
-                      if (!episode.airDate) return true;
-                      const air = new Date(episode.airDate);
-                      return Number.isNaN(air.getTime()) ? false : air > today;
-                    })();
+                    const unaired = isEpisodeUnaired(episode.airDate, now);
                     const interactive = loggedIn && !unaired;
                     return (
                       <div

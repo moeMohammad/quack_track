@@ -174,7 +174,7 @@ export interface AiringSoonItem {
   posterPath: string | null;
   seasonNumber: number;
   episodeNumber: number;
-  airDate: string;
+  airDate: string | null;
 }
 
 export function listAiringSoon() {
