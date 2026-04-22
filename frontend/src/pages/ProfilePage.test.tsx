@@ -1,0 +1,195 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { ProfilePage } from './ProfilePage';
+import type { ProfileMediaUploadTarget } from '../profile/api';
+
+const fetchMock = vi.fn<typeof fetch>();
+const nativeUrl = URL;
+
+const profileApiMocks = vi.hoisted(() => ({
+  createProfileMediaUpload: vi.fn(),
+  uploadProfileMediaBlob: vi.fn(),
+  completeProfileMediaUpload: vi.fn(),
+}));
+
+const cropMocks = vi.hoisted(() => ({
+  renderProfileMediaBlob: vi.fn(),
+}));
+
+vi.mock('../profile/api', () => ({
+  createProfileMediaUpload: profileApiMocks.createProfileMediaUpload,
+  uploadProfileMediaBlob: profileApiMocks.uploadProfileMediaBlob,
+  completeProfileMediaUpload: profileApiMocks.completeProfileMediaUpload,
+}));
+
+vi.mock('../profile/cropImage', async () => {
+  const actual = await vi.importActual<typeof import('../profile/cropImage')>('../profile/cropImage');
+  return {
+    ...actual,
+    renderProfileMediaBlob: cropMocks.renderProfileMediaBlob,
+  };
+});
+
+describe('ProfilePage media editing', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal('URL', class extends nativeUrl {
+      static createObjectURL = vi.fn(() => 'blob:duck');
+      static revokeObjectURL = vi.fn();
+    });
+    profileApiMocks.createProfileMediaUpload.mockReset();
+    profileApiMocks.uploadProfileMediaBlob.mockReset();
+    profileApiMocks.completeProfileMediaUpload.mockReset();
+    cropMocks.renderProfileMediaBlob.mockReset();
+    mockProfileApi();
+  });
+
+  afterEach(() => {
+    fetchMock.mockReset();
+  });
+
+  test('shows avatar and banner edit controls on your own profile', async () => {
+    renderProfilePage();
+
+    expect(await screen.findByRole('button', { name: 'Change banner image' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Change avatar image' })).toBeInTheDocument();
+    expect(screen.queryByText('Edit banner')).not.toBeInTheDocument();
+    expect(screen.queryByText('Edit avatar')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Choose avatar image')).toBeInTheDocument();
+    expect(screen.getByLabelText('Choose banner image')).toBeInTheDocument();
+  });
+
+  test('uploads a cropped avatar and refreshes the rendered profile image', async () => {
+    const user = userEvent.setup();
+    const blob = new Blob(['duck'], { type: 'image/webp' });
+    cropMocks.renderProfileMediaBlob.mockResolvedValue(blob);
+    profileApiMocks.createProfileMediaUpload.mockResolvedValue({
+      objectKey: 'users/user-1/profile/avatar/new-avatar.webp',
+      publicUrl: 'https://cdn.quacktrack.test/users/user-1/profile/avatar/new-avatar.webp',
+      uploadUrl: 'https://upload.quacktrack.test/avatar',
+      uploadHeaders: { 'Content-Type': 'image/webp' },
+    } satisfies ProfileMediaUploadTarget);
+    profileApiMocks.uploadProfileMediaBlob.mockResolvedValue(undefined);
+    profileApiMocks.completeProfileMediaUpload.mockResolvedValue({
+      id: 'user-1',
+      email: 'duck@example.com',
+      username: 'duckfan',
+      bio: '',
+      avatarUrl: 'https://cdn.quacktrack.test/users/user-1/profile/avatar/new-avatar.webp',
+      bannerUrl: null,
+    });
+
+    renderProfilePage();
+
+    await screen.findByRole('button', { name: 'Change avatar image' });
+
+    const input = screen.getByLabelText('Choose avatar image') as HTMLInputElement;
+    await user.upload(input, new File(['source'], 'avatar.png', { type: 'image/png' }));
+
+    expect(await screen.findByRole('dialog', { name: 'Edit image' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Apply' }));
+
+    await waitFor(() => {
+      expect(profileApiMocks.createProfileMediaUpload).toHaveBeenCalledWith({
+        slot: 'avatar',
+        contentType: 'image/webp',
+        fileSize: 4,
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByAltText('duckfan')).toHaveAttribute(
+        'src',
+        'https://cdn.quacktrack.test/users/user-1/profile/avatar/new-avatar.webp',
+      );
+    });
+  });
+});
+
+function renderProfilePage() {
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
+      mutations: { retry: false },
+    },
+  });
+
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter>
+        <ProfilePage onNav={() => {}} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+function mockProfileApi() {
+  fetchMock.mockImplementation(async (input) => {
+    const requestUrl =
+      typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.toString()
+          : input.url;
+    const url = new URL(requestUrl, 'http://localhost');
+
+    if (url.pathname === '/api/auth/me') {
+      return jsonResponse({
+        id: 'user-1',
+        email: 'duck@example.com',
+        username: 'duckfan',
+        bio: '',
+        avatarUrl: null,
+        bannerUrl: null,
+      });
+    }
+
+    if (url.pathname === '/api/users/duckfan') {
+      return jsonResponse({
+        id: 'user-1',
+        username: 'duckfan',
+        bio: '',
+        avatarUrl: null,
+        bannerUrl: null,
+        createdAt: '2026-04-01T00:00:00Z',
+        followersCount: 3,
+        followingCount: 4,
+        isFollowing: false,
+        isSelf: true,
+        stats: {
+          totalShows: 0,
+          totalMovies: 0,
+          episodesWatched: 0,
+          meanScore: null,
+          daysWatched: 0,
+          watchingCount: 0,
+          completedCount: 0,
+          planningCount: 0,
+          pausedCount: 0,
+          droppedCount: 0,
+        },
+      });
+    }
+
+    if (url.pathname === '/api/users/duckfan/library') {
+      return jsonResponse([]);
+    }
+
+    throw new Error(`Unhandled request: ${url.pathname}${url.search}`);
+  });
+}
+
+function jsonResponse(data: unknown, status = 200) {
+  return Promise.resolve(
+    new Response(JSON.stringify(data), {
+      status,
+      headers: {
+        'Content-Type': 'application/json',
+      },
+    }),
+  );
+}

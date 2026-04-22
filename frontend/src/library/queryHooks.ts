@@ -304,6 +304,12 @@ export function useSetEpisodeWatched(mediaType: MediaType, tmdbId: number, seaso
       }
     },
     onSuccess: () => {
+      // Episode marks can flip the show-level status (planning→watching),
+      // the season-level status, and the next-aired peek — invalidate all
+      // of them so the UI updates without a manual refresh.
+      qc.invalidateQueries({ queryKey: libraryKey(mediaType, tmdbId) });
+      qc.invalidateQueries({ queryKey: ['library-season', mediaType, tmdbId, season] });
+      qc.invalidateQueries({ queryKey: nextEpisodeKey(mediaType, tmdbId) });
       invalidateUserDerived(qc, me.data?.username ?? null);
     },
   });

@@ -21,6 +21,7 @@ import {
   useUpsertLibraryItem,
   useUpsertSeasonEntry,
 } from '../library/queryHooks';
+import { isEpisodeUnaired } from '../library/airDates';
 import type { LibraryStatus } from '../library/api';
 import type { MediaReview, MediaType } from '../types';
 
@@ -125,16 +126,11 @@ export function MediaPage() {
   const episodes = episodesQuery.data || [];
   const seasonWatched = watchedSet.size;
   const seasonTotal = episodes.length;
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  const now = new Date();
   const showCanBeCompleted = isTv
     ? detail.status === 'Ended' || detail.status === 'Canceled'
     : detail.status === 'Released';
-  const hasUnairedEpisode = episodes.some((ep) => {
-    if (!ep.airDate) return true;
-    const air = new Date(ep.airDate);
-    return Number.isNaN(air.getTime()) ? false : air > today;
-  });
+  const hasUnairedEpisode = episodes.some((ep) => isEpisodeUnaired(ep.airDate, now));
   const seasonCanBeCompleted = !hasUnairedEpisode && episodes.length > 0;
   const seasonEntry = seasonEntryQuery.data;
   const seasonStatus = seasonEntry?.status ?? '';
@@ -656,11 +652,7 @@ export function MediaPage() {
 
                   {episodes.map((episode, index) => {
                     const watched = watchedSet.has(episode.episodeNumber);
-                    const unaired = (() => {
-                      if (!episode.airDate) return true;
-                      const air = new Date(episode.airDate);
-                      return Number.isNaN(air.getTime()) ? false : air > today;
-                    })();
+                    const unaired = isEpisodeUnaired(episode.airDate, now);
                     const interactive = loggedIn && !unaired;
                     return (
                       <div
@@ -899,7 +891,7 @@ function CommunityReviewsSection({
           {reviews.map((r) => (
             <div key={r.id} className="card" style={{ padding: 18 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
-                <Avatar name={r.username} hue={(r.id * 47) % 360} size={32} />
+                <Avatar name={r.username} imageUrl={r.avatarUrl} hue={(r.id * 47) % 360} size={32} />
                 <div style={{ flex: 1 }}>
                   <div style={{ fontSize: 13, fontWeight: 600 }}>{r.username}</div>
                   <div style={{ fontSize: 11, color: 'var(--text-mute)' }}>{r.timeAgo}</div>

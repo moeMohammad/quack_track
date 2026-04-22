@@ -3,6 +3,7 @@ import type { FeedItem } from '../feed/api';
 import { tmdbImageUrl } from '../catalog/utils';
 import { posterHatch } from '../utils';
 import { Avatar } from './Avatar';
+import { MarkdownContent } from './MarkdownContent';
 
 function timeAgo(iso: string): string {
   const then = new Date(iso).getTime();
@@ -87,7 +88,7 @@ export function ActivityCard({ item }: { item: FeedItem }) {
 
         <div style={{ fontSize: 13, color: 'var(--text-dim)', lineHeight: 1.4 }}>
           {item.body ? (
-            <span>{item.body}</span>
+            <MarkdownContent content={item.body} />
           ) : item.activityType && media ? (
             <span>
               {activityVerb(item)}{' '}
@@ -102,7 +103,7 @@ export function ActivityCard({ item }: { item: FeedItem }) {
         </div>
 
         <div>
-          <Avatar name={item.actor.username} hue={28} size={24} />
+          <Avatar name={item.actor.username} imageUrl={item.actor.avatarUrl} hue={28} size={24} />
         </div>
       </div>
 

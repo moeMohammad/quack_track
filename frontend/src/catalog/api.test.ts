@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 describe('apiFetch', () => {
-  const originalFetch = global.fetch;
+  const originalFetch = globalThis.fetch;
 
   beforeEach(() => {
     vi.resetModules();
-    global.fetch = vi.fn().mockResolvedValue({
+    globalThis.fetch = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
         content: [],
@@ -19,7 +19,7 @@ describe('apiFetch', () => {
   });
 
   afterEach(() => {
-    global.fetch = originalFetch;
+    globalThis.fetch = originalFetch;
     vi.unstubAllEnvs();
   });
 
@@ -29,7 +29,7 @@ describe('apiFetch', () => {
 
     await api.getTrendingMedia();
 
-    expect(global.fetch).toHaveBeenCalledWith(
+    expect(globalThis.fetch).toHaveBeenCalledWith(
       'http://localhost:8080/api/media/trending?type=all&window=week&page=1',
       expect.objectContaining({
         credentials: 'include',

@@ -1,0 +1,156 @@
+package com.quacktrack.service;
+
+import com.quacktrack.config.ProfileMediaProperties;
+import com.quacktrack.dto.response.ProfileMediaUploadResponse;
+import com.quacktrack.entity.UserEntity;
+import com.quacktrack.repository.UserRepository;
+import java.time.Duration;
+import java.util.Map;
+import java.util.UUID;
+import java.util.function.Supplier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+@Service
+public class ProfileMediaService {
+
+    private static final String OUTPUT_CONTENT_TYPE = "image/webp";
+    private static final Logger log = LoggerFactory.getLogger(ProfileMediaService.class);
+
+    private final UserRepository userRepository;
+    private final ProfileMediaStorageClient storageClient;
+    private final ProfileMediaProperties properties;
+    private final Supplier<UUID> keyGenerator;
+
+    @Autowired
+    public ProfileMediaService(
+            UserRepository userRepository,
+            ProfileMediaStorageClient storageClient,
+            ProfileMediaProperties properties
+    ) {
+        this(userRepository, storageClient, properties, UUID::randomUUID);
+    }
+
+    ProfileMediaService(
+            UserRepository userRepository,
+            ProfileMediaStorageClient storageClient,
+            ProfileMediaProperties properties,
+            Supplier<UUID> keyGenerator
+    ) {
+        this.userRepository = userRepository;
+        this.storageClient = storageClient;
+        this.properties = properties;
+        this.keyGenerator = keyGenerator;
+    }
+
+    public ProfileMediaUploadResponse createUpload(UUID userId, String slotValue, String contentType, long contentLength) {
+        ProfileMediaSlot slot = ProfileMediaSlot.fromValue(slotValue);
+        requireWebp(contentType);
+        requireFileSize(slot, contentLength);
+        String publicBaseUrl = requirePublicBaseUrl();
+
+        String objectKey = "users/" + userId + "/profile/" + slot.value() + "/" + keyGenerator.get() + ".webp";
+        Duration expiry = Duration.ofSeconds(properties.uploadExpirySeconds());
+        String uploadUrl = storageClient.createPresignedUploadUrl(objectKey, OUTPUT_CONTENT_TYPE, expiry).toString();
+
+        return new ProfileMediaUploadResponse(
+                objectKey,
+                publicBaseUrl + "/" + objectKey,
+                uploadUrl,
+                Map.of("Content-Type", OUTPUT_CONTENT_TYPE)
+        );
+    }
+
+    @Transactional
+    public UserEntity completeUpload(UUID userId, String slotValue, String objectKey) {
+        ProfileMediaSlot slot = ProfileMediaSlot.fromValue(slotValue);
+        UserEntity user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+
+        if (!isManagedKeyForUserSlot(userId, slot, objectKey)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Upload key is not valid for this profile media slot");
+        }
+
+        String publicBaseUrl = requirePublicBaseUrl();
+        String previousUrl = slot == ProfileMediaSlot.AVATAR ? user.getAvatarUrl() : user.getBannerUrl();
+        String previousObjectKey = managedKeyFromPublicUrl(previousUrl);
+        String publicUrl = publicBaseUrl + "/" + objectKey;
+        if (slot == ProfileMediaSlot.AVATAR) {
+            user.setAvatarUrl(publicUrl);
+        } else {
+            user.setBannerUrl(publicUrl);
+        }
+        UserEntity savedUser = userRepository.save(user);
+
+        if (previousObjectKey != null && !previousObjectKey.equals(objectKey)) {
+            try {
+                storageClient.deleteObject(previousObjectKey);
+            } catch (RuntimeException exception) {
+                log.warn("Failed to delete replaced profile media object {}", previousObjectKey, exception);
+            }
+        }
+
+        return savedUser;
+    }
+
+    private void requireWebp(String contentType) {
+        if (!OUTPUT_CONTENT_TYPE.equalsIgnoreCase(contentType == null ? "" : contentType.trim())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Profile media uploads must use image/webp");
+        }
+    }
+
+    private void requireFileSize(ProfileMediaSlot slot, long contentLength) {
+        if (contentLength <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, slot.label() + " images must not be empty");
+        }
+
+        long maxBytes = properties.maxBytesFor(slot);
+        if (contentLength > maxBytes) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, slot.label() + " images must be " + maxBytes + " bytes or smaller");
+        }
+    }
+
+    private boolean isManagedKeyForUserSlot(UUID userId, ProfileMediaSlot slot, String objectKey) {
+        if (objectKey == null || objectKey.isBlank()) {
+            return false;
+        }
+
+        String prefix = "users/" + userId + "/profile/" + slot.value() + "/";
+        if (!objectKey.startsWith(prefix) || !objectKey.endsWith(".webp")) {
+            return false;
+        }
+
+        String fileName = objectKey.substring(prefix.length(), objectKey.length() - ".webp".length());
+        try {
+            UUID.fromString(fileName);
+            return true;
+        } catch (IllegalArgumentException exception) {
+            return false;
+        }
+    }
+
+    private String managedKeyFromPublicUrl(String publicUrl) {
+        if (publicUrl == null || publicUrl.isBlank()) {
+            return null;
+        }
+        String publicBaseUrl = requirePublicBaseUrl();
+        String prefix = publicBaseUrl + "/";
+        if (!publicUrl.startsWith(prefix)) {
+            return null;
+        }
+        String objectKey = publicUrl.substring(prefix.length());
+        return objectKey.isBlank() ? null : objectKey;
+    }
+
+    private String requirePublicBaseUrl() {
+        if (properties.publicBaseUrl() == null) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Profile media public base URL is not configured");
+        }
+        return properties.publicBaseUrl();
+    }
+}

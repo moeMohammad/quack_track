@@ -327,6 +327,20 @@ public class LibraryService {
             ep.setWatchCount(ep.getWatchCount() + (wasWatched ? 0 : 1));
         }
         episodeProgressRepository.save(ep);
+
+        // If the user is actively marking episodes, the show is no longer
+        // "planning"/"paused"/"dropped" — promote it (and the season) to
+        // "watching" silently. The per-episode post is enough; no extra
+        // "Started watching" post.
+        if (request.watched() && !wasWatched) {
+            LibraryStatus s = entry.getStatus();
+            if (s == LibraryStatus.planning || s == LibraryStatus.paused || s == LibraryStatus.dropped) {
+                entry.setStatus(LibraryStatus.watching);
+                if (entry.getStartedAt() == null) entry.setStartedAt(now);
+            }
+            promoteSeasonToWatching(entry.getId(), seasonNumber);
+        }
+
         entry.setLastInteractedAt(now);
         libraryEntryRepository.save(entry);
 
@@ -427,6 +441,23 @@ public class LibraryService {
      * cascades into {@link #maybeCompleteShow}. Returns true when it fired,
      * which lets callers suppress the per-episode post for the final mark.
      */
+    /**
+     * Silently flips the season's status to "watching" if it was previously
+     * planning/paused/dropped (or unset). Mirrors the show-level promotion
+     * so the season-status select stops showing "+ Add this season…" once
+     * the user starts checking off episodes.
+     */
+    private void promoteSeasonToWatching(UUID libraryEntryId, int seasonNumber) {
+        var sp = seasonProgressRepository
+                .findByLibraryEntryIdAndSeasonNumber(libraryEntryId, seasonNumber)
+                .orElseGet(() -> new com.quacktrack.entity.SeasonProgressEntity(
+                        libraryEntryId, seasonNumber));
+        LibraryStatus current = sp.getStatus();
+        if (current == LibraryStatus.watching || current == LibraryStatus.completed) return;
+        sp.setStatus(LibraryStatus.watching);
+        seasonProgressRepository.save(sp);
+    }
+
     private boolean maybeCompleteSeason(
             UUID userId,
             MediaEntity media,
@@ -654,16 +685,20 @@ public class LibraryService {
         var candidate = findNextAiredEpisode(entry.getId(), (int) tmdbId);
         if (candidate == null) return java.util.Optional.empty();
 
-        // If the user was only "planning" the show, mark-next implicitly
-        // promotes them to "watching". The episode-watched post is enough —
-        // no separate "started watching" post.
-        if (entry.getStatus() == LibraryStatus.planning) {
+        // If the user was only "planning" / "paused" / "dropped", mark-next
+        // implicitly promotes them to "watching". The episode-watched post
+        // is enough — no separate "started watching" post.
+        LibraryStatus showStatus = entry.getStatus();
+        if (showStatus == LibraryStatus.planning
+                || showStatus == LibraryStatus.paused
+                || showStatus == LibraryStatus.dropped) {
             entry.setStatus(LibraryStatus.watching);
             if (entry.getStartedAt() == null) entry.setStartedAt(OffsetDateTime.now());
         }
 
         int seasonNumber = candidate.seasonNumber;
         int episodeNumber = candidate.episodeNumber;
+        promoteSeasonToWatching(entry.getId(), seasonNumber);
         EpisodeProgressEntity row = episodeProgressRepository
                 .findByLibraryEntryIdAndSeasonNumberAndEpisodeNumber(
                         entry.getId(), seasonNumber, episodeNumber)
@@ -750,6 +785,7 @@ public class LibraryService {
         Map<UUID, MediaEntity> mediaById = mediaRepository.findAllById(mediaIds).stream()
                 .collect(Collectors.toMap(MediaEntity::getId, m -> m, (a, b) -> a, HashMap::new));
 
+        java.time.LocalDate today = java.time.LocalDate.now();
         List<com.quacktrack.dto.response.AiringSoonResponse> out = new java.util.ArrayList<>();
         for (LibraryEntryEntity entry : watching) {
             MediaEntity media = mediaById.get(entry.getMediaId());
@@ -760,22 +796,107 @@ public class LibraryService {
             } catch (RuntimeException ex) {
                 continue;
             }
+
+            // Start from TMDB's current next_episode_to_air when present, then
+            // walk forward until we hit the first episode whose date is after
+            // today (or has no date yet). That lets same-day episodes fall
+            // through to the genuinely upcoming one, while preserving TMDB's
+            // already-advanced pointer once it moves forward.
             tools.jackson.databind.JsonNode next = detail.path("next_episode_to_air");
-            if (next.isMissingNode() || next.isNull()) continue;
-            String airDate = textField(next, "air_date");
-            if (airDate == null || airDate.isBlank()) continue;
+            int startSeason;
+            int startEpisode;
+            if (!next.isMissingNode() && !next.isNull()) {
+                startSeason = next.path("season_number").asInt();
+                startEpisode = next.path("episode_number").asInt();
+            } else {
+                startSeason = lastSeasonNumber(detail);
+                startEpisode = 1;
+            }
+            if (startSeason <= 0) {
+                continue;
+            }
+
+            NextAiring future = findUpcomingEpisode(
+                    detail, (int) media.getTmdbId(), startSeason, startEpisode, today);
+            if (future == null) continue;
+            int seasonNumber = future.season;
+            int episodeNumber = future.episode;
+            String airDate = future.airDate;
+
             out.add(new com.quacktrack.dto.response.AiringSoonResponse(
                     "tv",
                     media.getTmdbId(),
                     media.getTitle(),
                     media.getPosterPath(),
-                    next.path("season_number").asInt(),
-                    next.path("episode_number").asInt(),
+                    seasonNumber,
+                    episodeNumber,
                     airDate
             ));
         }
         out.sort(Comparator.comparing(com.quacktrack.dto.response.AiringSoonResponse::airDate));
         return out;
+    }
+
+    private record NextAiring(int season, int episode, String airDate) {
+    }
+
+    /**
+     * Walks the show's episodes from {@code (startSeason, startEpisode)}
+     * onward to find the first one that hasn't yet aired. Includes episodes
+     * that TMDB has announced but without a confirmed air_date (treated as
+     * TBD). Used so "Airing Soon" surfaces the actual next episode even if
+     * the user hasn't watched the previous one.
+     */
+    private NextAiring findUpcomingEpisode(
+            tools.jackson.databind.JsonNode detail,
+            int tmdbId,
+            int startSeason,
+            int startEpisode,
+            java.time.LocalDate today
+    ) {
+        for (tools.jackson.databind.JsonNode season : detail.path("seasons")) {
+            int seasonNumber = season.path("season_number").asInt();
+            if (seasonNumber < startSeason) continue;
+            List<com.quacktrack.dto.response.SeasonEpisodeResponse> episodes;
+            try {
+                episodes = catalogService.getSeasonEpisodes("tv", tmdbId, seasonNumber);
+            } catch (RuntimeException ex) {
+                continue;
+            }
+            for (var ep : episodes) {
+                if (seasonNumber == startSeason && ep.episodeNumber() < startEpisode) continue;
+                String epAirDate = ep.airDate();
+                if (epAirDate == null || epAirDate.isBlank()) {
+                    // TBD on TMDB — announced but no date yet. Still counts
+                    // as "not aired" so surface it.
+                    return new NextAiring(seasonNumber, ep.episodeNumber(), null);
+                }
+                java.time.LocalDate aired = parseSafely(epAirDate);
+                if (aired != null && aired.isAfter(today)) {
+                    return new NextAiring(seasonNumber, ep.episodeNumber(), epAirDate);
+                }
+            }
+        }
+        return null;
+    }
+
+    private static int lastSeasonNumber(tools.jackson.databind.JsonNode detail) {
+        int lastSeason = 0;
+        for (tools.jackson.databind.JsonNode season : detail.path("seasons")) {
+            int seasonNumber = season.path("season_number").asInt();
+            if (seasonNumber > lastSeason) {
+                lastSeason = seasonNumber;
+            }
+        }
+        return lastSeason;
+    }
+
+    private static java.time.LocalDate parseSafely(String iso) {
+        try {
+            return java.time.LocalDate.parse(iso);
+        } catch (java.time.format.DateTimeParseException ex) {
+            return null;
+        }
     }
 
     private static String textField(tools.jackson.databind.JsonNode node, String field) {

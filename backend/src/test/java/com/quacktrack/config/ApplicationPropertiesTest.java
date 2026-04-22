@@ -25,6 +25,9 @@ class ApplicationPropertiesTest {
         dotenvProperties.setProperty("SPRING_DATASOURCE_USERNAME", "sa");
         dotenvProperties.setProperty("SPRING_DATASOURCE_PASSWORD", "");
         dotenvProperties.setProperty("SERVER_PORT", "9090");
+        dotenvProperties.setProperty("PROFILE_MEDIA_R2_BUCKET", "quack-track-media");
+        dotenvProperties.setProperty("PROFILE_MEDIA_PUBLIC_BASE_URL", "https://cdn.quacktrack.test");
+        dotenvProperties.setProperty("PROFILE_MEDIA_UPLOAD_EXPIRY_SECONDS", "600");
 
         MutablePropertySources propertySources = new MutablePropertySources();
         propertySources.addFirst(new PropertiesPropertySource("dotenv", dotenvProperties));
@@ -36,5 +39,8 @@ class ApplicationPropertiesTest {
         assertEquals("sa", resolver.getProperty("spring.datasource.username"));
         assertEquals("", resolver.getProperty("spring.datasource.password"));
         assertEquals("9090", resolver.getProperty("server.port"));
+        assertEquals("quack-track-media", resolver.getProperty("app.profile-media.r2.bucket"));
+        assertEquals("https://cdn.quacktrack.test", resolver.getProperty("app.profile-media.public-base-url"));
+        assertEquals("600", resolver.getProperty("app.profile-media.upload-expiry-seconds"));
     }
 }

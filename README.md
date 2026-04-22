@@ -18,7 +18,7 @@ Create these files from the examples:
 
 ### Backend
 
-The backend needs direct Postgres credentials for your Supabase database, the cookie/session auth settings, Cloudinary credentials for uploads, and TMDB credentials for the live catalog routes.
+The backend needs direct Postgres credentials for your Supabase database, the cookie/session auth settings, Cloudflare R2 credentials for profile uploads, and TMDB credentials for the live catalog routes.
 
 `backend/.env`
 
@@ -32,9 +32,15 @@ APP_AUTH_COOKIE_SECURE=false
 APP_AUTH_COOKIE_SAME_SITE=Lax
 APP_AUTH_SESSION_DAYS=14
 APP_AUTH_PASSWORD_PEPPER=replace_with_a_long_random_secret
-CLOUDINARY_CLOUD_NAME=your_cloudinary_cloud_name
-CLOUDINARY_API_KEY=your_cloudinary_api_key
-CLOUDINARY_API_SECRET=your_cloudinary_api_secret
+PROFILE_MEDIA_R2_ENDPOINT=https://your-account-id.r2.cloudflarestorage.com
+PROFILE_MEDIA_R2_REGION=auto
+PROFILE_MEDIA_R2_BUCKET=quack-track-media
+PROFILE_MEDIA_R2_ACCESS_KEY_ID=your_r2_access_key_id
+PROFILE_MEDIA_R2_SECRET_ACCESS_KEY=your_r2_secret_access_key
+PROFILE_MEDIA_PUBLIC_BASE_URL=https://cdn.example.com
+PROFILE_MEDIA_UPLOAD_EXPIRY_SECONDS=600
+PROFILE_MEDIA_AVATAR_MAX_BYTES=2097152
+PROFILE_MEDIA_BANNER_MAX_BYTES=5242880
 TMDB_READ_ACCESS_TOKEN=your_tmdb_read_access_token_here
 TMDB_BASE_URL=https://api.themoviedb.org/3
 TMDB_LANGUAGE=en-US
@@ -56,7 +62,7 @@ QuackTrack uses backend-owned auth in Spring Boot.
 - Password hashes live in `private.user_credentials`
 - Browser sessions live in `private.user_sessions`
 - The frontend talks only to the backend API with HTTP-only cookies
-- Cloudinary is the upload provider for media assets
+- Cloudflare R2 stores public profile avatars and banners
 
 For local frontend development, the only environment value needed is:
 

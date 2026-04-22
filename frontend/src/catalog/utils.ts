@@ -2,7 +2,7 @@ import type { MediaSummary, MediaType, PersonSearchResult, SearchResult } from '
 import { posterHatch } from '../utils';
 
 const TMDB_IMAGE_BASE = 'https://image.tmdb.org/t/p';
-type TmdbImageSize = 'w185' | 'w342' | 'w500' | 'w780';
+type TmdbImageSize = 'w92' | 'w185' | 'w342' | 'w500' | 'w780';
 
 export function tmdbImageUrl(path: string | null | undefined, size: TmdbImageSize = 'w500') {
   return path ? `${TMDB_IMAGE_BASE}/${size}${path}` : null;

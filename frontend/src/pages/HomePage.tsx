@@ -6,7 +6,7 @@ import { MarkdownContent } from '../components/MarkdownContent';
 import { MarkdownToolbar } from '../components/MarkdownToolbar';
 import { ActivityCard } from '../components/ActivityCard';
 import { useMe } from '../auth/queryHooks';
-import { useFeed } from '../feed/queryHooks';
+import { useCreatePost, useFeed } from '../feed/queryHooks';
 import {
   useAiringSoon,
   useMarkNextEpisode,
@@ -14,6 +14,7 @@ import {
   useUserLibrary,
 } from '../library/queryHooks';
 import type { AiringSoonItem, LibraryEntryDetail } from '../library/api';
+import { timeUntilAir } from '../library/airDates';
 import { tmdbImageUrl } from '../catalog/utils';
 import { posterHatch } from '../utils';
 
@@ -28,6 +29,7 @@ const MAX_LEN = 280;
 export function HomePage({ onNav }: Props) {
   const me = useMe();
   const username = me.data?.username ?? '';
+  const avatarUrl = me.data?.avatarUrl ?? null;
   const [feedTab, setFeedTab] = useState<FeedTab>('following');
 
   return (
@@ -86,7 +88,7 @@ export function HomePage({ onNav }: Props) {
           </div>
 
           <div style={{ marginBottom: 20 }}>
-            <StatusComposer username={username} />
+            <StatusComposer username={username} avatarUrl={avatarUrl} />
           </div>
 
           <FeedList tab={feedTab} onNav={onNav} />
@@ -270,19 +272,6 @@ function AiringSoonSection({ username }: { username: string }) {
   );
 }
 
-function timeUntilAir(airDate: string): string {
-  // Treat air date as start-of-day in local time
-  const target = new Date(`${airDate}T00:00:00`).getTime();
-  const diff = target - Date.now();
-  if (diff <= 0) return 'Today';
-  const minutes = Math.floor(diff / 60_000);
-  const hours = Math.floor(minutes / 60);
-  const days = Math.floor(hours / 24);
-  if (days > 0) return `${days}d ${hours % 24}h ${minutes % 60}m`;
-  if (hours > 0) return `${hours}h ${minutes % 60}m`;
-  return `${minutes}m`;
-}
-
 function AiringCard({ item }: { item: AiringSoonItem }) {
   const posterUrl = tmdbImageUrl(item.posterPath, 'w342');
   const hue = 210;
@@ -332,13 +321,21 @@ function AiringCard({ item }: { item: AiringSoonItem }) {
   );
 }
 
-function StatusComposer({ username }: { username: string }) {
+function StatusComposer({ username, avatarUrl }: { username: string; avatarUrl: string | null }) {
   const [draft, setDraft] = useState('');
+  const [error, setError] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const createPost = useCreatePost();
 
-  const handlePost = () => {
+  const handlePost = async () => {
     if (!draft.trim()) return;
-    setDraft('');
+    setError(null);
+    try {
+      await createPost.mutateAsync(draft);
+      setDraft('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not post right now.');
+    }
   };
 
   return (
@@ -346,12 +343,15 @@ function StatusComposer({ username }: { username: string }) {
       className="card"
       style={{ padding: 14, display: 'flex', gap: 12, alignItems: 'flex-start' }}
     >
-      <Avatar name={username || '??'} hue={28} size={36} />
+      <Avatar name={username || '??'} imageUrl={avatarUrl} hue={28} size={36} />
       <div style={{ flex: 1, minWidth: 0 }}>
         <textarea
           ref={textareaRef}
           value={draft}
-          onChange={(e) => setDraft(e.target.value.slice(0, MAX_LEN))}
+          onChange={(e) => {
+            if (error) setError(null);
+            setDraft(e.target.value.slice(0, MAX_LEN));
+          }}
           placeholder="Write a status…"
           style={{
             width: '100%',
@@ -390,13 +390,26 @@ function StatusComposer({ username }: { username: string }) {
                 type="button"
                 className="btn btn-primary"
                 style={{ padding: '6px 14px' }}
+                disabled={createPost.isPending || !draft.trim()}
                 onClick={handlePost}
               >
-                Post
+                {createPost.isPending ? 'Posting…' : 'Post'}
               </button>
             </div>
           )}
         </div>
+        {error && (
+          <div
+            role="alert"
+            style={{
+              marginTop: 10,
+              fontSize: 12,
+              color: '#f2a4a4',
+            }}
+          >
+            {error}
+          </div>
+        )}
         {draft.trim() && (
           <div style={{ marginTop: 16 }}>
             <div
@@ -425,7 +438,7 @@ function StatusComposer({ username }: { username: string }) {
                   marginBottom: 10,
                 }}
               >
-                <Avatar name={username || '??'} hue={28} size={32} />
+                <Avatar name={username || '??'} imageUrl={avatarUrl} hue={28} size={32} />
                 <div
                   style={{
                     color: 'var(--accent)',
@@ -577,4 +590,3 @@ function InProgressCard({ entry }: { entry: LibraryEntryDetail }) {
     </Link>
   );
 }
-
