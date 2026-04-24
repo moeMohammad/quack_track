@@ -1,5 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { followUser, getUserProfile, unfollowUser, type UserProfile } from './api';
+import {
+  followUser,
+  getUserFollowers,
+  getUserFollowing,
+  getUserProfile,
+  searchUsers,
+  unfollowUser,
+  type UserProfile,
+  type UserSummary,
+} from './api';
 
 function profileKey(username: string) {
   return ['user-profile', username.toLowerCase()] as const;
@@ -9,6 +18,34 @@ export function useUserProfile(username: string | null | undefined) {
   return useQuery<UserProfile>({
     queryKey: username ? profileKey(username) : ['user-profile', 'none'],
     queryFn: () => getUserProfile(username as string),
+    enabled: Boolean(username),
+    staleTime: 30_000,
+  });
+}
+
+export function useUserSearch(query: string) {
+  const trimmed = query.trim();
+  return useQuery<UserSummary[]>({
+    queryKey: ['users', 'search', trimmed],
+    queryFn: () => searchUsers(trimmed),
+    enabled: trimmed.length >= 2,
+    staleTime: 30_000,
+  });
+}
+
+export function useUserFollowing(username: string | null | undefined) {
+  return useQuery<UserSummary[]>({
+    queryKey: username ? ['users', username.toLowerCase(), 'following'] : ['users', 'none', 'following'],
+    queryFn: () => getUserFollowing(username as string),
+    enabled: Boolean(username),
+    staleTime: 30_000,
+  });
+}
+
+export function useUserFollowers(username: string | null | undefined) {
+  return useQuery<UserSummary[]>({
+    queryKey: username ? ['users', username.toLowerCase(), 'followers'] : ['users', 'none', 'followers'],
+    queryFn: () => getUserFollowers(username as string),
     enabled: Boolean(username),
     staleTime: 30_000,
   });

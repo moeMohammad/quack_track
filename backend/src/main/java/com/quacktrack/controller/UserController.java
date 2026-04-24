@@ -2,6 +2,7 @@ package com.quacktrack.controller;
 
 import com.quacktrack.dto.response.LibraryItemDetailResponse;
 import com.quacktrack.dto.response.UserProfileResponse;
+import com.quacktrack.dto.response.UserSummaryResponse;
 import com.quacktrack.entity.UserEntity;
 import com.quacktrack.entity.enums.LibraryStatus;
 import com.quacktrack.entity.enums.MediaKind;
@@ -40,9 +41,24 @@ public class UserController {
         this.userRepository = userRepository;
     }
 
+    @GetMapping
+    public List<UserSummaryResponse> searchUsers(@RequestParam("q") String query) {
+        return userProfileService.searchUsers(query);
+    }
+
     @GetMapping("/{username}")
     public UserProfileResponse getProfile(@PathVariable String username, Authentication authentication) {
         return userProfileService.getProfile(username, viewerIdOrNull(authentication));
+    }
+
+    @GetMapping("/{username}/following")
+    public List<UserSummaryResponse> getFollowing(@PathVariable String username) {
+        return userProfileService.listFollowing(username);
+    }
+
+    @GetMapping("/{username}/followers")
+    public List<UserSummaryResponse> getFollowers(@PathVariable String username) {
+        return userProfileService.listFollowers(username);
     }
 
     @PostMapping("/{username}/follow")

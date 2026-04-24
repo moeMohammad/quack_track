@@ -6,7 +6,13 @@ import type { PagedResponse, MediaReview } from '../types';
 import { MarkdownContent } from '../components/MarkdownContent';
 import { MarkdownToolbar } from '../components/MarkdownToolbar';
 import { useMe, useUpdateMe } from '../auth/queryHooks';
-import { useFollowUser, useUnfollowUser, useUserProfile } from '../users/queryHooks';
+import {
+  useFollowUser,
+  useUnfollowUser,
+  useUserFollowers,
+  useUserFollowing,
+  useUserProfile,
+} from '../users/queryHooks';
 import type { FeedItem } from '../feed/api';
 import {
   useMarkNextEpisode,
@@ -17,7 +23,7 @@ import {
 import type { LibraryEntryDetail, LibrarySeasonSummary, LibraryStatus } from '../library/api';
 import { tmdbImageUrl } from '../catalog/utils';
 import { posterHatch } from '../utils';
-import type { ProfileStats, UserProfile } from '../users/api';
+import type { ProfileStats, UserProfile, UserSummary } from '../users/api';
 import {
   completeProfileMediaUpload,
   createProfileMediaUpload,
@@ -383,7 +389,7 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
         {tab === 'shows' && <ShowListTab onNav={onNav} username={targetUsername} isSelf={isSelf} />}
         {tab === 'movies' && <ShowListTab onNav={onNav} username={targetUsername} isSelf={isSelf} moviesOnly />}
         {tab === 'stats' && <StatsTab onNav={onNav} username={targetUsername} />}
-        {tab === 'social' && <SocialTab />}
+        {tab === 'social' && <SocialTab username={targetUsername} isSelf={isSelf} />}
         {tab === 'reviews' && <ReviewsTab />}
       </div>
 
@@ -408,9 +414,6 @@ function ProfileActions({ username, isFollowing }: { username: string; isFollowi
 
   return (
     <div style={{ display: 'flex', gap: 8, paddingBottom: 8 }}>
-      <button className="btn" disabled>
-        Message
-      </button>
       <button
         className={isFollowing ? 'btn' : 'btn btn-primary'}
         onClick={() => (isFollowing ? unfollow.mutate() : follow.mutate())}
@@ -1700,11 +1703,139 @@ function ActivityHeatmap({ days, endDate }: ActivityHeatmapData) {
   );
 }
 
-function SocialTab() {
+type SocialListTab = 'following' | 'followers';
+
+function SocialTab({ username, isSelf }: { username: string | null; isSelf: boolean }) {
+  const [active, setActive] = useState<SocialListTab>('following');
+  const following = useUserFollowing(username);
+  const followers = useUserFollowers(username);
+  const activeQuery = active === 'following' ? following : followers;
+  const people = activeQuery.data ?? [];
+  const loading = activeQuery.isLoading;
+
   return (
-    <div style={{ paddingBottom: 80, color: 'var(--text-dim)', fontSize: 14 }}>
-      Social feed (followers, friends' recent activity) lives here.
+    <div style={{ display: 'grid', gridTemplateColumns: '220px 1fr', gap: 28, paddingBottom: 80 }}>
+      <aside>
+        <div style={{ position: 'sticky', top: 76 }}>
+          <div
+            style={{
+              fontSize: 10,
+              textTransform: 'uppercase',
+              letterSpacing: '0.08em',
+              color: 'var(--text-mute)',
+              marginBottom: 10,
+            }}
+          >
+            Social
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+            {(['following', 'followers'] as SocialListTab[]).map((item) => (
+              <button
+                key={item}
+                type="button"
+                onClick={() => setActive(item)}
+                style={{
+                  padding: '8px 12px',
+                  borderRadius: 6,
+                  fontSize: 13,
+                  textAlign: 'left',
+                  textTransform: 'capitalize',
+                  background: active === item ? 'var(--bg-hover)' : 'transparent',
+                  color: active === item ? 'var(--text)' : 'var(--text-dim)',
+                  border: 'none',
+                  cursor: 'pointer',
+                  fontFamily: 'inherit',
+                }}
+              >
+                {item}
+              </button>
+            ))}
+          </div>
+        </div>
+      </aside>
+
+      <div>
+        {loading ? (
+          <div style={{ color: 'var(--text-dim)', fontSize: 14 }}>Loading {active}…</div>
+        ) : people.length === 0 ? (
+          <div style={{ color: 'var(--text-dim)', fontSize: 14 }}>
+            {emptySocialMessage(active, username, isSelf)}
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16 }}>
+            {people.map((person) => (
+              <ProfileSocialTile key={person.id} user={person} />
+            ))}
+          </div>
+        )}
+      </div>
     </div>
+  );
+}
+
+function emptySocialMessage(tab: SocialListTab, username: string | null, isSelf: boolean) {
+  if (tab === 'followers') {
+    return 'No followers yet.';
+  }
+  if (isSelf) {
+    return 'You are not following anyone yet.';
+  }
+  return `${username ?? 'This user'} is not following anyone yet.`;
+}
+
+function ProfileSocialTile({ user }: { user: UserSummary }) {
+  const [hovered, setHovered] = useState(false);
+  const initials = user.username.slice(0, 2).toUpperCase();
+
+  return (
+    <Link
+      to={`/u/${encodeURIComponent(user.username)}`}
+      title={user.username}
+      aria-label={user.username}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onFocus={() => setHovered(true)}
+      onBlur={() => setHovered(false)}
+      style={{
+        width: 100,
+        height: 100,
+        borderRadius: 6,
+        overflow: 'hidden',
+        position: 'relative',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        background: 'oklch(55% 0.08 28)',
+        color: '#fff',
+        fontWeight: 700,
+        fontSize: 28,
+      }}
+    >
+      {user.avatarUrl ? (
+        <img src={user.avatarUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+      ) : (
+        initials
+      )}
+      {hovered && (
+        <span
+          style={{
+            position: 'absolute',
+            inset: 0,
+            display: 'flex',
+            alignItems: 'flex-end',
+            justifyContent: 'center',
+            padding: 8,
+            background: 'linear-gradient(180deg, rgba(0,0,0,0.05) 0%, rgba(0,0,0,0.72) 100%)',
+            color: '#fff',
+            fontSize: 12,
+            fontWeight: 600,
+            textAlign: 'center',
+          }}
+        >
+          {user.username}
+        </span>
+      )}
+    </Link>
   );
 }
 

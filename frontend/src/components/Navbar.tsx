@@ -1,10 +1,9 @@
 import { useDeferredValue, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import type { NavFn, PageId, Theme } from '../types';
+import type { MediaSearchResult, NavFn, PageId, Theme } from '../types';
 import { useCatalogSearch } from '../catalog/queryHooks';
 import {
   formatRating10,
-  isPersonResult,
   searchResultHref,
   searchResultLabel,
   searchResultMeta,
@@ -29,7 +28,9 @@ export function Navbar({ current, onNav, theme, onToggleTheme }: Props) {
   const navigate = useNavigate();
   const location = useLocation();
   const searchQuery = useCatalogSearch(deferredSearchQ);
-  const results = searchQuery.data?.content ?? [];
+  const results = (searchQuery.data?.content ?? []).filter(
+    (result): result is MediaSearchResult => result.resultType === 'media',
+  );
 
   const meQuery = useMe();
   const logoutMutation = useLogout();
@@ -146,7 +147,7 @@ export function Navbar({ current, onNav, theme, onToggleTheme }: Props) {
               <path d="m21 21-4.35-4.35" />
             </svg>
             <input
-              placeholder="Search shows, movies, people…"
+              placeholder="Search shows and movies…"
               value={searchQ}
               onChange={(e) => setSearchQ(e.target.value)}
               onFocus={() => setSearchFocus(true)}
@@ -193,10 +194,7 @@ export function Navbar({ current, onNav, theme, onToggleTheme }: Props) {
               )}
 
               {results.map((result) => {
-                const imageUrl = tmdbImageUrl(
-                  isPersonResult(result) ? result.profilePath : result.posterPath,
-                  'w185',
-                );
+                const imageUrl = tmdbImageUrl(result.posterPath, 'w185');
 
                 return (
                   <button
@@ -248,11 +246,9 @@ export function Navbar({ current, onNav, theme, onToggleTheme }: Props) {
                       </div>
                       <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>{searchResultMeta(result)}</div>
                     </div>
-                    {!isPersonResult(result) && (
-                      <div style={{ fontSize: 11, color: 'var(--accent)', fontWeight: 700 }}>
-                        {formatRating10(result.rating10)}
-                      </div>
-                    )}
+                    <div style={{ fontSize: 11, color: 'var(--accent)', fontWeight: 700 }}>
+                      {formatRating10(result.rating10)}
+                    </div>
                   </button>
                 );
               })}

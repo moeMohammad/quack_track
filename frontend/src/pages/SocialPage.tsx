@@ -1,7 +1,12 @@
-import type { ActivityItem, NavFn } from '../types';
-import { DEMO_SOCIAL_POSTS } from '../data';
-import { Avatar } from '../components/Avatar';
+import { useDeferredValue, useState } from 'react';
+import type { ReactNode } from 'react';
+import { Link } from 'react-router-dom';
+import type { NavFn } from '../types';
+import { ActivityCard } from '../components/ActivityCard';
 import { useMe } from '../auth/queryHooks';
+import { useFeed } from '../feed/queryHooks';
+import { useUserSearch } from '../users/queryHooks';
+import type { UserSummary } from '../users/api';
 
 interface Props {
   onNav: NavFn;
@@ -10,22 +15,56 @@ interface Props {
 export function SocialPage({ onNav }: Props) {
   const me = useMe();
   const loggedIn = Boolean(me.data);
+  const [peopleQuery, setPeopleQuery] = useState('');
+  const deferredPeopleQuery = useDeferredValue(peopleQuery.trim());
+  const userSearch = useUserSearch(deferredPeopleQuery);
+  const feed = useFeed('global');
+  const people = userSearch.data ?? [];
+  const posts = feed.data?.content ?? [];
 
   return (
-    <div className="container" style={{ paddingTop: 32, paddingBottom: 80, maxWidth: 720 }}>
-      <div style={{ marginBottom: 18 }}>
+    <div className="container" style={{ paddingTop: 32, paddingBottom: 80, maxWidth: 860 }}>
+      <div style={{ marginBottom: 22 }}>
         <h1 style={{ margin: 0, fontSize: 22, fontWeight: 600, letterSpacing: '-0.02em' }}>Social</h1>
-        <p style={{ margin: '6px 0 0', color: 'var(--text-dim)', fontSize: 13 }}>
-          A preview of what the community is posting on QuackTrack.
-        </p>
       </div>
+
+      <section style={{ marginBottom: 28 }}>
+        <div className="section-head">
+          <h2>Find People</h2>
+        </div>
+        <div className="card" style={{ padding: 14 }}>
+          <input
+            value={peopleQuery}
+            onChange={(event) => setPeopleQuery(event.currentTarget.value)}
+            placeholder="Search people by username…"
+            style={{
+              width: '100%',
+              height: 38,
+              background: 'var(--bg-card)',
+              color: 'var(--text)',
+              border: '1px solid var(--border)',
+              borderRadius: 6,
+              outline: 'none',
+              padding: '0 12px',
+              fontSize: 13,
+              fontFamily: 'inherit',
+            }}
+          />
+          <PeopleSearchResults
+            query={deferredPeopleQuery}
+            people={people}
+            loading={userSearch.isLoading}
+            error={userSearch.isError}
+          />
+        </div>
+      </section>
 
       {!loggedIn && (
         <div
           className="card"
           style={{
             padding: 16,
-            marginBottom: 18,
+            marginBottom: 22,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -48,61 +87,115 @@ export function SocialPage({ onNav }: Props) {
         </div>
       )}
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-        {DEMO_SOCIAL_POSTS.map((a) => (
-          <ActivityCard key={a.id} activity={a} />
-        ))}
-      </div>
+      <section>
+        <div className="section-head">
+          <h2>Posts</h2>
+        </div>
+        {feed.isLoading ? (
+          <div className="card" style={{ padding: 24, color: 'var(--text-dim)', textAlign: 'center', fontSize: 13 }}>
+            Loading posts…
+          </div>
+        ) : posts.length === 0 ? (
+          <div className="card" style={{ padding: 24, color: 'var(--text-dim)', textAlign: 'center', fontSize: 13 }}>
+            No posts yet
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {posts.map((item) => (
+              <ActivityCard key={item.id} item={item} />
+            ))}
+          </div>
+        )}
+      </section>
     </div>
   );
 }
 
-function ActivityCard({ activity }: { activity: ActivityItem }) {
+function PeopleSearchResults({
+  query,
+  people,
+  loading,
+  error,
+}: {
+  query: string;
+  people: UserSummary[];
+  loading: boolean;
+  error: boolean;
+}) {
+  if (query.length < 2) {
+    return null;
+  }
+
+  if (loading) {
+    return <SearchState>Searching people…</SearchState>;
+  }
+
+  if (error) {
+    return <SearchState>People search failed.</SearchState>;
+  }
+
+  if (people.length === 0) {
+    return <SearchState>No people found</SearchState>;
+  }
+
   return (
-    <div className="card" style={{ padding: 14 }}>
-      <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
-        <Avatar name={activity.avatar} hue={activity.avatarHue} size={36} />
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontSize: 13, lineHeight: 1.5 }}>
-            <span style={{ fontWeight: 600 }}>{activity.user}</span>{' '}
-            <span style={{ color: 'var(--text-dim)' }}>{activity.action}</span>{' '}
-            <span style={{ fontWeight: 600 }}>{activity.target}</span>
-            {activity.detail && (
-              <span style={{ color: 'var(--accent)', fontFamily: 'var(--font-mono)', marginLeft: 6 }}>
-                {activity.detail}
-              </span>
-            )}
-          </div>
-          {activity.review && (
-            <p
-              style={{
-                margin: '8px 0 0',
-                fontSize: 13.5,
-                lineHeight: 1.55,
-                color: 'var(--text)',
-                textWrap: 'pretty',
-              }}
-            >
-              {activity.review}
-            </p>
-          )}
-          <div
-            style={{
-              display: 'flex',
-              gap: 16,
-              marginTop: 10,
-              fontSize: 12,
-              color: 'var(--text-mute)',
-            }}
-          >
-            <span>{activity.time}</span>
-            <span>·</span>
-            <span>{activity.likes} likes</span>
-            <span>·</span>
-            <span>{activity.replies} replies</span>
-          </div>
-        </div>
-      </div>
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginTop: 14 }}>
+      {people.map((person) => (
+        <Link
+          key={person.id}
+          to={`/u/${encodeURIComponent(person.username)}`}
+          aria-label={person.username}
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 10,
+            padding: '8px 10px',
+            borderRadius: 6,
+            background: 'var(--bg-card)',
+            border: '1px solid var(--border-soft)',
+            color: 'var(--text)',
+          }}
+        >
+          <UserThumb user={person} size={34} />
+          <span style={{ fontSize: 13, fontWeight: 600 }}>{person.username}</span>
+        </Link>
+      ))}
     </div>
+  );
+}
+
+function SearchState({ children }: { children: ReactNode }) {
+  return (
+    <div style={{ marginTop: 12, color: 'var(--text-dim)', fontSize: 12.5 }}>
+      {children}
+    </div>
+  );
+}
+
+function UserThumb({ user, size }: { user: UserSummary; size: number }) {
+  const initials = user.username.slice(0, 2).toUpperCase();
+  return (
+    <span
+      style={{
+        width: size,
+        height: size,
+        borderRadius: 6,
+        overflow: 'hidden',
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        flexShrink: 0,
+        background: 'oklch(55% 0.08 28)',
+        color: '#fff',
+        fontSize: 12,
+        fontWeight: 700,
+      }}
+    >
+      {user.avatarUrl ? (
+        <img src={user.avatarUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+      ) : (
+        initials
+      )}
+    </span>
   );
 }

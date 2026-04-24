@@ -62,4 +62,30 @@ describe('ActivityCard', () => {
       'https://cdn.quacktrack.test/users/user-2/profile/avatar.webp',
     );
   });
+
+  test('links the actor avatar to their profile', () => {
+    const item: FeedItem = {
+      id: 'post-3',
+      feedItemType: 'post',
+      actor: {
+        id: 'user-3',
+        username: 'rev2',
+        avatarUrl: null,
+      },
+      media: null,
+      body: 'Avatar profile link check',
+      activityType: null,
+      seasonNumber: null,
+      episodeNumber: null,
+      createdAt: '2026-04-22T18:00:00Z',
+    };
+
+    render(
+      <MemoryRouter>
+        <ActivityCard item={item} />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByRole('link', { name: 'Open rev2 profile' })).toHaveAttribute('href', '/u/rev2');
+  });
 });
