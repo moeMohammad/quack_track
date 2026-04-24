@@ -2,12 +2,16 @@ package com.quacktrack.service;
 
 import com.quacktrack.dto.response.ProfileStatsResponse;
 import com.quacktrack.dto.response.UserProfileResponse;
+import com.quacktrack.dto.response.UserSummaryResponse;
 import com.quacktrack.entity.FollowEntity;
 import com.quacktrack.entity.UserEntity;
 import com.quacktrack.repository.FollowRepository;
 import com.quacktrack.repository.ProfileStatsRepository;
 import com.quacktrack.repository.UserRepository;
+import java.util.List;
 import java.util.UUID;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -15,6 +19,8 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Service
 public class UserProfileService {
+
+    private static final int USER_SUMMARY_LIMIT = 12;
 
     private final UserRepository userRepository;
     private final FollowRepository followRepository;
@@ -36,6 +42,33 @@ public class UserProfileService {
         return toResponse(user, viewerId);
     }
 
+    public List<UserSummaryResponse> searchUsers(String rawQuery) {
+        String query = rawQuery == null ? "" : rawQuery.strip();
+        if (query.length() < 2) {
+            return List.of();
+        }
+        return userRepository.searchActiveUsers(query, PageRequest.of(0, USER_SUMMARY_LIMIT))
+                .stream()
+                .map(this::toSummary)
+                .toList();
+    }
+
+    public List<UserSummaryResponse> listFollowing(String username) {
+        UserEntity user = findProfileUser(username);
+        return followRepository.findFollowingUsers(user.getId(), summaryPage())
+                .stream()
+                .map(this::toSummary)
+                .toList();
+    }
+
+    public List<UserSummaryResponse> listFollowers(String username) {
+        UserEntity user = findProfileUser(username);
+        return followRepository.findFollowerUsers(user.getId(), summaryPage())
+                .stream()
+                .map(this::toSummary)
+                .toList();
+    }
+
     @Transactional
     public UserProfileResponse follow(String username, UUID viewerId) {
         UserEntity target = requireTarget(username, viewerId);
@@ -53,12 +86,24 @@ public class UserProfileService {
     }
 
     private UserEntity requireTarget(String username, UUID viewerId) {
-        UserEntity target = userRepository.findByUsernameIgnoreCase(username)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+        UserEntity target = findProfileUser(username);
         if (target.getId().equals(viewerId)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "You cannot follow yourself");
         }
         return target;
+    }
+
+    private UserEntity findProfileUser(String username) {
+        return userRepository.findByUsernameIgnoreCase(username)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+    }
+
+    private Pageable summaryPage() {
+        return PageRequest.of(0, USER_SUMMARY_LIMIT);
+    }
+
+    private UserSummaryResponse toSummary(UserEntity user) {
+        return new UserSummaryResponse(user.getId(), user.getUsername(), user.getAvatarUrl());
     }
 
     private UserProfileResponse toResponse(UserEntity user, UUID viewerId) {

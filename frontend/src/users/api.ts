@@ -27,6 +27,12 @@ export interface UserProfile {
   stats: ProfileStats;
 }
 
+export interface UserSummary {
+  id: string;
+  username: string;
+  avatarUrl: string | null;
+}
+
 async function parseError(response: Response): Promise<string> {
   try {
     const payload = (await response.json()) as { message?: string };
@@ -54,6 +60,18 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
 
 export function getUserProfile(username: string) {
   return apiFetch<UserProfile>(`/api/users/${encodeURIComponent(username)}`);
+}
+
+export function searchUsers(query: string) {
+  return apiFetch<UserSummary[]>(`/api/users?q=${encodeURIComponent(query)}`);
+}
+
+export function getUserFollowing(username: string) {
+  return apiFetch<UserSummary[]>(`/api/users/${encodeURIComponent(username)}/following`);
+}
+
+export function getUserFollowers(username: string) {
+  return apiFetch<UserSummary[]>(`/api/users/${encodeURIComponent(username)}/followers`);
 }
 
 export function followUser(username: string) {

@@ -52,7 +52,14 @@ public class SecurityConfig {
                         .requestMatchers("/api/auth/me", "/api/auth/logout").authenticated()
                         .requestMatchers("/api/profile-media/**").authenticated()
                         .requestMatchers("/api/library/**").authenticated()
-                        .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/users/*", "/api/users/*/library").permitAll()
+                        .requestMatchers(
+                                org.springframework.http.HttpMethod.GET,
+                                "/api/users",
+                                "/api/users/*",
+                                "/api/users/*/library",
+                                "/api/users/*/following",
+                                "/api/users/*/followers"
+                        ).permitAll()
                         .requestMatchers("/api/users/**").authenticated()
                         .anyRequest().permitAll()
                 )

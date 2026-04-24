@@ -26,6 +26,7 @@ export function ActivityCard({ item }: { item: FeedItem }) {
   const posterUrl = media ? tmdbImageUrl(media.posterPath, 'w185') : null;
   const hue = media?.mediaType === 'movie' ? 24 : 210;
   const mediaHref = media ? `/media/${media.mediaType}/${media.tmdbId}` : null;
+  const actorHref = `/u/${encodeURIComponent(item.actor.username)}`;
 
   return (
     <div
@@ -71,7 +72,7 @@ export function ActivityCard({ item }: { item: FeedItem }) {
         }}
       >
         <Link
-          to={`/u/${encodeURIComponent(item.actor.username)}`}
+          to={actorHref}
           style={{
             padding: 0,
             fontSize: 14,
@@ -102,9 +103,13 @@ export function ActivityCard({ item }: { item: FeedItem }) {
           ) : null}
         </div>
 
-        <div>
+        <Link
+          to={actorHref}
+          aria-label={`Open ${item.actor.username} profile`}
+          style={{ display: 'inline-flex', alignSelf: 'flex-start', textDecoration: 'none' }}
+        >
           <Avatar name={item.actor.username} imageUrl={item.actor.avatarUrl} hue={28} size={24} />
-        </div>
+        </Link>
       </div>
 
       <div

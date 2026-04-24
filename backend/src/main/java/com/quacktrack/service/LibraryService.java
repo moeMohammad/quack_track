@@ -785,7 +785,7 @@ public class LibraryService {
         Map<UUID, MediaEntity> mediaById = mediaRepository.findAllById(mediaIds).stream()
                 .collect(Collectors.toMap(MediaEntity::getId, m -> m, (a, b) -> a, HashMap::new));
 
-        java.time.LocalDate today = java.time.LocalDate.now();
+        OffsetDateTime now = OffsetDateTime.now();
         List<com.quacktrack.dto.response.AiringSoonResponse> out = new java.util.ArrayList<>();
         for (LibraryEntryEntity entry : watching) {
             MediaEntity media = mediaById.get(entry.getMediaId());
@@ -799,9 +799,9 @@ public class LibraryService {
 
             // Start from TMDB's current next_episode_to_air when present, then
             // walk forward until we hit the first episode whose date is after
-            // today (or has no date yet). That lets same-day episodes fall
-            // through to the genuinely upcoming one, while preserving TMDB's
-            // already-advanced pointer once it moves forward.
+            // today, or whose exact timestamp is still in the future. That
+            // lets date-only same-day episodes fall through while preserving
+            // TMDB's already-advanced pointer once it moves forward.
             tools.jackson.databind.JsonNode next = detail.path("next_episode_to_air");
             int startSeason;
             int startEpisode;
@@ -817,7 +817,7 @@ public class LibraryService {
             }
 
             NextAiring future = findUpcomingEpisode(
-                    detail, (int) media.getTmdbId(), startSeason, startEpisode, today);
+                    detail, (int) media.getTmdbId(), startSeason, startEpisode, now);
             if (future == null) continue;
             int seasonNumber = future.season;
             int episodeNumber = future.episode;
@@ -833,7 +833,10 @@ public class LibraryService {
                     airDate
             ));
         }
-        out.sort(Comparator.comparing(com.quacktrack.dto.response.AiringSoonResponse::airDate));
+        out.sort(Comparator.comparing(
+                response -> sortKey(response.airDate()),
+                Comparator.nullsLast(Comparator.naturalOrder())
+        ));
         return out;
     }
 
@@ -852,7 +855,7 @@ public class LibraryService {
             int tmdbId,
             int startSeason,
             int startEpisode,
-            java.time.LocalDate today
+            OffsetDateTime now
     ) {
         for (tools.jackson.databind.JsonNode season : detail.path("seasons")) {
             int seasonNumber = season.path("season_number").asInt();
@@ -871,8 +874,8 @@ public class LibraryService {
                     // as "not aired" so surface it.
                     return new NextAiring(seasonNumber, ep.episodeNumber(), null);
                 }
-                java.time.LocalDate aired = parseSafely(epAirDate);
-                if (aired != null && aired.isAfter(today)) {
+                AiringTimestamp aired = parseAiringTimestamp(epAirDate);
+                if (aired != null && aired.isAfter(now)) {
                     return new NextAiring(seasonNumber, ep.episodeNumber(), epAirDate);
                 }
             }
@@ -891,12 +894,39 @@ public class LibraryService {
         return lastSeason;
     }
 
-    private static java.time.LocalDate parseSafely(String iso) {
+    private record AiringTimestamp(java.time.LocalDate date, OffsetDateTime dateTime) {
+        private boolean isAfter(OffsetDateTime now) {
+            if (dateTime != null) {
+                return dateTime.toInstant().isAfter(now.toInstant());
+            }
+            return date != null && date.isAfter(now.toLocalDate());
+        }
+    }
+
+    private static AiringTimestamp parseAiringTimestamp(String iso) {
+        if (iso == null || iso.isBlank()) {
+            return null;
+        }
         try {
-            return java.time.LocalDate.parse(iso);
+            return new AiringTimestamp(null, OffsetDateTime.parse(iso));
+        } catch (DateTimeParseException ignored) {
+        }
+        try {
+            return new AiringTimestamp(java.time.LocalDate.parse(iso), null);
         } catch (java.time.format.DateTimeParseException ex) {
             return null;
         }
+    }
+
+    private static java.time.Instant sortKey(String iso) {
+        AiringTimestamp timestamp = parseAiringTimestamp(iso);
+        if (timestamp == null) {
+            return null;
+        }
+        if (timestamp.dateTime() != null) {
+            return timestamp.dateTime().toInstant();
+        }
+        return timestamp.date().atStartOfDay(java.time.ZoneId.systemDefault()).toInstant();
     }
 
     private static String textField(tools.jackson.databind.JsonNode node, String field) {

@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { ComponentProps } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { ProfilePage } from './ProfilePage';
@@ -108,9 +109,33 @@ describe('ProfilePage media editing', () => {
       );
     });
   });
+
+  test('shows following and follower avatar tiles on the social tab', async () => {
+    const user = userEvent.setup();
+
+    renderProfilePage({ tab: 'social' });
+
+    const followingTile = await screen.findByTitle('Goose Fan');
+    expect(followingTile).toHaveAttribute('href', '/u/Goose%20Fan');
+
+    await user.hover(followingTile);
+    expect(await screen.findByText('Goose Fan')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'followers' }));
+
+    const followerTile = await screen.findByTitle('Heron Fan');
+    expect(followerTile).toHaveAttribute('href', '/u/Heron%20Fan');
+  });
+
+  test('shows the follow button on another user profile', async () => {
+    renderProfilePage({ username: 'goosefan' });
+
+    expect(await screen.findByRole('button', { name: 'Follow' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Message' })).not.toBeInTheDocument();
+  });
 });
 
-function renderProfilePage() {
+function renderProfilePage(props: Partial<ComponentProps<typeof ProfilePage>> = {}) {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false },
@@ -121,7 +146,7 @@ function renderProfilePage() {
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>
-        <ProfilePage onNav={() => {}} />
+        <ProfilePage onNav={() => {}} {...props} />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -175,8 +200,59 @@ function mockProfileApi() {
       });
     }
 
+    if (url.pathname === '/api/users/goosefan') {
+      return jsonResponse({
+        id: 'user-2',
+        username: 'goosefan',
+        bio: 'Watching everything.',
+        avatarUrl: null,
+        bannerUrl: null,
+        createdAt: '2026-04-02T00:00:00Z',
+        followersCount: 1,
+        followingCount: 2,
+        isFollowing: false,
+        isSelf: false,
+        stats: {
+          totalShows: 0,
+          totalMovies: 0,
+          episodesWatched: 0,
+          meanScore: null,
+          daysWatched: 0,
+          watchingCount: 0,
+          completedCount: 0,
+          planningCount: 0,
+          pausedCount: 0,
+          droppedCount: 0,
+        },
+      });
+    }
+
     if (url.pathname === '/api/users/duckfan/library') {
       return jsonResponse([]);
+    }
+
+    if (url.pathname === '/api/users/goosefan/library') {
+      return jsonResponse([]);
+    }
+
+    if (url.pathname === '/api/users/duckfan/following') {
+      return jsonResponse([
+        {
+          id: 'user-2',
+          username: 'Goose Fan',
+          avatarUrl: 'https://cdn.quacktrack.test/goose.webp',
+        },
+      ]);
+    }
+
+    if (url.pathname === '/api/users/duckfan/followers') {
+      return jsonResponse([
+        {
+          id: 'user-3',
+          username: 'Heron Fan',
+          avatarUrl: null,
+        },
+      ]);
     }
 
     throw new Error(`Unhandled request: ${url.pathname}${url.search}`);

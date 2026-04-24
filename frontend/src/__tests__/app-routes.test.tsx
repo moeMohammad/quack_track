@@ -52,22 +52,34 @@ describe('catalog routes', () => {
     expect(await screen.findByText('Northwind')).toBeInTheDocument();
   });
 
-  test('navbar search supports media and people navigation', async () => {
+  test('navbar search supports media navigation only', async () => {
     mockApi();
     const user = userEvent.setup();
 
-    renderAt('/');
+    renderAt('/browse');
 
-    await user.type(screen.getByPlaceholderText('Search shows, movies, people…'), 'elaine');
-    await user.click(await screen.findByRole('button', { name: /Elaine Vosse/i }));
+    await user.type(screen.getByPlaceholderText('Search shows and movies…'), 'elaine');
 
-    expect(await screen.findByRole('heading', { name: 'Elaine Vosse' })).toBeInTheDocument();
+    expect(await screen.findByText('No results yet.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Elaine Vosse/i })).not.toBeInTheDocument();
 
-    await user.clear(screen.getByPlaceholderText('Search shows, movies, people…'));
-    await user.type(screen.getByPlaceholderText('Search shows, movies, people…'), 'north');
+    await user.clear(screen.getByPlaceholderText('Search shows and movies…'));
+    await user.type(screen.getByPlaceholderText('Search shows and movies…'), 'north');
     await user.click(await screen.findByRole('button', { name: /Northwind/i }));
 
     expect(await screen.findByRole('heading', { name: 'Northwind' })).toBeInTheDocument();
+  });
+
+  test('social route searches app users', async () => {
+    mockApi();
+    const user = userEvent.setup();
+
+    renderAt('/social');
+
+    await user.type(await screen.findByPlaceholderText('Search people by username…'), 'duck');
+
+    const result = await screen.findByRole('link', { name: 'Duck Fan' });
+    expect(result).toHaveAttribute('href', '/u/Duck%20Fan');
   });
 });
 
@@ -139,6 +151,31 @@ function mockApi() {
         totalPages: 1,
         last: true,
       });
+    }
+
+    if (url.pathname === '/api/auth/me') {
+      return jsonResponse({}, 401);
+    }
+
+    if (url.pathname === '/api/feed' && url.searchParams.get('scope') === 'global') {
+      return jsonResponse({
+        content: [],
+        page: 0,
+        size: 0,
+        totalElements: 0,
+        totalPages: 0,
+        last: true,
+      });
+    }
+
+    if (url.pathname === '/api/users' && url.searchParams.get('q') === 'duck') {
+      return jsonResponse([
+        {
+          id: 'user-1',
+          username: 'Duck Fan',
+          avatarUrl: null,
+        },
+      ]);
     }
 
     if (url.pathname === '/api/media/trending') {
@@ -254,10 +291,10 @@ function mockApi() {
   });
 }
 
-function jsonResponse(data: unknown) {
+function jsonResponse(data: unknown, status = 200) {
   return Promise.resolve(
     new Response(JSON.stringify(data), {
-      status: 200,
+      status,
       headers: {
         'Content-Type': 'application/json',
       },
