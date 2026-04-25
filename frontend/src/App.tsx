@@ -10,6 +10,8 @@ import { MediaPage } from './pages/MediaPage';
 import { PersonPage } from './pages/PersonPage';
 import { LoginPage } from './pages/LoginPage';
 import { SignupPage } from './pages/SignupPage';
+import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
+import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { SocialPage } from './pages/SocialPage';
 import { useMe } from './auth/queryHooks';
 
@@ -23,7 +25,7 @@ function pageForPath(pathname: string): PageId {
   if (pathname === '/profile' || pathname.startsWith('/profile/')) return 'profile';
   if (pathname === '/browse') return 'browse';
   if (pathname === '/social') return 'social';
-  if (pathname === '/login') return 'login';
+  if (pathname === '/login' || pathname === '/forgot-password' || pathname === '/reset-password') return 'login';
   if (pathname === '/signup') return 'signup';
   if (pathname.startsWith('/media/') || pathname.startsWith('/people/')) return 'browse';
   return 'home';
@@ -130,6 +132,8 @@ function App() {
         <Route path="/people/:personId" element={<PersonPage />} />
         <Route path="/login" element={<LoginPage />} />
         <Route path="/signup" element={<SignupPage />} />
+        <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+        <Route path="/reset-password" element={<ResetPasswordPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
 

@@ -1,4 +1,11 @@
-import type { AuthUser, LoginInput, RegisterInput, UpdateProfileInput } from './types';
+import type {
+  AuthUser,
+  ForgotPasswordInput,
+  LoginInput,
+  RegisterInput,
+  ResetPasswordInput,
+  UpdateProfileInput,
+} from './types';
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 
@@ -44,6 +51,14 @@ export function register(input: RegisterInput): Promise<AuthUser> {
 
 export function login(input: LoginInput): Promise<AuthUser> {
   return apiPost<AuthUser>('/api/auth/login', input);
+}
+
+export function requestPasswordReset(input: ForgotPasswordInput): Promise<void> {
+  return apiPost<void>('/api/auth/forgot-password', input);
+}
+
+export function resetPassword(input: ResetPasswordInput): Promise<void> {
+  return apiPost<void>('/api/auth/reset-password', input);
 }
 
 export function logout(): Promise<void> {

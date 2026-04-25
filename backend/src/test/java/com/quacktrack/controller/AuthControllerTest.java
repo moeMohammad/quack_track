@@ -1,6 +1,8 @@
 package com.quacktrack.controller;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -13,13 +15,16 @@ import com.quacktrack.dto.response.AuthUserResponse;
 import com.quacktrack.entity.UserEntity;
 import com.quacktrack.exception.GlobalExceptionHandler;
 import com.quacktrack.service.AuthService;
+import com.quacktrack.service.PasswordResetService;
 import com.quacktrack.service.SessionService;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseCookie;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.server.ResponseStatusException;
 
 class AuthControllerTest {
 
@@ -27,6 +32,7 @@ class AuthControllerTest {
     void registerSetsSessionCookie() throws Exception {
         AuthService authService = mock(AuthService.class);
         SessionService sessionService = mock(SessionService.class);
+        PasswordResetService passwordResetService = mock(PasswordResetService.class);
         UserEntity registeredUser = new UserEntity(
                 "duck@example.com",
                 "Duck Fan",
@@ -50,7 +56,7 @@ class AuthControllerTest {
                 ResponseCookie.from("qt_session", "raw-token").httpOnly(true).path("/").build()
         );
 
-        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(new AuthController(authService, sessionService))
+        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(new AuthController(authService, sessionService, passwordResetService))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
 
@@ -72,12 +78,83 @@ class AuthControllerTest {
     void meRejectsMissingPrincipal() throws Exception {
         AuthService authService = mock(AuthService.class);
         SessionService sessionService = mock(SessionService.class);
+        PasswordResetService passwordResetService = mock(PasswordResetService.class);
 
-        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(new AuthController(authService, sessionService))
+        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(new AuthController(authService, sessionService, passwordResetService))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
 
         mockMvc.perform(get("/api/auth/me"))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void forgotPasswordAcceptsValidEmailWithoutSession() throws Exception {
+        AuthService authService = mock(AuthService.class);
+        SessionService sessionService = mock(SessionService.class);
+        PasswordResetService passwordResetService = mock(PasswordResetService.class);
+
+        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(new AuthController(authService, sessionService, passwordResetService))
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .build();
+
+        mockMvc.perform(post("/api/auth/forgot-password")
+                        .contentType("application/json")
+                        .content("""
+                                {
+                                  "email": "duck@example.com"
+                                }
+                                """))
+                .andExpect(status().isNoContent());
+
+        verify(passwordResetService).requestPasswordReset("duck@example.com");
+    }
+
+    @Test
+    void forgotPasswordReturnsNotFoundForUnknownEmail() throws Exception {
+        AuthService authService = mock(AuthService.class);
+        SessionService sessionService = mock(SessionService.class);
+        PasswordResetService passwordResetService = mock(PasswordResetService.class);
+        doThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "Email not found"))
+                .when(passwordResetService)
+                .requestPasswordReset("missing@example.com");
+
+        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(new AuthController(authService, sessionService, passwordResetService))
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .build();
+
+        mockMvc.perform(post("/api/auth/forgot-password")
+                        .contentType("application/json")
+                        .content("""
+                                {
+                                  "email": "missing@example.com"
+                                }
+                                """))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.message").value("Email not found"));
+    }
+
+    @Test
+    void resetPasswordAcceptsValidPayloadWithoutSession() throws Exception {
+        AuthService authService = mock(AuthService.class);
+        SessionService sessionService = mock(SessionService.class);
+        PasswordResetService passwordResetService = mock(PasswordResetService.class);
+
+        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(new AuthController(authService, sessionService, passwordResetService))
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .build();
+
+        mockMvc.perform(post("/api/auth/reset-password")
+                        .contentType("application/json")
+                        .content("""
+                                {
+                                  "token": "raw-token",
+                                  "newPassword": "NewPassword123!",
+                                  "confirmPassword": "NewPassword123!"
+                                }
+                                """))
+                .andExpect(status().isNoContent());
+
+        verify(passwordResetService).resetPassword(any());
     }
 }
