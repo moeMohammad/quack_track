@@ -112,7 +112,16 @@ export interface PersonSearchResult {
 
 export type SearchResult = MediaSearchResult | PersonSearchResult;
 
-export type PageId = 'home' | 'profile' | 'browse' | 'shows' | 'movies' | 'social' | 'login' | 'signup';
+export type PageId =
+  | 'home'
+  | 'profile'
+  | 'browse'
+  | 'shows'
+  | 'movies'
+  | 'social'
+  | 'notifications'
+  | 'login'
+  | 'signup';
 export type Theme = 'dark' | 'light';
 
 export type NavFn = (p: PageId) => void;

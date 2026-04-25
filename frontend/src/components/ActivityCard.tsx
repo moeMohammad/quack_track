@@ -1,9 +1,13 @@
-import { Link } from 'react-router-dom';
+import { useState, type KeyboardEvent, type MouseEvent } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import type { FeedItem } from '../feed/api';
 import { tmdbImageUrl } from '../catalog/utils';
 import { posterHatch } from '../utils';
+import { useMe } from '../auth/queryHooks';
+import { useLikePost, useUnlikePost } from '../posts/queryHooks';
 import { Avatar } from './Avatar';
 import { MarkdownContent } from './MarkdownContent';
+import { PostCommentsPanel } from './PostCommentsPanel';
 
 function timeAgo(iso: string): string {
   const then = new Date(iso).getTime();
@@ -21,12 +25,64 @@ function timeAgo(iso: string): string {
   return `${Math.floor(months / 12)}y`;
 }
 
-export function ActivityCard({ item }: { item: FeedItem }) {
+interface Props {
+  item: FeedItem;
+  defaultCommentsOpen?: boolean;
+  commentsPageSize?: number;
+  commentsSort?: 'oldest' | 'recent';
+  highlightCommentId?: string | null;
+  fullThread?: boolean;
+}
+
+export function ActivityCard({
+  item,
+  defaultCommentsOpen = false,
+  commentsPageSize = 3,
+  commentsSort = 'recent',
+  highlightCommentId = null,
+  fullThread = false,
+}: Props) {
+  const [commentsOpen, setCommentsOpen] = useState(defaultCommentsOpen);
+  const me = useMe();
+  const likePost = useLikePost();
+  const unlikePost = useUnlikePost();
+  const navigate = useNavigate();
   const media = item.media;
   const posterUrl = media ? tmdbImageUrl(media.posterPath, 'w185') : null;
   const hue = media?.mediaType === 'movie' ? 24 : 210;
   const mediaHref = media ? `/media/${media.mediaType}/${media.tmdbId}` : null;
   const actorHref = `/u/${encodeURIComponent(item.actor.username)}`;
+  const isPost = item.feedItemType === 'post';
+  const postHref = `/posts/${item.id}`;
+  const likePending = likePost.isPending || unlikePost.isPending;
+
+  const stopCardClick = (event: MouseEvent<HTMLElement>) => {
+    event.stopPropagation();
+  };
+
+  const openPost = () => {
+    if (isPost) {
+      navigate(postHref);
+    }
+  };
+
+  const handleCardKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!isPost || (event.key !== 'Enter' && event.key !== ' ')) return;
+    event.preventDefault();
+    openPost();
+  };
+
+  const handleLike = () => {
+    if (!me.data) {
+      navigate('/login');
+      return;
+    }
+    if (item.likedByViewer) {
+      unlikePost.mutate(item.id);
+    } else {
+      likePost.mutate(item.id);
+    }
+  };
 
   return (
     <div
@@ -37,94 +93,186 @@ export function ActivityCard({ item }: { item: FeedItem }) {
         gap: 0,
         overflow: 'hidden',
         minHeight: 100,
+        flexDirection: 'column',
       }}
     >
-      {media && (
-        <Link
-          to={mediaHref!}
-          style={{
-            width: 76,
-            flexShrink: 0,
-            display: 'block',
-            ...(posterUrl ? { background: '#000' } : posterHatch(hue)),
-          }}
-          aria-label={media.title}
-        >
-          {posterUrl && (
-            <img
-              src={posterUrl}
-              alt={media.title}
-              style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-            />
-          )}
-        </Link>
-      )}
-
       <div
+        role={isPost ? 'link' : undefined}
+        tabIndex={isPost ? 0 : undefined}
+        onClick={openPost}
+        onKeyDown={handleCardKeyDown}
         style={{
-          flex: 1,
-          minWidth: 0,
-          padding: '16px 20px',
           display: 'flex',
-          flexDirection: 'column',
-          justifyContent: 'center',
-          gap: 8,
+          minHeight: 100,
+          cursor: isPost ? 'pointer' : 'default',
+          outline: 'none',
         }}
       >
-        <Link
-          to={actorHref}
+        {media && (
+          <div
+            style={{
+              width: 76,
+              flexShrink: 0,
+              display: 'block',
+              ...(posterUrl ? { background: '#000' } : posterHatch(hue)),
+            }}
+            aria-label={media.title}
+          >
+            {posterUrl && (
+              <img
+                src={posterUrl}
+                alt={media.title}
+                style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+              />
+            )}
+          </div>
+        )}
+
+        <div
           style={{
-            padding: 0,
-            fontSize: 14,
-            fontWeight: 600,
-            color: 'var(--accent)',
-            textAlign: 'left',
-            lineHeight: 1.2,
-            alignSelf: 'flex-start',
-            textDecoration: 'none',
+            flex: 1,
+            minWidth: 0,
+            padding: '16px 20px',
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'center',
+            gap: 8,
           }}
         >
-          {item.actor.username}
-        </Link>
+          <Link
+            to={actorHref}
+            onClick={stopCardClick}
+            style={{
+              padding: 0,
+              fontSize: 14,
+              fontWeight: 600,
+              color: 'var(--accent)',
+              textAlign: 'left',
+              lineHeight: 1.2,
+              alignSelf: 'flex-start',
+              textDecoration: 'none',
+            }}
+          >
+            {item.actor.username}
+          </Link>
 
-        <div style={{ fontSize: 13, color: 'var(--text-dim)', lineHeight: 1.4 }}>
-          {item.body ? (
-            <MarkdownContent content={item.body} />
-          ) : item.activityType && media ? (
-            <span>
-              {activityVerb(item)}{' '}
-              <Link
-                to={mediaHref!}
-                style={{ color: 'var(--accent)', fontWeight: 500, textDecoration: 'none' }}
-              >
-                {media.title}
-              </Link>
-            </span>
-          ) : null}
+          <div style={{ fontSize: 13, color: 'var(--text-dim)', lineHeight: 1.4 }}>
+            {item.body ? (
+              <MarkdownContent content={item.body} />
+            ) : item.activityType && media ? (
+              <span>
+                {activityVerb(item)}{' '}
+                <Link
+                  to={mediaHref!}
+                  onClick={stopCardClick}
+                  style={{ color: 'var(--accent)', fontWeight: 500, textDecoration: 'none' }}
+                >
+                  {media.title}
+                </Link>
+              </span>
+            ) : null}
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+            <Link
+              to={actorHref}
+              aria-label={`Open ${item.actor.username} profile`}
+              onClick={stopCardClick}
+              style={{ display: 'inline-flex', textDecoration: 'none' }}
+            >
+              <Avatar name={item.actor.username} imageUrl={item.actor.avatarUrl} hue={28} size={24} />
+            </Link>
+          </div>
         </div>
 
-        <Link
-          to={actorHref}
-          aria-label={`Open ${item.actor.username} profile`}
-          style={{ display: 'inline-flex', alignSelf: 'flex-start', textDecoration: 'none' }}
+        <div
+          style={{
+            padding: '16px 20px',
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'space-between',
+            alignItems: 'flex-end',
+            flexShrink: 0,
+            minWidth: 96,
+          }}
         >
-          <Avatar name={item.actor.username} imageUrl={item.actor.avatarUrl} hue={28} size={24} />
-        </Link>
+          <span style={{ fontSize: 12, color: 'var(--text-mute)' }}>{timeAgo(item.createdAt)} ago</span>
+          {isPost && (
+            <div
+              onClick={stopCardClick}
+              style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 14 }}
+            >
+              <button
+                type="button"
+                onClick={handleLike}
+                disabled={likePending}
+                aria-label={item.likedByViewer ? 'Unlike post' : 'Like post'}
+                title={item.likedByViewer ? 'Unlike' : 'Like'}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  padding: '4px 0',
+                  color: item.likedByViewer ? 'var(--accent)' : 'var(--text-mute)',
+                  fontSize: 12,
+                  fontWeight: 700,
+                }}
+              >
+                <HeartIcon filled={item.likedByViewer} />
+                <span>{item.likeCount}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setCommentsOpen((open) => !open)}
+                aria-expanded={commentsOpen}
+                aria-label="Show comments"
+                title="Comments"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  padding: '4px 0',
+                  color: commentsOpen ? 'var(--accent)' : 'var(--text-mute)',
+                  fontSize: 12,
+                  fontWeight: 700,
+                }}
+              >
+                <CommentIcon />
+                <span>{item.commentCount}</span>
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
-      <div
-        style={{
-          padding: '16px 20px',
-          display: 'flex',
-          flexDirection: 'column',
-          justifyContent: 'flex-start',
-          alignItems: 'flex-end',
-          flexShrink: 0,
-        }}
-      >
-        <span style={{ fontSize: 12, color: 'var(--text-mute)' }}>{timeAgo(item.createdAt)} ago</span>
-      </div>
+      {isPost && commentsOpen && (
+        <div style={{ borderTop: '1px solid var(--border-soft)', padding: '14px 20px 16px' }}>
+          <PostCommentsPanel
+            postId={item.id}
+            pageSize={commentsPageSize}
+            sort={commentsSort}
+            highlightCommentId={highlightCommentId}
+            fullThread={fullThread}
+          />
+        </div>
+      )}
     </div>
+  );
+}
+
+function HeartIcon({ filled }: { filled: boolean }) {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill={filled ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2">
+      <path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8z" />
+    </svg>
+  );
+}
+
+function CommentIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z" />
+    </svg>
   );
 }
 
