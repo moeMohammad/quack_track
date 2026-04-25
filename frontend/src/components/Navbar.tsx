@@ -11,8 +11,12 @@ import {
   tmdbImageUrl,
 } from '../catalog/utils';
 import { useLogout, useMe } from '../auth/queryHooks';
+import { useNotifications, useMarkAllNotificationsRead, useMarkNotificationRead } from '../notifications/queryHooks';
+import type { NotificationItem } from '../notifications/api';
+import { notificationHref, notificationLabel, timeAgo } from '../notifications/utils';
 import { DuckMark } from './DuckMark';
 import { Avatar } from './Avatar';
+import { MarkdownContent } from './MarkdownContent';
 
 interface Props {
   current: PageId;
@@ -34,13 +38,19 @@ export function Navbar({ current, onNav, theme, onToggleTheme }: Props) {
 
   const meQuery = useMe();
   const logoutMutation = useLogout();
+  const notifications = useNotifications({ enabled: Boolean(meQuery.data), size: 5 });
+  const markNotificationRead = useMarkNotificationRead();
+  const markAllNotificationsRead = useMarkAllNotificationsRead();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [notificationOpen, setNotificationOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const notificationRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setSearchQ('');
     setSearchFocus(false);
     setMenuOpen(false);
+    setNotificationOpen(false);
   }, [location.pathname]);
 
   useEffect(() => {
@@ -53,6 +63,17 @@ export function Navbar({ current, onNav, theme, onToggleTheme }: Props) {
     document.addEventListener('mousedown', onMouseDown);
     return () => document.removeEventListener('mousedown', onMouseDown);
   }, [menuOpen]);
+
+  useEffect(() => {
+    if (!notificationOpen) return;
+    const onMouseDown = (event: MouseEvent) => {
+      if (notificationRef.current && !notificationRef.current.contains(event.target as Node)) {
+        setNotificationOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onMouseDown);
+    return () => document.removeEventListener('mousedown', onMouseDown);
+  }, [notificationOpen]);
 
   const items: { id: PageId; label: string }[] = meQuery.data
     ? [
@@ -269,23 +290,71 @@ export function Navbar({ current, onNav, theme, onToggleTheme }: Props) {
               </svg>
             )}
           </button>
-          <button className="btn-ghost btn" style={{ padding: 8, position: 'relative' }}>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
-              <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
-            </svg>
-            <span
-              style={{
-                position: 'absolute',
-                top: 6,
-                right: 6,
-                width: 6,
-                height: 6,
-                borderRadius: 3,
-                background: 'var(--accent)',
-              }}
-            />
-          </button>
+          {meQuery.data && (
+            <div ref={notificationRef} style={{ position: 'relative' }}>
+              <button
+                className="btn-ghost btn"
+                style={{ padding: 8, position: 'relative' }}
+                aria-haspopup="menu"
+                aria-expanded={notificationOpen}
+                aria-label="Notifications"
+                title="Notifications"
+                onClick={() => {
+                  setMenuOpen(false);
+                  setNotificationOpen((open) => !open);
+                }}
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+                  <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+                </svg>
+                {(notifications.data?.unreadCount ?? 0) > 0 && (
+                  <span
+                    style={{
+                      position: 'absolute',
+                      top: 4,
+                      right: 4,
+                      minWidth: 14,
+                      height: 14,
+                      padding: '0 3px',
+                      borderRadius: 7,
+                      background: 'var(--accent)',
+                      color: 'var(--bg)',
+                      fontSize: 9,
+                      lineHeight: '14px',
+                      fontWeight: 800,
+                    }}
+                  >
+                    {Math.min(notifications.data?.unreadCount ?? 0, 9)}
+                  </span>
+                )}
+              </button>
+              {notificationOpen && (
+                <NotificationDropdown
+                  items={notifications.data?.content ?? []}
+                  unreadCount={notifications.data?.unreadCount ?? 0}
+                  loading={notifications.isLoading}
+                  onShowAll={() => {
+                    setNotificationOpen(false);
+                    navigate('/notifications');
+                  }}
+                  onMarkAll={() => markAllNotificationsRead.mutate()}
+                  onOpen={(item) => {
+                    const href = notificationHref(item);
+                    const afterRead = () => {
+                      setNotificationOpen(false);
+                      navigate(href);
+                    };
+                    if (item.readAt) {
+                      afterRead();
+                    } else {
+                      markNotificationRead.mutate(item.id, { onSettled: afterRead });
+                    }
+                  }}
+                />
+              )}
+            </div>
+          )}
           {meQuery.isPending ? (
             <div style={{ width: 30, height: 30 }} />
           ) : !meQuery.data ? (
@@ -376,3 +445,131 @@ const menuItemStyle: React.CSSProperties = {
   fontSize: 13,
   color: 'var(--text)',
 };
+
+function NotificationDropdown({
+  items,
+  unreadCount,
+  loading,
+  onOpen,
+  onShowAll,
+  onMarkAll,
+}: {
+  items: NotificationItem[];
+  unreadCount: number;
+  loading: boolean;
+  onOpen: (item: NotificationItem) => void;
+  onShowAll: () => void;
+  onMarkAll: () => void;
+}) {
+  return (
+    <div
+      role="menu"
+      style={{
+        position: 'absolute',
+        top: 'calc(100% + 8px)',
+        right: 0,
+        width: 340,
+        maxWidth: 'calc(100vw - 24px)',
+        background: 'var(--bg-elev)',
+        border: '1px solid var(--border)',
+        borderRadius: 10,
+        boxShadow: 'var(--shadow)',
+        padding: 6,
+        zIndex: 200,
+      }}
+    >
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 10,
+          padding: '8px 10px',
+          borderBottom: '1px solid var(--border-soft)',
+          marginBottom: 4,
+        }}
+      >
+        <div style={{ fontSize: 13, fontWeight: 700 }}>Notifications</div>
+        <button
+          type="button"
+          disabled={unreadCount === 0}
+          onClick={onMarkAll}
+          style={{ color: unreadCount === 0 ? 'var(--text-mute)' : 'var(--accent)', fontSize: 11.5, fontWeight: 700, padding: 0 }}
+        >
+          Mark all as read
+        </button>
+      </div>
+
+      {loading ? (
+        <div style={{ padding: 12, color: 'var(--text-dim)', fontSize: 12 }}>Loading notifications…</div>
+      ) : items.length === 0 ? (
+        <div style={{ padding: 12, color: 'var(--text-dim)', fontSize: 12 }}>No notifications yet</div>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+          {items.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="menuitem"
+              onClick={() => onOpen(item)}
+              style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: 10,
+                width: '100%',
+                padding: 8,
+                borderRadius: 6,
+                textAlign: 'left',
+                background: item.readAt ? 'transparent' : 'color-mix(in srgb, var(--accent) 8%, transparent)',
+              }}
+            >
+              <Avatar name={item.actor.username} imageUrl={item.actor.avatarUrl} hue={28} size={30} />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <span style={{ display: 'block', color: 'var(--text)', fontSize: 12.5, fontWeight: item.readAt ? 500 : 700 }}>
+                  {notificationLabel(item)}
+                </span>
+                {item.preview && (
+                  <div
+                    className="notification-preview"
+                    style={{
+                      color: 'var(--text-dim)',
+                      fontSize: 11.5,
+                      lineHeight: 1.35,
+                      marginTop: 3,
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                    }}
+                  >
+                    <MarkdownContent className="notification-preview-markdown" content={item.preview} />
+                  </div>
+                )}
+                <span style={{ display: 'block', color: 'var(--text-mute)', fontSize: 10.5, marginTop: 4 }}>
+                  {timeAgo(item.createdAt)} ago
+                </span>
+              </div>
+            </button>
+          ))}
+        </div>
+      )}
+
+      <button
+        type="button"
+        onClick={onShowAll}
+        style={{
+          display: 'block',
+          width: '100%',
+          marginTop: 4,
+          padding: '8px 10px',
+          borderTop: '1px solid var(--border-soft)',
+          color: 'var(--accent)',
+          fontSize: 12,
+          fontWeight: 700,
+          textAlign: 'center',
+        }}
+      >
+        Show all
+      </button>
+    </div>
+  );
+}

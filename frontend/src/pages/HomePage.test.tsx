@@ -109,6 +109,9 @@ function mockHomeApi(options: { failPostMessage?: string; avatarUrl?: string | n
     seasonNumber: null;
     episodeNumber: null;
     createdAt: string;
+    likeCount: number;
+    commentCount: number;
+    likedByViewer: boolean;
   }> = [];
 
   fetchMock.mockImplementation(async (input, init) => {
@@ -166,6 +169,9 @@ function mockHomeApi(options: { failPostMessage?: string; avatarUrl?: string | n
         seasonNumber: null,
         episodeNumber: null,
         createdAt: '2026-04-22T18:00:00Z',
+        likeCount: 0,
+        commentCount: 0,
+        likedByViewer: false,
       };
       feedItems = [created, ...feedItems];
       return jsonResponse(created, 201);

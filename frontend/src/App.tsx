@@ -13,6 +13,8 @@ import { SignupPage } from './pages/SignupPage';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { SocialPage } from './pages/SocialPage';
+import { PostPage } from './pages/PostPage';
+import { NotificationsPage } from './pages/NotificationsPage';
 import { useMe } from './auth/queryHooks';
 
 const STORAGE_THEME = 'qt-theme';
@@ -25,8 +27,10 @@ function pageForPath(pathname: string): PageId {
   if (pathname === '/profile' || pathname.startsWith('/profile/')) return 'profile';
   if (pathname === '/browse') return 'browse';
   if (pathname === '/social') return 'social';
+  if (pathname === '/notifications') return 'notifications';
   if (pathname === '/login' || pathname === '/forgot-password' || pathname === '/reset-password') return 'login';
   if (pathname === '/signup') return 'signup';
+  if (pathname.startsWith('/posts/')) return 'social';
   if (pathname.startsWith('/media/') || pathname.startsWith('/people/')) return 'browse';
   return 'home';
 }
@@ -43,6 +47,8 @@ function pathForPage(page: PageId) {
       return '/profile/movies';
     case 'social':
       return '/social';
+    case 'notifications':
+      return '/notifications';
     case 'login':
       return '/login';
     case 'signup':
@@ -128,6 +134,15 @@ function App() {
         <Route path="/movies" element={<Navigate to="/profile/movies" replace />} />
         <Route path="/browse" element={<BrowsePage />} />
         <Route path="/social" element={<SocialPage onNav={nav} />} />
+        <Route path="/posts/:postId" element={<PostPage />} />
+        <Route
+          path="/notifications"
+          element={
+            <RequireAuth>
+              <NotificationsPage />
+            </RequireAuth>
+          }
+        />
         <Route path="/media/:mediaType/:tmdbId" element={<MediaPage />} />
         <Route path="/people/:personId" element={<PersonPage />} />
         <Route path="/login" element={<LoginPage />} />

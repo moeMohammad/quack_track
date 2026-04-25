@@ -12,6 +12,9 @@ public record FeedItemResponse(
         String activityType,
         Integer seasonNumber,
         Integer episodeNumber,
-        OffsetDateTime createdAt
+        OffsetDateTime createdAt,
+        long likeCount,
+        long commentCount,
+        boolean likedByViewer
 ) {
 }
