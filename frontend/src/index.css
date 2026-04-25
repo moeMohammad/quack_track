@@ -360,6 +360,29 @@ img {
 .md-content a:hover {
   text-decoration: none;
 }
+.comment-body-markdown-inline {
+  display: inline;
+}
+.comment-body-markdown-inline > * {
+  display: inline;
+}
+.comment-body-markdown-inline p {
+  margin: 0;
+}
+.comment-reply-mention:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.notification-preview .notification-preview-markdown,
+.notification-preview .notification-preview-markdown > * {
+  display: inline;
+}
+.notification-preview .notification-preview-markdown p {
+  margin: 0;
+}
+.notification-preview .spoiler {
+  padding: 0 2px;
+}
 .md-content hr {
   margin: 0.8em 0;
   border: none;

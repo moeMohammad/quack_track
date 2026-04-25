@@ -27,6 +27,9 @@ export interface FeedItem {
   seasonNumber: number | null;
   episodeNumber: number | null;
   createdAt: string;
+  likeCount: number;
+  commentCount: number;
+  likedByViewer: boolean;
 }
 
 async function parseError(response: Response): Promise<string> {
