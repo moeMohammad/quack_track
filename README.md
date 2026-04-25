@@ -8,41 +8,80 @@ Monorepo scaffold for the QuackTrack application with a React + TypeScript + Vit
 
 - Java 25
 - Node.js 20+
+- Docker Desktop, OrbStack, or another Docker-compatible runtime
+- Supabase CLI, or run CLI commands through `npx supabase`
 
 ### Environment Files
 
-Create these files from the examples:
+For local development, create these files from the development examples:
 
-- `backend/.env`
-- `frontend/.env`
+```bash
+cp backend/.env.development.example backend/.env
+cp frontend/.env.development.example frontend/.env
+```
+
+For production, use these templates in your deployment host:
+
+- `backend/.env.production.example`
+- `frontend/.env.production.example`
+
+The plain `.env.example` files are local-development defaults for tools that expect that conventional filename.
+
+### Local Supabase DB
+
+The local Supabase project is configured in `supabase/config.toml`, and schema migrations live in `supabase/migrations/`.
+
+Start Docker or OrbStack first, then start the Supabase stack from the repo root:
+
+```bash
+npx supabase start
+```
+
+The local database connection used by `backend/.env.development.example` is:
+
+```properties
+SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:54322/postgres?sslmode=disable
+SPRING_DATASOURCE_USERNAME=postgres
+SPRING_DATASOURCE_PASSWORD=postgres
+```
+
+Useful local Supabase commands:
+
+```bash
+npx supabase status
+npx supabase db reset
+npx supabase stop
+```
+
+`npx supabase db reset` wipes local data and reapplies every migration in `supabase/migrations/`.
 
 ### Backend
 
-The backend needs direct Postgres credentials for your Supabase database, the cookie/session auth settings, Cloudflare R2 credentials for profile uploads, and TMDB credentials for the live catalog routes.
-Password reset emails are sent through Resend.
+The backend needs direct Postgres credentials, cookie/session auth settings, optional Cloudflare R2 credentials for profile uploads, and TMDB credentials for the live catalog routes.
+Password reset emails are sent through Resend when those credentials are configured.
 
 `backend/.env`
 
 ```properties
-SPRING_DATASOURCE_URL=jdbc:postgresql://db.your-supabase-project.supabase.co:5432/postgres?sslmode=require
-SPRING_DATASOURCE_USERNAME=your_supabase_db_username
-SPRING_DATASOURCE_PASSWORD=your_supabase_db_password
+SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:54322/postgres?sslmode=disable
+SPRING_DATASOURCE_USERNAME=postgres
+SPRING_DATASOURCE_PASSWORD=postgres
 APP_AUTH_COOKIE_NAME=qt_session
 APP_AUTH_COOKIE_DOMAIN=
 APP_AUTH_COOKIE_SECURE=false
 APP_AUTH_COOKIE_SAME_SITE=Lax
 APP_AUTH_SESSION_DAYS=14
-APP_AUTH_PASSWORD_PEPPER=replace_with_a_long_random_secret
+APP_AUTH_PASSWORD_PEPPER=replace_with_a_long_random_local_dev_secret
 APP_PASSWORD_RESET_FRONTEND_BASE_URL=http://localhost:5173
 APP_PASSWORD_RESET_TOKEN_MINUTES=30
-RESEND_API_KEY=your_resend_api_key
-RESEND_FROM_EMAIL=QuackTrack <noreply@example.com>
-PROFILE_MEDIA_R2_ENDPOINT=https://your-account-id.r2.cloudflarestorage.com
+RESEND_API_KEY=
+RESEND_FROM_EMAIL=
+PROFILE_MEDIA_R2_ENDPOINT=
 PROFILE_MEDIA_R2_REGION=auto
-PROFILE_MEDIA_R2_BUCKET=quack-track-media
-PROFILE_MEDIA_R2_ACCESS_KEY_ID=your_r2_access_key_id
-PROFILE_MEDIA_R2_SECRET_ACCESS_KEY=your_r2_secret_access_key
-PROFILE_MEDIA_PUBLIC_BASE_URL=https://cdn.example.com
+PROFILE_MEDIA_R2_BUCKET=
+PROFILE_MEDIA_R2_ACCESS_KEY_ID=
+PROFILE_MEDIA_R2_SECRET_ACCESS_KEY=
+PROFILE_MEDIA_PUBLIC_BASE_URL=
 PROFILE_MEDIA_UPLOAD_EXPIRY_SECONDS=600
 PROFILE_MEDIA_AVATAR_MAX_BYTES=2097152
 PROFILE_MEDIA_BANNER_MAX_BYTES=5242880
@@ -50,7 +89,7 @@ TMDB_READ_ACCESS_TOKEN=your_tmdb_read_access_token_here
 TMDB_BASE_URL=https://api.themoviedb.org/3
 TMDB_LANGUAGE=en-US
 SERVER_PORT=8080
-APP_CORS_ALLOWED_ORIGINS=http://localhost:5173
+APP_CORS_ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
 ```
 
 Start it from the repo root:
@@ -98,10 +137,6 @@ npm run dev
 
 ## Supabase Schema
 
-The QuackTrack database schema lives in `supabase/migrations/`:
+The QuackTrack database schema lives in `supabase/migrations/`. No Supabase client auth keys are required for the app architecture in this repo because the frontend only talks to the Spring backend.
 
-- `20260419_initial_social_schema.sql`
-- `20260419_harden_functions_and_indexes.sql`
-- `20260419_backend_owned_auth_live_fix.sql`
-
-For backend access, copy the Postgres connection string, username, and password from Supabase Dashboard -> Connect for your own project. No Supabase client auth keys are required for the app architecture in this repo.
+For production backend access, copy the Supavisor session pooler details from Supabase Dashboard -> Connect into `backend/.env.production.example` values.
