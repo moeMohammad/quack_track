@@ -18,6 +18,16 @@ export interface LoginInput {
   password: string;
 }
 
+export interface ForgotPasswordInput {
+  email: string;
+}
+
+export interface ResetPasswordInput {
+  token: string;
+  newPassword: string;
+  confirmPassword: string;
+}
+
 export interface UpdateProfileInput {
   bio?: string;
 }

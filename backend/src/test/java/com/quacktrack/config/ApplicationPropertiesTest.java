@@ -28,6 +28,10 @@ class ApplicationPropertiesTest {
         dotenvProperties.setProperty("PROFILE_MEDIA_R2_BUCKET", "quack-track-media");
         dotenvProperties.setProperty("PROFILE_MEDIA_PUBLIC_BASE_URL", "https://cdn.quacktrack.test");
         dotenvProperties.setProperty("PROFILE_MEDIA_UPLOAD_EXPIRY_SECONDS", "600");
+        dotenvProperties.setProperty("APP_PASSWORD_RESET_FRONTEND_BASE_URL", "https://app.quacktrack.test");
+        dotenvProperties.setProperty("APP_PASSWORD_RESET_TOKEN_MINUTES", "45");
+        dotenvProperties.setProperty("RESEND_API_KEY", "re_test");
+        dotenvProperties.setProperty("RESEND_FROM_EMAIL", "QuackTrack <noreply@quacktrack.test>");
 
         MutablePropertySources propertySources = new MutablePropertySources();
         propertySources.addFirst(new PropertiesPropertySource("dotenv", dotenvProperties));
@@ -42,5 +46,9 @@ class ApplicationPropertiesTest {
         assertEquals("quack-track-media", resolver.getProperty("app.profile-media.r2.bucket"));
         assertEquals("https://cdn.quacktrack.test", resolver.getProperty("app.profile-media.public-base-url"));
         assertEquals("600", resolver.getProperty("app.profile-media.upload-expiry-seconds"));
+        assertEquals("https://app.quacktrack.test", resolver.getProperty("app.password-reset.frontend-base-url"));
+        assertEquals("45", resolver.getProperty("app.password-reset.token-minutes"));
+        assertEquals("re_test", resolver.getProperty("resend.api-key"));
+        assertEquals("QuackTrack <noreply@quacktrack.test>", resolver.getProperty("resend.from-email"));
     }
 }

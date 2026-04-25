@@ -45,7 +45,12 @@ public class SecurityConfig {
                         UsernamePasswordAuthenticationFilter.class
                 )
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers("/api/auth/register", "/api/auth/login").permitAll()
+                        .requestMatchers(
+                                "/api/auth/register",
+                                "/api/auth/login",
+                                "/api/auth/forgot-password",
+                                "/api/auth/reset-password"
+                        ).permitAll()
                         .requestMatchers("/api/search/**", "/api/media/**", "/api/people/**").permitAll()
                         .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/feed").permitAll()
                         .requestMatchers(org.springframework.http.HttpMethod.POST, "/api/feed").authenticated()

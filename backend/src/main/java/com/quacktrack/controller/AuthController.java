@@ -1,12 +1,15 @@
 package com.quacktrack.controller;
 
+import com.quacktrack.dto.request.ForgotPasswordRequest;
 import com.quacktrack.dto.request.LoginRequest;
 import com.quacktrack.dto.request.RegisterRequest;
+import com.quacktrack.dto.request.ResetPasswordRequest;
 import com.quacktrack.dto.request.UpdateProfileRequest;
 import com.quacktrack.dto.response.AuthUserResponse;
 import com.quacktrack.entity.UserEntity;
 import com.quacktrack.security.SessionPrincipal;
 import com.quacktrack.service.AuthService;
+import com.quacktrack.service.PasswordResetService;
 import com.quacktrack.service.SessionService;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
@@ -30,10 +33,12 @@ public class AuthController {
 
     private final AuthService authService;
     private final SessionService sessionService;
+    private final PasswordResetService passwordResetService;
 
-    public AuthController(AuthService authService, SessionService sessionService) {
+    public AuthController(AuthService authService, SessionService sessionService, PasswordResetService passwordResetService) {
         this.authService = authService;
         this.sessionService = sessionService;
+        this.passwordResetService = passwordResetService;
     }
 
     @PostMapping("/register")
@@ -64,6 +69,18 @@ public class AuthController {
             sessionService.revoke(rawToken);
         }
         response.addHeader(HttpHeaders.SET_COOKIE, sessionService.clearSessionCookie().toString());
+    }
+
+    @PostMapping("/forgot-password")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void forgotPassword(@Valid @RequestBody ForgotPasswordRequest request) {
+        passwordResetService.requestPasswordReset(request.email());
+    }
+
+    @PostMapping("/reset-password")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void resetPassword(@Valid @RequestBody ResetPasswordRequest request) {
+        passwordResetService.resetPassword(request);
     }
 
     @GetMapping("/me")

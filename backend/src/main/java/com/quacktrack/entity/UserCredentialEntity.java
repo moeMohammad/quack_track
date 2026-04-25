@@ -76,4 +76,13 @@ public class UserCredentialEntity {
     public void setPasswordHash(String passwordHash) {
         this.passwordHash = passwordHash;
     }
+
+    public void updatePasswordHash(String passwordHash) {
+        this.passwordHash = passwordHash;
+        this.passwordUpdatedAt = OffsetDateTime.now();
+    }
+
+    public OffsetDateTime getPasswordUpdatedAt() {
+        return passwordUpdatedAt;
+    }
 }

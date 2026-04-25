@@ -12,6 +12,7 @@ import java.security.SecureRandom;
 import java.time.OffsetDateTime;
 import java.util.Base64;
 import java.util.Optional;
+import java.util.UUID;
 import org.springframework.http.ResponseCookie;
 import org.springframework.stereotype.Service;
 
@@ -59,6 +60,10 @@ public class SessionService {
             session.setRevokedAt(OffsetDateTime.now());
             sessionRepository.save(session);
         });
+    }
+
+    public void revokeAllForUser(UUID userId) {
+        sessionRepository.revokeActiveSessionsForUser(userId, OffsetDateTime.now());
     }
 
     public ResponseCookie buildSessionCookie(String rawToken) {

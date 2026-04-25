@@ -1,13 +1,15 @@
 import { useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useLogin } from '../auth/queryHooks';
 import { PasswordInput } from '../components/PasswordInput';
 
 export function LoginPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const loginMutation = useLogin();
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
+  const resetSuccess = searchParams.get('reset') === 'success';
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -43,6 +45,16 @@ export function LoginPage() {
         <Field label="Password">
           <PasswordInput value={password} onChange={setPassword} required autoComplete="current-password" />
         </Field>
+
+        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: -8 }}>
+          <Link to="/forgot-password" style={{ color: 'var(--accent)', fontSize: 13, fontWeight: 500 }}>
+            Forgot Password?
+          </Link>
+        </div>
+
+        {resetSuccess && (
+          <div style={successStyle}>Password reset. You can log in with your new password.</div>
+        )}
 
         {loginMutation.isError && (
           <div style={errorStyle}>{loginMutation.error.message}</div>
@@ -92,6 +104,15 @@ const errorStyle: React.CSSProperties = {
   padding: '10px 12px',
   background: 'color-mix(in oklab, var(--accent) 12%, transparent)',
   border: '1px solid color-mix(in oklab, var(--accent) 40%, transparent)',
+  borderRadius: 8,
+  fontSize: 12,
+  color: 'var(--text)',
+};
+
+const successStyle: React.CSSProperties = {
+  padding: '10px 12px',
+  background: 'color-mix(in oklab, var(--accent) 10%, transparent)',
+  border: '1px solid color-mix(in oklab, var(--accent) 35%, transparent)',
   borderRadius: 8,
   fontSize: 12,
   color: 'var(--text)',

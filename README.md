@@ -19,6 +19,7 @@ Create these files from the examples:
 ### Backend
 
 The backend needs direct Postgres credentials for your Supabase database, the cookie/session auth settings, Cloudflare R2 credentials for profile uploads, and TMDB credentials for the live catalog routes.
+Password reset emails are sent through Resend.
 
 `backend/.env`
 
@@ -32,6 +33,10 @@ APP_AUTH_COOKIE_SECURE=false
 APP_AUTH_COOKIE_SAME_SITE=Lax
 APP_AUTH_SESSION_DAYS=14
 APP_AUTH_PASSWORD_PEPPER=replace_with_a_long_random_secret
+APP_PASSWORD_RESET_FRONTEND_BASE_URL=http://localhost:5173
+APP_PASSWORD_RESET_TOKEN_MINUTES=30
+RESEND_API_KEY=your_resend_api_key
+RESEND_FROM_EMAIL=QuackTrack <noreply@example.com>
 PROFILE_MEDIA_R2_ENDPOINT=https://your-account-id.r2.cloudflarestorage.com
 PROFILE_MEDIA_R2_REGION=auto
 PROFILE_MEDIA_R2_BUCKET=quack-track-media
@@ -61,6 +66,7 @@ QuackTrack uses backend-owned auth in Spring Boot.
 - Email and profile data live in `public.users`
 - Password hashes live in `private.user_credentials`
 - Browser sessions live in `private.user_sessions`
+- Password reset tokens live in `private.password_reset_tokens` as hashes only
 - The frontend talks only to the backend API with HTTP-only cookies
 - Cloudflare R2 stores public profile avatars and banners
 
