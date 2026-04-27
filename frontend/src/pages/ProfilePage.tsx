@@ -700,34 +700,79 @@ function buildScoreDistribution(entries: LibraryEntryDetail[]): number[] {
   return buckets;
 }
 
+function formatRatingCount(count: number) {
+  return `${count} ${count === 1 ? 'rating' : 'ratings'}`;
+}
+
 function ScoreDistributionChart({ buckets }: { buckets: number[] }) {
+  const [hoveredBucket, setHoveredBucket] = useState<number | null>(null);
   const max = Math.max(1, ...buckets);
   return (
     <div>
       <div style={{ display: 'flex', alignItems: 'flex-end', gap: 6, height: 120 }}>
-        {buckets.map((v, i) => (
+        {buckets.map((v, i) => {
+          const countLabel = formatRatingCount(v);
+          const tooltipAlign =
+            i === 0 ? { left: 0, transform: 'none' }
+            : i === buckets.length - 1 ? { right: 0, transform: 'none' }
+            : { left: '50%', transform: 'translateX(-50%)' };
+          return (
           <div
             key={i}
             style={{
+              position: 'relative',
               flex: 1,
+              height: '100%',
               display: 'flex',
               flexDirection: 'column',
               alignItems: 'center',
+              justifyContent: 'flex-end',
               gap: 6,
             }}
           >
+            {v > 0 && hoveredBucket === i && (
+              <div
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  ...tooltipAlign,
+                  padding: '4px 8px',
+                  borderRadius: 6,
+                  background: 'var(--bg)',
+                  border: '1px solid var(--border)',
+                  color: 'var(--text)',
+                  fontSize: 11,
+                  lineHeight: 1.2,
+                  fontFamily: 'var(--font-mono)',
+                  whiteSpace: 'nowrap',
+                  pointerEvents: 'none',
+                  zIndex: 2,
+                }}
+              >
+                {countLabel}
+              </div>
+            )}
             <div
+              role="img"
+              aria-label={`Score ${i + 1}: ${countLabel}`}
+              tabIndex={v > 0 ? 0 : -1}
+              onMouseEnter={() => setHoveredBucket(i)}
+              onMouseLeave={() => setHoveredBucket(null)}
+              onFocus={() => setHoveredBucket(i)}
+              onBlur={() => setHoveredBucket(null)}
               style={{
+                position: 'relative',
                 width: '100%',
                 height: `${(v / max) * 100}%`,
                 background: i >= 7 ? 'var(--accent)' : `oklch(55% 0.04 ${200 + i * 5})`,
                 borderRadius: '3px 3px 0 0',
-                minHeight: 4,
+                minHeight: v > 0 ? 4 : 0,
+                outline: 'none',
               }}
-              title={`${v} titles`}
             />
           </div>
-        ))}
+          );
+        })}
       </div>
       <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
         {buckets.map((_, i) => (

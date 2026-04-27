@@ -54,6 +54,7 @@ export function MediaPage() {
 
   const detailQuery = useMediaDetail(mediaType, tmdbId);
   const detail = detailQuery.data;
+  const seasonOneNumber = detail?.seasons.find((season) => season.seasonNumber === 1)?.seasonNumber ?? null;
 
   const [selectedSeason, setSelectedSeason] = useState<number | null>(null);
 
@@ -77,6 +78,7 @@ export function MediaPage() {
     selectedSeason ?? 0,
   );
   const seasonEntryQuery = useSeasonEntry(mediaType, tmdbId, selectedSeason);
+  const seasonOneEntryQuery = useSeasonEntry(mediaType, tmdbId, seasonOneNumber);
   const upsertSeason = useUpsertSeasonEntry(
     mediaType as MediaType,
     tmdbId as number,
@@ -139,7 +141,7 @@ export function MediaPage() {
   const seasonRewatches = seasonEntry?.rewatches ?? 0;
   const showStatus = libraryItem?.status ?? '';
   const showScore = libraryItem?.score ?? 0;
-  const showStartedAt = libraryItem?.startedAt;
+  const showStartedAt = libraryItem?.startedAt ?? seasonOneEntryQuery.data?.startedAt;
   const showCompletedAt = libraryItem?.completedAt;
   const showRewatches = libraryItem?.rewatches ?? 0;
   const isFavorite = libraryItem?.favorite ?? false;

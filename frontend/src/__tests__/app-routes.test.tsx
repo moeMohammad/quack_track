@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -53,13 +53,16 @@ describe('catalog routes', () => {
     expect(screen.queryByText('Started')).not.toBeInTheDocument();
   });
 
-  test('tv media route lets authenticated users rate the show itself', async () => {
+  test('tv media route lets authenticated users rate the show itself with season one started fallback', async () => {
     mockApi({ authenticated: true });
 
     renderAt('/media/tv/202');
 
     expect(await screen.findByRole('heading', { name: 'Northwind' })).toBeInTheDocument();
-    expect(await screen.findByText('Show score')).toBeInTheDocument();
+    const showScore = await screen.findByText('Show score');
+    const showCard = showScore.closest('section');
+    expect(showCard).not.toBeNull();
+    expect(within(showCard as HTMLElement).getByText(formatShortDate('2026-02-01T12:00:00Z'))).toBeInTheDocument();
     expect(screen.getByText('Season score')).toBeInTheDocument();
   });
 
@@ -329,7 +332,7 @@ function mockApi(options: { authenticated?: boolean } = {}) {
         status: 'watching',
         favorite: false,
         score: 8,
-        startedAt: '2026-02-01T12:00:00Z',
+        startedAt: null,
         completedAt: null,
         rewatches: 0,
       });

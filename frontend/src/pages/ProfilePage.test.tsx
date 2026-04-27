@@ -227,6 +227,45 @@ describe('ProfilePage media editing', () => {
     expect(await screen.findByText('Watched at')).toBeInTheDocument();
     expect(screen.getByText(formatTestDate('2026-01-18T22:05:00Z'))).toBeInTheDocument();
   });
+
+  test('overview score distribution counts whole-title ratings and shows hover count', async () => {
+    const user = userEvent.setup();
+    mockProfileApi({
+      library: [showWithSeasonAndTitleRatings()],
+    });
+
+    renderProfilePage();
+
+    expect(await screen.findByText('Score distribution')).toBeInTheDocument();
+    const ratedBucket = await screen.findByLabelText('Score 8: 1 rating');
+    expect(ratedBucket.parentElement).toHaveStyle({ height: '100%' });
+    expect(ratedBucket).toHaveStyle({ height: '100%' });
+    expect(screen.getByLabelText('Score 9: 0 ratings')).toHaveStyle({ height: '0%' });
+
+    expect(screen.queryByText('1 rating')).not.toBeInTheDocument();
+    await user.hover(ratedBucket);
+    expect(await screen.findByText('1 rating')).toHaveStyle({ top: '0px' });
+  });
+
+  test('stats score distribution counts whole-title ratings and shows hover count', async () => {
+    const user = userEvent.setup();
+    mockProfileApi({
+      library: [showWithSeasonAndTitleRatings()],
+    });
+
+    renderProfilePage({ tab: 'stats' });
+
+    expect(await screen.findByText('Score distribution')).toBeInTheDocument();
+    const ratedBucket = await screen.findByLabelText('Score 8: 1 rating');
+    expect(ratedBucket.parentElement).toHaveStyle({ height: '100%' });
+    expect(ratedBucket).toHaveStyle({ height: '100%' });
+    expect(screen.getByLabelText('Score 9: 0 ratings')).toHaveStyle({ height: '0%' });
+
+    expect(screen.queryByText('1 rating')).not.toBeInTheDocument();
+    await user.hover(ratedBucket);
+    expect(await screen.findByText('1 rating')).toHaveStyle({ top: '0px' });
+    expect(screen.queryByText('Rate titles to see your score distribution.')).not.toBeInTheDocument();
+  });
 });
 
 function renderProfilePage(props: Partial<ComponentProps<typeof ProfilePage>> = {}) {
@@ -351,6 +390,39 @@ function mockProfileApi(options: { library?: unknown[] } = {}) {
 
     throw new Error(`Unhandled request: ${url.pathname}${url.search}`);
   });
+}
+
+function showWithSeasonAndTitleRatings() {
+  return {
+    mediaType: 'tv',
+    tmdbId: 202,
+    title: 'Northwind',
+    releaseYear: 2026,
+    posterPath: '/northwind.jpg',
+    backdropPath: null,
+    rating10: null,
+    status: 'watching',
+    favorite: false,
+    score: 8,
+    startedAt: '2026-01-04T10:15:30Z',
+    completedAt: null,
+    lastInteractedAt: '2026-01-18T22:05:00Z',
+    watchedEpisodeCount: 8,
+    genres: [],
+    seasons: [
+      {
+        seasonNumber: 1,
+        status: 'completed',
+        score: 9,
+        completed: true,
+        watchedEpisodeCount: 8,
+        totalEpisodeCount: 8,
+        rewatches: 0,
+        startedAt: '2026-01-04T10:15:30Z',
+        completedAt: '2026-01-18T22:05:00Z',
+      },
+    ],
+  };
 }
 
 function formatTestDate(value: string) {
