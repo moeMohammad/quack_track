@@ -196,6 +196,35 @@ describe('ActivityCard', () => {
     expect(await screen.findByText('Post detail route')).toBeInTheDocument();
   });
 
+  test('opens the media page when the media artwork is clicked', async () => {
+    const user = userEvent.setup();
+
+    renderCardWithRoutes({
+      id: 'post-8',
+      feedItemType: 'post',
+      actor: { id: 'user-1', username: 'reviewer', avatarUrl: null },
+      media: {
+        mediaType: 'tv',
+        tmdbId: 202,
+        title: 'Northwind',
+        posterPath: '/northwind.jpg',
+      },
+      body: 'Clickable media artwork',
+      activityType: null,
+      seasonNumber: null,
+      episodeNumber: null,
+      createdAt: '2026-04-22T18:00:00Z',
+      likeCount: 4,
+      commentCount: 2,
+      likedByViewer: false,
+    });
+
+    await user.click(screen.getByAltText('Northwind'));
+
+    expect(await screen.findByText('Media detail route')).toBeInTheDocument();
+    expect(screen.queryByText('Post detail route')).not.toBeInTheDocument();
+  });
+
   test('renders comment draft markdown inline without a separate preview block', async () => {
     const user = userEvent.setup();
     mockComments('post-6', []);
@@ -294,6 +323,7 @@ function renderCardWithRoutes(item: FeedItem) {
         <Routes>
           <Route path="/" element={<ActivityCard item={item} />} />
           <Route path="/posts/:postId" element={<div>Post detail route</div>} />
+          <Route path="/media/:mediaType/:tmdbId" element={<div>Media detail route</div>} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,

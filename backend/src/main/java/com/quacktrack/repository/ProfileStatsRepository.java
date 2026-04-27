@@ -41,7 +41,8 @@ public class ProfileStatsRepository {
             if (!rs.next()) {
                 return ProfileStatsResponse.empty();
             }
-            Double mean = (Double) rs.getObject("mean_score");
+            Object meanValue = rs.getObject("mean_score");
+            Double mean = meanValue instanceof Number n ? n.doubleValue() : null;
             return new ProfileStatsResponse(
                     rs.getLong("total_shows"),
                     rs.getLong("total_movies"),

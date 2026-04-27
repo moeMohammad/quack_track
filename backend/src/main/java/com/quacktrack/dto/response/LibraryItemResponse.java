@@ -7,6 +7,7 @@ public record LibraryItemResponse(
         boolean favorite,
         Double score,
         String startedAt,
+        String completedAt,
         int rewatches
 ) {
 }

@@ -40,10 +40,21 @@ export type ProfileTab = 'overview' | 'shows' | 'movies' | 'stats' | 'social' | 
 const PROFILE_TABS: ProfileTab[] = ['overview', 'shows', 'movies', 'stats', 'social', 'reviews'];
 
 const JOINED_FORMAT = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' });
+const SHORT_DATE_FORMAT = new Intl.DateTimeFormat(undefined, {
+  year: 'numeric',
+  month: 'short',
+  day: 'numeric',
+});
 
 function formatJoinedDate(iso: string): string {
   const date = new Date(iso);
   return Number.isNaN(date.getTime()) ? '—' : JOINED_FORMAT.format(date);
+}
+
+function formatShortDate(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? '—' : SHORT_DATE_FORMAT.format(date);
 }
 
 interface ProfileMediaEditorState {
@@ -545,7 +556,8 @@ function OverviewTab({
   const query = useUserLibrary(username);
   const entries = query.data ?? [];
   const favorites = entries.filter((e) => e.favorite).slice(0, 6);
-  const watching = entries.filter((e) => e.status === 'watching').slice(0, 6);
+  const activeRewatches = entries.filter((e) => e.activeRewatch).slice(0, 6);
+  const watching = entries.filter((e) => e.status === 'watching' && !e.activeRewatch).slice(0, 6);
   const recentlyCompleted = entries
     .filter((e) => e.status === 'completed')
     .slice(0, 6);
@@ -586,6 +598,12 @@ function OverviewTab({
           <section>
             <div className="section-head"><h2>Currently watching</h2></div>
             <PosterGrid entries={watching} canMarkNext={isSelf} />
+          </section>
+        )}
+        {activeRewatches.length > 0 && (
+          <section>
+            <div className="section-head"><h2>Rewatching</h2></div>
+            <PosterGrid entries={activeRewatches} />
           </section>
         )}
         {recentlyCompleted.length > 0 && (
@@ -689,34 +707,83 @@ function buildScoreDistribution(entries: LibraryEntryDetail[]): number[] {
   return buckets;
 }
 
+function formatRatingCount(count: number) {
+  return `${count} ${count === 1 ? 'rating' : 'ratings'}`;
+}
+
+function formatRewatchCount(count: number) {
+  return `${count} ${count === 1 ? 'rewatch' : 'rewatches'}`;
+}
+
 function ScoreDistributionChart({ buckets }: { buckets: number[] }) {
+  const [hoveredBucket, setHoveredBucket] = useState<number | null>(null);
   const max = Math.max(1, ...buckets);
   return (
     <div>
       <div style={{ display: 'flex', alignItems: 'flex-end', gap: 6, height: 120 }}>
-        {buckets.map((v, i) => (
+        {buckets.map((v, i) => {
+          const countLabel = formatRatingCount(v);
+          const tooltipAlign =
+            i === 0 ? { left: 0, transform: 'none' }
+            : i === buckets.length - 1 ? { right: 0, transform: 'none' }
+            : { left: '50%', transform: 'translateX(-50%)' };
+          return (
           <div
             key={i}
             style={{
+              position: 'relative',
               flex: 1,
+              height: '100%',
               display: 'flex',
               flexDirection: 'column',
               alignItems: 'center',
+              justifyContent: 'flex-end',
               gap: 6,
             }}
           >
+            {v > 0 && hoveredBucket === i && (
+              <div
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  ...tooltipAlign,
+                  padding: '4px 8px',
+                  borderRadius: 6,
+                  background: 'var(--bg)',
+                  border: '1px solid var(--border)',
+                  color: 'var(--text)',
+                  fontSize: 11,
+                  lineHeight: 1.2,
+                  fontFamily: 'var(--font-mono)',
+                  whiteSpace: 'nowrap',
+                  pointerEvents: 'none',
+                  zIndex: 2,
+                }}
+              >
+                {countLabel}
+              </div>
+            )}
             <div
+              role="img"
+              aria-label={`Score ${i + 1}: ${countLabel}`}
+              tabIndex={v > 0 ? 0 : -1}
+              onMouseEnter={() => setHoveredBucket(i)}
+              onMouseLeave={() => setHoveredBucket(null)}
+              onFocus={() => setHoveredBucket(i)}
+              onBlur={() => setHoveredBucket(null)}
               style={{
+                position: 'relative',
                 width: '100%',
                 height: `${(v / max) * 100}%`,
                 background: i >= 7 ? 'var(--accent)' : `oklch(55% 0.04 ${200 + i * 5})`,
                 borderRadius: '3px 3px 0 0',
-                minHeight: 4,
+                minHeight: v > 0 ? 4 : 0,
+                outline: 'none',
               }}
-              title={`${v} titles`}
             />
           </div>
-        ))}
+          );
+        })}
       </div>
       <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
         {buckets.map((_, i) => (
@@ -1018,6 +1085,8 @@ function LibraryListView({
             <HeaderCell>Title</HeaderCell>
             <HeaderCell>Score</HeaderCell>
             <HeaderCell>{showsSeasons ? 'Progress' : 'Status'}</HeaderCell>
+            {!showsSeasons && <HeaderCell>Watched at</HeaderCell>}
+            <HeaderCell>Rewatches</HeaderCell>
             <HeaderCell>Year</HeaderCell>
           </tr>
         </thead>
@@ -1214,13 +1283,21 @@ function LibraryListRow({
             )}
           </div>
         </td>
+        {!showsSeasons && (
+          <td style={{ padding: '10px 14px', color: 'var(--text-dim)', fontFamily: 'var(--font-mono)' }}>
+            {formatShortDate(entry.completedAt)}
+          </td>
+        )}
+        <td style={{ padding: '10px 14px', color: 'var(--text-dim)', fontFamily: 'var(--font-mono)' }}>
+          {entry.rewatches > 0 ? formatRewatchCount(entry.rewatches) : '—'}
+        </td>
         <td style={{ padding: '10px 14px', color: 'var(--text-dim)', fontFamily: 'var(--font-mono)' }}>
           {entry.releaseYear ?? '—'}
         </td>
       </tr>
       {hasSeasons && expanded && (
         <tr>
-          <td colSpan={4} style={{ padding: 0, background: 'var(--bg-card)' }}>
+          <td colSpan={showsSeasons ? 5 : 6} style={{ padding: 0, background: 'var(--bg-card)' }}>
             <SeasonBreakdown seasons={entry.seasons} />
           </td>
         </tr>
@@ -1236,6 +1313,8 @@ function SeasonBreakdown({ seasons }: { seasons: LibrarySeasonSummary[] }) {
         <thead>
           <tr style={{ color: 'var(--text-mute)' }}>
             <th style={{ textAlign: 'left', padding: '6px 10px', fontWeight: 500 }}>Season</th>
+            <th style={{ textAlign: 'left', padding: '6px 10px', fontWeight: 500 }}>Started</th>
+            <th style={{ textAlign: 'left', padding: '6px 10px', fontWeight: 500 }}>Finished</th>
             <th style={{ textAlign: 'left', padding: '6px 10px', fontWeight: 500 }}>Status</th>
             <th style={{ textAlign: 'left', padding: '6px 10px', fontWeight: 500 }}>Score</th>
             <th style={{ textAlign: 'left', padding: '6px 10px', fontWeight: 500 }}>Episodes</th>
@@ -1246,6 +1325,12 @@ function SeasonBreakdown({ seasons }: { seasons: LibrarySeasonSummary[] }) {
           {seasons.map((s) => (
             <tr key={s.seasonNumber}>
               <td style={{ padding: '6px 10px', fontFamily: 'var(--font-mono)' }}>S{s.seasonNumber}</td>
+              <td style={{ padding: '6px 10px', fontFamily: 'var(--font-mono)', color: 'var(--text-dim)' }}>
+                {formatShortDate(s.startedAt)}
+              </td>
+              <td style={{ padding: '6px 10px', fontFamily: 'var(--font-mono)', color: 'var(--text-dim)' }}>
+                {s.completed ? formatShortDate(s.completedAt) : '—'}
+              </td>
               <td style={{ padding: '6px 10px' }}>
                 {s.status ? (
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -1515,6 +1600,18 @@ function LibraryPoster({
           }}
         >
           {entry.score.toFixed(1)}
+        </div>
+      )}
+      {entry.rewatches > 0 && (
+        <div
+          style={{
+            fontSize: 11,
+            fontFamily: 'var(--font-mono)',
+            color: 'var(--text-mute)',
+            marginTop: 2,
+          }}
+        >
+          {formatRewatchCount(entry.rewatches)}
         </div>
       )}
     </Link>

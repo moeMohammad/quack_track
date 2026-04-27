@@ -8,18 +8,23 @@ import type {
   LibraryItem,
   LibraryItemInput,
   ListUserLibraryOptions,
+  RewatchProgress,
   SeasonEntry,
   SeasonEntryInput,
 } from './api';
 import {
   getEpisodeProgress,
   getLibraryItem,
+  getSeasonRewatch,
   getSeasonEntry,
   listAiringSoon,
   listUserLibrary,
+  logMovieRewatch,
   markNextEpisode,
   peekNextEpisode,
+  setRewatchEpisodeWatched,
   setEpisodeWatched,
+  startSeasonRewatch,
   toggleFavorite,
   upsertLibraryItem,
   upsertSeasonEntry,
@@ -32,6 +37,10 @@ function libraryKey(mediaType: MediaType, tmdbId: number) {
 
 function episodeProgressKey(mediaType: MediaType, tmdbId: number, season: number) {
   return ['library-episodes', mediaType, tmdbId, season] as const;
+}
+
+function seasonRewatchKey(mediaType: MediaType, tmdbId: number, season: number) {
+  return ['library-season-rewatch', mediaType, tmdbId, season] as const;
 }
 
 function userLibraryKey(username: string, options: ListUserLibraryOptions) {
@@ -154,6 +163,7 @@ export function useUpsertLibraryItem(mediaType: MediaType, tmdbId: number) {
         favorite: previous?.favorite ?? false,
         score: input.score ?? previous?.score ?? null,
         startedAt: input.startedAt ?? previous?.startedAt ?? null,
+        completedAt: previous?.completedAt ?? null,
         rewatches: input.rewatches ?? previous?.rewatches ?? 0,
       };
       qc.setQueryData(key, next);
@@ -200,6 +210,22 @@ export function useToggleFavorite(mediaType: MediaType, tmdbId: number) {
   });
 }
 
+export function useLogMovieRewatch(mediaType: MediaType, tmdbId: number) {
+  const qc = useQueryClient();
+  const me = useMe();
+  const key = libraryKey(mediaType, tmdbId);
+  return useMutation({
+    mutationFn: () => logMovieRewatch(mediaType, tmdbId),
+    onSuccess: (data) => {
+      const previous = qc.getQueryData<LibraryItem>(key);
+      if (previous) {
+        qc.setQueryData(key, { ...previous, rewatches: data.rewatches });
+      }
+      invalidateUserDerived(qc, me.data?.username ?? null);
+    },
+  });
+}
+
 export function useSeasonEntry(
   mediaType: MediaType | null,
   tmdbId: number | null,
@@ -218,6 +244,80 @@ export function useSeasonEntry(
       Number.isFinite(tmdbId) &&
       Number.isFinite(seasonNumber),
     staleTime: 30_000,
+  });
+}
+
+export function useSeasonRewatch(
+  mediaType: MediaType | null,
+  tmdbId: number | null,
+  seasonNumber: number | null,
+) {
+  const me = useMe();
+  return useQuery<RewatchProgress>({
+    queryKey:
+      mediaType !== null && tmdbId !== null && seasonNumber !== null
+        ? seasonRewatchKey(mediaType, tmdbId, seasonNumber)
+        : ['library-season-rewatch', mediaType, tmdbId, seasonNumber],
+    queryFn: () =>
+      getSeasonRewatch(mediaType as MediaType, tmdbId as number, seasonNumber as number),
+    enabled:
+      Boolean(me.data) &&
+      mediaType === 'tv' &&
+      tmdbId !== null &&
+      seasonNumber !== null &&
+      Number.isFinite(tmdbId) &&
+      Number.isFinite(seasonNumber),
+    staleTime: 30_000,
+  });
+}
+
+export function useStartSeasonRewatch(mediaType: MediaType, tmdbId: number, seasonNumber: number) {
+  const qc = useQueryClient();
+  const me = useMe();
+  const key = seasonRewatchKey(mediaType, tmdbId, seasonNumber);
+  return useMutation({
+    mutationFn: () => startSeasonRewatch(mediaType, tmdbId, seasonNumber),
+    onSuccess: (data) => {
+      qc.setQueryData(key, data);
+      qc.invalidateQueries({ queryKey: libraryKey(mediaType, tmdbId) });
+      invalidateUserDerived(qc, me.data?.username ?? null);
+    },
+  });
+}
+
+export function useSetRewatchEpisodeWatched(mediaType: MediaType, tmdbId: number, season: number) {
+  const qc = useQueryClient();
+  const me = useMe();
+  const key = seasonRewatchKey(mediaType, tmdbId, season);
+  return useMutation({
+    mutationFn: ({ episodeNumber, watched }: { episodeNumber: number; watched: boolean }) =>
+      setRewatchEpisodeWatched(mediaType, tmdbId, season, episodeNumber, watched),
+    onMutate: async ({ episodeNumber, watched }) => {
+      await qc.cancelQueries({ queryKey: key });
+      const previous = qc.getQueryData<RewatchProgress>(key);
+      if (previous) {
+        const episodes = [...previous.episodes];
+        const idx = episodes.findIndex((e) => e.episodeNumber === episodeNumber);
+        if (idx >= 0) {
+          episodes[idx] = { episodeNumber, watched };
+        } else {
+          episodes.push({ episodeNumber, watched });
+        }
+        qc.setQueryData(key, { ...previous, episodes });
+      }
+      return { previous };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.previous) {
+        qc.setQueryData(key, ctx.previous);
+      }
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: key });
+      qc.invalidateQueries({ queryKey: libraryKey(mediaType, tmdbId) });
+      qc.invalidateQueries({ queryKey: ['library-season', mediaType, tmdbId, season] });
+      invalidateUserDerived(qc, me.data?.username ?? null);
+    },
   });
 }
 

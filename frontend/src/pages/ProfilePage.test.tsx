@@ -133,6 +133,144 @@ describe('ProfilePage media editing', () => {
     expect(await screen.findByRole('button', { name: 'Follow' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Message' })).not.toBeInTheDocument();
   });
+
+  test('shows season start and finish dates in the expanded shows list view', async () => {
+    const user = userEvent.setup();
+    mockProfileApi({
+      library: [
+        {
+          mediaType: 'tv',
+          tmdbId: 202,
+          title: 'Northwind',
+          releaseYear: 2026,
+          posterPath: '/northwind.jpg',
+          backdropPath: null,
+          rating10: null,
+          status: 'completed',
+          favorite: false,
+          score: null,
+          startedAt: '2026-01-04T10:15:30Z',
+          completedAt: '2026-01-18T22:05:00Z',
+          lastInteractedAt: '2026-01-18T22:05:00Z',
+          watchedEpisodeCount: 8,
+          rewatches: 0,
+          activeRewatch: null,
+          genres: [],
+          seasons: [
+            {
+              seasonNumber: 1,
+              status: 'completed',
+              score: null,
+              completed: true,
+              watchedEpisodeCount: 8,
+              totalEpisodeCount: 8,
+              rewatches: 0,
+              startedAt: '2026-01-04T10:15:30Z',
+              completedAt: '2026-01-18T22:05:00Z',
+            },
+            {
+              seasonNumber: 2,
+              status: 'watching',
+              score: null,
+              completed: false,
+              watchedEpisodeCount: 2,
+              totalEpisodeCount: 8,
+              rewatches: 0,
+              startedAt: '2026-02-01T09:00:00Z',
+              completedAt: '2026-02-10T09:00:00Z',
+            },
+          ],
+        },
+      ],
+    });
+
+    renderProfilePage({ tab: 'shows' });
+
+    await user.click(await screen.findByRole('button', { name: 'List view' }));
+    await user.click(await screen.findByText('8/16'));
+
+    expect(await screen.findByText('Started')).toBeInTheDocument();
+    expect(screen.getByText('Finished')).toBeInTheDocument();
+    expect(screen.getByText(formatTestDate('2026-01-04T10:15:30Z'))).toBeInTheDocument();
+    expect(screen.getByText(formatTestDate('2026-01-18T22:05:00Z'))).toBeInTheDocument();
+    expect(screen.getByText(formatTestDate('2026-02-01T09:00:00Z'))).toBeInTheDocument();
+    expect(screen.queryByText(formatTestDate('2026-02-10T09:00:00Z'))).not.toBeInTheDocument();
+  });
+
+  test('shows watched date for completed movies in list view', async () => {
+    const user = userEvent.setup();
+    mockProfileApi({
+      library: [
+        {
+          mediaType: 'movie',
+          tmdbId: 101,
+          title: 'The Quiet Hour',
+          releaseYear: 2024,
+          posterPath: '/quiet.jpg',
+          backdropPath: null,
+          rating10: null,
+          status: 'completed',
+          favorite: false,
+          score: 8,
+          startedAt: '2026-01-18T22:05:00Z',
+          completedAt: '2026-01-18T22:05:00Z',
+          lastInteractedAt: '2026-01-18T22:05:00Z',
+          watchedEpisodeCount: 0,
+          rewatches: 2,
+          activeRewatch: null,
+          genres: [],
+          seasons: [],
+        },
+      ],
+    });
+
+    renderProfilePage({ tab: 'movies' });
+
+    await user.click(await screen.findByRole('button', { name: 'List view' }));
+
+    expect(await screen.findByText('Watched at')).toBeInTheDocument();
+    expect(screen.getByText(formatTestDate('2026-01-18T22:05:00Z'))).toBeInTheDocument();
+    expect(screen.getByText('2 rewatches')).toBeInTheDocument();
+  });
+
+  test('overview score distribution counts whole-title ratings and shows hover count', async () => {
+    const user = userEvent.setup();
+    mockProfileApi({
+      library: [showWithSeasonAndTitleRatings()],
+    });
+
+    renderProfilePage();
+
+    expect(await screen.findByText('Score distribution')).toBeInTheDocument();
+    const ratedBucket = await screen.findByLabelText('Score 8: 1 rating');
+    expect(ratedBucket.parentElement).toHaveStyle({ height: '100%' });
+    expect(ratedBucket).toHaveStyle({ height: '100%' });
+    expect(screen.getByLabelText('Score 9: 0 ratings')).toHaveStyle({ height: '0%' });
+
+    expect(screen.queryByText('1 rating')).not.toBeInTheDocument();
+    await user.hover(ratedBucket);
+    expect(await screen.findByText('1 rating')).toHaveStyle({ top: '0px' });
+  });
+
+  test('stats score distribution counts whole-title ratings and shows hover count', async () => {
+    const user = userEvent.setup();
+    mockProfileApi({
+      library: [showWithSeasonAndTitleRatings()],
+    });
+
+    renderProfilePage({ tab: 'stats' });
+
+    expect(await screen.findByText('Score distribution')).toBeInTheDocument();
+    const ratedBucket = await screen.findByLabelText('Score 8: 1 rating');
+    expect(ratedBucket.parentElement).toHaveStyle({ height: '100%' });
+    expect(ratedBucket).toHaveStyle({ height: '100%' });
+    expect(screen.getByLabelText('Score 9: 0 ratings')).toHaveStyle({ height: '0%' });
+
+    expect(screen.queryByText('1 rating')).not.toBeInTheDocument();
+    await user.hover(ratedBucket);
+    expect(await screen.findByText('1 rating')).toHaveStyle({ top: '0px' });
+    expect(screen.queryByText('Rate titles to see your score distribution.')).not.toBeInTheDocument();
+  });
 });
 
 function renderProfilePage(props: Partial<ComponentProps<typeof ProfilePage>> = {}) {
@@ -152,7 +290,7 @@ function renderProfilePage(props: Partial<ComponentProps<typeof ProfilePage>> = 
   );
 }
 
-function mockProfileApi() {
+function mockProfileApi(options: { library?: unknown[] } = {}) {
   fetchMock.mockImplementation(async (input) => {
     const requestUrl =
       typeof input === 'string'
@@ -228,7 +366,7 @@ function mockProfileApi() {
     }
 
     if (url.pathname === '/api/users/duckfan/library') {
-      return jsonResponse([]);
+      return jsonResponse(options.library ?? []);
     }
 
     if (url.pathname === '/api/users/goosefan/library') {
@@ -256,6 +394,49 @@ function mockProfileApi() {
     }
 
     throw new Error(`Unhandled request: ${url.pathname}${url.search}`);
+  });
+}
+
+function showWithSeasonAndTitleRatings() {
+  return {
+    mediaType: 'tv',
+    tmdbId: 202,
+    title: 'Northwind',
+    releaseYear: 2026,
+    posterPath: '/northwind.jpg',
+    backdropPath: null,
+    rating10: null,
+    status: 'watching',
+    favorite: false,
+    score: 8,
+    startedAt: '2026-01-04T10:15:30Z',
+    completedAt: null,
+    lastInteractedAt: '2026-01-18T22:05:00Z',
+    watchedEpisodeCount: 8,
+    rewatches: 1,
+    activeRewatch: null,
+    genres: [],
+    seasons: [
+      {
+        seasonNumber: 1,
+        status: 'completed',
+        score: 9,
+        completed: true,
+        watchedEpisodeCount: 8,
+        totalEpisodeCount: 8,
+        rewatches: 0,
+        startedAt: '2026-01-04T10:15:30Z',
+        completedAt: '2026-01-18T22:05:00Z',
+      },
+    ],
+  };
+}
+
+function formatTestDate(value: string) {
+  return new Date(value).toLocaleDateString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
   });
 }
 

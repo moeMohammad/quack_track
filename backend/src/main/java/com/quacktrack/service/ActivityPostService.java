@@ -105,6 +105,70 @@ public class ActivityPostService {
         activityEventRepository.save(event);
     }
 
+    @Transactional
+    public void postMovieRewatched(UUID userId, MediaEntity media, LibraryEntryEntity entry) {
+        String body = "Rewatched " + media.getTitle();
+        PostEntity post = postRepository.save(new PostEntity(userId, media.getId(), body));
+        ActivityEventEntity event = new ActivityEventEntity(userId, ActivityType.movie_rewatched);
+        event.setMediaId(media.getId());
+        event.setLibraryEntryId(entry.getId());
+        event.setPostId(post.getId());
+        activityEventRepository.save(event);
+    }
+
+    @Transactional
+    public void postEpisodeRewatched(
+            UUID userId,
+            MediaEntity media,
+            LibraryEntryEntity entry,
+            int seasonNumber,
+            int episodeNumber
+    ) {
+        String body = String.format(
+                "Rewatched Season %d Episode %d of %s",
+                seasonNumber, episodeNumber, media.getTitle());
+        PostEntity post = postRepository.save(new PostEntity(userId, media.getId(), body));
+        ActivityEventEntity event = new ActivityEventEntity(userId, ActivityType.episode_rewatched);
+        event.setMediaId(media.getId());
+        event.setLibraryEntryId(entry.getId());
+        event.setPostId(post.getId());
+        event.setSeasonNumber(seasonNumber);
+        event.setEpisodeNumber(episodeNumber);
+        activityEventRepository.save(event);
+    }
+
+    @Transactional
+    public void postSeasonRewatched(
+            UUID userId,
+            MediaEntity media,
+            LibraryEntryEntity entry,
+            int seasonNumber
+    ) {
+        String body = String.format("Rewatched Season %d of %s", seasonNumber, media.getTitle());
+        PostEntity post = postRepository.save(new PostEntity(userId, media.getId(), body));
+        ActivityEventEntity event = new ActivityEventEntity(userId, ActivityType.season_rewatched);
+        event.setMediaId(media.getId());
+        event.setLibraryEntryId(entry.getId());
+        event.setPostId(post.getId());
+        event.setMetadata(String.format(
+                "{\"scope\":\"season\",\"seasonNumber\":%d}",
+                seasonNumber
+        ));
+        activityEventRepository.save(event);
+    }
+
+    @Transactional
+    public void postShowRewatched(UUID userId, MediaEntity media, LibraryEntryEntity entry) {
+        String body = "Rewatched " + media.getTitle();
+        PostEntity post = postRepository.save(new PostEntity(userId, media.getId(), body));
+        ActivityEventEntity event = new ActivityEventEntity(userId, ActivityType.show_rewatched);
+        event.setMediaId(media.getId());
+        event.setLibraryEntryId(entry.getId());
+        event.setPostId(post.getId());
+        event.setMetadata("{\"scope\":\"show\"}");
+        activityEventRepository.save(event);
+    }
+
     private String libraryStatusBody(MediaEntity media, LibraryStatus status) {
         boolean movie = media.getMediaType() == MediaKind.movie;
         String title = media.getTitle();

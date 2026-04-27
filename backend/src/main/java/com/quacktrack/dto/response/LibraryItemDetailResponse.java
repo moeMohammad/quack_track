@@ -18,6 +18,8 @@ public record LibraryItemDetailResponse(
         String lastInteractedAt,
         List<SeasonSummary> seasons,
         int watchedEpisodeCount,
+        int rewatches,
+        ActiveRewatchSummary activeRewatch,
         List<String> genres
 ) {
     public record SeasonSummary(
@@ -27,7 +29,18 @@ public record LibraryItemDetailResponse(
             boolean completed,
             int watchedEpisodeCount,
             Integer totalEpisodeCount,
+            String startedAt,
+            String completedAt,
             int rewatches
+    ) {
+    }
+
+    public record ActiveRewatchSummary(
+            int seasonNumber,
+            Integer nextEpisodeNumber,
+            int watchedEpisodeCount,
+            Integer totalEpisodeCount,
+            String startedAt
     ) {
     }
 }

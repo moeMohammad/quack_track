@@ -11,6 +11,7 @@ export interface LibraryItem {
   favorite: boolean;
   score: number | null;
   startedAt: string | null;
+  completedAt: string | null;
   rewatches: number;
 }
 
@@ -47,6 +48,41 @@ export interface EpisodeProgressEntry {
   watched: boolean;
 }
 
+export interface RewatchPassResult {
+  mediaType: MediaType;
+  tmdbId: number;
+  scope: 'movie' | 'season';
+  seasonNumber: number | null;
+  status: 'active' | 'completed';
+  startedAt: string | null;
+  completedAt: string | null;
+  rewatches: number;
+  showRewatches: number;
+}
+
+export interface RewatchProgress {
+  mediaType: MediaType;
+  tmdbId: number;
+  seasonNumber: number;
+  status: 'active' | 'completed' | null;
+  startedAt: string | null;
+  completedAt: string | null;
+  seasonRewatches: number;
+  showRewatches: number;
+  episodes: EpisodeProgressItem[];
+}
+
+export interface RewatchEpisodeProgressEntry {
+  mediaType: MediaType;
+  tmdbId: number;
+  seasonNumber: number;
+  episodeNumber: number;
+  watched: boolean;
+  passCompleted: boolean;
+  seasonRewatches: number;
+  showRewatches: number;
+}
+
 export interface SeasonEntry {
   mediaType: MediaType;
   tmdbId: number;
@@ -73,6 +109,8 @@ export interface LibrarySeasonSummary {
   completed: boolean;
   watchedEpisodeCount: number;
   totalEpisodeCount: number | null;
+  startedAt: string | null;
+  completedAt: string | null;
   rewatches: number;
 }
 
@@ -92,6 +130,14 @@ export interface LibraryEntryDetail {
   lastInteractedAt: string | null;
   seasons: LibrarySeasonSummary[];
   watchedEpisodeCount: number;
+  rewatches: number;
+  activeRewatch: {
+    seasonNumber: number;
+    nextEpisodeNumber: number | null;
+    watchedEpisodeCount: number;
+    totalEpisodeCount: number | null;
+    startedAt: string | null;
+  } | null;
   genres: string[];
 }
 
@@ -149,6 +195,10 @@ export function toggleFavorite(mediaType: MediaType, tmdbId: number) {
   return apiFetch<FavoriteResult>(`/api/library/${mediaType}/${tmdbId}/favorite`, { method: 'POST' });
 }
 
+export function logMovieRewatch(mediaType: MediaType, tmdbId: number) {
+  return apiFetch<RewatchPassResult>(`/api/library/${mediaType}/${tmdbId}/rewatches`, { method: 'POST' });
+}
+
 export function markNextEpisode(mediaType: MediaType, tmdbId: number) {
   return apiFetch<EpisodeProgressEntry | null>(
     `/api/library/${mediaType}/${tmdbId}/mark-next-episode`,
@@ -203,6 +253,33 @@ export function setEpisodeWatched(
 
 export function getSeasonEntry(mediaType: MediaType, tmdbId: number, seasonNumber: number) {
   return apiFetch<SeasonEntry>(`/api/library/${mediaType}/${tmdbId}/seasons/${seasonNumber}`);
+}
+
+export function getSeasonRewatch(mediaType: MediaType, tmdbId: number, seasonNumber: number) {
+  return apiFetch<RewatchProgress>(`/api/library/${mediaType}/${tmdbId}/seasons/${seasonNumber}/rewatch`);
+}
+
+export function startSeasonRewatch(mediaType: MediaType, tmdbId: number, seasonNumber: number) {
+  return apiFetch<RewatchProgress>(
+    `/api/library/${mediaType}/${tmdbId}/seasons/${seasonNumber}/rewatch/start`,
+    { method: 'POST' },
+  );
+}
+
+export function setRewatchEpisodeWatched(
+  mediaType: MediaType,
+  tmdbId: number,
+  seasonNumber: number,
+  episodeNumber: number,
+  watched: boolean,
+) {
+  return apiFetch<RewatchEpisodeProgressEntry>(
+    `/api/library/${mediaType}/${tmdbId}/seasons/${seasonNumber}/rewatch/episodes/${episodeNumber}`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({ watched }),
+    },
+  );
 }
 
 export function listUserLibrary(username: string, options: ListUserLibraryOptions = {}) {
