@@ -139,7 +139,7 @@ export function MediaPage() {
   const seasonRewatches = seasonEntry?.rewatches ?? 0;
   const showStatus = libraryItem?.status ?? '';
   const showScore = libraryItem?.score ?? 0;
-  const showStartedAt = libraryItem?.startedAt;
+  const showWatchedAt = libraryItem?.completedAt;
   const showRewatches = libraryItem?.rewatches ?? 0;
   const isFavorite = libraryItem?.favorite ?? false;
 
@@ -471,9 +471,9 @@ export function MediaPage() {
                     <StarInput value={showScore} onChange={handleShowScoreChange} />
                   </div>
                   <div>
-                    <StatLabel>Started</StatLabel>
+                    <StatLabel>Watched at</StatLabel>
                     <div style={{ fontFamily: 'var(--font-mono)', fontSize: 14 }}>
-                      {formatStartedDate(showStartedAt)}
+                      {formatStartedDate(showWatchedAt)}
                     </div>
                   </div>
                   <div>

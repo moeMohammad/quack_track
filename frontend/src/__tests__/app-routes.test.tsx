@@ -42,6 +42,17 @@ describe('catalog routes', () => {
     expect(await screen.findByText('Pilot')).toBeInTheDocument();
   });
 
+  test('movie media route labels the completed date as watched at', async () => {
+    mockApi({ authenticated: true });
+
+    renderAt('/media/movie/101');
+
+    expect(await screen.findByRole('heading', { name: 'The Quiet Hour' })).toBeInTheDocument();
+    expect(await screen.findByText('Watched at')).toBeInTheDocument();
+    expect(screen.getByText(formatShortDate('2026-01-18T22:05:00Z'))).toBeInTheDocument();
+    expect(screen.queryByText('Started')).not.toBeInTheDocument();
+  });
+
   test('person route renders biography and known credits', async () => {
     mockApi();
 
@@ -101,7 +112,7 @@ function renderAt(route: string) {
   );
 }
 
-function mockApi() {
+function mockApi(options: { authenticated?: boolean } = {}) {
   fetchMock.mockImplementation(async (input) => {
     const requestUrl =
       typeof input === 'string'
@@ -154,6 +165,16 @@ function mockApi() {
     }
 
     if (url.pathname === '/api/auth/me') {
+      if (options.authenticated) {
+        return jsonResponse({
+          id: 'user-1',
+          email: 'duck@example.com',
+          username: 'Duck Fan',
+          bio: null,
+          avatarUrl: null,
+          bannerUrl: null,
+        });
+      }
       return jsonResponse({}, 401);
     }
 
@@ -252,6 +273,56 @@ function mockApi() {
       });
     }
 
+    if (url.pathname === '/api/media/movie/101') {
+      return jsonResponse({
+        id: 101,
+        mediaType: 'movie',
+        title: 'The Quiet Hour',
+        originalTitle: 'The Quiet Hour',
+        overview: 'A midnight drama.',
+        status: 'Released',
+        genres: ['Drama'],
+        runtime: 104,
+        seasonCount: null,
+        episodeCount: null,
+        networkOrStudio: 'Quiet Films',
+        country: 'US',
+        certification: 'PG-13',
+        posterPath: '/quiet.jpg',
+        backdropPath: '/quiet-bg.jpg',
+        rating10: 7.8,
+        communityScore100: 78,
+        voteCount: 900,
+        cast: [],
+        tags: ['slow burn'],
+        seasons: [],
+      });
+    }
+
+    if (url.pathname === '/api/library/movie/101') {
+      return jsonResponse({
+        mediaType: 'movie',
+        tmdbId: 101,
+        status: 'completed',
+        favorite: false,
+        score: 9,
+        startedAt: '2026-01-04T10:15:30Z',
+        completedAt: '2026-01-18T22:05:00Z',
+        rewatches: 0,
+      });
+    }
+
+    if (url.pathname === '/api/media/movie/101/reviews' || url.pathname === '/api/media/tv/202/reviews') {
+      return jsonResponse({
+        content: [],
+        page: 1,
+        size: 0,
+        totalElements: 0,
+        totalPages: 0,
+        last: true,
+      });
+    }
+
     if (url.pathname === '/api/media/tv/202/episodes') {
       return jsonResponse([
         {
@@ -288,6 +359,14 @@ function mockApi() {
     }
 
     throw new Error(`Unhandled request: ${url.pathname}${url.search}`);
+  });
+}
+
+function formatShortDate(value: string) {
+  return new Date(value).toLocaleDateString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
   });
 }
 

@@ -11,6 +11,7 @@ export interface LibraryItem {
   favorite: boolean;
   score: number | null;
   startedAt: string | null;
+  completedAt: string | null;
   rewatches: number;
 }
 

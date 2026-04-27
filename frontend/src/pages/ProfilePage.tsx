@@ -1029,6 +1029,7 @@ function LibraryListView({
             <HeaderCell>Title</HeaderCell>
             <HeaderCell>Score</HeaderCell>
             <HeaderCell>{showsSeasons ? 'Progress' : 'Status'}</HeaderCell>
+            {!showsSeasons && <HeaderCell>Watched at</HeaderCell>}
             <HeaderCell>Year</HeaderCell>
           </tr>
         </thead>
@@ -1225,6 +1226,11 @@ function LibraryListRow({
             )}
           </div>
         </td>
+        {!showsSeasons && (
+          <td style={{ padding: '10px 14px', color: 'var(--text-dim)', fontFamily: 'var(--font-mono)' }}>
+            {formatShortDate(entry.completedAt)}
+          </td>
+        )}
         <td style={{ padding: '10px 14px', color: 'var(--text-dim)', fontFamily: 'var(--font-mono)' }}>
           {entry.releaseYear ?? '—'}
         </td>

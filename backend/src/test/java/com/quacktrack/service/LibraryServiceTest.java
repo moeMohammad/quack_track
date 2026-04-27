@@ -10,6 +10,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.quacktrack.dto.request.EpisodeProgressRequest;
+import com.quacktrack.dto.request.LibraryItemRequest;
 import com.quacktrack.dto.response.AiringSoonResponse;
 import com.quacktrack.dto.response.SeasonEpisodeResponse;
 import com.quacktrack.entity.LibraryEntryEntity;
@@ -33,6 +34,95 @@ import org.springframework.test.util.ReflectionTestUtils;
 import tools.jackson.databind.ObjectMapper;
 
 class LibraryServiceTest {
+
+    @Test
+    void scoreOnlyUpdateRatesExistingCompletedMovie() {
+        MediaCatalogService mediaCatalogService = mock(MediaCatalogService.class);
+        MediaRepository mediaRepository = mock(MediaRepository.class);
+        LibraryEntryRepository libraryEntryRepository = mock(LibraryEntryRepository.class);
+        EpisodeProgressRepository episodeProgressRepository = mock(EpisodeProgressRepository.class);
+        SeasonProgressRepository seasonProgressRepository = mock(SeasonProgressRepository.class);
+        ActivityPostService activityPostService = mock(ActivityPostService.class);
+        CatalogService catalogService = mock(CatalogService.class);
+        TmdbGateway tmdbGateway = mock(TmdbGateway.class);
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+
+        LibraryService service = new LibraryService(
+                mediaCatalogService,
+                mediaRepository,
+                libraryEntryRepository,
+                episodeProgressRepository,
+                seasonProgressRepository,
+                activityPostService,
+                catalogService,
+                tmdbGateway,
+                jdbcTemplate
+        );
+
+        UUID userId = UUID.randomUUID();
+        UUID mediaId = UUID.randomUUID();
+        MediaEntity media = new MediaEntity(MediaKind.movie, 101, "The Quiet Hour");
+        ReflectionTestUtils.setField(media, "id", mediaId);
+        LibraryEntryEntity entry = new LibraryEntryEntity(userId, mediaId, LibraryStatus.completed);
+        entry.setCompletedAt(OffsetDateTime.parse("2026-01-18T22:05:00Z"));
+
+        when(mediaCatalogService.resolveOrCreate(MediaKind.movie, 101)).thenReturn(media);
+        when(libraryEntryRepository.findByUserIdAndMediaId(userId, mediaId)).thenReturn(Optional.of(entry));
+        when(libraryEntryRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+        var response = service.upsertLibraryItem(
+                userId,
+                "movie",
+                101,
+                new LibraryItemRequest(null, 8.0, null, null)
+        );
+
+        assertEquals("movie", response.mediaType());
+        assertEquals("completed", response.status());
+        assertEquals(8.0, response.score());
+        assertEquals(LibraryStatus.completed, entry.getStatus());
+    }
+
+    @Test
+    void getLibraryItemIncludesCompletedAtForMovies() {
+        MediaCatalogService mediaCatalogService = mock(MediaCatalogService.class);
+        MediaRepository mediaRepository = mock(MediaRepository.class);
+        LibraryEntryRepository libraryEntryRepository = mock(LibraryEntryRepository.class);
+        EpisodeProgressRepository episodeProgressRepository = mock(EpisodeProgressRepository.class);
+        SeasonProgressRepository seasonProgressRepository = mock(SeasonProgressRepository.class);
+        ActivityPostService activityPostService = mock(ActivityPostService.class);
+        CatalogService catalogService = mock(CatalogService.class);
+        TmdbGateway tmdbGateway = mock(TmdbGateway.class);
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+
+        LibraryService service = new LibraryService(
+                mediaCatalogService,
+                mediaRepository,
+                libraryEntryRepository,
+                episodeProgressRepository,
+                seasonProgressRepository,
+                activityPostService,
+                catalogService,
+                tmdbGateway,
+                jdbcTemplate
+        );
+
+        UUID userId = UUID.randomUUID();
+        UUID mediaId = UUID.randomUUID();
+        MediaEntity media = new MediaEntity(MediaKind.movie, 101, "The Quiet Hour");
+        ReflectionTestUtils.setField(media, "id", mediaId);
+        LibraryEntryEntity entry = new LibraryEntryEntity(userId, mediaId, LibraryStatus.completed);
+        entry.setCompletedAt(OffsetDateTime.parse("2026-01-18T22:05:00Z"));
+
+        when(mediaRepository.findByMediaTypeAndTmdbId(MediaKind.movie, 101)).thenReturn(Optional.of(media));
+        when(libraryEntryRepository.findByUserIdAndMediaId(userId, mediaId)).thenReturn(Optional.of(entry));
+
+        var response = service.getLibraryItem(userId, "movie", 101);
+
+        assertEquals("movie", response.mediaType());
+        assertEquals("completed", response.status());
+        assertEquals("2026-01-18T22:05Z", response.completedAt());
+    }
 
     @Test
     void listForUserIncludesSeasonStartAndFinishDates() {

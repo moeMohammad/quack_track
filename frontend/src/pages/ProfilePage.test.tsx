@@ -194,6 +194,39 @@ describe('ProfilePage media editing', () => {
     expect(screen.getByText(formatTestDate('2026-02-01T09:00:00Z'))).toBeInTheDocument();
     expect(screen.queryByText(formatTestDate('2026-02-10T09:00:00Z'))).not.toBeInTheDocument();
   });
+
+  test('shows watched date for completed movies in list view', async () => {
+    const user = userEvent.setup();
+    mockProfileApi({
+      library: [
+        {
+          mediaType: 'movie',
+          tmdbId: 101,
+          title: 'The Quiet Hour',
+          releaseYear: 2024,
+          posterPath: '/quiet.jpg',
+          backdropPath: null,
+          rating10: null,
+          status: 'completed',
+          favorite: false,
+          score: 8,
+          startedAt: '2026-01-18T22:05:00Z',
+          completedAt: '2026-01-18T22:05:00Z',
+          lastInteractedAt: '2026-01-18T22:05:00Z',
+          watchedEpisodeCount: 0,
+          genres: [],
+          seasons: [],
+        },
+      ],
+    });
+
+    renderProfilePage({ tab: 'movies' });
+
+    await user.click(await screen.findByRole('button', { name: 'List view' }));
+
+    expect(await screen.findByText('Watched at')).toBeInTheDocument();
+    expect(screen.getByText(formatTestDate('2026-01-18T22:05:00Z'))).toBeInTheDocument();
+  });
 });
 
 function renderProfilePage(props: Partial<ComponentProps<typeof ProfilePage>> = {}) {

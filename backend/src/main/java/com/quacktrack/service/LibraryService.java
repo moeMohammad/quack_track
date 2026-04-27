@@ -94,27 +94,37 @@ public class LibraryService {
     public LibraryItemResponse upsertLibraryItem(
             UUID userId, String mediaType, long tmdbId, LibraryItemRequest request) {
         MediaKind kind = parseMediaKind(mediaType);
-        LibraryStatus newStatus = parseStatus(request.status());
+        LibraryStatus requestedStatus = parseStatus(request.status());
+        MediaEntity media = mediaCatalogService.resolveOrCreate(kind, tmdbId);
+        Optional<LibraryEntryEntity> existing = libraryEntryRepository.findByUserIdAndMediaId(userId, media.getId());
+
+        LibraryStatus newStatus = requestedStatus;
         if (newStatus == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "status is required");
+            if (existing.isPresent()) {
+                newStatus = existing.get().getStatus();
+            } else if (kind == MediaKind.movie && request.score() != null) {
+                newStatus = LibraryStatus.completed;
+            } else {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "status is required");
+            }
         }
+        LibraryStatus previousStatus = existing.map(LibraryEntryEntity::getStatus).orElse(null);
+        boolean statusChanged = previousStatus != newStatus;
+
         if (kind == MediaKind.movie && newStatus == LibraryStatus.watching) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
                     "Movies do not support 'watching' — use planning or completed"
             );
         }
-        if (newStatus == LibraryStatus.completed) {
+        if (statusChanged && newStatus == LibraryStatus.completed) {
             requireFullyReleased(kind, (int) tmdbId);
         }
-        MediaEntity media = mediaCatalogService.resolveOrCreate(kind, tmdbId);
-        Optional<LibraryEntryEntity> existing = libraryEntryRepository.findByUserIdAndMediaId(userId, media.getId());
 
+        LibraryStatus statusForNewEntry = newStatus;
         LibraryEntryEntity entry = existing.orElseGet(
-                () -> new LibraryEntryEntity(userId, media.getId(), newStatus));
+                () -> new LibraryEntryEntity(userId, media.getId(), statusForNewEntry));
 
-        LibraryStatus previousStatus = existing.map(LibraryEntryEntity::getStatus).orElse(null);
-        boolean statusChanged = previousStatus != newStatus;
         entry.setStatus(newStatus);
 
         if (request.score() != null) {
@@ -1089,12 +1099,13 @@ public class LibraryService {
                 entry.isFavorite(),
                 entry.getScore() == null ? null : entry.getScore().doubleValue(),
                 entry.getStartedAt() == null ? null : entry.getStartedAt().toString(),
+                entry.getCompletedAt() == null ? null : entry.getCompletedAt().toString(),
                 0
         );
     }
 
     private LibraryItemResponse emptyLibraryResponse(String mediaType, long tmdbId) {
-        return new LibraryItemResponse(mediaType, tmdbId, null, false, null, null, 0);
+        return new LibraryItemResponse(mediaType, tmdbId, null, false, null, null, null, 0);
     }
 
     private SeasonEntryResponse toSeasonResponse(String mediaType, long tmdbId, SeasonProgressEntity season) {
