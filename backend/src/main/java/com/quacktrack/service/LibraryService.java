@@ -9,16 +9,25 @@ import com.quacktrack.dto.response.EpisodeProgressResponse;
 import com.quacktrack.dto.response.FavoriteResponse;
 import com.quacktrack.dto.response.LibraryItemDetailResponse;
 import com.quacktrack.dto.response.LibraryItemResponse;
+import com.quacktrack.dto.response.RewatchEpisodeProgressEntry;
+import com.quacktrack.dto.response.RewatchPassResponse;
+import com.quacktrack.dto.response.RewatchProgressResponse;
 import com.quacktrack.dto.response.SeasonEntryResponse;
 import com.quacktrack.entity.EpisodeProgressEntity;
 import com.quacktrack.entity.LibraryEntryEntity;
 import com.quacktrack.entity.MediaEntity;
+import com.quacktrack.entity.RewatchEpisodeProgressEntity;
+import com.quacktrack.entity.RewatchPassEntity;
 import com.quacktrack.entity.SeasonProgressEntity;
 import com.quacktrack.entity.enums.LibraryStatus;
 import com.quacktrack.entity.enums.MediaKind;
+import com.quacktrack.entity.enums.RewatchScope;
+import com.quacktrack.entity.enums.RewatchStatus;
 import com.quacktrack.repository.EpisodeProgressRepository;
 import com.quacktrack.repository.LibraryEntryRepository;
 import com.quacktrack.repository.MediaRepository;
+import com.quacktrack.repository.RewatchEpisodeProgressRepository;
+import com.quacktrack.repository.RewatchPassRepository;
 import com.quacktrack.repository.SeasonProgressRepository;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
@@ -29,11 +38,14 @@ import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -47,6 +59,8 @@ public class LibraryService {
     private final LibraryEntryRepository libraryEntryRepository;
     private final EpisodeProgressRepository episodeProgressRepository;
     private final SeasonProgressRepository seasonProgressRepository;
+    private final RewatchPassRepository rewatchPassRepository;
+    private final RewatchEpisodeProgressRepository rewatchEpisodeProgressRepository;
     private final ActivityPostService activityPostService;
     private final CatalogService catalogService;
     private final TmdbGateway tmdbGateway;
@@ -54,6 +68,33 @@ public class LibraryService {
 
     @PersistenceContext
     private EntityManager entityManager;
+
+    @Autowired
+    public LibraryService(
+            MediaCatalogService mediaCatalogService,
+            MediaRepository mediaRepository,
+            LibraryEntryRepository libraryEntryRepository,
+            EpisodeProgressRepository episodeProgressRepository,
+            SeasonProgressRepository seasonProgressRepository,
+            RewatchPassRepository rewatchPassRepository,
+            RewatchEpisodeProgressRepository rewatchEpisodeProgressRepository,
+            ActivityPostService activityPostService,
+            CatalogService catalogService,
+            TmdbGateway tmdbGateway,
+            JdbcTemplate jdbcTemplate
+    ) {
+        this.mediaCatalogService = mediaCatalogService;
+        this.mediaRepository = mediaRepository;
+        this.libraryEntryRepository = libraryEntryRepository;
+        this.episodeProgressRepository = episodeProgressRepository;
+        this.seasonProgressRepository = seasonProgressRepository;
+        this.rewatchPassRepository = rewatchPassRepository;
+        this.rewatchEpisodeProgressRepository = rewatchEpisodeProgressRepository;
+        this.activityPostService = activityPostService;
+        this.catalogService = catalogService;
+        this.tmdbGateway = tmdbGateway;
+        this.jdbcTemplate = jdbcTemplate;
+    }
 
     public LibraryService(
             MediaCatalogService mediaCatalogService,
@@ -66,15 +107,19 @@ public class LibraryService {
             TmdbGateway tmdbGateway,
             JdbcTemplate jdbcTemplate
     ) {
-        this.mediaCatalogService = mediaCatalogService;
-        this.mediaRepository = mediaRepository;
-        this.libraryEntryRepository = libraryEntryRepository;
-        this.episodeProgressRepository = episodeProgressRepository;
-        this.seasonProgressRepository = seasonProgressRepository;
-        this.activityPostService = activityPostService;
-        this.catalogService = catalogService;
-        this.tmdbGateway = tmdbGateway;
-        this.jdbcTemplate = jdbcTemplate;
+        this(
+                mediaCatalogService,
+                mediaRepository,
+                libraryEntryRepository,
+                episodeProgressRepository,
+                seasonProgressRepository,
+                null,
+                null,
+                activityPostService,
+                catalogService,
+                tmdbGateway,
+                jdbcTemplate
+        );
     }
 
     @Transactional(readOnly = true)
@@ -280,6 +325,142 @@ public class LibraryService {
         entry.setLastInteractedAt(OffsetDateTime.now());
         LibraryEntryEntity saved = libraryEntryRepository.save(entry);
         return new FavoriteResponse(mediaType, tmdbId, saved.isFavorite());
+    }
+
+    @Transactional
+    public RewatchPassResponse logMovieRewatch(UUID userId, String mediaType, long tmdbId) {
+        MediaKind kind = parseMediaKind(mediaType);
+        if (kind != MediaKind.movie) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Movie rewatches are movie-only");
+        }
+        MediaEntity media = mediaCatalogService.resolveOrCreate(kind, tmdbId);
+        LibraryEntryEntity entry = libraryEntryRepository.findByUserIdAndMediaId(userId, media.getId())
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Complete the movie before logging a rewatch"
+                ));
+        if (entry.getStatus() != LibraryStatus.completed) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Complete the movie before logging a rewatch"
+            );
+        }
+
+        OffsetDateTime now = OffsetDateTime.now();
+        RewatchPassEntity saved = rewatchPassRepository.save(
+                RewatchPassEntity.completedMovie(entry.getId(), now));
+        entry.setLastInteractedAt(now);
+        libraryEntryRepository.save(entry);
+        activityPostService.postMovieRewatched(userId, media, entry);
+        int rewatches = movieRewatchCount(entry.getId());
+        return new RewatchPassResponse(
+                mediaType,
+                tmdbId,
+                saved.getScope().name(),
+                null,
+                saved.getStatus().name(),
+                saved.getStartedAt() == null ? null : saved.getStartedAt().toString(),
+                saved.getCompletedAt() == null ? null : saved.getCompletedAt().toString(),
+                rewatches,
+                rewatches
+        );
+    }
+
+    @Transactional(readOnly = true)
+    public RewatchProgressResponse getSeasonRewatch(
+            UUID userId, String mediaType, long tmdbId, int seasonNumber) {
+        MediaKind kind = parseMediaKind(mediaType);
+        requireTv(kind);
+        Optional<LibraryEntryEntity> entry = findEntry(userId, kind, tmdbId);
+        if (entry.isEmpty()) {
+            return emptyRewatchProgress(mediaType, tmdbId, seasonNumber);
+        }
+        Optional<RewatchPassEntity> active = findActiveSeasonRewatch(entry.get().getId(), seasonNumber);
+        return active
+                .map(pass -> toRewatchProgressResponse(mediaType, tmdbId, entry.get(), pass))
+                .orElseGet(() -> emptyRewatchProgressWithCounts(mediaType, tmdbId, seasonNumber, entry.get()));
+    }
+
+    @Transactional
+    public RewatchProgressResponse startSeasonRewatch(
+            UUID userId, String mediaType, long tmdbId, int seasonNumber) {
+        MediaKind kind = parseMediaKind(mediaType);
+        requireTv(kind);
+        MediaEntity media = mediaCatalogService.resolveOrCreate(kind, tmdbId);
+        LibraryEntryEntity entry = libraryEntryRepository.findByUserIdAndMediaId(userId, media.getId())
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Complete this season before starting a rewatch"
+                ));
+        requireCompletedSeason(entry.getId(), seasonNumber);
+        RewatchPassEntity pass = findActiveSeasonRewatch(entry.getId(), seasonNumber)
+                .orElseGet(() -> rewatchPassRepository.save(
+                        RewatchPassEntity.activeSeason(entry.getId(), seasonNumber)));
+        entry.setLastInteractedAt(OffsetDateTime.now());
+        libraryEntryRepository.save(entry);
+        return toRewatchProgressResponse(mediaType, tmdbId, entry, pass);
+    }
+
+    @Transactional
+    public RewatchEpisodeProgressEntry setRewatchEpisodeWatched(
+            UUID userId,
+            String mediaType,
+            long tmdbId,
+            int seasonNumber,
+            int episodeNumber,
+            EpisodeProgressRequest request
+    ) {
+        MediaKind kind = parseMediaKind(mediaType);
+        requireTv(kind);
+        if (request.watched()) {
+            requireEpisodeAired((int) tmdbId, seasonNumber, episodeNumber);
+        }
+        MediaEntity media = mediaCatalogService.resolveOrCreate(kind, tmdbId);
+        LibraryEntryEntity entry = libraryEntryRepository.findByUserIdAndMediaId(userId, media.getId())
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Start a season rewatch before marking rewatched episodes"
+                ));
+        RewatchPassEntity pass = findActiveSeasonRewatch(entry.getId(), seasonNumber)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Start a season rewatch before marking rewatched episodes"
+                ));
+
+        RewatchEpisodeProgressEntity row = rewatchEpisodeProgressRepository
+                .findByRewatchPassIdAndSeasonNumberAndEpisodeNumber(
+                        pass.getId(), seasonNumber, episodeNumber)
+                .orElseGet(() -> new RewatchEpisodeProgressEntity(
+                        pass.getId(), seasonNumber, episodeNumber));
+        boolean wasWatched = row.isWatched();
+        OffsetDateTime now = OffsetDateTime.now();
+        if (request.watched()) {
+            row.markWatched(now);
+        } else {
+            row.markUnwatched();
+        }
+        rewatchEpisodeProgressRepository.save(row);
+        entry.setLastInteractedAt(now);
+        libraryEntryRepository.save(entry);
+
+        if (!wasWatched && request.watched()) {
+            activityPostService.postEpisodeRewatched(userId, media, entry, seasonNumber, episodeNumber);
+        }
+
+        boolean passCompleted = request.watched()
+                && maybeCompleteSeasonRewatch(userId, media, entry, pass, (int) tmdbId, seasonNumber);
+        int seasonRewatches = seasonRewatchCount(entry.getId(), seasonNumber);
+        int showRewatches = showRewatchCount(entry.getId(), (int) tmdbId);
+        return new RewatchEpisodeProgressEntry(
+                mediaType,
+                tmdbId,
+                seasonNumber,
+                episodeNumber,
+                request.watched(),
+                passCompleted,
+                seasonRewatches,
+                showRewatches
+        );
     }
 
     @Transactional(readOnly = true)
@@ -569,6 +750,260 @@ public class LibraryService {
         libraryEntryRepository.save(entry);
         activityPostService.postLibraryStatusChange(
                 userId, media, entry, previousShowStatus, LibraryStatus.completed);
+    }
+
+    private Optional<RewatchPassEntity> findActiveSeasonRewatch(UUID libraryEntryId, int seasonNumber) {
+        if (rewatchPassRepository == null) return Optional.empty();
+        return rewatchPassRepository.findFirstByLibraryEntryIdAndScopeAndSeasonNumberAndStatus(
+                libraryEntryId,
+                RewatchScope.season,
+                seasonNumber,
+                RewatchStatus.active
+        );
+    }
+
+    private void requireCompletedSeason(UUID libraryEntryId, int seasonNumber) {
+        SeasonProgressEntity season = seasonProgressRepository
+                .findByLibraryEntryIdAndSeasonNumber(libraryEntryId, seasonNumber)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Complete this season before starting a rewatch"
+                ));
+        if (!isSeasonCompleteForRewatch(season)) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Complete this season before starting a rewatch"
+            );
+        }
+    }
+
+    private boolean isSeasonCompleteForRewatch(SeasonProgressEntity season) {
+        if (season == null) return false;
+        if (season.isCompleted() || season.getStatus() == LibraryStatus.completed) return true;
+        Integer total = season.getTotalEpisodeCount();
+        return total != null && total > 0 && season.getWatchedEpisodeCount() >= total;
+    }
+
+    private boolean maybeCompleteSeasonRewatch(
+            UUID userId,
+            MediaEntity media,
+            LibraryEntryEntity entry,
+            RewatchPassEntity pass,
+            int tmdbId,
+            int seasonNumber
+    ) {
+        if (pass.getStatus() == RewatchStatus.completed) return false;
+        List<com.quacktrack.dto.response.SeasonEpisodeResponse> episodes;
+        try {
+            episodes = catalogService.getSeasonEpisodes("tv", tmdbId, seasonNumber);
+        } catch (RuntimeException ex) {
+            return false;
+        }
+        java.time.LocalDate today = java.time.LocalDate.now();
+        List<com.quacktrack.dto.response.SeasonEpisodeResponse> airedEpisodes = episodes.stream()
+                .filter(ep -> ep.airDate() != null && !ep.airDate().isBlank())
+                .filter(ep -> {
+                    try {
+                        return !java.time.LocalDate.parse(ep.airDate()).isAfter(today);
+                    } catch (java.time.format.DateTimeParseException ex) {
+                        return false;
+                    }
+                })
+                .toList();
+        if (airedEpisodes.isEmpty()) return false;
+
+        Set<Integer> watched = rewatchEpisodeProgressRepository
+                .findByRewatchPassIdAndSeasonNumber(pass.getId(), seasonNumber)
+                .stream()
+                .filter(RewatchEpisodeProgressEntity::isWatched)
+                .map(RewatchEpisodeProgressEntity::getEpisodeNumber)
+                .collect(Collectors.toSet());
+        boolean complete = airedEpisodes.stream().allMatch(ep -> watched.contains(ep.episodeNumber()));
+        if (!complete) return false;
+
+        pass.complete(OffsetDateTime.now());
+        rewatchPassRepository.save(pass);
+        activityPostService.postSeasonRewatched(userId, media, entry, seasonNumber);
+        int seasonRewatches = seasonRewatchCount(entry.getId(), seasonNumber);
+        int showRewatches = showRewatchCount(entry.getId(), tmdbId);
+        if (showRewatches >= seasonRewatches && seasonRewatches > 0) {
+            activityPostService.postShowRewatched(userId, media, entry);
+        }
+        return true;
+    }
+
+    private RewatchProgressResponse toRewatchProgressResponse(
+            String mediaType,
+            long tmdbId,
+            LibraryEntryEntity entry,
+            RewatchPassEntity pass
+    ) {
+        int seasonNumber = pass.getSeasonNumber() == null ? 0 : pass.getSeasonNumber();
+        List<EpisodeProgressItem> episodes = rewatchEpisodeProgressRepository == null || pass.getId() == null
+                ? List.of()
+                : rewatchEpisodeProgressRepository
+                        .findByRewatchPassIdAndSeasonNumber(pass.getId(), seasonNumber)
+                        .stream()
+                        .map(ep -> new EpisodeProgressItem(ep.getEpisodeNumber(), ep.isWatched()))
+                        .toList();
+        return new RewatchProgressResponse(
+                mediaType,
+                tmdbId,
+                seasonNumber,
+                pass.getStatus().name(),
+                pass.getStartedAt() == null ? null : pass.getStartedAt().toString(),
+                pass.getCompletedAt() == null ? null : pass.getCompletedAt().toString(),
+                seasonRewatchCount(entry.getId(), seasonNumber),
+                showRewatchCount(entry.getId(), (int) tmdbId),
+                episodes
+        );
+    }
+
+    private RewatchProgressResponse emptyRewatchProgress(String mediaType, long tmdbId, int seasonNumber) {
+        return new RewatchProgressResponse(mediaType, tmdbId, seasonNumber, null, null, null, 0, 0, List.of());
+    }
+
+    private RewatchProgressResponse emptyRewatchProgressWithCounts(
+            String mediaType, long tmdbId, int seasonNumber, LibraryEntryEntity entry) {
+        return new RewatchProgressResponse(
+                mediaType,
+                tmdbId,
+                seasonNumber,
+                null,
+                null,
+                null,
+                seasonRewatchCount(entry.getId(), seasonNumber),
+                showRewatchCount(entry.getId(), (int) tmdbId),
+                List.of()
+        );
+    }
+
+    private int movieRewatchCount(UUID libraryEntryId) {
+        if (rewatchPassRepository == null || libraryEntryId == null) return 0;
+        return Math.toIntExact(rewatchPassRepository.countByLibraryEntryIdAndScopeAndStatus(
+                libraryEntryId, RewatchScope.movie, RewatchStatus.completed));
+    }
+
+    private int seasonRewatchCount(UUID libraryEntryId, int seasonNumber) {
+        if (rewatchPassRepository == null || libraryEntryId == null) return 0;
+        return Math.toIntExact(rewatchPassRepository.countByLibraryEntryIdAndScopeAndSeasonNumberAndStatus(
+                libraryEntryId, RewatchScope.season, seasonNumber, RewatchStatus.completed));
+    }
+
+    private int showRewatchCount(UUID libraryEntryId, int tmdbId) {
+        if (rewatchPassRepository == null || libraryEntryId == null) return 0;
+        com.quacktrack.dto.response.MediaDetailResponse detail;
+        try {
+            detail = catalogService.getMediaDetail("tv", tmdbId);
+        } catch (RuntimeException ex) {
+            return 0;
+        }
+        if (detail == null) return 0;
+        List<com.quacktrack.dto.response.MediaSeasonResponse> normalSeasons = detail.seasons().stream()
+                .filter(season -> season.seasonNumber() != null && season.seasonNumber() > 0)
+                .toList();
+        if (normalSeasons.isEmpty()) return 0;
+        Map<Integer, Integer> counts = rewatchPassRepository
+                .countCompletedSeasonRewatchesByLibraryEntryId(libraryEntryId)
+                .stream()
+                .collect(Collectors.toMap(
+                        row -> ((Number) row[0]).intValue(),
+                        row -> ((Number) row[1]).intValue(),
+                        Math::max
+                ));
+        int min = Integer.MAX_VALUE;
+        for (var season : normalSeasons) {
+            int seasonNumber = season.seasonNumber();
+            min = Math.min(min, counts.getOrDefault(seasonNumber, 0));
+        }
+        return min == Integer.MAX_VALUE ? 0 : min;
+    }
+
+    private int rewatchCountForMedia(LibraryEntryEntity entry, MediaEntity media) {
+        if (entry == null || media == null) return 0;
+        if (media.getMediaType() == MediaKind.movie) {
+            return movieRewatchCount(entry.getId());
+        }
+        return showRewatchCount(entry.getId(), (int) media.getTmdbId());
+    }
+
+    private LibraryItemDetailResponse.ActiveRewatchSummary activeRewatchSummary(
+            UUID libraryEntryId,
+            int tmdbId,
+            List<SeasonProgressEntity> seasons
+    ) {
+        if (rewatchPassRepository == null || rewatchEpisodeProgressRepository == null || libraryEntryId == null) {
+            return null;
+        }
+        Optional<RewatchPassEntity> active = rewatchPassRepository
+                .findFirstByLibraryEntryIdAndScopeAndStatusOrderByStartedAtDesc(
+                        libraryEntryId, RewatchScope.season, RewatchStatus.active);
+        if (active.isEmpty() || active.get().getSeasonNumber() == null) return null;
+        RewatchPassEntity pass = active.get();
+        int seasonNumber = pass.getSeasonNumber();
+        Integer total = seasons.stream()
+                .filter(s -> s.getSeasonNumber() == seasonNumber)
+                .map(SeasonProgressEntity::getTotalEpisodeCount)
+                .filter(t -> t != null && t > 0)
+                .findFirst()
+                .orElse(null);
+        Set<Integer> watched = rewatchEpisodeProgressRepository
+                .findByRewatchPassIdAndSeasonNumber(pass.getId(), seasonNumber)
+                .stream()
+                .filter(RewatchEpisodeProgressEntity::isWatched)
+                .map(RewatchEpisodeProgressEntity::getEpisodeNumber)
+                .collect(Collectors.toCollection(HashSet::new));
+        List<Integer> catalogEpisodes = airedEpisodeNumbersForSeason(tmdbId, seasonNumber);
+        if (!catalogEpisodes.isEmpty()) {
+            total = catalogEpisodes.size();
+        }
+        Integer next = null;
+        for (Integer episodeNumber : catalogEpisodes) {
+            if (!watched.contains(episodeNumber)) {
+                next = episodeNumber;
+                break;
+            }
+        }
+        if (next == null && catalogEpisodes.isEmpty() && total != null) {
+            for (int i = 1; i <= total; i++) {
+                if (!watched.contains(i)) {
+                    next = i;
+                    break;
+                }
+            }
+        }
+        return new LibraryItemDetailResponse.ActiveRewatchSummary(
+                seasonNumber,
+                next,
+                watched.size(),
+                total,
+                pass.getStartedAt() == null ? null : pass.getStartedAt().toString()
+        );
+    }
+
+    private List<Integer> airedEpisodeNumbersForSeason(int tmdbId, int seasonNumber) {
+        List<com.quacktrack.dto.response.SeasonEpisodeResponse> episodes;
+        try {
+            episodes = catalogService.getSeasonEpisodes("tv", tmdbId, seasonNumber);
+        } catch (RuntimeException ex) {
+            return List.of();
+        }
+        java.time.LocalDate today = java.time.LocalDate.now();
+        return episodes.stream()
+                .filter(ep -> ep.episodeNumber() != null && ep.episodeNumber() > 0)
+                .filter(ep -> {
+                    String airDate = ep.airDate();
+                    if (airDate == null || airDate.isBlank()) return false;
+                    try {
+                        return !java.time.LocalDate.parse(airDate).isAfter(today);
+                    } catch (DateTimeParseException ex) {
+                        return true;
+                    }
+                })
+                .map(com.quacktrack.dto.response.SeasonEpisodeResponse::episodeNumber)
+                .distinct()
+                .sorted()
+                .toList();
     }
 
     private void requireFullyReleased(MediaKind kind, int tmdbId) {
@@ -1023,6 +1458,21 @@ public class LibraryService {
         for (Object[] row : episodeProgressRepository.countWatchedByLibraryEntryIds(entryIds)) {
             watchedByEntry.put((UUID) row[0], ((Number) row[1]).intValue());
         }
+        Map<UUID, Map<Integer, Integer>> seasonRewatchesByEntry = new HashMap<>();
+        if (rewatchPassRepository != null) {
+            List<Object[]> rows = rewatchPassRepository.countCompletedSeasonRewatchesByLibraryEntryIds(entryIds);
+            if (rows == null) {
+                rows = List.of();
+            }
+            for (Object[] row : rows) {
+                UUID libraryEntryId = (UUID) row[0];
+                int seasonNumber = ((Number) row[1]).intValue();
+                int count = ((Number) row[2]).intValue();
+                seasonRewatchesByEntry
+                        .computeIfAbsent(libraryEntryId, k -> new HashMap<>())
+                        .merge(seasonNumber, count, Math::max);
+            }
+        }
 
         return entries.stream()
                 .map(e -> {
@@ -1033,7 +1483,8 @@ public class LibraryService {
                             e,
                             m,
                             seasonsByEntry.getOrDefault(e.getId(), List.of()),
-                            watchedByEntry.getOrDefault(e.getId(), 0)
+                            watchedByEntry.getOrDefault(e.getId(), 0),
+                            seasonRewatchesByEntry.getOrDefault(e.getId(), Map.of())
                     );
                 })
                 .filter(r -> r != null)
@@ -1047,7 +1498,8 @@ public class LibraryService {
             LibraryEntryEntity entry,
             MediaEntity media,
             List<com.quacktrack.entity.SeasonProgressEntity> seasons,
-            int watchedEpisodes
+            int watchedEpisodes,
+            Map<Integer, Integer> seasonRewatchCounts
     ) {
         List<LibraryItemDetailResponse.SeasonSummary> seasonSummaries = seasons.stream()
                 .map(s -> new LibraryItemDetailResponse.SeasonSummary(
@@ -1059,7 +1511,7 @@ public class LibraryService {
                         s.getTotalEpisodeCount(),
                         s.getFirstWatchedAt() == null ? null : s.getFirstWatchedAt().toString(),
                         s.isCompleted() && s.getLastWatchedAt() != null ? s.getLastWatchedAt().toString() : null,
-                        s.getRewatches()
+                        seasonRewatchCounts.getOrDefault(s.getSeasonNumber(), 0)
                 ))
                 .toList();
         String[] genres = media.getGenres();
@@ -1080,6 +1532,8 @@ public class LibraryService {
                 entry.getLastInteractedAt() == null ? null : entry.getLastInteractedAt().toString(),
                 seasonSummaries,
                 watchedEpisodes,
+                rewatchCountForMedia(entry, media),
+                activeRewatchSummary(entry.getId(), (int) media.getTmdbId(), seasons),
                 genreList
         );
     }
@@ -1102,7 +1556,9 @@ public class LibraryService {
                 entry.getScore() == null ? null : entry.getScore().doubleValue(),
                 entry.getStartedAt() == null ? null : entry.getStartedAt().toString(),
                 entry.getCompletedAt() == null ? null : entry.getCompletedAt().toString(),
-                0
+                "tv".equals(mediaType)
+                        ? showRewatchCount(entry.getId(), (int) tmdbId)
+                        : movieRewatchCount(entry.getId())
         );
     }
 
@@ -1119,7 +1575,7 @@ public class LibraryService {
                 season.getScore() == null ? null : season.getScore().doubleValue(),
                 season.getWatchedEpisodeCount(),
                 season.getTotalEpisodeCount(),
-                season.isCompleted(),
+                isSeasonCompleteForRewatch(season),
                 season.getFirstWatchedAt() == null ? null : season.getFirstWatchedAt().toString(),
                 season.getRewatches()
         );

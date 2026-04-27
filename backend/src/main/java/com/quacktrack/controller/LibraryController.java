@@ -9,6 +9,9 @@ import com.quacktrack.dto.response.EpisodeProgressResponse;
 import com.quacktrack.dto.response.FavoriteResponse;
 import com.quacktrack.dto.response.LibraryItemResponse;
 import com.quacktrack.dto.response.NextEpisodeInfoResponse;
+import com.quacktrack.dto.response.RewatchEpisodeProgressEntry;
+import com.quacktrack.dto.response.RewatchPassResponse;
+import com.quacktrack.dto.response.RewatchProgressResponse;
 import com.quacktrack.dto.response.SeasonEntryResponse;
 import java.util.List;
 import com.quacktrack.security.SessionPrincipal;
@@ -74,6 +77,15 @@ public class LibraryController {
             Authentication authentication
     ) {
         return libraryService.toggleFavorite(requireUserId(authentication), mediaType, tmdbId);
+    }
+
+    @PostMapping("/{mediaType}/{tmdbId}/rewatches")
+    public RewatchPassResponse logMovieRewatch(
+            @PathVariable String mediaType,
+            @PathVariable long tmdbId,
+            Authentication authentication
+    ) {
+        return libraryService.logMovieRewatch(requireUserId(authentication), mediaType, tmdbId);
     }
 
     @PostMapping("/{mediaType}/{tmdbId}/mark-next-episode")
@@ -146,6 +158,41 @@ public class LibraryController {
     ) {
         return libraryService.upsertSeasonEntry(
                 requireUserId(authentication), mediaType, tmdbId, seasonNumber, request);
+    }
+
+    @GetMapping("/{mediaType}/{tmdbId}/seasons/{seasonNumber}/rewatch")
+    public RewatchProgressResponse getSeasonRewatch(
+            @PathVariable String mediaType,
+            @PathVariable long tmdbId,
+            @PathVariable int seasonNumber,
+            Authentication authentication
+    ) {
+        return libraryService.getSeasonRewatch(
+                requireUserId(authentication), mediaType, tmdbId, seasonNumber);
+    }
+
+    @PostMapping("/{mediaType}/{tmdbId}/seasons/{seasonNumber}/rewatch/start")
+    public RewatchProgressResponse startSeasonRewatch(
+            @PathVariable String mediaType,
+            @PathVariable long tmdbId,
+            @PathVariable int seasonNumber,
+            Authentication authentication
+    ) {
+        return libraryService.startSeasonRewatch(
+                requireUserId(authentication), mediaType, tmdbId, seasonNumber);
+    }
+
+    @PutMapping("/{mediaType}/{tmdbId}/seasons/{seasonNumber}/rewatch/episodes/{episodeNumber}")
+    public RewatchEpisodeProgressEntry setRewatchEpisodeWatched(
+            @PathVariable String mediaType,
+            @PathVariable long tmdbId,
+            @PathVariable int seasonNumber,
+            @PathVariable int episodeNumber,
+            @RequestBody EpisodeProgressRequest request,
+            Authentication authentication
+    ) {
+        return libraryService.setRewatchEpisodeWatched(
+                requireUserId(authentication), mediaType, tmdbId, seasonNumber, episodeNumber, request);
     }
 
     private UUID requireUserId(Authentication authentication) {

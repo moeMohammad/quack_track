@@ -556,7 +556,8 @@ function OverviewTab({
   const query = useUserLibrary(username);
   const entries = query.data ?? [];
   const favorites = entries.filter((e) => e.favorite).slice(0, 6);
-  const watching = entries.filter((e) => e.status === 'watching').slice(0, 6);
+  const activeRewatches = entries.filter((e) => e.activeRewatch).slice(0, 6);
+  const watching = entries.filter((e) => e.status === 'watching' && !e.activeRewatch).slice(0, 6);
   const recentlyCompleted = entries
     .filter((e) => e.status === 'completed')
     .slice(0, 6);
@@ -597,6 +598,12 @@ function OverviewTab({
           <section>
             <div className="section-head"><h2>Currently watching</h2></div>
             <PosterGrid entries={watching} canMarkNext={isSelf} />
+          </section>
+        )}
+        {activeRewatches.length > 0 && (
+          <section>
+            <div className="section-head"><h2>Rewatching</h2></div>
+            <PosterGrid entries={activeRewatches} />
           </section>
         )}
         {recentlyCompleted.length > 0 && (
@@ -702,6 +709,10 @@ function buildScoreDistribution(entries: LibraryEntryDetail[]): number[] {
 
 function formatRatingCount(count: number) {
   return `${count} ${count === 1 ? 'rating' : 'ratings'}`;
+}
+
+function formatRewatchCount(count: number) {
+  return `${count} ${count === 1 ? 'rewatch' : 'rewatches'}`;
 }
 
 function ScoreDistributionChart({ buckets }: { buckets: number[] }) {
@@ -1075,6 +1086,7 @@ function LibraryListView({
             <HeaderCell>Score</HeaderCell>
             <HeaderCell>{showsSeasons ? 'Progress' : 'Status'}</HeaderCell>
             {!showsSeasons && <HeaderCell>Watched at</HeaderCell>}
+            <HeaderCell>Rewatches</HeaderCell>
             <HeaderCell>Year</HeaderCell>
           </tr>
         </thead>
@@ -1277,12 +1289,15 @@ function LibraryListRow({
           </td>
         )}
         <td style={{ padding: '10px 14px', color: 'var(--text-dim)', fontFamily: 'var(--font-mono)' }}>
+          {entry.rewatches > 0 ? formatRewatchCount(entry.rewatches) : '—'}
+        </td>
+        <td style={{ padding: '10px 14px', color: 'var(--text-dim)', fontFamily: 'var(--font-mono)' }}>
           {entry.releaseYear ?? '—'}
         </td>
       </tr>
       {hasSeasons && expanded && (
         <tr>
-          <td colSpan={4} style={{ padding: 0, background: 'var(--bg-card)' }}>
+          <td colSpan={showsSeasons ? 5 : 6} style={{ padding: 0, background: 'var(--bg-card)' }}>
             <SeasonBreakdown seasons={entry.seasons} />
           </td>
         </tr>
@@ -1585,6 +1600,18 @@ function LibraryPoster({
           }}
         >
           {entry.score.toFixed(1)}
+        </div>
+      )}
+      {entry.rewatches > 0 && (
+        <div
+          style={{
+            fontSize: 11,
+            fontFamily: 'var(--font-mono)',
+            color: 'var(--text-mute)',
+            marginTop: 2,
+          }}
+        >
+          {formatRewatchCount(entry.rewatches)}
         </div>
       )}
     </Link>

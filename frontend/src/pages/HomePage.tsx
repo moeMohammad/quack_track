@@ -11,6 +11,8 @@ import {
   useAiringSoon,
   useMarkNextEpisode,
   useNextAiredEpisode,
+  useSetRewatchEpisodeWatched,
+  useStartSeasonRewatch,
   useUserLibrary,
 } from '../library/queryHooks';
 import type { AiringSoonItem, LibraryEntryDetail } from '../library/api';
@@ -25,6 +27,14 @@ interface Props {
 type FeedTab = 'following' | 'global';
 
 const MAX_LEN = 280;
+
+type InProgressMode = 'watch' | 'rewatch';
+
+interface InProgressItem {
+  key: string;
+  entry: LibraryEntryDetail;
+  mode: InProgressMode;
+}
 
 export function HomePage({ onNav }: Props) {
   const me = useMe();
@@ -162,15 +172,45 @@ function FeedList({ tab, onNav }: { tab: FeedTab; onNav: NavFn }) {
 }
 
 function InProgressSection({ username, onNav }: { username: string; onNav: NavFn }) {
-  const query = useUserLibrary(username || null, { status: 'watching' });
-  const entries = (query.data ?? []).slice(0, 4);
+  const query = useUserLibrary(username || null);
+  const [continuationPrompts, setContinuationPrompts] = useState<Record<string, number>>({});
+  const items = (query.data ?? [])
+    .flatMap((entry): InProgressItem[] => {
+      const key = libraryEntryKey(entry);
+      const out: InProgressItem[] = [];
+      if (entry.status === 'watching') {
+        out.push({ key: `${key}-watch`, entry, mode: 'watch' });
+      }
+      if (entry.activeRewatch || continuationPrompts[key] != null) {
+        out.push({ key: `${key}-rewatch`, entry, mode: 'rewatch' });
+      }
+      return out;
+    })
+    .slice(0, 4);
+
+  const setContinuationPrompt = (entry: LibraryEntryDetail, seasonNumber: number) => {
+    setContinuationPrompts((prev) => ({
+      ...prev,
+      [libraryEntryKey(entry)]: seasonNumber,
+    }));
+  };
+
+  const clearContinuationPrompt = (entry: LibraryEntryDetail) => {
+    setContinuationPrompts((prev) => {
+      const key = libraryEntryKey(entry);
+      if (prev[key] == null) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  };
 
   return (
     <section>
       <div className="section-head">
         <h2>In progress</h2>
       </div>
-      {entries.length === 0 ? (
+      {items.length === 0 ? (
         <div
           className="card"
           style={{
@@ -210,8 +250,19 @@ function InProgressSection({ username, onNav }: { username: string; onNav: NavFn
             gap: 10,
           }}
         >
-          {entries.map((entry) => (
-            <InProgressCard key={`${entry.mediaType}-${entry.tmdbId}`} entry={entry} />
+          {items.map((item) => (
+            <InProgressCard
+              key={item.key}
+              entry={item.entry}
+              mode={item.mode}
+              continuationSeasonNumber={
+                item.mode === 'rewatch'
+                  ? continuationPrompts[libraryEntryKey(item.entry)] ?? null
+                  : null
+              }
+              onContinuationPrompt={(seasonNumber) => setContinuationPrompt(item.entry, seasonNumber)}
+              onDismissContinuation={() => clearContinuationPrompt(item.entry)}
+            />
           ))}
         </div>
       )}
@@ -458,29 +509,124 @@ function StatusComposer({ username, avatarUrl }: { username: string; avatarUrl: 
   );
 }
 
-function InProgressCard({ entry }: { entry: LibraryEntryDetail }) {
+function libraryEntryKey(entry: Pick<LibraryEntryDetail, 'mediaType' | 'tmdbId'>) {
+  return `${entry.mediaType}-${entry.tmdbId}`;
+}
+
+function nextRewatchableSeasonNumber(entry: LibraryEntryDetail, currentSeasonNumber: number) {
+  const nextSeason = entry.seasons
+    .filter((season) => (
+      season.seasonNumber > currentSeasonNumber &&
+      (season.completed || season.status === 'completed')
+    ))
+    .map((season) => season.seasonNumber)
+    .sort((a, b) => a - b)[0];
+  return nextSeason ?? null;
+}
+
+function InProgressCard({
+  entry,
+  mode,
+  continuationSeasonNumber,
+  onContinuationPrompt,
+  onDismissContinuation,
+}: {
+  entry: LibraryEntryDetail;
+  mode: InProgressMode;
+  continuationSeasonNumber: number | null;
+  onContinuationPrompt: (seasonNumber: number) => void;
+  onDismissContinuation: () => void;
+}) {
   const [hovered, setHovered] = useState(false);
   const posterUrl = tmdbImageUrl(entry.posterPath, 'w342');
   const hue = entry.mediaType === 'movie' ? 24 : 210;
+  const activeRewatch = mode === 'rewatch' ? entry.activeRewatch : null;
   const markNext = useMarkNextEpisode(entry.mediaType, entry.tmdbId);
+  const markRewatchNext = useSetRewatchEpisodeWatched(
+    entry.mediaType,
+    entry.tmdbId,
+    activeRewatch?.seasonNumber ?? 0,
+  );
+  const startNextRewatch = useStartSeasonRewatch(
+    entry.mediaType,
+    entry.tmdbId,
+    continuationSeasonNumber ?? 0,
+  );
   const nextEpisode = useNextAiredEpisode(
     entry.mediaType,
     entry.tmdbId,
-    entry.mediaType === 'tv',
+    entry.mediaType === 'tv' && !activeRewatch,
   );
   const lastWatched = nextEpisode.data?.lastWatched ?? null;
   const currentLabel = lastWatched
     ? `S${lastWatched.seasonNumber}E${lastWatched.episodeNumber}`
     : null;
+  const rewatchLabel = activeRewatch
+    ? activeRewatch.nextEpisodeNumber
+      ? `Rewatch S${activeRewatch.seasonNumber}E${activeRewatch.nextEpisodeNumber}`
+      : `Rewatch S${activeRewatch.seasonNumber}`
+    : null;
   const canAdvance = nextEpisode.data?.canAdvance === true;
   const checking = nextEpisode.isLoading;
+  const nextRewatchEpisodeNumber = activeRewatch?.nextEpisodeNumber ?? null;
+  const hasNextRewatchEpisode = nextRewatchEpisodeNumber != null;
   const buttonDisabled =
-    markNext.isPending || checking || (lastWatched != null && !canAdvance);
+    activeRewatch
+      ? markRewatchNext.isPending || !hasNextRewatchEpisode
+      : markNext.isPending || checking || (lastWatched != null && !canAdvance);
+  const markButtonTitle = activeRewatch
+    ? hasNextRewatchEpisode
+      ? 'Mark next rewatch episode'
+      : 'No rewatch episodes left'
+    : !canAdvance && !checking && lastWatched != null
+      ? 'No new episodes aired yet'
+      : 'Mark next episode';
+  const markButtonAriaLabel = activeRewatch
+    ? 'Mark next rewatch episode'
+    : 'Mark next episode';
+  const showContinuationPrompt = continuationSeasonNumber != null;
+  const overlayLabel = showContinuationPrompt
+    ? `Start S${continuationSeasonNumber} rewatch?`
+    : rewatchLabel ?? (checking ? '…' : currentLabel ?? 'Not started');
 
   const onMark = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    if (activeRewatch) {
+      if (nextRewatchEpisodeNumber == null) return;
+      markRewatchNext.mutate(
+        {
+          episodeNumber: nextRewatchEpisodeNumber,
+          watched: true,
+        },
+        {
+          onSuccess: (data) => {
+            if (!data.passCompleted) return;
+            const nextSeason = nextRewatchableSeasonNumber(entry, activeRewatch.seasonNumber);
+            if (nextSeason != null) {
+              onContinuationPrompt(nextSeason);
+            }
+          },
+        },
+      );
+      return;
+    }
     markNext.mutate();
+  };
+
+  const onStartNextRewatch = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (continuationSeasonNumber == null) return;
+    startNextRewatch.mutate(undefined, {
+      onSuccess: onDismissContinuation,
+    });
+  };
+
+  const onDismissNextRewatch = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    onDismissContinuation();
   };
 
   return (
@@ -508,7 +654,26 @@ function InProgressCard({ entry }: { entry: LibraryEntryDetail }) {
             style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
           />
         )}
-        {hovered && (
+        {activeRewatch && (
+          <div
+            style={{
+              position: 'absolute',
+              top: 8,
+              left: 8,
+              padding: '3px 6px',
+              borderRadius: 5,
+              background: 'rgba(0,0,0,0.65)',
+              color: '#fff',
+              fontSize: 10,
+              fontWeight: 700,
+              fontFamily: 'var(--font-mono)',
+            }}
+          >
+            {activeRewatch.watchedEpisodeCount}
+            {activeRewatch.totalEpisodeCount != null ? `/${activeRewatch.totalEpisodeCount}` : ''}
+          </div>
+        )}
+        {(hovered || showContinuationPrompt) && (
           <div
             style={{
               position: 'absolute',
@@ -537,52 +702,121 @@ function InProgressCard({ entry }: { entry: LibraryEntryDetail }) {
                   fontWeight: 600,
                 }}
               >
-                {checking ? '…' : currentLabel ?? 'Not started'}
+                {overlayLabel}
               </div>
-              <button
-                type="button"
-                onClick={onMark}
-                disabled={buttonDisabled}
-                title={
-                  !canAdvance && !checking && lastWatched != null
-                    ? 'No new episodes aired yet'
-                    : 'Mark next episode'
-                }
-                aria-label="Mark next episode"
-                style={{
-                  width: 24,
-                  height: 24,
-                  borderRadius: 5,
-                  border: '1px solid rgba(255,255,255,0.35)',
-                  background: 'rgba(0,0,0,0.55)',
-                  color: '#fff',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  cursor: buttonDisabled
-                    ? !canAdvance && !checking && lastWatched != null
-                      ? 'not-allowed'
-                      : 'wait'
-                    : 'pointer',
-                  opacity: buttonDisabled ? 0.5 : 1,
-                  padding: 0,
-                }}
-                onMouseEnter={(e) => {
-                  if (buttonDisabled) return;
-                  e.currentTarget.style.background = 'var(--accent)';
-                  e.currentTarget.style.color = '#1a1409';
-                  e.currentTarget.style.borderColor = 'var(--accent)';
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.background = 'rgba(0,0,0,0.55)';
-                  e.currentTarget.style.color = '#fff';
-                  e.currentTarget.style.borderColor = 'rgba(255,255,255,0.35)';
-                }}
-              >
-                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
-                  <path d="M12 5v14M5 12h14" />
-                </svg>
-              </button>
+              {showContinuationPrompt ? (
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <button
+                    type="button"
+                    onClick={onStartNextRewatch}
+                    disabled={startNextRewatch.isPending}
+                    title={`Start S${continuationSeasonNumber} rewatch`}
+                    aria-label="Start next season rewatch"
+                    style={{
+                      width: 22,
+                      height: 22,
+                      borderRadius: 5,
+                      border: '1px solid rgba(255,255,255,0.35)',
+                      background: 'rgba(0,0,0,0.55)',
+                      color: '#fff',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      cursor: startNextRewatch.isPending ? 'wait' : 'pointer',
+                      opacity: startNextRewatch.isPending ? 0.5 : 1,
+                      padding: 0,
+                    }}
+                    onMouseEnter={(e) => {
+                      if (startNextRewatch.isPending) return;
+                      e.currentTarget.style.background = 'var(--accent)';
+                      e.currentTarget.style.color = '#1a1409';
+                      e.currentTarget.style.borderColor = 'var(--accent)';
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.background = 'rgba(0,0,0,0.55)';
+                      e.currentTarget.style.color = '#fff';
+                      e.currentTarget.style.borderColor = 'rgba(255,255,255,0.35)';
+                    }}
+                  >
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
+                      <path d="m5 12 5 5L20 7" />
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onDismissNextRewatch}
+                    disabled={startNextRewatch.isPending}
+                    title="Not now"
+                    aria-label="Dismiss next season rewatch"
+                    style={{
+                      width: 22,
+                      height: 22,
+                      borderRadius: 5,
+                      border: '1px solid rgba(255,255,255,0.35)',
+                      background: 'rgba(0,0,0,0.55)',
+                      color: '#fff',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      cursor: startNextRewatch.isPending ? 'wait' : 'pointer',
+                      opacity: startNextRewatch.isPending ? 0.5 : 1,
+                      padding: 0,
+                    }}
+                    onMouseEnter={(e) => {
+                      if (startNextRewatch.isPending) return;
+                      e.currentTarget.style.background = 'rgba(255,255,255,0.18)';
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.background = 'rgba(0,0,0,0.55)';
+                    }}
+                  >
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
+                      <path d="M18 6 6 18M6 6l12 12" />
+                    </svg>
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onMark}
+                  disabled={buttonDisabled}
+                  title={markButtonTitle}
+                  aria-label={markButtonAriaLabel}
+                  style={{
+                    width: 24,
+                    height: 24,
+                    borderRadius: 5,
+                    border: '1px solid rgba(255,255,255,0.35)',
+                    background: 'rgba(0,0,0,0.55)',
+                    color: '#fff',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: buttonDisabled
+                      ? activeRewatch || (!canAdvance && !checking && lastWatched != null)
+                        ? 'not-allowed'
+                        : 'wait'
+                      : 'pointer',
+                    opacity: buttonDisabled ? 0.5 : 1,
+                    padding: 0,
+                  }}
+                  onMouseEnter={(e) => {
+                    if (buttonDisabled) return;
+                    e.currentTarget.style.background = 'var(--accent)';
+                    e.currentTarget.style.color = '#1a1409';
+                    e.currentTarget.style.borderColor = 'var(--accent)';
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.background = 'rgba(0,0,0,0.55)';
+                    e.currentTarget.style.color = '#fff';
+                    e.currentTarget.style.borderColor = 'rgba(255,255,255,0.35)';
+                  }}
+                >
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
+                    <path d="M12 5v14M5 12h14" />
+                  </svg>
+                </button>
+              )}
             </div>
           </div>
         )}

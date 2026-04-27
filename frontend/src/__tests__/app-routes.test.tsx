@@ -53,6 +53,23 @@ describe('catalog routes', () => {
     expect(screen.queryByText('Started')).not.toBeInTheDocument();
   });
 
+  test('movie media route can log a completed rewatch', async () => {
+    mockApi({ authenticated: true });
+    const user = userEvent.setup();
+
+    renderAt('/media/movie/101');
+
+    await user.click(await screen.findByRole('button', { name: 'Log rewatch' }));
+
+    await screen.findByText('1');
+    expect(
+      fetchMock.mock.calls.some(([input, init]) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        return url.includes('/api/library/movie/101/rewatches') && init?.method === 'POST';
+      }),
+    ).toBe(true);
+  });
+
   test('tv media route lets authenticated users rate the show itself with season one started fallback', async () => {
     mockApi({ authenticated: true });
 
@@ -64,6 +81,39 @@ describe('catalog routes', () => {
     expect(showCard).not.toBeNull();
     expect(within(showCard as HTMLElement).getByText(formatShortDate('2026-02-01T12:00:00Z'))).toBeInTheDocument();
     expect(screen.getByText('Season score')).toBeInTheDocument();
+  });
+
+  test('tv media route separates first watch and active rewatch progress', async () => {
+    mockApi({ authenticated: true, completedSeason: true });
+    const user = userEvent.setup();
+
+    renderAt('/media/tv/202');
+
+    expect(await screen.findByRole('tab', { name: 'First watch' })).toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: 'Rewatch' }));
+    await user.click(await screen.findByRole('button', { name: 'Start rewatch' }));
+
+    expect(await screen.findByText('Rewatching')).toBeInTheDocument();
+    await user.click(await screen.findByLabelText('Mark episode 1 rewatched'));
+
+    expect(
+      fetchMock.mock.calls.some(([input, init]) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        return url.includes('/api/library/tv/202/seasons/1/rewatch/episodes/1') && init?.method === 'PUT';
+      }),
+    ).toBe(true);
+  });
+
+  test('tv media route allows rewatching a fully watched season before the show is completed', async () => {
+    mockApi({ authenticated: true });
+    const user = userEvent.setup();
+
+    renderAt('/media/tv/202');
+
+    await user.click(await screen.findByRole('tab', { name: 'Rewatch' }));
+
+    expect(await screen.findByRole('button', { name: 'Start rewatch' })).toBeInTheDocument();
+    expect(screen.queryByText('Complete this season before starting a rewatch.')).not.toBeInTheDocument();
   });
 
   test('person route renders biography and known credits', async () => {
@@ -125,8 +175,8 @@ function renderAt(route: string) {
   );
 }
 
-function mockApi(options: { authenticated?: boolean } = {}) {
-  fetchMock.mockImplementation(async (input) => {
+function mockApi(options: { authenticated?: boolean; completedSeason?: boolean } = {}) {
+  fetchMock.mockImplementation(async (input, init) => {
     const requestUrl =
       typeof input === 'string'
         ? input
@@ -325,6 +375,20 @@ function mockApi(options: { authenticated?: boolean } = {}) {
       });
     }
 
+    if (url.pathname === '/api/library/movie/101/rewatches' && init?.method === 'POST') {
+      return jsonResponse({
+        mediaType: 'movie',
+        tmdbId: 101,
+        scope: 'movie',
+        seasonNumber: null,
+        status: 'completed',
+        startedAt: '2026-04-27T12:00:00Z',
+        completedAt: '2026-04-27T12:00:00Z',
+        rewatches: 1,
+        showRewatches: 1,
+      });
+    }
+
     if (url.pathname === '/api/library/tv/202') {
       return jsonResponse({
         mediaType: 'tv',
@@ -377,13 +441,54 @@ function mockApi(options: { authenticated?: boolean } = {}) {
         mediaType: 'tv',
         tmdbId: 202,
         seasonNumber: 1,
-        status: 'watching',
+        status: options.completedSeason ? 'completed' : 'watching',
         score: 9,
         watchedEpisodeCount: 1,
-        totalEpisodeCount: 8,
-        isCompleted: false,
+        totalEpisodeCount: options.completedSeason ? 1 : 8,
+        isCompleted: options.completedSeason ?? false,
         startedAt: '2026-02-01T12:00:00Z',
         rewatches: 0,
+      });
+    }
+
+    if (url.pathname === '/api/library/tv/202/seasons/1/rewatch') {
+      return jsonResponse({
+        mediaType: 'tv',
+        tmdbId: 202,
+        seasonNumber: 1,
+        status: null,
+        startedAt: null,
+        completedAt: null,
+        seasonRewatches: 0,
+        showRewatches: 0,
+        episodes: [],
+      });
+    }
+
+    if (url.pathname === '/api/library/tv/202/seasons/1/rewatch/start' && init?.method === 'POST') {
+      return jsonResponse({
+        mediaType: 'tv',
+        tmdbId: 202,
+        seasonNumber: 1,
+        status: 'active',
+        startedAt: '2026-04-27T12:00:00Z',
+        completedAt: null,
+        seasonRewatches: 0,
+        showRewatches: 0,
+        episodes: [{ episodeNumber: 1, watched: false }],
+      });
+    }
+
+    if (url.pathname === '/api/library/tv/202/seasons/1/rewatch/episodes/1' && init?.method === 'PUT') {
+      return jsonResponse({
+        mediaType: 'tv',
+        tmdbId: 202,
+        seasonNumber: 1,
+        episodeNumber: 1,
+        watched: true,
+        passCompleted: true,
+        seasonRewatches: 1,
+        showRewatches: 1,
       });
     }
 

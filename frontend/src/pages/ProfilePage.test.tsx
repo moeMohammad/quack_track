@@ -153,6 +153,8 @@ describe('ProfilePage media editing', () => {
           completedAt: '2026-01-18T22:05:00Z',
           lastInteractedAt: '2026-01-18T22:05:00Z',
           watchedEpisodeCount: 8,
+          rewatches: 0,
+          activeRewatch: null,
           genres: [],
           seasons: [
             {
@@ -214,6 +216,8 @@ describe('ProfilePage media editing', () => {
           completedAt: '2026-01-18T22:05:00Z',
           lastInteractedAt: '2026-01-18T22:05:00Z',
           watchedEpisodeCount: 0,
+          rewatches: 2,
+          activeRewatch: null,
           genres: [],
           seasons: [],
         },
@@ -226,6 +230,7 @@ describe('ProfilePage media editing', () => {
 
     expect(await screen.findByText('Watched at')).toBeInTheDocument();
     expect(screen.getByText(formatTestDate('2026-01-18T22:05:00Z'))).toBeInTheDocument();
+    expect(screen.getByText('2 rewatches')).toBeInTheDocument();
   });
 
   test('overview score distribution counts whole-title ratings and shows hover count', async () => {
@@ -408,6 +413,8 @@ function showWithSeasonAndTitleRatings() {
     completedAt: null,
     lastInteractedAt: '2026-01-18T22:05:00Z',
     watchedEpisodeCount: 8,
+    rewatches: 1,
+    activeRewatch: null,
     genres: [],
     seasons: [
       {

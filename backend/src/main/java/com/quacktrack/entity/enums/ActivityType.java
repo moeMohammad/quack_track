@@ -7,6 +7,10 @@ public enum ActivityType {
     status_changed,
     movie_watched,
     episode_watched,
+    movie_rewatched,
+    episode_rewatched,
+    season_rewatched,
+    show_rewatched,
     review_published,
     rated_media,
     favorite_toggled;

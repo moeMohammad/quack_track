@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -75,6 +75,270 @@ describe('HomePage status composer', () => {
 
     expect(screen.getAllByAltText('duckfan')).toHaveLength(2);
   });
+
+  test('shows active rewatch passes in progress', async () => {
+    const user = userEvent.setup();
+    mockHomeApi({
+      library: [
+        {
+          mediaType: 'tv',
+          tmdbId: 202,
+          title: 'Northwind',
+          releaseYear: 2026,
+          posterPath: '/northwind.jpg',
+          backdropPath: null,
+          rating10: null,
+          status: 'completed',
+          favorite: false,
+          score: null,
+          startedAt: '2026-01-04T10:15:30Z',
+          completedAt: '2026-01-18T22:05:00Z',
+          lastInteractedAt: '2026-04-27T12:00:00Z',
+          watchedEpisodeCount: 8,
+          rewatches: 1,
+          activeRewatch: {
+            seasonNumber: 1,
+            nextEpisodeNumber: 1,
+            watchedEpisodeCount: 0,
+            totalEpisodeCount: 1,
+            startedAt: '2026-04-27T12:00:00Z',
+          },
+          genres: [],
+          seasons: [],
+        },
+      ],
+    });
+
+    renderHomePage();
+
+    const poster = await screen.findByAltText('Northwind');
+    expect(poster).toBeInTheDocument();
+    expect(screen.getByText('0/1')).toBeInTheDocument();
+
+    await user.hover(poster);
+    const rewatchButton = await screen.findByRole('button', { name: 'Mark next rewatch episode' });
+    fireEvent.click(rewatchButton);
+
+    await waitFor(() => {
+      const rewatchCall = fetchMock.mock.calls.find(([input, init]) => {
+        const url =
+          typeof input === 'string'
+            ? input
+            : input instanceof URL
+              ? input.toString()
+              : input.url;
+        return (
+          url.includes('/api/library/tv/202/seasons/1/rewatch/episodes/1') &&
+          init?.method === 'PUT' &&
+          String(init.body).includes('"watched":true')
+        );
+      });
+      expect(rewatchCall).toBeTruthy();
+    });
+  });
+
+  test('shows first-watch and rewatch progress separately for the same show', async () => {
+    const user = userEvent.setup();
+    mockHomeApi({
+      nextEpisode: { seasonNumber: 4, episodeNumber: 3 },
+      library: [
+        {
+          mediaType: 'tv',
+          tmdbId: 202,
+          title: 'Northwind',
+          releaseYear: 2026,
+          posterPath: '/northwind.jpg',
+          backdropPath: null,
+          rating10: null,
+          status: 'watching',
+          favorite: false,
+          score: null,
+          startedAt: '2026-01-04T10:15:30Z',
+          completedAt: null,
+          lastInteractedAt: '2026-04-27T12:00:00Z',
+          watchedEpisodeCount: 32,
+          rewatches: 0,
+          activeRewatch: {
+            seasonNumber: 1,
+            nextEpisodeNumber: 2,
+            watchedEpisodeCount: 1,
+            totalEpisodeCount: 10,
+            startedAt: '2026-04-27T12:00:00Z',
+          },
+          genres: [],
+          seasons: [],
+        },
+      ],
+    });
+
+    renderHomePage();
+
+    const posters = await screen.findAllByAltText('Northwind');
+    expect(posters).toHaveLength(2);
+
+    await user.hover(posters[0]);
+    expect(await screen.findByText('S4E3')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Mark next episode' })).toBeInTheDocument();
+
+    await user.hover(posters[1]);
+    expect(await screen.findByText('Rewatch S1E2')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Mark next rewatch episode' })).toBeInTheDocument();
+  });
+
+  test('offers to start the next season after completing a rewatch season from home', async () => {
+    const user = userEvent.setup();
+    mockHomeApi({
+      library: [
+        {
+          mediaType: 'tv',
+          tmdbId: 202,
+          title: 'Northwind',
+          releaseYear: 2026,
+          posterPath: '/northwind.jpg',
+          backdropPath: null,
+          rating10: null,
+          status: 'completed',
+          favorite: false,
+          score: null,
+          startedAt: '2026-01-04T10:15:30Z',
+          completedAt: '2026-01-18T22:05:00Z',
+          lastInteractedAt: '2026-04-27T12:00:00Z',
+          watchedEpisodeCount: 22,
+          rewatches: 0,
+          activeRewatch: {
+            seasonNumber: 1,
+            nextEpisodeNumber: 2,
+            watchedEpisodeCount: 1,
+            totalEpisodeCount: 2,
+            startedAt: '2026-04-27T12:00:00Z',
+          },
+          genres: [],
+          seasons: [
+            {
+              seasonNumber: 1,
+              status: 'completed',
+              score: null,
+              completed: true,
+              watchedEpisodeCount: 10,
+              totalEpisodeCount: 10,
+              rewatches: 0,
+              startedAt: '2026-01-04T10:15:30Z',
+              completedAt: '2026-01-18T22:05:00Z',
+            },
+            {
+              seasonNumber: 2,
+              status: 'completed',
+              score: null,
+              completed: true,
+              watchedEpisodeCount: 12,
+              totalEpisodeCount: 12,
+              rewatches: 0,
+              startedAt: '2026-01-19T10:15:30Z',
+              completedAt: '2026-01-28T22:05:00Z',
+            },
+          ],
+        },
+      ],
+      completedRewatchEpisode: 2,
+    });
+
+    renderHomePage();
+
+    const poster = await screen.findByAltText('Northwind');
+    await user.hover(poster);
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark next rewatch episode' }));
+
+    expect(await screen.findByText('Start S2 rewatch?')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Dismiss next season rewatch' })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Start next season rewatch' }));
+
+    await waitFor(() => {
+      const startCall = fetchMock.mock.calls.find(([input, init]) => {
+        const url =
+          typeof input === 'string'
+            ? input
+            : input instanceof URL
+              ? input.toString()
+              : input.url;
+        return (
+          url.includes('/api/library/tv/202/seasons/2/rewatch/start') &&
+          init?.method === 'POST'
+        );
+      });
+      expect(startCall).toBeTruthy();
+    });
+  });
+
+  test('shows next-season rewatch prompt only on the rewatch card', async () => {
+    const user = userEvent.setup();
+    mockHomeApi({
+      nextEpisode: { seasonNumber: 4, episodeNumber: 3 },
+      library: [
+        {
+          mediaType: 'tv',
+          tmdbId: 202,
+          title: 'Northwind',
+          releaseYear: 2026,
+          posterPath: '/northwind.jpg',
+          backdropPath: null,
+          rating10: null,
+          status: 'watching',
+          favorite: false,
+          score: null,
+          startedAt: '2026-01-04T10:15:30Z',
+          completedAt: null,
+          lastInteractedAt: '2026-04-27T12:00:00Z',
+          watchedEpisodeCount: 32,
+          rewatches: 0,
+          activeRewatch: {
+            seasonNumber: 1,
+            nextEpisodeNumber: 2,
+            watchedEpisodeCount: 1,
+            totalEpisodeCount: 2,
+            startedAt: '2026-04-27T12:00:00Z',
+          },
+          genres: [],
+          seasons: [
+            {
+              seasonNumber: 1,
+              status: 'completed',
+              score: null,
+              completed: true,
+              watchedEpisodeCount: 10,
+              totalEpisodeCount: 10,
+              rewatches: 0,
+              startedAt: '2026-01-04T10:15:30Z',
+              completedAt: '2026-01-18T22:05:00Z',
+            },
+            {
+              seasonNumber: 2,
+              status: 'completed',
+              score: null,
+              completed: true,
+              watchedEpisodeCount: 12,
+              totalEpisodeCount: 12,
+              rewatches: 0,
+              startedAt: '2026-01-19T10:15:30Z',
+              completedAt: '2026-01-28T22:05:00Z',
+            },
+          ],
+        },
+      ],
+      completedRewatchEpisode: 2,
+    });
+
+    renderHomePage();
+
+    const posters = await screen.findAllByAltText('Northwind');
+    expect(posters).toHaveLength(2);
+
+    await user.hover(posters[1]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark next rewatch episode' }));
+
+    await waitFor(() => {
+      expect(screen.getAllByText('Start S2 rewatch?')).toHaveLength(1);
+    });
+  });
 });
 
 function renderHomePage() {
@@ -98,7 +362,13 @@ function renderHomePage() {
   );
 }
 
-function mockHomeApi(options: { failPostMessage?: string; avatarUrl?: string | null } = {}) {
+function mockHomeApi(options: {
+  failPostMessage?: string;
+  avatarUrl?: string | null;
+  library?: unknown[];
+  completedRewatchEpisode?: number;
+  nextEpisode?: { seasonNumber: number; episodeNumber: number } | null;
+} = {}) {
   let feedItems: Array<{
     id: string;
     feedItemType: 'post';
@@ -181,8 +451,64 @@ function mockHomeApi(options: { failPostMessage?: string; avatarUrl?: string | n
       return jsonResponse([]);
     }
 
-    if (url.pathname === '/api/users/duckfan/library' && url.searchParams.get('status') === 'watching') {
-      return jsonResponse([]);
+    if (url.pathname === '/api/library/tv/202/next-episode') {
+      return jsonResponse({
+        canAdvance: true,
+        lastWatched: options.nextEpisode ?? null,
+      });
+    }
+
+    if (
+      url.pathname === '/api/library/tv/202/seasons/1/rewatch/episodes/1' &&
+      init?.method === 'PUT'
+    ) {
+      return jsonResponse({
+        mediaType: 'tv',
+        tmdbId: 202,
+        seasonNumber: 1,
+        episodeNumber: 1,
+        watched: true,
+        passCompleted: false,
+        seasonRewatches: 1,
+        showRewatches: 1,
+      });
+    }
+
+    if (
+      url.pathname === '/api/library/tv/202/seasons/1/rewatch/episodes/2' &&
+      init?.method === 'PUT'
+    ) {
+      return jsonResponse({
+        mediaType: 'tv',
+        tmdbId: 202,
+        seasonNumber: 1,
+        episodeNumber: 2,
+        watched: true,
+        passCompleted: options.completedRewatchEpisode === 2,
+        seasonRewatches: 1,
+        showRewatches: 0,
+      });
+    }
+
+    if (
+      url.pathname === '/api/library/tv/202/seasons/2/rewatch/start' &&
+      init?.method === 'POST'
+    ) {
+      return jsonResponse({
+        mediaType: 'tv',
+        tmdbId: 202,
+        seasonNumber: 2,
+        status: 'active',
+        startedAt: '2026-04-27T12:20:00Z',
+        completedAt: null,
+        seasonRewatches: 0,
+        showRewatches: 0,
+        episodes: [],
+      });
+    }
+
+    if (url.pathname === '/api/users/duckfan/library') {
+      return jsonResponse(options.library ?? []);
     }
 
     throw new Error(`Unhandled request: ${url.pathname}${url.search}`);

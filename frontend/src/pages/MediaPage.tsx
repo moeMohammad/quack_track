@@ -15,8 +15,12 @@ import { useMe } from '../auth/queryHooks';
 import {
   useEpisodeProgress,
   useLibraryItem,
+  useLogMovieRewatch,
   useSeasonEntry,
   useSetEpisodeWatched,
+  useSetRewatchEpisodeWatched,
+  useSeasonRewatch,
+  useStartSeasonRewatch,
   useToggleFavorite,
   useUpsertLibraryItem,
   useUpsertSeasonEntry,
@@ -57,6 +61,7 @@ export function MediaPage() {
   const seasonOneNumber = detail?.seasons.find((season) => season.seasonNumber === 1)?.seasonNumber ?? null;
 
   const [selectedSeason, setSelectedSeason] = useState<number | null>(null);
+  const [episodeMode, setEpisodeMode] = useState<'first' | 'rewatch'>('first');
 
   useEffect(() => {
     if (detail?.seasons?.length) {
@@ -71,8 +76,20 @@ export function MediaPage() {
   const libraryItem = libraryQuery.data;
   const upsertLibrary = useUpsertLibraryItem(mediaType as MediaType, tmdbId as number);
   const favoriteMutation = useToggleFavorite(mediaType as MediaType, tmdbId as number);
+  const logMovieRewatch = useLogMovieRewatch(mediaType as MediaType, tmdbId as number);
   const progressQuery = useEpisodeProgress(mediaType, tmdbId, selectedSeason);
   const setEpisodeWatched = useSetEpisodeWatched(
+    mediaType as MediaType,
+    tmdbId as number,
+    selectedSeason ?? 0,
+  );
+  const rewatchQuery = useSeasonRewatch(mediaType, tmdbId, selectedSeason);
+  const startRewatch = useStartSeasonRewatch(
+    mediaType as MediaType,
+    tmdbId as number,
+    selectedSeason ?? 0,
+  );
+  const setRewatchEpisodeWatched = useSetRewatchEpisodeWatched(
     mediaType as MediaType,
     tmdbId as number,
     selectedSeason ?? 0,
@@ -93,6 +110,14 @@ export function MediaPage() {
     });
     return out;
   }, [progressQuery.data]);
+
+  const rewatchWatchedSet = useMemo(() => {
+    const out = new Set<number>();
+    (rewatchQuery.data?.episodes || []).forEach((e) => {
+      if (e.watched) out.add(e.episodeNumber);
+    });
+    return out;
+  }, [rewatchQuery.data]);
 
   const backdropUrl = tmdbImageUrl(detail?.backdropPath, 'w780');
   const posterUrl = tmdbImageUrl(detail?.posterPath, 'w500');
@@ -139,6 +164,22 @@ export function MediaPage() {
   const seasonScore = seasonEntry?.score ?? 0;
   const seasonStartedAt = seasonEntry?.startedAt;
   const seasonRewatches = seasonEntry?.rewatches ?? 0;
+  const seasonEntryFullyWatched =
+    seasonEntry?.totalEpisodeCount != null &&
+    seasonEntry.totalEpisodeCount > 0 &&
+    seasonEntry.watchedEpisodeCount >= seasonEntry.totalEpisodeCount;
+  const episodeListFullyWatched =
+    seasonCanBeCompleted &&
+    seasonTotal > 0 &&
+    seasonWatched >= seasonTotal;
+  const seasonReadyForRewatch = Boolean(
+    seasonEntry?.isCompleted ||
+    seasonEntry?.status === 'completed' ||
+    seasonEntryFullyWatched ||
+    episodeListFullyWatched,
+  );
+  const activeSeasonRewatch = rewatchQuery.data?.status === 'active';
+  const rewatchSeasonCount = rewatchQuery.data?.seasonRewatches ?? seasonRewatches;
   const showStatus = libraryItem?.status ?? '';
   const showScore = libraryItem?.score ?? 0;
   const showStartedAt = libraryItem?.startedAt ?? seasonOneEntryQuery.data?.startedAt;
@@ -161,6 +202,15 @@ export function MediaPage() {
 
   const handleShowScoreChange = (value: number) => {
     upsertLibrary.mutate({ score: value });
+  };
+
+  const handleLogMovieRewatch = () => {
+    logMovieRewatch.mutate(undefined, {
+      onError: (err) => {
+        const message = err instanceof Error ? err.message : 'Could not log rewatch';
+        window.alert(message);
+      },
+    });
   };
 
   const handleSeasonStatusChange = (value: string) => {
@@ -479,13 +529,23 @@ export function MediaPage() {
                       {formatStartedDate(isTv ? showStartedAt : showCompletedAt)}
                     </div>
                   </div>
-                  <div>
-                    <StatLabel>Total rewatches</StatLabel>
-                    <div style={{ fontFamily: 'var(--font-mono)', fontSize: 14 }}>{showRewatches}</div>
-                  </div>
-                </div>
-              </section>
-            )}
+                      <div>
+                        <StatLabel>Total rewatches</StatLabel>
+                        <div style={{ fontFamily: 'var(--font-mono)', fontSize: 14 }}>{showRewatches}</div>
+                      </div>
+                      {!isTv && showStatus === 'completed' && (
+                        <button
+                          className="btn btn-primary"
+                          onClick={handleLogMovieRewatch}
+                          disabled={logMovieRewatch.isPending}
+                          style={{ alignSelf: 'center' }}
+                        >
+                          Log rewatch
+                        </button>
+                      )}
+                    </div>
+                  </section>
+                )}
 
             {detail.mediaType === 'tv' && detail.seasons.length > 0 && (
               <section style={{ marginBottom: 32 }}>
@@ -636,9 +696,75 @@ export function MediaPage() {
                       </div>
                       <div>
                         <StatLabel>Rewatches</StatLabel>
-                        <div style={{ fontFamily: 'var(--font-mono)', fontSize: 14 }}>{seasonRewatches}</div>
+                        <div style={{ fontFamily: 'var(--font-mono)', fontSize: 14 }}>{rewatchSeasonCount}</div>
                       </div>
                     </div>
+                  </section>
+                )}
+
+                {loggedIn && (
+                  <div
+                    role="tablist"
+                    aria-label="Episode progress mode"
+                    style={{
+                      display: 'inline-flex',
+                      gap: 4,
+                      background: 'var(--bg-card)',
+                      padding: 3,
+                      borderRadius: 8,
+                      border: '1px solid var(--border-soft)',
+                      marginBottom: 12,
+                    }}
+                  >
+                    {([
+                      ['first', 'First watch'],
+                      ['rewatch', 'Rewatch'],
+                    ] as const).map(([value, label]) => (
+                      <button
+                        key={value}
+                        role="tab"
+                        aria-selected={episodeMode === value}
+                        onClick={() => setEpisodeMode(value)}
+                        style={{
+                          padding: '6px 12px',
+                          fontSize: 12,
+                          fontWeight: 600,
+                          borderRadius: 6,
+                          background: episodeMode === value ? 'var(--bg-hover)' : 'transparent',
+                          color: episodeMode === value ? 'var(--text)' : 'var(--text-dim)',
+                        }}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {loggedIn && episodeMode === 'rewatch' && (
+                  <section className="card" style={{ padding: 16, marginBottom: 12 }}>
+                    {seasonReadyForRewatch ? (
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
+                        <div>
+                          <StatLabel>Rewatch pass</StatLabel>
+                          <div style={{ fontSize: 14, fontWeight: 600 }}>
+                            {activeSeasonRewatch ? 'Rewatching' : 'Ready to rewatch'}
+                          </div>
+                        </div>
+                        {!activeSeasonRewatch && (
+                          <button
+                            className="btn btn-primary"
+                            onClick={() => startRewatch.mutate()}
+                            disabled={startRewatch.isPending}
+                          >
+                            Start rewatch
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      <div style={{ color: 'var(--text-dim)', fontSize: 13 }}>
+                        Complete this season before starting a rewatch.
+                      </div>
+                    )}
                   </section>
                 )}
 
@@ -654,34 +780,92 @@ export function MediaPage() {
                   )}
 
                   {episodes.map((episode, index) => {
-                    const watched = watchedSet.has(episode.episodeNumber);
+                    const rewatchMode = loggedIn && episodeMode === 'rewatch';
+                    const watched = rewatchMode
+                      ? rewatchWatchedSet.has(episode.episodeNumber)
+                      : watchedSet.has(episode.episodeNumber);
                     const unaired = isEpisodeUnaired(episode.airDate, now);
-                    const interactive = loggedIn && !unaired;
+                    const interactive = loggedIn && !unaired && (!rewatchMode || activeSeasonRewatch);
                     return (
                       <div
                         key={episode.id}
                         onClick={
                           interactive
-                            ? () =>
+                            ? () => {
+                                if (rewatchMode) {
+                                  setRewatchEpisodeWatched.mutate({
+                                    episodeNumber: episode.episodeNumber,
+                                    watched: !watched,
+                                  });
+                                  return;
+                                }
                                 setEpisodeWatched.mutate({
                                   episodeNumber: episode.episodeNumber,
                                   watched: !watched,
-                                })
+                                });
+                              }
                             : undefined
                         }
-                        title={unaired ? 'This episode has not aired yet' : undefined}
+                        onKeyDown={
+                          interactive
+                            ? (event) => {
+                                if (event.key !== 'Enter' && event.key !== ' ') return;
+                                event.preventDefault();
+                                if (rewatchMode) {
+                                  setRewatchEpisodeWatched.mutate({
+                                    episodeNumber: episode.episodeNumber,
+                                    watched: !watched,
+                                  });
+                                  return;
+                                }
+                                setEpisodeWatched.mutate({
+                                  episodeNumber: episode.episodeNumber,
+                                  watched: !watched,
+                                });
+                              }
+                            : undefined
+                        }
+                        title={
+                          unaired
+                            ? 'This episode has not aired yet'
+                            : rewatchMode && !activeSeasonRewatch
+                              ? 'Start a rewatch pass first'
+                              : undefined
+                        }
                         style={{
                           display: 'flex',
                           alignItems: 'center',
                           gap: 14,
                           padding: '12px 16px',
                           borderBottom: index < episodes.length - 1 ? '1px solid var(--border-soft)' : 'none',
-                          cursor: unaired ? 'not-allowed' : loggedIn ? 'pointer' : 'default',
+                          cursor: !interactive && loggedIn ? 'not-allowed' : interactive ? 'pointer' : 'default',
                           opacity: unaired ? 0.55 : loggedIn && !watched ? 0.92 : 1,
                         }}
                       >
                         {loggedIn && (
-                          <div
+                          <button
+                            type="button"
+                            aria-label={
+                              rewatchMode
+                                ? `Mark episode ${episode.episodeNumber} rewatched`
+                                : `Mark episode ${episode.episodeNumber} watched`
+                            }
+                            disabled={!interactive}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              if (!interactive) return;
+                              if (rewatchMode) {
+                                setRewatchEpisodeWatched.mutate({
+                                  episodeNumber: episode.episodeNumber,
+                                  watched: !watched,
+                                });
+                                return;
+                              }
+                              setEpisodeWatched.mutate({
+                                episodeNumber: episode.episodeNumber,
+                                watched: !watched,
+                              });
+                            }}
                             style={{
                               width: 22,
                               height: 22,
@@ -692,7 +876,8 @@ export function MediaPage() {
                               alignItems: 'center',
                               justifyContent: 'center',
                               flexShrink: 0,
-                              cursor: unaired ? 'not-allowed' : 'pointer',
+                              cursor: interactive ? 'pointer' : 'not-allowed',
+                              padding: 0,
                             }}
                           >
                             {watched && (
@@ -700,7 +885,7 @@ export function MediaPage() {
                                 <path d="m5 12 5 5L20 7" />
                               </svg>
                             )}
-                          </div>
+                          </button>
                         )}
                         <div
                           style={{
