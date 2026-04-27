@@ -139,7 +139,8 @@ export function MediaPage() {
   const seasonRewatches = seasonEntry?.rewatches ?? 0;
   const showStatus = libraryItem?.status ?? '';
   const showScore = libraryItem?.score ?? 0;
-  const showWatchedAt = libraryItem?.completedAt;
+  const showStartedAt = libraryItem?.startedAt;
+  const showCompletedAt = libraryItem?.completedAt;
   const showRewatches = libraryItem?.rewatches ?? 0;
   const isFavorite = libraryItem?.favorite ?? false;
 
@@ -455,7 +456,7 @@ export function MediaPage() {
               </div>
             </section>
 
-            {loggedIn && !isTv && (
+            {loggedIn && (
               <section className="card" style={{ padding: 20, marginBottom: 28 }}>
                 <div
                   style={{
@@ -467,13 +468,13 @@ export function MediaPage() {
                   }}
                 >
                   <div>
-                    <StatLabel>Your score</StatLabel>
+                    <StatLabel>{isTv ? 'Show score' : 'Your score'}</StatLabel>
                     <StarInput value={showScore} onChange={handleShowScoreChange} />
                   </div>
                   <div>
-                    <StatLabel>Watched at</StatLabel>
+                    <StatLabel>{isTv ? 'Started' : 'Watched at'}</StatLabel>
                     <div style={{ fontFamily: 'var(--font-mono)', fontSize: 14 }}>
-                      {formatStartedDate(showWatchedAt)}
+                      {formatStartedDate(isTv ? showStartedAt : showCompletedAt)}
                     </div>
                   </div>
                   <div>

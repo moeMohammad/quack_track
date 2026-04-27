@@ -53,6 +53,16 @@ describe('catalog routes', () => {
     expect(screen.queryByText('Started')).not.toBeInTheDocument();
   });
 
+  test('tv media route lets authenticated users rate the show itself', async () => {
+    mockApi({ authenticated: true });
+
+    renderAt('/media/tv/202');
+
+    expect(await screen.findByRole('heading', { name: 'Northwind' })).toBeInTheDocument();
+    expect(await screen.findByText('Show score')).toBeInTheDocument();
+    expect(screen.getByText('Season score')).toBeInTheDocument();
+  });
+
   test('person route renders biography and known credits', async () => {
     mockApi();
 
@@ -312,6 +322,19 @@ function mockApi(options: { authenticated?: boolean } = {}) {
       });
     }
 
+    if (url.pathname === '/api/library/tv/202') {
+      return jsonResponse({
+        mediaType: 'tv',
+        tmdbId: 202,
+        status: 'watching',
+        favorite: false,
+        score: 8,
+        startedAt: '2026-02-01T12:00:00Z',
+        completedAt: null,
+        rewatches: 0,
+      });
+    }
+
     if (url.pathname === '/api/media/movie/101/reviews' || url.pathname === '/api/media/tv/202/reviews') {
       return jsonResponse({
         content: [],
@@ -335,6 +358,30 @@ function mockApi(options: { authenticated?: boolean } = {}) {
           stillPath: '/ep1.jpg',
         },
       ]);
+    }
+
+    if (url.pathname === '/api/library/tv/202/episodes') {
+      return jsonResponse({
+        mediaType: 'tv',
+        tmdbId: 202,
+        seasonNumber: Number(url.searchParams.get('season') || 1),
+        episodes: [{ episodeNumber: 1, watched: true }],
+      });
+    }
+
+    if (url.pathname === '/api/library/tv/202/seasons/1') {
+      return jsonResponse({
+        mediaType: 'tv',
+        tmdbId: 202,
+        seasonNumber: 1,
+        status: 'watching',
+        score: 9,
+        watchedEpisodeCount: 1,
+        totalEpisodeCount: 8,
+        isCompleted: false,
+        startedAt: '2026-02-01T12:00:00Z',
+        rewatches: 0,
+      });
     }
 
     if (url.pathname === '/api/people/303') {

@@ -84,6 +84,51 @@ class LibraryServiceTest {
     }
 
     @Test
+    void scoreOnlyUpdateCreatesTvShowAsWatching() {
+        MediaCatalogService mediaCatalogService = mock(MediaCatalogService.class);
+        MediaRepository mediaRepository = mock(MediaRepository.class);
+        LibraryEntryRepository libraryEntryRepository = mock(LibraryEntryRepository.class);
+        EpisodeProgressRepository episodeProgressRepository = mock(EpisodeProgressRepository.class);
+        SeasonProgressRepository seasonProgressRepository = mock(SeasonProgressRepository.class);
+        ActivityPostService activityPostService = mock(ActivityPostService.class);
+        CatalogService catalogService = mock(CatalogService.class);
+        TmdbGateway tmdbGateway = mock(TmdbGateway.class);
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+
+        LibraryService service = new LibraryService(
+                mediaCatalogService,
+                mediaRepository,
+                libraryEntryRepository,
+                episodeProgressRepository,
+                seasonProgressRepository,
+                activityPostService,
+                catalogService,
+                tmdbGateway,
+                jdbcTemplate
+        );
+
+        UUID userId = UUID.randomUUID();
+        UUID mediaId = UUID.randomUUID();
+        MediaEntity media = new MediaEntity(MediaKind.tv, 202, "Northwind");
+        ReflectionTestUtils.setField(media, "id", mediaId);
+
+        when(mediaCatalogService.resolveOrCreate(MediaKind.tv, 202)).thenReturn(media);
+        when(libraryEntryRepository.findByUserIdAndMediaId(userId, mediaId)).thenReturn(Optional.empty());
+        when(libraryEntryRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+        var response = service.upsertLibraryItem(
+                userId,
+                "tv",
+                202,
+                new LibraryItemRequest(null, 7.0, null, null)
+        );
+
+        assertEquals("tv", response.mediaType());
+        assertEquals("watching", response.status());
+        assertEquals(7.0, response.score());
+    }
+
+    @Test
     void getLibraryItemIncludesCompletedAtForMovies() {
         MediaCatalogService mediaCatalogService = mock(MediaCatalogService.class);
         MediaRepository mediaRepository = mock(MediaRepository.class);

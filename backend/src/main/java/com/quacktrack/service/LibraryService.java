@@ -104,6 +104,8 @@ public class LibraryService {
                 newStatus = existing.get().getStatus();
             } else if (kind == MediaKind.movie && request.score() != null) {
                 newStatus = LibraryStatus.completed;
+            } else if (kind == MediaKind.tv && request.score() != null) {
+                newStatus = LibraryStatus.watching;
             } else {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "status is required");
             }
