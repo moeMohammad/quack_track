@@ -328,16 +328,11 @@ public class LibraryService {
         }
         episodeProgressRepository.save(ep);
 
-        // If the user is actively marking episodes, the show is no longer
-        // "planning"/"paused"/"dropped" — promote it (and the season) to
-        // "watching" silently. The per-episode post is enough; no extra
-        // "Started watching" post.
+        // If the user is actively marking episodes, the show is now being
+        // watched. Promote the show and season silently; the per-episode post
+        // is enough, without an extra "Started watching" post.
         if (request.watched() && !wasWatched) {
-            LibraryStatus s = entry.getStatus();
-            if (s == LibraryStatus.planning || s == LibraryStatus.paused || s == LibraryStatus.dropped) {
-                entry.setStatus(LibraryStatus.watching);
-                if (entry.getStartedAt() == null) entry.setStartedAt(now);
-            }
+            promoteShowToWatching(entry, now);
             promoteSeasonToWatching(entry.getId(), seasonNumber);
         }
 
@@ -431,33 +426,58 @@ public class LibraryService {
     }
 
     /**
-     * If every season of the show has been marked completed, promote the
-     * show-level library entry to completed too and emit the show-level post.
-     * Relies on the TMDB detail for the canonical season count.
+     * Silently flips the show back to "watching" whenever episode activity
+     * means it is no longer just planned, paused, dropped, or completed.
      */
+    private void promoteShowToWatching(LibraryEntryEntity entry, OffsetDateTime now) {
+        if (entry.getStatus() == LibraryStatus.watching) return;
+        entry.setStatus(LibraryStatus.watching);
+        if (entry.getStartedAt() == null) entry.setStartedAt(now);
+        if (entry.getCompletedAt() != null) entry.setCompletedAt(null);
+    }
+
+    /**
+     * Silently flips the season's status to "watching" if it previously had
+     * any non-watching status (or unset). Mirrors the show-level promotion
+     * so the season-status select stops showing "+ Add this season…" once
+     * the user starts checking off episodes.
+     */
+    private void promoteSeasonToWatching(UUID libraryEntryId, int seasonNumber) {
+        if (entityManager != null) {
+            entityManager.flush();
+        }
+        jdbcTemplate.update(
+                """
+                insert into public.season_progress (
+                    id, library_entry_id, season_number,
+                    status, is_completed, watched_episode_count,
+                    created_at, updated_at
+                )
+                values (
+                    ?, ?, ?,
+                    'watching'::public.library_status, false, 0,
+                    now(), now()
+                )
+                on conflict (library_entry_id, season_number)
+                do update set
+                    status = excluded.status,
+                    is_completed = false,
+                    updated_at = now()
+                where public.season_progress.status is distinct from excluded.status
+                   or public.season_progress.is_completed = true
+                """,
+                UUID.randomUUID(),
+                libraryEntryId,
+                seasonNumber
+        );
+    }
+
     /**
      * If every episode of the season has been watched (and every episode has
      * aired), promotes the season to completed, emits the season post, and
      * cascades into {@link #maybeCompleteShow}. Returns true when it fired,
      * which lets callers suppress the per-episode post for the final mark.
      */
-    /**
-     * Silently flips the season's status to "watching" if it was previously
-     * planning/paused/dropped (or unset). Mirrors the show-level promotion
-     * so the season-status select stops showing "+ Add this season…" once
-     * the user starts checking off episodes.
-     */
-    private void promoteSeasonToWatching(UUID libraryEntryId, int seasonNumber) {
-        var sp = seasonProgressRepository
-                .findByLibraryEntryIdAndSeasonNumber(libraryEntryId, seasonNumber)
-                .orElseGet(() -> new com.quacktrack.entity.SeasonProgressEntity(
-                        libraryEntryId, seasonNumber));
-        LibraryStatus current = sp.getStatus();
-        if (current == LibraryStatus.watching || current == LibraryStatus.completed) return;
-        sp.setStatus(LibraryStatus.watching);
-        seasonProgressRepository.save(sp);
-    }
-
     private boolean maybeCompleteSeason(
             UUID userId,
             MediaEntity media,
@@ -505,6 +525,11 @@ public class LibraryService {
         return true;
     }
 
+    /**
+     * If every season of the show has been marked completed, promote the
+     * show-level library entry to completed too and emit the show-level post.
+     * Relies on the TMDB detail for the canonical season count.
+     */
     private void maybeCompleteShow(
             UUID userId, MediaEntity media, LibraryEntryEntity entry, int tmdbId) {
         if (entry.getStatus() == LibraryStatus.completed) return;
@@ -685,16 +710,9 @@ public class LibraryService {
         var candidate = findNextAiredEpisode(entry.getId(), (int) tmdbId);
         if (candidate == null) return java.util.Optional.empty();
 
-        // If the user was only "planning" / "paused" / "dropped", mark-next
-        // implicitly promotes them to "watching". The episode-watched post
-        // is enough — no separate "started watching" post.
-        LibraryStatus showStatus = entry.getStatus();
-        if (showStatus == LibraryStatus.planning
-                || showStatus == LibraryStatus.paused
-                || showStatus == LibraryStatus.dropped) {
-            entry.setStatus(LibraryStatus.watching);
-            if (entry.getStartedAt() == null) entry.setStartedAt(OffsetDateTime.now());
-        }
+        // Mark-next is also episode activity, so it should promote any
+        // non-watching show the same way direct episode checks do.
+        promoteShowToWatching(entry, OffsetDateTime.now());
 
         int seasonNumber = candidate.seasonNumber;
         int episodeNumber = candidate.episodeNumber;

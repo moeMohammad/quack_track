@@ -1,10 +1,15 @@
 package com.quacktrack.service;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.quacktrack.dto.request.EpisodeProgressRequest;
 import com.quacktrack.dto.response.AiringSoonResponse;
 import com.quacktrack.dto.response.SeasonEpisodeResponse;
 import com.quacktrack.entity.LibraryEntryEntity;
@@ -18,13 +23,122 @@ import com.quacktrack.repository.SeasonProgressRepository;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
 import tools.jackson.databind.ObjectMapper;
 
 class LibraryServiceTest {
+
+    @Test
+    void checkingEpisodePromotesAnyNonWatchingShowAndSeasonToWatching() {
+        MediaCatalogService mediaCatalogService = mock(MediaCatalogService.class);
+        MediaRepository mediaRepository = mock(MediaRepository.class);
+        LibraryEntryRepository libraryEntryRepository = mock(LibraryEntryRepository.class);
+        EpisodeProgressRepository episodeProgressRepository = mock(EpisodeProgressRepository.class);
+        SeasonProgressRepository seasonProgressRepository = mock(SeasonProgressRepository.class);
+        ActivityPostService activityPostService = mock(ActivityPostService.class);
+        CatalogService catalogService = mock(CatalogService.class);
+        TmdbGateway tmdbGateway = mock(TmdbGateway.class);
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+
+        LibraryService service = new LibraryService(
+                mediaCatalogService,
+                mediaRepository,
+                libraryEntryRepository,
+                episodeProgressRepository,
+                seasonProgressRepository,
+                activityPostService,
+                catalogService,
+                tmdbGateway,
+                jdbcTemplate
+        );
+
+        UUID userId = UUID.randomUUID();
+        UUID mediaId = UUID.randomUUID();
+        UUID entryId = UUID.randomUUID();
+        MediaEntity media = new MediaEntity(MediaKind.tv, 202, "Northwind");
+        ReflectionTestUtils.setField(media, "id", mediaId);
+        LibraryEntryEntity entry = new LibraryEntryEntity(userId, mediaId, LibraryStatus.completed);
+        ReflectionTestUtils.setField(entry, "id", entryId);
+
+        when(mediaCatalogService.resolveOrCreate(MediaKind.tv, 202)).thenReturn(media);
+        when(libraryEntryRepository.findByUserIdAndMediaId(userId, mediaId)).thenReturn(Optional.of(entry));
+        when(episodeProgressRepository.findByLibraryEntryIdAndSeasonNumberAndEpisodeNumber(entryId, 1, 1))
+                .thenReturn(Optional.empty());
+        when(episodeProgressRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(catalogService.getSeasonEpisodes("tv", 202, 1)).thenReturn(List.of(
+                new SeasonEpisodeResponse(101, 1, "Pilot", LocalDate.now().minusDays(2).toString(), 52, 7.4, null),
+                new SeasonEpisodeResponse(102, 2, "The Follow-Up", LocalDate.now().minusDays(1).toString(), 50, 7.5, null)
+        ));
+        when(episodeProgressRepository.countByLibraryEntryIdAndSeasonNumberAndWatchedTrue(entryId, 1))
+                .thenReturn(1L);
+
+        var response = service.setEpisodeWatched(
+                userId, "tv", 202, 1, 1, new EpisodeProgressRequest(true));
+
+        assertTrue(response.watched());
+        assertEquals(LibraryStatus.watching, entry.getStatus());
+        verify(jdbcTemplate).update(any(String.class), any(), any(), any());
+    }
+
+    @Test
+    void checkingEpisodeDoesNotRaceSeasonProgressTriggerWhenSeasonRowIsCreatedByDatabase() {
+        MediaCatalogService mediaCatalogService = mock(MediaCatalogService.class);
+        MediaRepository mediaRepository = mock(MediaRepository.class);
+        LibraryEntryRepository libraryEntryRepository = mock(LibraryEntryRepository.class);
+        EpisodeProgressRepository episodeProgressRepository = mock(EpisodeProgressRepository.class);
+        SeasonProgressRepository seasonProgressRepository = mock(SeasonProgressRepository.class);
+        ActivityPostService activityPostService = mock(ActivityPostService.class);
+        CatalogService catalogService = mock(CatalogService.class);
+        TmdbGateway tmdbGateway = mock(TmdbGateway.class);
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+
+        LibraryService service = new LibraryService(
+                mediaCatalogService,
+                mediaRepository,
+                libraryEntryRepository,
+                episodeProgressRepository,
+                seasonProgressRepository,
+                activityPostService,
+                catalogService,
+                tmdbGateway,
+                jdbcTemplate
+        );
+
+        UUID userId = UUID.randomUUID();
+        UUID mediaId = UUID.randomUUID();
+        UUID entryId = UUID.randomUUID();
+        MediaEntity media = new MediaEntity(MediaKind.tv, 202, "Northwind");
+        ReflectionTestUtils.setField(media, "id", mediaId);
+        LibraryEntryEntity entry = new LibraryEntryEntity(userId, mediaId, LibraryStatus.planning);
+        ReflectionTestUtils.setField(entry, "id", entryId);
+
+        when(mediaCatalogService.resolveOrCreate(MediaKind.tv, 202)).thenReturn(media);
+        when(libraryEntryRepository.findByUserIdAndMediaId(userId, mediaId)).thenReturn(Optional.of(entry));
+        when(episodeProgressRepository.findByLibraryEntryIdAndSeasonNumberAndEpisodeNumber(entryId, 1, 1))
+                .thenReturn(Optional.empty());
+        when(episodeProgressRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(seasonProgressRepository.findByLibraryEntryIdAndSeasonNumber(entryId, 1))
+                .thenReturn(Optional.empty());
+        when(seasonProgressRepository.save(any())).thenThrow(new DataIntegrityViolationException(
+                "duplicate key value violates unique constraint \"season_progress_unique_season\""));
+        when(catalogService.getSeasonEpisodes("tv", 202, 1)).thenReturn(List.of(
+                new SeasonEpisodeResponse(101, 1, "Pilot", LocalDate.now().minusDays(2).toString(), 52, 7.4, null),
+                new SeasonEpisodeResponse(102, 2, "The Follow-Up", LocalDate.now().minusDays(1).toString(), 50, 7.5, null)
+        ));
+        when(episodeProgressRepository.countByLibraryEntryIdAndSeasonNumberAndWatchedTrue(entryId, 1))
+                .thenReturn(1L);
+
+        assertDoesNotThrow(() -> service.setEpisodeWatched(
+                userId, "tv", 202, 1, 1, new EpisodeProgressRequest(true)));
+
+        assertEquals(LibraryStatus.watching, entry.getStatus());
+        verify(jdbcTemplate).update(any(String.class), any(), any(), any());
+    }
 
     @Test
     void airingSoonKeepsTmdbsImmediateUpcomingEpisode() throws Exception {
