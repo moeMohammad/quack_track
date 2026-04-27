@@ -73,6 +73,8 @@ export interface LibrarySeasonSummary {
   completed: boolean;
   watchedEpisodeCount: number;
   totalEpisodeCount: number | null;
+  startedAt: string | null;
+  completedAt: string | null;
   rewatches: number;
 }
 

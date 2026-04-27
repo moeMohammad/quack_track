@@ -60,6 +60,10 @@ export function ActivityCard({
     event.stopPropagation();
   };
 
+  const stopCardKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    event.stopPropagation();
+  };
+
   const openPost = () => {
     if (isPost) {
       navigate(postHref);
@@ -109,14 +113,19 @@ export function ActivityCard({
         }}
       >
         {media && (
-          <div
+          <Link
+            to={mediaHref!}
+            onClick={stopCardClick}
+            onKeyDown={stopCardKeyDown}
             style={{
               width: 76,
               flexShrink: 0,
               display: 'block',
+              color: 'inherit',
+              textDecoration: 'none',
               ...(posterUrl ? { background: '#000' } : posterHatch(hue)),
             }}
-            aria-label={media.title}
+            aria-label={`Open ${media.title}`}
           >
             {posterUrl && (
               <img
@@ -125,7 +134,7 @@ export function ActivityCard({
                 style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
               />
             )}
-          </div>
+          </Link>
         )}
 
         <div

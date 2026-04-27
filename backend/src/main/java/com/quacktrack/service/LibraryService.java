@@ -1045,6 +1045,8 @@ public class LibraryService {
                         s.isCompleted(),
                         s.getWatchedEpisodeCount(),
                         s.getTotalEpisodeCount(),
+                        s.getFirstWatchedAt() == null ? null : s.getFirstWatchedAt().toString(),
+                        s.isCompleted() && s.getLastWatchedAt() != null ? s.getLastWatchedAt().toString() : null,
                         s.getRewatches()
                 ))
                 .toList();

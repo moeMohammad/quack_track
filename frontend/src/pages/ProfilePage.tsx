@@ -40,10 +40,21 @@ export type ProfileTab = 'overview' | 'shows' | 'movies' | 'stats' | 'social' | 
 const PROFILE_TABS: ProfileTab[] = ['overview', 'shows', 'movies', 'stats', 'social', 'reviews'];
 
 const JOINED_FORMAT = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' });
+const SHORT_DATE_FORMAT = new Intl.DateTimeFormat(undefined, {
+  year: 'numeric',
+  month: 'short',
+  day: 'numeric',
+});
 
 function formatJoinedDate(iso: string): string {
   const date = new Date(iso);
   return Number.isNaN(date.getTime()) ? '—' : JOINED_FORMAT.format(date);
+}
+
+function formatShortDate(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? '—' : SHORT_DATE_FORMAT.format(date);
 }
 
 interface ProfileMediaEditorState {
@@ -1236,6 +1247,8 @@ function SeasonBreakdown({ seasons }: { seasons: LibrarySeasonSummary[] }) {
         <thead>
           <tr style={{ color: 'var(--text-mute)' }}>
             <th style={{ textAlign: 'left', padding: '6px 10px', fontWeight: 500 }}>Season</th>
+            <th style={{ textAlign: 'left', padding: '6px 10px', fontWeight: 500 }}>Started</th>
+            <th style={{ textAlign: 'left', padding: '6px 10px', fontWeight: 500 }}>Finished</th>
             <th style={{ textAlign: 'left', padding: '6px 10px', fontWeight: 500 }}>Status</th>
             <th style={{ textAlign: 'left', padding: '6px 10px', fontWeight: 500 }}>Score</th>
             <th style={{ textAlign: 'left', padding: '6px 10px', fontWeight: 500 }}>Episodes</th>
@@ -1246,6 +1259,12 @@ function SeasonBreakdown({ seasons }: { seasons: LibrarySeasonSummary[] }) {
           {seasons.map((s) => (
             <tr key={s.seasonNumber}>
               <td style={{ padding: '6px 10px', fontFamily: 'var(--font-mono)' }}>S{s.seasonNumber}</td>
+              <td style={{ padding: '6px 10px', fontFamily: 'var(--font-mono)', color: 'var(--text-dim)' }}>
+                {formatShortDate(s.startedAt)}
+              </td>
+              <td style={{ padding: '6px 10px', fontFamily: 'var(--font-mono)', color: 'var(--text-dim)' }}>
+                {s.completed ? formatShortDate(s.completedAt) : '—'}
+              </td>
               <td style={{ padding: '6px 10px' }}>
                 {s.status ? (
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>

@@ -14,6 +14,7 @@ import com.quacktrack.dto.response.AiringSoonResponse;
 import com.quacktrack.dto.response.SeasonEpisodeResponse;
 import com.quacktrack.entity.LibraryEntryEntity;
 import com.quacktrack.entity.MediaEntity;
+import com.quacktrack.entity.SeasonProgressEntity;
 import com.quacktrack.entity.enums.LibraryStatus;
 import com.quacktrack.entity.enums.MediaKind;
 import com.quacktrack.repository.EpisodeProgressRepository;
@@ -32,6 +33,62 @@ import org.springframework.test.util.ReflectionTestUtils;
 import tools.jackson.databind.ObjectMapper;
 
 class LibraryServiceTest {
+
+    @Test
+    void listForUserIncludesSeasonStartAndFinishDates() {
+        MediaCatalogService mediaCatalogService = mock(MediaCatalogService.class);
+        MediaRepository mediaRepository = mock(MediaRepository.class);
+        LibraryEntryRepository libraryEntryRepository = mock(LibraryEntryRepository.class);
+        EpisodeProgressRepository episodeProgressRepository = mock(EpisodeProgressRepository.class);
+        SeasonProgressRepository seasonProgressRepository = mock(SeasonProgressRepository.class);
+        ActivityPostService activityPostService = mock(ActivityPostService.class);
+        CatalogService catalogService = mock(CatalogService.class);
+        TmdbGateway tmdbGateway = mock(TmdbGateway.class);
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+
+        LibraryService service = new LibraryService(
+                mediaCatalogService,
+                mediaRepository,
+                libraryEntryRepository,
+                episodeProgressRepository,
+                seasonProgressRepository,
+                activityPostService,
+                catalogService,
+                tmdbGateway,
+                jdbcTemplate
+        );
+
+        UUID userId = UUID.randomUUID();
+        UUID mediaId = UUID.randomUUID();
+        UUID entryId = UUID.randomUUID();
+        MediaEntity media = new MediaEntity(MediaKind.tv, 202, "Northwind");
+        ReflectionTestUtils.setField(media, "id", mediaId);
+        LibraryEntryEntity entry = new LibraryEntryEntity(userId, mediaId, LibraryStatus.completed);
+        ReflectionTestUtils.setField(entry, "id", entryId);
+        entry.setLastInteractedAt(OffsetDateTime.parse("2026-02-01T00:00:00Z"));
+
+        SeasonProgressEntity season = new SeasonProgressEntity(entryId, 1);
+        season.setStatus(LibraryStatus.completed);
+        season.setCompleted(true);
+        season.setWatchedEpisodeCount(8);
+        season.setTotalEpisodeCount(8);
+        season.setFirstWatchedAt(OffsetDateTime.parse("2026-01-04T10:15:30Z"));
+        season.setLastWatchedAt(OffsetDateTime.parse("2026-01-18T22:05:00Z"));
+
+        when(libraryEntryRepository.findByUserId(userId)).thenReturn(List.of(entry));
+        when(mediaRepository.findAllById(List.of(mediaId))).thenReturn(List.of(media));
+        when(seasonProgressRepository.findByLibraryEntryIdInOrderBySeasonNumberAsc(List.of(entryId)))
+                .thenReturn(List.of(season));
+        when(episodeProgressRepository.countWatchedByLibraryEntryIds(List.of(entryId)))
+                .thenReturn(List.<Object[]>of(new Object[] { entryId, 8L }));
+
+        var response = service.listForUser(userId, MediaKind.tv, null);
+
+        assertEquals(1, response.size());
+        var seasonSummary = response.getFirst().seasons().getFirst();
+        assertEquals("2026-01-04T10:15:30Z", seasonSummary.startedAt());
+        assertEquals("2026-01-18T22:05Z", seasonSummary.completedAt());
+    }
 
     @Test
     void checkingEpisodePromotesAnyNonWatchingShowAndSeasonToWatching() {

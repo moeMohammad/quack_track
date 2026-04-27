@@ -27,6 +27,8 @@ public record LibraryItemDetailResponse(
             boolean completed,
             int watchedEpisodeCount,
             Integer totalEpisodeCount,
+            String startedAt,
+            String completedAt,
             int rewatches
     ) {
     }
