@@ -6,9 +6,10 @@ import { posterHatch } from '../utils';
 interface Props {
   media: MediaSummary;
   rank?: number;
+  reason?: string;
 }
 
-export function CatalogPosterCard({ media, rank }: Props) {
+export function CatalogPosterCard({ media, rank, reason }: Props) {
   const artUrl = tmdbArtworkUrl(media.posterPath, media.backdropPath, 'w342', 'w780');
   const isBackdropFallback = !media.posterPath && Boolean(media.backdropPath);
 
@@ -152,6 +153,19 @@ export function CatalogPosterCard({ media, rank }: Props) {
               }}
             >
               {media.genreNames.join(', ')}
+            </div>
+          )}
+
+          {reason && (
+            <div
+              style={{
+                fontSize: 11,
+                color: 'var(--text-dim)',
+                lineHeight: 1.35,
+                minHeight: 15,
+              }}
+            >
+              {reason}
             </div>
           )}
         </div>
