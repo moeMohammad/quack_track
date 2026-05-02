@@ -1,6 +1,8 @@
 package com.quacktrack.controller;
 
 import com.quacktrack.dto.response.LibraryItemDetailResponse;
+import com.quacktrack.dto.response.PagedResponse;
+import com.quacktrack.dto.response.ReviewResponse;
 import com.quacktrack.dto.response.UserProfileResponse;
 import com.quacktrack.dto.response.UserSummaryResponse;
 import com.quacktrack.entity.UserEntity;
@@ -9,6 +11,7 @@ import com.quacktrack.entity.enums.MediaKind;
 import com.quacktrack.repository.UserRepository;
 import com.quacktrack.security.SessionPrincipal;
 import com.quacktrack.service.LibraryService;
+import com.quacktrack.service.ReviewService;
 import com.quacktrack.service.UserProfileService;
 import java.util.List;
 import java.util.UUID;
@@ -29,15 +32,18 @@ public class UserController {
 
     private final UserProfileService userProfileService;
     private final LibraryService libraryService;
+    private final ReviewService reviewService;
     private final UserRepository userRepository;
 
     public UserController(
             UserProfileService userProfileService,
             LibraryService libraryService,
+            ReviewService reviewService,
             UserRepository userRepository
     ) {
         this.userProfileService = userProfileService;
         this.libraryService = libraryService;
+        this.reviewService = reviewService;
         this.userRepository = userRepository;
     }
 
@@ -59,6 +65,16 @@ public class UserController {
     @GetMapping("/{username}/followers")
     public List<UserSummaryResponse> getFollowers(@PathVariable String username) {
         return userProfileService.listFollowers(username);
+    }
+
+    @GetMapping("/{username}/reviews")
+    public PagedResponse<ReviewResponse> getReviews(
+            @PathVariable String username,
+            @RequestParam(value = "page", defaultValue = "0") int page,
+            @RequestParam(value = "size", defaultValue = "20") int size,
+            Authentication authentication
+    ) {
+        return reviewService.listUserReviews(viewerIdOrNull(authentication), username, page, size);
     }
 
     @PostMapping("/{username}/follow")

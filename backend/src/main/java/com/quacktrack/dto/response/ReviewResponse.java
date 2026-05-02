@@ -1,12 +1,25 @@
 package com.quacktrack.dto.response;
 
+import java.time.OffsetDateTime;
+import java.util.UUID;
+import com.fasterxml.jackson.annotation.JsonInclude;
+
+@JsonInclude(JsonInclude.Include.NON_NULL)
 public record ReviewResponse(
-        long id,
-        String username,
-        String avatarUrl,
-        int score10,
-        String timeAgo,
+        UUID id,
+        ActorSummaryResponse author,
+        FeedMediaSummaryResponse media,
+        String targetType,
+        Integer seasonNumber,
+        Integer episodeNumber,
+        String sentiment,
         String body,
-        int likes
+        OffsetDateTime createdAt,
+        OffsetDateTime updatedAt,
+        long upvoteCount,
+        long downvoteCount,
+        double rankingScore,
+        String viewerVote,
+        boolean ownedByViewer
 ) {
 }

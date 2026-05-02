@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
-import { useMediaDetail, useMediaReviews, useSeasonEpisodes } from '../catalog/queryHooks';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { useMediaDetail, useSeasonEpisodes } from '../catalog/queryHooks';
 import {
   formatCommunityScore,
   formatRating10,
@@ -26,8 +26,9 @@ import {
   useUpsertSeasonEntry,
 } from '../library/queryHooks';
 import { isEpisodeUnaired } from '../library/airDates';
+import { ReviewSection } from '../reviews/ReviewSection';
 import type { LibraryStatus } from '../library/api';
-import type { MediaReview, MediaType } from '../types';
+import type { MediaType } from '../types';
 
 const STATUS_OPTIONS: Array<{ value: LibraryStatus; label: string }> = [
   { value: 'watching', label: 'Watching' },
@@ -50,8 +51,10 @@ function formatStartedDate(value: string | null | undefined): string {
 
 export function MediaPage() {
   const params = useParams();
+  const [searchParams] = useSearchParams();
   const mediaType = isMediaType(params.mediaType) ? params.mediaType : null;
   const tmdbId = params.tmdbId ? Number(params.tmdbId) : null;
+  const seasonParam = searchParams.get('season');
 
   const me = useMe();
   const loggedIn = Boolean(me.data);
@@ -65,11 +68,13 @@ export function MediaPage() {
 
   useEffect(() => {
     if (detail?.seasons?.length) {
-      setSelectedSeason(detail.seasons[0].seasonNumber);
+      const requestedSeason = seasonParam ? Number(seasonParam) : NaN;
+      const season = detail.seasons.find((entry) => entry.seasonNumber === requestedSeason) ?? detail.seasons[0];
+      setSelectedSeason(season.seasonNumber);
     } else {
       setSelectedSeason(null);
     }
-  }, [detail?.id, detail?.seasons]);
+  }, [detail?.id, detail?.seasons, seasonParam]);
 
   const episodesQuery = useSeasonEpisodes(mediaType, tmdbId, selectedSeason);
   const libraryQuery = useLibraryItem(mediaType, tmdbId);
@@ -101,7 +106,6 @@ export function MediaPage() {
     tmdbId as number,
     selectedSeason ?? 0,
   );
-  const reviewsQuery = useMediaReviews(mediaType, tmdbId);
 
   const watchedSet = useMemo(() => {
     const out = new Set<number>();
@@ -789,42 +793,6 @@ export function MediaPage() {
                     return (
                       <div
                         key={episode.id}
-                        onClick={
-                          interactive
-                            ? () => {
-                                if (rewatchMode) {
-                                  setRewatchEpisodeWatched.mutate({
-                                    episodeNumber: episode.episodeNumber,
-                                    watched: !watched,
-                                  });
-                                  return;
-                                }
-                                setEpisodeWatched.mutate({
-                                  episodeNumber: episode.episodeNumber,
-                                  watched: !watched,
-                                });
-                              }
-                            : undefined
-                        }
-                        onKeyDown={
-                          interactive
-                            ? (event) => {
-                                if (event.key !== 'Enter' && event.key !== ' ') return;
-                                event.preventDefault();
-                                if (rewatchMode) {
-                                  setRewatchEpisodeWatched.mutate({
-                                    episodeNumber: episode.episodeNumber,
-                                    watched: !watched,
-                                  });
-                                  return;
-                                }
-                                setEpisodeWatched.mutate({
-                                  episodeNumber: episode.episodeNumber,
-                                  watched: !watched,
-                                });
-                              }
-                            : undefined
-                        }
                         title={
                           unaired
                             ? 'This episode has not aired yet'
@@ -838,7 +806,7 @@ export function MediaPage() {
                           gap: 14,
                           padding: '12px 16px',
                           borderBottom: index < episodes.length - 1 ? '1px solid var(--border-soft)' : 'none',
-                          cursor: !interactive && loggedIn ? 'not-allowed' : interactive ? 'pointer' : 'default',
+                          cursor: 'default',
                           opacity: unaired ? 0.55 : loggedIn && !watched ? 0.92 : 1,
                         }}
                       >
@@ -897,7 +865,8 @@ export function MediaPage() {
                         >
                           {String(episode.episodeNumber).padStart(2, '0')}
                         </div>
-                        <div
+                        <Link
+                          to={`/media/tv/${tmdbId}/seasons/${selectedSeason}/episodes/${episode.episodeNumber}`}
                           style={{
                             width: 92,
                             height: 52,
@@ -905,8 +874,10 @@ export function MediaPage() {
                             overflow: 'hidden',
                             background: 'var(--bg-hover)',
                             flexShrink: 0,
+                            display: 'block',
                             ...(!episode.stillPath ? posterHatch(210) : {}),
                           }}
+                          aria-label={`Open ${episode.title}`}
                         >
                           {episode.stillPath ? (
                             <img
@@ -915,17 +886,19 @@ export function MediaPage() {
                               style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
                             />
                           ) : null}
-                        </div>
+                        </Link>
                         <div style={{ flex: 1, minWidth: 0 }}>
-                          <div
+                          <Link
+                            to={`/media/tv/${tmdbId}/seasons/${selectedSeason}/episodes/${episode.episodeNumber}`}
                             style={{
                               fontSize: 14,
                               fontWeight: 600,
                               color: loggedIn && !watched ? 'var(--text-dim)' : 'var(--text)',
+                              textDecoration: 'none',
                             }}
                           >
                             {episode.title}
-                          </div>
+                          </Link>
                           <div style={{ fontSize: 11, color: 'var(--text-dim)', marginTop: 4 }}>
                             {episode.airDate || 'TBA'}{episode.runtime ? ` · ${episode.runtime} min` : ''}
                           </div>
@@ -945,6 +918,15 @@ export function MediaPage() {
                     );
                   })}
                 </div>
+                {selectedSeason !== null && (
+                  <ReviewSection
+                    mediaType="tv"
+                    tmdbId={tmdbId}
+                    targetType="season"
+                    seasonNumber={selectedSeason}
+                    title="Season reviews"
+                  />
+                )}
               </section>
             )}
 
@@ -994,10 +976,11 @@ export function MediaPage() {
               </section>
             )}
 
-            <CommunityReviewsSection
-              reviews={reviewsQuery.data?.content || []}
-              isLoading={reviewsQuery.isLoading}
-              isError={reviewsQuery.isError}
+            <ReviewSection
+              mediaType={mediaType}
+              tmdbId={tmdbId}
+              targetType="media"
+              title={isTv ? 'Show reviews' : 'Movie reviews'}
             />
           </main>
         </div>
@@ -1047,69 +1030,6 @@ function MetricCard({ label, value, accent = false }: { label: string; value: st
         {value}
       </div>
     </div>
-  );
-}
-
-function CommunityReviewsSection({
-  reviews,
-  isLoading,
-  isError,
-}: {
-  reviews: MediaReview[];
-  isLoading: boolean;
-  isError: boolean;
-}) {
-  return (
-    <section>
-      <div className="section-head">
-        <h2>Community reviews</h2>
-      </div>
-      {isLoading ? (
-        <div className="card" style={{ padding: 18, color: 'var(--text-dim)' }}>Loading reviews…</div>
-      ) : isError ? (
-        <div className="card" style={{ padding: 18, color: 'var(--text-dim)' }}>
-          Community reviews couldn't be loaded right now.
-        </div>
-      ) : reviews.length === 0 ? (
-        <div className="card" style={{ padding: 18, color: 'var(--text-dim)' }}>
-          No community reviews yet. Be the first to share your take.
-        </div>
-      ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {reviews.map((r) => (
-            <div key={r.id} className="card" style={{ padding: 18 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
-                <Avatar name={r.username} imageUrl={r.avatarUrl} hue={(r.id * 47) % 360} size={32} />
-                <div style={{ flex: 1 }}>
-                  <div style={{ fontSize: 13, fontWeight: 600 }}>{r.username}</div>
-                  <div style={{ fontSize: 11, color: 'var(--text-mute)' }}>{r.timeAgo}</div>
-                </div>
-                <div
-                  style={{
-                    fontSize: 16,
-                    fontWeight: 600,
-                    color: 'var(--accent)',
-                    fontFamily: 'var(--font-mono)',
-                  }}
-                >
-                  {r.score10}/10
-                </div>
-              </div>
-              <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.55, textWrap: 'pretty' }}>{r.body}</p>
-              <div style={{ display: 'flex', gap: 16, marginTop: 12, fontSize: 12, color: 'var(--text-mute)' }}>
-                <button style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'inherit' }}>
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
-                  </svg>
-                  {r.likes}
-                </button>
-                <button style={{ color: 'inherit' }}>Reply</button>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </section>
   );
 }
 

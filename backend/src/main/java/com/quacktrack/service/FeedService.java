@@ -38,7 +38,20 @@ public class FeedService {
                   f.feed_item_id, f.feed_item_type, f.actor_id,
                   u.username as actor_username, u.avatar_url as actor_avatar,
                   m.media_type as m_type, m.tmdb_id as m_tmdb, m.title as m_title, m.poster_path as m_poster,
-                  f.post_id, f.body, f.activity_type, f.season_number, f.episode_number, f.created_at,
+                  f.post_id, f.body, f.activity_type, ae.review_id as review_id,
+                  case
+                    when f.activity_type::text = 'review_published'
+                      and f.metadata ->> 'scope' in ('season', 'episode')
+                    then nullif(f.metadata ->> 'seasonNumber', '')::integer
+                    else f.season_number
+                  end as season_number,
+                  case
+                    when f.activity_type::text = 'review_published'
+                      and f.metadata ->> 'scope' = 'episode'
+                    then nullif(f.metadata ->> 'episodeNumber', '')::integer
+                    else f.episode_number
+                  end as episode_number,
+                  f.created_at,
                   (select count(*) from public.reactions r where r.post_id = f.post_id and r.reaction_type = 'like') as like_count,
                   (select count(*) from public.comments c where c.post_id = f.post_id) as comment_count,
                 """);
@@ -60,12 +73,15 @@ public class FeedService {
                 from public.feed_items_v f
                 join public.users u on u.id = f.actor_id
                 left join public.media m on m.id = f.media_id
+                left join public.activity_events ae on ae.id = f.activity_event_id
                 where (f.feed_item_type = 'post' or f.post_id is null)
                 """);
         if (following) {
             sql.append(" and (f.actor_id = ? or f.actor_id in (select followee_id from public.follows where follower_id = ?))");
             args.add(viewerId);
             args.add(viewerId);
+        } else {
+            sql.append(" and (f.activity_type is null or f.activity_type::text <> 'review_published')");
         }
         sql.append(" order by f.created_at desc limit ? offset ?");
         args.add(safeSize);
@@ -116,6 +132,7 @@ public class FeedService {
                 media,
                 body,
                 activityType,
+                (UUID) rs.getObject("review_id"),
                 seasonNumber,
                 episodeNumber,
                 createdOffset,

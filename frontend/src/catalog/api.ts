@@ -1,6 +1,6 @@
 import type {
+  EpisodeDetail,
   MediaDetail,
-  MediaReview,
   MediaSummary,
   MediaType,
   PagedResponse,
@@ -92,10 +92,10 @@ export function getSeasonEpisodes(mediaType: MediaType, tmdbId: number, season: 
   return apiFetch<SeasonEpisode[]>(`/api/media/${mediaType}/${tmdbId}/episodes`, { season });
 }
 
-export function getPersonDetail(personId: number) {
-  return apiFetch<PersonDetail>(`/api/people/${personId}`);
+export function getEpisodeDetail(mediaType: MediaType, tmdbId: number, season: number, episode: number) {
+  return apiFetch<EpisodeDetail>(`/api/media/${mediaType}/${tmdbId}/seasons/${season}/episodes/${episode}`);
 }
 
-export function getMediaReviews(mediaType: MediaType, tmdbId: number, page = 1) {
-  return apiFetch<PagedResponse<MediaReview>>(`/api/media/${mediaType}/${tmdbId}/reviews`, { page });
+export function getPersonDetail(personId: number) {
+  return apiFetch<PersonDetail>(`/api/people/${personId}`);
 }

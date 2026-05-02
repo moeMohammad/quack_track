@@ -64,6 +64,7 @@ public class SecurityConfig {
                                 org.springframework.http.HttpMethod.GET,
                                 "/api/users",
                                 "/api/users/*",
+                                "/api/users/*/reviews",
                                 "/api/users/*/library",
                                 "/api/users/*/following",
                                 "/api/users/*/followers"

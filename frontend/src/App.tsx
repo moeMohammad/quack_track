@@ -7,6 +7,7 @@ import { HomePage } from './pages/HomePage';
 import { ProfilePage, type ProfileTab } from './pages/ProfilePage';
 import { BrowsePage } from './pages/BrowsePage';
 import { MediaPage } from './pages/MediaPage';
+import { EpisodePage } from './pages/EpisodePage';
 import { PersonPage } from './pages/PersonPage';
 import { LoginPage } from './pages/LoginPage';
 import { SignupPage } from './pages/SignupPage';
@@ -144,6 +145,10 @@ function App() {
           }
         />
         <Route path="/media/:mediaType/:tmdbId" element={<MediaPage />} />
+        <Route
+          path="/media/:mediaType/:tmdbId/seasons/:seasonNumber/episodes/:episodeNumber"
+          element={<EpisodePage />}
+        />
         <Route path="/people/:personId" element={<PersonPage />} />
         <Route path="/login" element={<LoginPage />} />
         <Route path="/signup" element={<SignupPage />} />

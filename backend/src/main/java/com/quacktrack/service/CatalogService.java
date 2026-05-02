@@ -2,6 +2,7 @@ package com.quacktrack.service;
 
 import com.quacktrack.dto.response.MediaDetailResponse;
 import com.quacktrack.dto.response.MediaSummaryResponse;
+import com.quacktrack.dto.response.EpisodeDetailResponse;
 import com.quacktrack.dto.response.PagedResponse;
 import com.quacktrack.dto.response.PersonDetailResponse;
 import com.quacktrack.dto.response.SearchResultResponse;
@@ -19,6 +20,8 @@ public interface CatalogService {
     MediaDetailResponse getMediaDetail(String mediaType, int tmdbId);
 
     List<SeasonEpisodeResponse> getSeasonEpisodes(String mediaType, int tmdbId, int seasonNumber);
+
+    EpisodeDetailResponse getSeasonEpisode(String mediaType, int tmdbId, int seasonNumber, int episodeNumber);
 
     PersonDetailResponse getPersonDetail(int personId);
 }

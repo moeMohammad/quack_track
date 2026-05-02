@@ -1,8 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import {
   discoverMedia,
+  getEpisodeDetail,
   getMediaDetail,
-  getMediaReviews,
   getPersonDetail,
   getSeasonEpisodes,
   getTrendingMedia,
@@ -70,20 +70,31 @@ export function useSeasonEpisodes(mediaType: MediaType | null, tmdbId: number | 
   });
 }
 
+export function useEpisodeDetail(
+  mediaType: MediaType | null,
+  tmdbId: number | null,
+  season: number | null,
+  episode: number | null,
+) {
+  return useQuery({
+    queryKey: ['catalog', 'episode', mediaType, tmdbId, season, episode],
+    queryFn: () =>
+      getEpisodeDetail(mediaType as MediaType, tmdbId as number, season as number, episode as number),
+    enabled:
+      mediaType === 'tv' &&
+      tmdbId !== null &&
+      season !== null &&
+      episode !== null &&
+      Number.isFinite(tmdbId),
+    staleTime: 60_000,
+  });
+}
+
 export function usePersonDetail(personId: number | null) {
   return useQuery({
     queryKey: ['catalog', 'person', personId],
     queryFn: () => getPersonDetail(personId as number),
     enabled: personId !== null && Number.isFinite(personId),
     staleTime: 60_000,
-  });
-}
-
-export function useMediaReviews(mediaType: MediaType | null, tmdbId: number | null) {
-  return useQuery({
-    queryKey: ['catalog', 'reviews', mediaType, tmdbId],
-    queryFn: () => getMediaReviews(mediaType as MediaType, tmdbId as number),
-    enabled: mediaType !== null && tmdbId !== null && Number.isFinite(tmdbId),
-    staleTime: 30_000,
   });
 }
