@@ -1,5 +1,6 @@
 package com.quacktrack.controller;
 
+import com.quacktrack.dto.response.EpisodeDetailResponse;
 import com.quacktrack.dto.response.MediaDetailResponse;
 import com.quacktrack.dto.response.MediaSummaryResponse;
 import com.quacktrack.dto.response.PagedResponse;
@@ -68,6 +69,16 @@ public class CatalogController {
             @RequestParam("season") int season
     ) {
         return catalogService.getSeasonEpisodes(mediaType, tmdbId, season);
+    }
+
+    @GetMapping("/media/{mediaType}/{tmdbId}/seasons/{seasonNumber}/episodes/{episodeNumber}")
+    public EpisodeDetailResponse getSeasonEpisode(
+            @PathVariable String mediaType,
+            @PathVariable int tmdbId,
+            @PathVariable int seasonNumber,
+            @PathVariable int episodeNumber
+    ) {
+        return catalogService.getSeasonEpisode(mediaType, tmdbId, seasonNumber, episodeNumber);
     }
 
     @GetMapping("/people/{personId}")

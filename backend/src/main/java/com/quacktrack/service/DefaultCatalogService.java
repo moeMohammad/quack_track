@@ -2,6 +2,7 @@ package com.quacktrack.service;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import com.quacktrack.dto.response.EpisodeDetailResponse;
 import com.quacktrack.dto.response.MediaCastResponse;
 import com.quacktrack.dto.response.MediaDetailResponse;
 import com.quacktrack.dto.response.MediaSeasonResponse;
@@ -135,6 +136,33 @@ public class DefaultCatalogService implements CatalogService {
             ));
         }
         return episodes;
+    }
+
+    @Override
+    public EpisodeDetailResponse getSeasonEpisode(String mediaType, int tmdbId, int seasonNumber, int episodeNumber) {
+        if (!"tv".equals(mediaType)) {
+            throw new IllegalArgumentException("Episodes are only available for TV media");
+        }
+        JsonNode root = tmdbGateway.getSeasonDetail(tmdbId, seasonNumber);
+        for (JsonNode item : root.path("episodes")) {
+            if (intValue(item, "episode_number") == episodeNumber) {
+                return new EpisodeDetailResponse(
+                        intValue(item, "id"),
+                        seasonNumber,
+                        episodeNumber,
+                        text(item, "name"),
+                        text(item, "overview"),
+                        text(item, "air_date"),
+                        intValue(item, "runtime"),
+                        rating10(item),
+                        text(item, "still_path")
+                );
+            }
+        }
+        throw new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.NOT_FOUND,
+                "Episode not found"
+        );
     }
 
     @Override

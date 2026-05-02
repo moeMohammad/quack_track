@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.quacktrack.dto.response.UserSummaryResponse;
 import com.quacktrack.repository.UserRepository;
 import com.quacktrack.service.LibraryService;
+import com.quacktrack.service.ReviewService;
 import com.quacktrack.service.UserProfileService;
 import java.util.List;
 import java.util.UUID;
@@ -77,6 +78,7 @@ class UserControllerTest {
         return MockMvcBuilders.standaloneSetup(new UserController(
                         userProfileService,
                         mock(LibraryService.class),
+                        mock(ReviewService.class),
                         mock(UserRepository.class)
                 ))
                 .build();

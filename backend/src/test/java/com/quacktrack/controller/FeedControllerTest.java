@@ -54,6 +54,7 @@ class FeedControllerTest {
                 null,
                 null,
                 null,
+                null,
                 OffsetDateTime.parse("2026-04-22T18:00:00Z"),
                 0,
                 0,

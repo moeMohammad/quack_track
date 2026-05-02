@@ -24,6 +24,7 @@ export interface FeedItem {
   media: FeedMedia | null;
   body: string | null;
   activityType: string | null;
+  reviewId?: string | null;
   seasonNumber: number | null;
   episodeNumber: number | null;
   createdAt: string;

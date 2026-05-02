@@ -22,6 +22,8 @@ import {
 } from '../library/queryHooks';
 import type { LibraryEntryDetail, LibrarySeasonSummary, LibraryStatus } from '../library/api';
 import { tmdbImageUrl } from '../catalog/utils';
+import { ReviewCard } from '../reviews/ReviewSection';
+import { useUserReviews } from '../reviews/queryHooks';
 import { posterHatch } from '../utils';
 import type { ProfileStats, UserProfile, UserSummary } from '../users/api';
 import {
@@ -177,16 +179,39 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
               : current,
         );
         queryClient.setQueriesData<PagedResponse<MediaReview>>(
-          { queryKey: ['catalog', 'reviews'] },
+          { queryKey: ['reviews'] },
           (current) =>
             current
               ? {
                   ...current,
                   content: current.content.map((review) =>
-                    review.username.toLowerCase() === updatedUser.username.toLowerCase()
+                    review.author.username.toLowerCase() === updatedUser.username.toLowerCase()
                       ? {
                           ...review,
-                          avatarUrl: updatedUser.avatarUrl,
+                          author: {
+                            ...review.author,
+                            avatarUrl: updatedUser.avatarUrl,
+                          },
+                        }
+                      : review,
+                  ),
+                }
+              : current,
+        );
+        queryClient.setQueriesData<PagedResponse<MediaReview>>(
+          { queryKey: ['user-reviews'] },
+          (current) =>
+            current
+              ? {
+                  ...current,
+                  content: current.content.map((review) =>
+                    review.author.username.toLowerCase() === updatedUser.username.toLowerCase()
+                      ? {
+                          ...review,
+                          author: {
+                            ...review.author,
+                            avatarUrl: updatedUser.avatarUrl,
+                          },
                         }
                       : review,
                   ),
@@ -401,7 +426,7 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
         {tab === 'movies' && <ShowListTab onNav={onNav} username={targetUsername} isSelf={isSelf} moviesOnly />}
         {tab === 'stats' && <StatsTab onNav={onNav} username={targetUsername} />}
         {tab === 'social' && <SocialTab username={targetUsername} isSelf={isSelf} />}
-        {tab === 'reviews' && <ReviewsTab />}
+        {tab === 'reviews' && <ReviewsTab username={targetUsername} />}
       </div>
 
       {editor && (
@@ -1936,10 +1961,39 @@ function ProfileSocialTile({ user }: { user: UserSummary }) {
   );
 }
 
-function ReviewsTab() {
+function ReviewsTab({ username }: { username: string | null }) {
+  const reviewsQuery = useUserReviews(username);
+  const reviews = reviewsQuery.data?.content ?? [];
+
+  if (reviewsQuery.isLoading) {
+    return (
+      <div style={{ paddingBottom: 80, color: 'var(--text-dim)', fontSize: 14 }}>
+        Loading reviews…
+      </div>
+    );
+  }
+
+  if (reviewsQuery.isError) {
+    return (
+      <div style={{ paddingBottom: 80, color: 'var(--text-dim)', fontSize: 14 }}>
+        Reviews could not be loaded right now.
+      </div>
+    );
+  }
+
+  if (reviews.length === 0) {
+    return (
+      <div style={{ paddingBottom: 80, color: 'var(--text-dim)', fontSize: 14 }}>
+        {username ? `${username} has not written any reviews yet.` : "You haven't written any reviews yet."}
+      </div>
+    );
+  }
+
   return (
-    <div style={{ paddingBottom: 80, color: 'var(--text-dim)', fontSize: 14 }}>
-      You haven't written any reviews yet.
+    <div style={{ paddingBottom: 80, display: 'flex', flexDirection: 'column', gap: 12 }}>
+      {reviews.map((review) => (
+        <ReviewCard key={review.id} review={review} showMedia />
+      ))}
     </div>
   );
 }

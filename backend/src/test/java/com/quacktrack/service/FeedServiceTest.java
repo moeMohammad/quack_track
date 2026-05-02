@@ -1,0 +1,70 @@
+package com.quacktrack.service;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.quacktrack.dto.response.FeedItemResponse;
+import java.util.List;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
+
+class FeedServiceTest {
+
+    @Test
+    void globalFeedExcludesReviewActivityEvents() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        stubFeedQuery(jdbc);
+        FeedService service = new FeedService(jdbc);
+
+        service.feed(null, "global", 0, 20);
+
+        String sql = capturedSql(jdbc);
+        assertTrue(sql.contains("review_published"));
+        assertTrue(sql.contains("<> 'review_published'"));
+    }
+
+    @Test
+    void followingFeedAllowsReviewActivityEvents() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        stubFeedQuery(jdbc);
+        FeedService service = new FeedService(jdbc);
+
+        service.feed(UUID.randomUUID(), "following", 0, 20);
+
+        String sql = capturedSql(jdbc);
+        assertFalse(sql.contains("<> 'review_published'"));
+    }
+
+    @Test
+    void feedSelectsReviewIdsForReviewActivityLinks() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        stubFeedQuery(jdbc);
+        FeedService service = new FeedService(jdbc);
+
+        service.feed(UUID.randomUUID(), "following", 0, 20);
+
+        String sql = capturedSql(jdbc);
+        assertTrue(sql.contains("ae.review_id as review_id"));
+        assertTrue(sql.contains("left join public.activity_events ae on ae.id = f.activity_event_id"));
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private void stubFeedQuery(JdbcTemplate jdbc) {
+        when(jdbc.query(anyString(), any(RowMapper.class), any(Object[].class))).thenReturn(List.<FeedItemResponse>of());
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private String capturedSql(JdbcTemplate jdbc) {
+        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
+        verify(jdbc).query(sqlCaptor.capture(), any(RowMapper.class), any(Object[].class));
+        return sqlCaptor.getValue();
+    }
+}

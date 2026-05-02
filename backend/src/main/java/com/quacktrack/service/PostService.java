@@ -48,6 +48,7 @@ public class PostService {
                 null,
                 null,
                 null,
+                null,
                 post.getCreatedAt(),
                 0,
                 0,

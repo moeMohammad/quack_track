@@ -77,14 +77,44 @@ export interface SeasonEpisode {
   stillPath?: string | null;
 }
 
-export interface MediaReview {
-  id: number;
+export interface EpisodeDetail extends SeasonEpisode {
+  seasonNumber: number;
+  overview?: string | null;
+}
+
+export type ReviewTargetType = 'media' | 'season' | 'episode';
+export type ReviewSentiment = 'bad' | 'meh' | 'good';
+export type ReviewVote = 'upvote' | 'downvote';
+
+export interface ReviewAuthor {
+  id: string;
   username: string;
   avatarUrl?: string | null;
-  score10: number;
-  timeAgo: string;
+}
+
+export interface ReviewMedia {
+  mediaType: MediaType;
+  tmdbId: number;
+  title: string;
+  posterPath?: string | null;
+}
+
+export interface MediaReview {
+  id: string;
+  author: ReviewAuthor;
+  media: ReviewMedia;
+  targetType: ReviewTargetType;
+  seasonNumber?: number | null;
+  episodeNumber?: number | null;
+  sentiment?: ReviewSentiment | null;
   body: string;
-  likes: number;
+  createdAt: string;
+  updatedAt: string;
+  upvoteCount: number;
+  downvoteCount: number;
+  rankingScore: number;
+  viewerVote?: ReviewVote | null;
+  ownedByViewer: boolean;
 }
 
 export interface PersonCredit extends MediaSummary {}

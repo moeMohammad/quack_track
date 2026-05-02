@@ -10,6 +10,7 @@ public record FeedItemResponse(
         FeedMediaSummaryResponse media,
         String body,
         String activityType,
+        UUID reviewId,
         Integer seasonNumber,
         Integer episodeNumber,
         OffsetDateTime createdAt,

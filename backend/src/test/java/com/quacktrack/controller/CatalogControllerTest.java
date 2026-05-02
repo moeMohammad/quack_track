@@ -120,6 +120,16 @@ class CatalogControllerTest {
         }
 
         @Override
+        public com.quacktrack.dto.response.EpisodeDetailResponse getSeasonEpisode(
+                String mediaType,
+                int tmdbId,
+                int seasonNumber,
+                int episodeNumber
+        ) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public PersonDetailResponse getPersonDetail(int personId) {
             return new PersonDetailResponse(
                     303,

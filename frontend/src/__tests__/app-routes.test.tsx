@@ -116,6 +116,46 @@ describe('catalog routes', () => {
     expect(screen.queryByText('Complete this season before starting a rewatch.')).not.toBeInTheDocument();
   });
 
+  test('episode rows navigate to an episode page with episode scoped reviews', async () => {
+    mockApi({ authenticated: true });
+    const user = userEvent.setup();
+
+    renderAt('/media/tv/202');
+
+    await user.click(await screen.findByRole('link', { name: 'Pilot' }));
+
+    expect(await screen.findByRole('heading', { name: 'Pilot' })).toBeInTheDocument();
+    expect(await screen.findByText('Episode review')).toBeInTheDocument();
+    expect(await screen.findByText(hasText('A bold episode take'))).toBeInTheDocument();
+  });
+
+  test('unaired episode page disables progress and hides review composer', async () => {
+    mockApi({ authenticated: true, unairedEpisode: true });
+
+    renderAt('/media/tv/202/seasons/1/episodes/1');
+
+    const markWatched = await screen.findByRole('button', { name: 'Mark episode watched' });
+    expect(markWatched).toBeDisabled();
+    expect(markWatched).toHaveClass('btn');
+    expect(markWatched).not.toHaveClass('btn-primary');
+    expect(await screen.findByText('This episode has not aired yet.')).toBeInTheDocument();
+    expect(screen.queryByText('Episode review')).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('Write a review…')).not.toBeInTheDocument();
+  });
+
+  test('profile reviews tab renders a user review with target context', async () => {
+    mockApi();
+
+    renderAt('/u/Duck%20Fan/reviews');
+
+    expect(await screen.findByRole('heading', { name: 'Duck Fan' })).toBeInTheDocument();
+    expect(await screen.findByText('Northwind')).toBeInTheDocument();
+    expect(await screen.findByText('Season 1, Episode 1')).toBeInTheDocument();
+    const mehBadge = await screen.findByTitle('Meh');
+    expect(mehBadge.querySelector('svg')).toBeInTheDocument();
+    expect(await screen.findByText(hasText('A bold episode take'))).toBeInTheDocument();
+  });
+
   test('person route renders biography and known credits', async () => {
     mockApi();
 
@@ -175,7 +215,7 @@ function renderAt(route: string) {
   );
 }
 
-function mockApi(options: { authenticated?: boolean; completedSeason?: boolean } = {}) {
+function mockApi(options: { authenticated?: boolean; completedSeason?: boolean; unairedEpisode?: boolean } = {}) {
   fetchMock.mockImplementation(async (input, init) => {
     const requestUrl =
       typeof input === 'string'
@@ -260,6 +300,37 @@ function mockApi(options: { authenticated?: boolean; completedSeason?: boolean }
           avatarUrl: null,
         },
       ]);
+    }
+
+    if (url.pathname === '/api/users/Duck%20Fan' || url.pathname === '/api/users/Duck Fan') {
+      return jsonResponse({
+        id: 'user-1',
+        username: 'Duck Fan',
+        bio: null,
+        avatarUrl: null,
+        bannerUrl: null,
+        createdAt: '2026-01-01T00:00:00Z',
+        followersCount: 0,
+        followingCount: 0,
+        isFollowing: false,
+        isSelf: options.authenticated ?? false,
+        stats: {
+          totalShows: 1,
+          totalMovies: 0,
+          episodesWatched: 1,
+          meanScore: 8,
+          daysWatched: 0.1,
+          watchingCount: 1,
+          completedCount: 0,
+          planningCount: 0,
+          pausedCount: 0,
+          droppedCount: 0,
+        },
+      });
+    }
+
+    if (url.pathname === '/api/users/Duck%20Fan/reviews' || url.pathname === '/api/users/Duck Fan/reviews') {
+      return jsonResponse(reviewPage());
     }
 
     if (url.pathname === '/api/media/trending') {
@@ -403,6 +474,9 @@ function mockApi(options: { authenticated?: boolean; completedSeason?: boolean }
     }
 
     if (url.pathname === '/api/media/movie/101/reviews' || url.pathname === '/api/media/tv/202/reviews') {
+      if (url.searchParams.get('target') === 'episode') {
+        return jsonResponse(reviewPage());
+      }
       return jsonResponse({
         content: [],
         page: 1,
@@ -419,12 +493,26 @@ function mockApi(options: { authenticated?: boolean; completedSeason?: boolean }
           id: 1,
           episodeNumber: 1,
           title: 'Pilot',
-          airDate: '2025-01-10',
+          airDate: options.unairedEpisode ? '2099-01-10' : '2025-01-10',
           runtime: 52,
           rating10: 8.4,
           stillPath: '/ep1.jpg',
         },
       ]);
+    }
+
+    if (url.pathname === '/api/media/tv/202/seasons/1/episodes/1') {
+      return jsonResponse({
+        id: 1,
+        seasonNumber: 1,
+        episodeNumber: 1,
+        title: 'Pilot',
+        overview: 'A cold case opens.',
+        airDate: options.unairedEpisode ? '2099-01-10' : '2025-01-10',
+        runtime: 52,
+        rating10: 8.4,
+        stillPath: '/ep1.jpg',
+      });
     }
 
     if (url.pathname === '/api/library/tv/202/episodes') {
@@ -517,12 +605,55 @@ function mockApi(options: { authenticated?: boolean; completedSeason?: boolean }
   });
 }
 
+function reviewPage() {
+  return {
+    content: [
+      {
+        id: 'review-1',
+        author: {
+          id: 'user-1',
+          username: 'Duck Fan',
+          avatarUrl: null,
+        },
+        media: {
+          mediaType: 'tv',
+          tmdbId: 202,
+          title: 'Northwind',
+          posterPath: '/northwind.jpg',
+        },
+        targetType: 'episode',
+        seasonNumber: 1,
+        episodeNumber: 1,
+        sentiment: 'meh',
+        body: 'A **bold** episode take',
+        createdAt: '2026-05-01T12:00:00Z',
+        updatedAt: '2026-05-01T12:00:00Z',
+        upvoteCount: 3,
+        downvoteCount: 1,
+        rankingScore: 0.43,
+        viewerVote: null,
+        ownedByViewer: false,
+      },
+    ],
+    page: 0,
+    size: 20,
+    totalElements: 1,
+    totalPages: 1,
+    last: true,
+  };
+}
+
 function formatShortDate(value: string) {
   return new Date(value).toLocaleDateString(undefined, {
     year: 'numeric',
     month: 'short',
     day: 'numeric',
   });
+}
+
+function hasText(text: string) {
+  return (_content: string, element: Element | null) =>
+    element?.textContent === text && Array.from(element.children).every((child) => child.textContent !== text);
 }
 
 function jsonResponse(data: unknown, status = 200) {

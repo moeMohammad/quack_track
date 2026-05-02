@@ -1,0 +1,511 @@
+package com.quacktrack.service;
+
+import com.quacktrack.dto.response.ActorSummaryResponse;
+import com.quacktrack.dto.response.FeedMediaSummaryResponse;
+import com.quacktrack.dto.response.PagedResponse;
+import com.quacktrack.dto.response.ReviewResponse;
+import com.quacktrack.entity.MediaEntity;
+import com.quacktrack.entity.enums.MediaKind;
+import com.quacktrack.repository.MediaRepository;
+import com.quacktrack.repository.UserRepository;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import org.springframework.dao.EmptyResultDataAccessException;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+@Service
+public class ReviewService {
+
+    private static final int MAX_REVIEW_LENGTH = 5000;
+
+    private final JdbcTemplate jdbc;
+    private final MediaCatalogService mediaCatalogService;
+    private final MediaRepository mediaRepository;
+    private final UserRepository userRepository;
+    private final CatalogService catalogService;
+
+    public ReviewService(
+            JdbcTemplate jdbc,
+            MediaCatalogService mediaCatalogService,
+            MediaRepository mediaRepository,
+            UserRepository userRepository,
+            CatalogService catalogService
+    ) {
+        this.jdbc = jdbc;
+        this.mediaCatalogService = mediaCatalogService;
+        this.mediaRepository = mediaRepository;
+        this.userRepository = userRepository;
+        this.catalogService = catalogService;
+    }
+
+    public PagedResponse<ReviewResponse> listReviews(
+            UUID viewerId,
+            String mediaType,
+            long tmdbId,
+            String target,
+            Integer seasonNumber,
+            Integer episodeNumber,
+            String sort,
+            int page,
+            int size
+    ) {
+        MediaKind kind = parseMediaKind(mediaType);
+        ReviewTarget reviewTarget = parseTarget(kind, target, seasonNumber, episodeNumber);
+        Optional<MediaEntity> media = mediaRepository.findByMediaTypeAndTmdbId(kind, tmdbId);
+        if (media.isEmpty()) {
+            return emptyPage(page, size);
+        }
+        List<ReviewResponse> reviews = listForTarget(viewerId, media.get().getId(), reviewTarget);
+        sortReviews(reviews, sort);
+        return page(reviews, page, size);
+    }
+
+    public PagedResponse<ReviewResponse> listUserReviews(UUID viewerId, String username, int page, int size) {
+        UUID userId = userRepository.findByUsernameIgnoreCase(username)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"))
+                .getId();
+        List<ReviewResponse> reviews = jdbc.query("""
+                select
+                  r.id, r.target_type, r.season_number, r.episode_number, r.sentiment, r.body,
+                  r.created_at, r.updated_at,
+                  u.id as author_id, u.username as author_username, u.avatar_url as author_avatar,
+                  m.media_type as media_type, m.tmdb_id, m.title, m.poster_path,
+                  count(ur.id) filter (where ur.reaction_type::text = 'upvote') as upvote_count,
+                  count(ur.id) filter (where ur.reaction_type::text = 'downvote') as downvote_count,
+                  (
+                    select vr.reaction_type::text
+                    from public.reactions vr
+                    where vr.review_id = r.id
+                      and vr.user_id = ?
+                      and vr.reaction_type::text in ('upvote', 'downvote')
+                    limit 1
+                  ) as viewer_vote
+                from public.reviews r
+                join public.users u on u.id = r.user_id
+                join public.media m on m.id = r.media_id
+                left join public.reactions ur on ur.review_id = r.id
+                  and ur.reaction_type::text in ('upvote', 'downvote')
+                where r.user_id = ?
+                group by r.id, u.id, m.id
+                order by r.updated_at desc, r.created_at desc
+                """,
+                (rs, rowNum) -> mapReview(rs, viewerId),
+                viewerId,
+                userId
+        );
+        return page(reviews, page, size);
+    }
+
+    @Transactional
+    public ReviewResponse upsertReview(
+            UUID viewerId,
+            String mediaType,
+            long tmdbId,
+            String target,
+            Integer seasonNumber,
+            Integer episodeNumber,
+            String rawBody,
+            String rawSentiment
+    ) {
+        MediaKind kind = parseMediaKind(mediaType);
+        ReviewTarget reviewTarget = parseTarget(kind, target, seasonNumber, episodeNumber);
+        validateTargetExists(mediaType, (int) tmdbId, reviewTarget);
+        String body = normalizeBody(rawBody);
+        String sentiment = normalizeSentiment(rawSentiment);
+        MediaEntity media = mediaCatalogService.resolveOrCreate(kind, tmdbId);
+
+        Optional<UUID> existing = findExistingReview(viewerId, media.getId(), reviewTarget);
+        UUID reviewId;
+        boolean created = existing.isEmpty();
+        if (created) {
+            reviewId = jdbc.queryForObject("""
+                    insert into public.reviews (
+                      user_id, media_id, target_type, season_number, episode_number, sentiment, body
+                    )
+                    values (?, ?, ?, ?, ?, ?, ?)
+                    returning id
+                    """,
+                    UUID.class,
+                    viewerId,
+                    media.getId(),
+                    reviewTarget.targetType(),
+                    reviewTarget.seasonNumber(),
+                    reviewTarget.episodeNumber(),
+                    sentiment,
+                    body
+            );
+            createReviewActivity(viewerId, media.getId(), reviewId, reviewTarget);
+        } else {
+            reviewId = existing.get();
+            jdbc.update("""
+                    update public.reviews
+                    set body = ?, sentiment = ?, updated_at = now()
+                    where id = ? and user_id = ?
+                    """,
+                    body,
+                    sentiment,
+                    reviewId,
+                    viewerId
+            );
+        }
+        return getReview(viewerId, reviewId);
+    }
+
+    @Transactional
+    public void deleteReview(UUID viewerId, UUID reviewId) {
+        int deleted = jdbc.update("""
+                delete from public.reviews
+                where id = ? and user_id = ?
+                """, reviewId, viewerId);
+        if (deleted == 0) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Review not found");
+        }
+    }
+
+    @Transactional
+    public ReviewResponse voteReview(UUID viewerId, UUID reviewId, String rawVote) {
+        String vote = normalizeVote(rawVote);
+        ReviewOwner owner = requireReviewOwner(reviewId);
+        if (owner.userId().equals(viewerId)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "You cannot vote on your own review");
+        }
+        jdbc.update("""
+                delete from public.reactions
+                where user_id = ?
+                  and review_id = ?
+                  and reaction_type::text in ('upvote', 'downvote')
+                """, viewerId, reviewId);
+        jdbc.update("""
+                insert into public.reactions (user_id, target_type, review_id, reaction_type)
+                values (?, 'review'::public.content_target_type, ?, ?::public.reaction_type)
+                """, viewerId, reviewId, vote);
+        return getReview(viewerId, reviewId);
+    }
+
+    @Transactional
+    public void clearVote(UUID viewerId, UUID reviewId) {
+        requireReviewOwner(reviewId);
+        jdbc.update("""
+                delete from public.reactions
+                where user_id = ?
+                  and review_id = ?
+                  and reaction_type::text in ('upvote', 'downvote')
+                """, viewerId, reviewId);
+    }
+
+    ReviewResponse getReview(UUID viewerId, UUID reviewId) {
+        try {
+            return jdbc.queryForObject("""
+                    select
+                      r.id, r.target_type, r.season_number, r.episode_number, r.sentiment, r.body,
+                      r.created_at, r.updated_at,
+                      u.id as author_id, u.username as author_username, u.avatar_url as author_avatar,
+                      m.media_type as media_type, m.tmdb_id, m.title, m.poster_path,
+                      count(ur.id) filter (where ur.reaction_type::text = 'upvote') as upvote_count,
+                      count(ur.id) filter (where ur.reaction_type::text = 'downvote') as downvote_count,
+                      (
+                        select vr.reaction_type::text
+                        from public.reactions vr
+                        where vr.review_id = r.id
+                          and vr.user_id = ?
+                          and vr.reaction_type::text in ('upvote', 'downvote')
+                        limit 1
+                      ) as viewer_vote
+                    from public.reviews r
+                    join public.users u on u.id = r.user_id
+                    join public.media m on m.id = r.media_id
+                    left join public.reactions ur on ur.review_id = r.id
+                      and ur.reaction_type::text in ('upvote', 'downvote')
+                    where r.id = ?
+                    group by r.id, u.id, m.id
+                    """,
+                    (rs, rowNum) -> mapReview(rs, viewerId),
+                    viewerId,
+                    reviewId
+            );
+        } catch (EmptyResultDataAccessException exception) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Review not found");
+        }
+    }
+
+    static double wilsonLowerBound(long upvotes, long downvotes) {
+        long total = upvotes + downvotes;
+        if (total == 0) {
+            return 0.0;
+        }
+        double z = 1.96;
+        double phat = upvotes / (double) total;
+        double numerator = phat + z * z / (2 * total)
+                - z * Math.sqrt((phat * (1 - phat) + z * z / (4 * total)) / total);
+        double denominator = 1 + z * z / total;
+        return numerator / denominator;
+    }
+
+    private List<ReviewResponse> listForTarget(UUID viewerId, UUID mediaId, ReviewTarget target) {
+        return jdbc.query("""
+                select
+                  r.id, r.target_type, r.season_number, r.episode_number, r.sentiment, r.body,
+                  r.created_at, r.updated_at,
+                  u.id as author_id, u.username as author_username, u.avatar_url as author_avatar,
+                  m.media_type as media_type, m.tmdb_id, m.title, m.poster_path,
+                  count(ur.id) filter (where ur.reaction_type::text = 'upvote') as upvote_count,
+                  count(ur.id) filter (where ur.reaction_type::text = 'downvote') as downvote_count,
+                  (
+                    select vr.reaction_type::text
+                    from public.reactions vr
+                    where vr.review_id = r.id
+                      and vr.user_id = ?
+                      and vr.reaction_type::text in ('upvote', 'downvote')
+                    limit 1
+                  ) as viewer_vote
+                from public.reviews r
+                join public.users u on u.id = r.user_id
+                join public.media m on m.id = r.media_id
+                left join public.reactions ur on ur.review_id = r.id
+                  and ur.reaction_type::text in ('upvote', 'downvote')
+                where r.media_id = ?
+                  and r.target_type = ?
+                  and coalesce(r.season_number, 0) = ?
+                  and coalesce(r.episode_number, 0) = ?
+                group by r.id, u.id, m.id
+                """,
+                (rs, rowNum) -> mapReview(rs, viewerId),
+                viewerId,
+                mediaId,
+                target.targetType(),
+                target.seasonNumber() == null ? 0 : target.seasonNumber(),
+                target.episodeNumber() == null ? 0 : target.episodeNumber()
+        );
+    }
+
+    private ReviewResponse mapReview(ResultSet rs, UUID viewerId) throws SQLException {
+        long upvotes = rs.getLong("upvote_count");
+        long downvotes = rs.getLong("downvote_count");
+        UUID authorId = (UUID) rs.getObject("author_id");
+        return new ReviewResponse(
+                (UUID) rs.getObject("id"),
+                new ActorSummaryResponse(
+                        authorId,
+                        rs.getString("author_username"),
+                        rs.getString("author_avatar")
+                ),
+                new FeedMediaSummaryResponse(
+                        rs.getString("media_type"),
+                        rs.getLong("tmdb_id"),
+                        rs.getString("title"),
+                        rs.getString("poster_path")
+                ),
+                rs.getString("target_type"),
+                (Integer) rs.getObject("season_number"),
+                (Integer) rs.getObject("episode_number"),
+                rs.getString("sentiment"),
+                rs.getString("body"),
+                offset(rs.getTimestamp("created_at")),
+                offset(rs.getTimestamp("updated_at")),
+                upvotes,
+                downvotes,
+                wilsonLowerBound(upvotes, downvotes),
+                rs.getString("viewer_vote"),
+                viewerId != null && viewerId.equals(authorId)
+        );
+    }
+
+    private Optional<UUID> findExistingReview(UUID userId, UUID mediaId, ReviewTarget target) {
+        List<UUID> ids = jdbc.query("""
+                select id
+                from public.reviews
+                where user_id = ?
+                  and media_id = ?
+                  and target_type = ?
+                  and coalesce(season_number, 0) = ?
+                  and coalesce(episode_number, 0) = ?
+                limit 1
+                """,
+                (rs, rowNum) -> (UUID) rs.getObject("id"),
+                userId,
+                mediaId,
+                target.targetType(),
+                target.seasonNumber() == null ? 0 : target.seasonNumber(),
+                target.episodeNumber() == null ? 0 : target.episodeNumber()
+        );
+        return ids.stream().findFirst();
+    }
+
+    private void createReviewActivity(UUID userId, UUID mediaId, UUID reviewId, ReviewTarget target) {
+        String metadata = switch (target.targetType()) {
+            case "season" -> "{\"scope\":\"season\",\"seasonNumber\":" + target.seasonNumber() + "}";
+            case "episode" -> "{\"scope\":\"episode\",\"seasonNumber\":" + target.seasonNumber()
+                    + ",\"episodeNumber\":" + target.episodeNumber() + "}";
+            default -> "{\"scope\":\"media\"}";
+        };
+        jdbc.update("""
+                insert into public.activity_events (
+                  actor_id, activity_type, media_id, review_id, season_number, episode_number, metadata
+                )
+                values (?, 'review_published'::public.activity_type, ?, ?, ?, ?, ?::jsonb)
+                """,
+                userId,
+                mediaId,
+                reviewId,
+                "episode".equals(target.targetType()) ? target.seasonNumber() : null,
+                "episode".equals(target.targetType()) ? target.episodeNumber() : null,
+                metadata
+        );
+    }
+
+    private ReviewOwner requireReviewOwner(UUID reviewId) {
+        try {
+            return jdbc.queryForObject("""
+                    select user_id
+                    from public.reviews
+                    where id = ?
+                    """,
+                    (rs, rowNum) -> new ReviewOwner((UUID) rs.getObject("user_id")),
+                    reviewId
+            );
+        } catch (EmptyResultDataAccessException exception) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Review not found");
+        }
+    }
+
+    private void validateTargetExists(String mediaType, int tmdbId, ReviewTarget target) {
+        if ("media".equals(target.targetType())) {
+            return;
+        }
+        if ("season".equals(target.targetType())) {
+            boolean exists = catalogService.getMediaDetail(mediaType, tmdbId)
+                    .seasons()
+                    .stream()
+                    .anyMatch(season -> season.seasonNumber() == target.seasonNumber());
+            if (!exists) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Season not found");
+            }
+            return;
+        }
+        catalogService.getSeasonEpisode(mediaType, tmdbId, target.seasonNumber(), target.episodeNumber());
+    }
+
+    private ReviewTarget parseTarget(MediaKind kind, String rawTarget, Integer seasonNumber, Integer episodeNumber) {
+        String target = rawTarget == null || rawTarget.isBlank() ? "media" : rawTarget.toLowerCase();
+        if (!List.of("media", "season", "episode").contains(target)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported review target");
+        }
+        if (!"media".equals(target) && kind != MediaKind.tv) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Season and episode reviews are TV-only");
+        }
+        if ("media".equals(target)) {
+            if (seasonNumber != null || episodeNumber != null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Media reviews cannot include season or episode");
+            }
+            return new ReviewTarget("media", null, null);
+        }
+        if ("season".equals(target)) {
+            if (seasonNumber == null || seasonNumber <= 0 || episodeNumber != null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Season reviews require a positive season only");
+            }
+            return new ReviewTarget("season", seasonNumber, null);
+        }
+        if (seasonNumber == null || seasonNumber <= 0 || episodeNumber == null || episodeNumber <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Episode reviews require a positive season and episode");
+        }
+        return new ReviewTarget("episode", seasonNumber, episodeNumber);
+    }
+
+    private MediaKind parseMediaKind(String mediaType) {
+        try {
+            MediaKind kind = MediaKind.fromString(mediaType);
+            if (kind == null) {
+                throw new IllegalArgumentException("missing media type");
+            }
+            return kind;
+        } catch (IllegalArgumentException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported media type");
+        }
+    }
+
+    private String normalizeBody(String rawBody) {
+        String body = rawBody == null ? "" : rawBody.strip();
+        if (body.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "body must not be blank");
+        }
+        if (body.length() > MAX_REVIEW_LENGTH) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "body must be 5000 characters or fewer");
+        }
+        return body;
+    }
+
+    private String normalizeSentiment(String rawSentiment) {
+        if (rawSentiment == null || rawSentiment.isBlank()) {
+            return null;
+        }
+        String sentiment = rawSentiment.toLowerCase();
+        if (!List.of("bad", "meh", "good").contains(sentiment)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported review sentiment");
+        }
+        return sentiment;
+    }
+
+    private String normalizeVote(String rawVote) {
+        if (rawVote == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "vote is required");
+        }
+        String vote = rawVote.toLowerCase();
+        if (!List.of("upvote", "downvote").contains(vote)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported review vote");
+        }
+        return vote;
+    }
+
+    private void sortReviews(List<ReviewResponse> reviews, String sort) {
+        if ("recent".equalsIgnoreCase(sort)) {
+            reviews.sort(Comparator
+                    .comparing(ReviewResponse::updatedAt, Comparator.nullsLast(Comparator.naturalOrder()))
+                    .thenComparing(ReviewResponse::createdAt, Comparator.nullsLast(Comparator.naturalOrder()))
+                    .reversed());
+            return;
+        }
+        reviews.sort(Comparator
+                .comparingDouble(ReviewResponse::rankingScore)
+                .thenComparingLong(ReviewResponse::upvoteCount)
+                .thenComparing(ReviewResponse::updatedAt, Comparator.nullsLast(Comparator.naturalOrder()))
+                .reversed());
+    }
+
+    private PagedResponse<ReviewResponse> page(List<ReviewResponse> reviews, int page, int size) {
+        int safePage = Math.max(0, page);
+        int safeSize = size <= 0 ? 20 : Math.min(size, 100);
+        int from = Math.min(reviews.size(), safePage * safeSize);
+        int to = Math.min(reviews.size(), from + safeSize);
+        List<ReviewResponse> content = new ArrayList<>(reviews.subList(from, to));
+        int totalPages = safeSize == 0 ? 0 : (int) Math.ceil(reviews.size() / (double) safeSize);
+        return new PagedResponse<>(content, safePage, safeSize, reviews.size(), totalPages, safePage + 1 >= totalPages);
+    }
+
+    private PagedResponse<ReviewResponse> emptyPage(int page, int size) {
+        int safePage = Math.max(0, page);
+        int safeSize = size <= 0 ? 20 : Math.min(size, 100);
+        return new PagedResponse<>(List.of(), safePage, safeSize, 0L, 0, true);
+    }
+
+    private OffsetDateTime offset(Timestamp ts) {
+        return ts == null ? null : ts.toInstant().atOffset(ZoneOffset.UTC);
+    }
+
+    private record ReviewTarget(String targetType, Integer seasonNumber, Integer episodeNumber) {
+    }
+
+    private record ReviewOwner(UUID userId) {
+    }
+}

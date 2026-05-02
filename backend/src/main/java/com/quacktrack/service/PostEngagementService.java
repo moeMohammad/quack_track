@@ -287,6 +287,7 @@ public class PostEngagementService {
                 media,
                 rs.getString("body"),
                 rs.getString("activity_type"),
+                null,
                 (Integer) rs.getObject("season_number"),
                 (Integer) rs.getObject("episode_number"),
                 offset(rs.getTimestamp("created_at")),

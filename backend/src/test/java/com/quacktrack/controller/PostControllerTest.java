@@ -131,6 +131,7 @@ class PostControllerTest {
                 null,
                 null,
                 null,
+                null,
                 OffsetDateTime.parse("2026-04-25T08:00:00Z"),
                 likeCount,
                 commentCount,

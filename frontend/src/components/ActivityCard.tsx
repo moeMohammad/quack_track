@@ -51,9 +51,12 @@ export function ActivityCard({
   const posterUrl = media ? tmdbImageUrl(media.posterPath, 'w185') : null;
   const hue = media?.mediaType === 'movie' ? 24 : 210;
   const mediaHref = media ? `/media/${media.mediaType}/${media.tmdbId}` : null;
+  const reviewHref = reviewActivityHref(item);
+  const activityMediaHref = reviewHref ?? mediaHref;
   const actorHref = `/u/${encodeURIComponent(item.actor.username)}`;
   const isPost = item.feedItemType === 'post';
   const postHref = `/posts/${item.id}`;
+  const cardHref = isPost ? postHref : reviewHref;
   const likePending = likePost.isPending || unlikePost.isPending;
 
   const stopCardClick = (event: MouseEvent<HTMLElement>) => {
@@ -65,13 +68,13 @@ export function ActivityCard({
   };
 
   const openPost = () => {
-    if (isPost) {
-      navigate(postHref);
+    if (cardHref) {
+      navigate(cardHref);
     }
   };
 
   const handleCardKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (!isPost || (event.key !== 'Enter' && event.key !== ' ')) return;
+    if (!cardHref || (event.key !== 'Enter' && event.key !== ' ')) return;
     event.preventDefault();
     openPost();
   };
@@ -101,14 +104,14 @@ export function ActivityCard({
       }}
     >
       <div
-        role={isPost ? 'link' : undefined}
-        tabIndex={isPost ? 0 : undefined}
+        role={cardHref ? 'link' : undefined}
+        tabIndex={cardHref ? 0 : undefined}
         onClick={openPost}
         onKeyDown={handleCardKeyDown}
         style={{
           display: 'flex',
           minHeight: 100,
-          cursor: isPost ? 'pointer' : 'default',
+          cursor: cardHref ? 'pointer' : 'default',
           outline: 'none',
         }}
       >
@@ -172,7 +175,7 @@ export function ActivityCard({
               <span>
                 {activityVerb(item)}{' '}
                 <Link
-                  to={mediaHref!}
+                  to={activityMediaHref!}
                   onClick={stopCardClick}
                   style={{ color: 'var(--accent)', fontWeight: 500, textDecoration: 'none' }}
                 >
@@ -298,10 +301,30 @@ function activityVerb(item: FeedItem): string {
     case 'favorite_toggled':
       return 'favorited';
     case 'review_published':
+      if (item.seasonNumber != null && item.episodeNumber != null) {
+        return `reviewed Season ${item.seasonNumber} Episode ${item.episodeNumber} of`;
+      }
+      if (item.seasonNumber != null) {
+        return `reviewed Season ${item.seasonNumber} of`;
+      }
       return 'reviewed';
     case 'followed_user':
       return 'followed';
     default:
       return '';
   }
+}
+
+function reviewActivityHref(item: FeedItem): string | null {
+  if (item.activityType !== 'review_published' || !item.media || !item.reviewId) {
+    return null;
+  }
+  const anchor = `#review-${item.reviewId}`;
+  if (item.media.mediaType === 'tv' && item.seasonNumber != null && item.episodeNumber != null) {
+    return `/media/tv/${item.media.tmdbId}/seasons/${item.seasonNumber}/episodes/${item.episodeNumber}${anchor}`;
+  }
+  if (item.media.mediaType === 'tv' && item.seasonNumber != null) {
+    return `/media/tv/${item.media.tmdbId}?season=${item.seasonNumber}${anchor}`;
+  }
+  return `/media/${item.media.mediaType}/${item.media.tmdbId}${anchor}`;
 }

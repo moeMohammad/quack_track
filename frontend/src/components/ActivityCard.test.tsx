@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { FeedItem } from '../feed/api';
 import { ActivityCard } from './ActivityCard';
@@ -225,6 +225,93 @@ describe('ActivityCard', () => {
     expect(screen.queryByText('Post detail route')).not.toBeInTheDocument();
   });
 
+  test('mentions episode and season scope for review activity', () => {
+    renderCard({
+      id: 'review-activity-1',
+      reviewId: 'review-1',
+      feedItemType: 'activity_event',
+      actor: { id: 'user-1', username: 'reviewer', avatarUrl: null },
+      media: {
+        mediaType: 'tv',
+        tmdbId: 202,
+        title: 'Northwind',
+        posterPath: '/northwind.jpg',
+      },
+      body: null,
+      activityType: 'review_published',
+      seasonNumber: 1,
+      episodeNumber: 3,
+      createdAt: '2026-04-22T18:00:00Z',
+      likeCount: 0,
+      commentCount: 0,
+      likedByViewer: false,
+    });
+
+    expect(screen.getByText(/reviewed Season 1 Episode 3 of/i)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Northwind' })).toHaveAttribute(
+      'href',
+      '/media/tv/202/seasons/1/episodes/3#review-review-1',
+    );
+  });
+
+  test('mentions season scope for review activity', () => {
+    renderCard({
+      id: 'review-activity-2',
+      reviewId: 'review-2',
+      feedItemType: 'activity_event',
+      actor: { id: 'user-1', username: 'reviewer', avatarUrl: null },
+      media: {
+        mediaType: 'tv',
+        tmdbId: 202,
+        title: 'Northwind',
+        posterPath: '/northwind.jpg',
+      },
+      body: null,
+      activityType: 'review_published',
+      seasonNumber: 2,
+      episodeNumber: null,
+      createdAt: '2026-04-22T18:00:00Z',
+      likeCount: 0,
+      commentCount: 0,
+      likedByViewer: false,
+    });
+
+    expect(screen.getByText(/reviewed Season 2 of/i)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Northwind' })).toHaveAttribute(
+      'href',
+      '/media/tv/202?season=2#review-review-2',
+    );
+  });
+
+  test('opens the reviewed episode when a review activity card is clicked', async () => {
+    const user = userEvent.setup();
+
+    renderCardWithRoutes({
+      id: 'review-activity-3',
+      reviewId: 'review-3',
+      feedItemType: 'activity_event',
+      actor: { id: 'user-1', username: 'reviewer', avatarUrl: null },
+      media: {
+        mediaType: 'tv',
+        tmdbId: 202,
+        title: 'Northwind',
+        posterPath: '/northwind.jpg',
+      },
+      body: null,
+      activityType: 'review_published',
+      seasonNumber: 1,
+      episodeNumber: 3,
+      createdAt: '2026-04-22T18:00:00Z',
+      likeCount: 0,
+      commentCount: 0,
+      likedByViewer: false,
+    });
+
+    await user.click(screen.getByText(/reviewed Season 1 Episode 3 of/i));
+
+    expect(await screen.findByText('Episode review route #review-review-3')).toBeInTheDocument();
+  });
+
   test('renders comment draft markdown inline without a separate preview block', async () => {
     const user = userEvent.setup();
     mockComments('post-6', []);
@@ -324,10 +411,16 @@ function renderCardWithRoutes(item: FeedItem) {
           <Route path="/" element={<ActivityCard item={item} />} />
           <Route path="/posts/:postId" element={<div>Post detail route</div>} />
           <Route path="/media/:mediaType/:tmdbId" element={<div>Media detail route</div>} />
+          <Route path="/media/:mediaType/:tmdbId/seasons/:seasonNumber/episodes/:episodeNumber" element={<EpisodeReviewRoute />} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
   );
+}
+
+function EpisodeReviewRoute() {
+  const location = useLocation();
+  return <div>Episode review route {location.hash}</div>;
 }
 
 function renderCardAsUser(item: FeedItem) {
