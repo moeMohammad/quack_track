@@ -33,6 +33,41 @@ describe('catalog routes', () => {
     });
   });
 
+  test('authenticated browse route renders personalized recommendation sections with reasons', async () => {
+    mockApi({ authenticated: true, recommendations: true });
+
+    renderAt('/browse');
+
+    expect(await screen.findByRole('heading', { name: 'Recommended for you' })).toBeInTheDocument();
+    expect(await screen.findByText('New Drama')).toBeInTheDocument();
+    expect(screen.getByText('Because you like Drama')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'People you follow watched' })).toBeInTheDocument();
+    expect(screen.getByText('Friend Mystery')).toBeInTheDocument();
+    expect(screen.getByText('Watched by Goose Fan')).toBeInTheDocument();
+  });
+
+  test('anonymous browse route does not fetch personalized recommendations', async () => {
+    mockApi();
+
+    renderAt('/browse');
+
+    expect(await screen.findByText('The Quiet Hour')).toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([input]) => requestPath(input) === '/api/recommendations/browse')).toBe(false);
+  });
+
+  test('browse filters apply to personalized recommendation sections', async () => {
+    mockApi({ authenticated: true, recommendations: true });
+    const user = userEvent.setup();
+
+    renderAt('/browse');
+
+    expect(await screen.findByText('New Drama')).toBeInTheDocument();
+    await user.type(screen.getByPlaceholderText('Search titles'), 'Lantern');
+
+    expect(screen.queryByText('New Drama')).not.toBeInTheDocument();
+    expect(screen.getByText('No recommended titles match the current filters.')).toBeInTheDocument();
+  });
+
   test('media route renders detail and episodes from the backend', async () => {
     mockApi();
 
@@ -259,7 +294,12 @@ function renderAt(route: string) {
   );
 }
 
-function mockApi(options: { authenticated?: boolean; completedSeason?: boolean; unairedEpisode?: boolean } = {}) {
+function mockApi(options: {
+  authenticated?: boolean;
+  completedSeason?: boolean;
+  unairedEpisode?: boolean;
+  recommendations?: boolean;
+} = {}) {
   fetchMock.mockImplementation(async (input, init) => {
     const requestUrl =
       typeof input === 'string'
@@ -422,6 +462,44 @@ function mockApi(options: { authenticated?: boolean; completedSeason?: boolean; 
         totalElements: 1,
         totalPages: 1,
         last: true,
+      });
+    }
+
+    if (url.pathname === '/api/recommendations/browse' && options.recommendations) {
+      return jsonResponse({
+        generatedAt: '2026-05-02T12:00:00Z',
+        recommendedForYou: [
+          {
+            id: 301,
+            mediaType: 'movie',
+            title: 'New Drama',
+            releaseYear: 2026,
+            posterPath: '/new-drama.jpg',
+            backdropPath: '/new-drama-bg.jpg',
+            genreNames: ['Drama'],
+            rating10: 8.6,
+            communityScore100: 86,
+            voteCount: 800,
+            reason: 'Because you like Drama',
+            sourceCount: 0,
+          },
+        ],
+        peopleYouFollowWatched: [
+          {
+            id: 302,
+            mediaType: 'tv',
+            title: 'Friend Mystery',
+            releaseYear: 2025,
+            posterPath: '/friend-mystery.jpg',
+            backdropPath: '/friend-mystery-bg.jpg',
+            genreNames: ['Mystery'],
+            rating10: 8.4,
+            communityScore100: 84,
+            voteCount: 1200,
+            reason: 'Watched by Goose Fan',
+            sourceCount: 1,
+          },
+        ],
       });
     }
 

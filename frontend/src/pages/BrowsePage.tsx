@@ -2,8 +2,12 @@ import { useState } from 'react';
 import { CatalogPosterCard } from '../components/CatalogPosterCard';
 import { useDiscoveredCatalog, useTrendingCatalog } from '../catalog/queryHooks';
 import type { MediaSummary } from '../types';
+import { useBrowseRecommendations } from '../recommendations/queryHooks';
+
+type BrowseMediaItem = MediaSummary & { reason?: string };
 
 export function BrowsePage() {
+  const recommendationsQuery = useBrowseRecommendations();
   const trendingQuery = useTrendingCatalog('movie');
   const topRatedQuery = useDiscoveredCatalog('movie', 'vote_average.desc');
   const recentlyAddedQuery = useDiscoveredCatalog('movie', 'primary_release_date.desc');
@@ -13,6 +17,8 @@ export function BrowsePage() {
   const [yearValue, setYearValue] = useState('all');
   const [formatValue, setFormatValue] = useState<'all' | 'movie' | 'tv'>('all');
 
+  const recommendedForYou = recommendationsQuery.data?.recommendedForYou ?? [];
+  const peopleYouFollowWatched = recommendationsQuery.data?.peopleYouFollowWatched ?? [];
   const trending = trendingQuery.data?.content ?? [];
   const topRated = uniqueMedia(topRatedQuery.data?.content ?? [], trending);
   const recentlyAdded = uniqueMedia(recentlyAddedQuery.data?.content ?? [], [...trending, ...topRated]);
@@ -20,7 +26,7 @@ export function BrowsePage() {
     (seasonalQuery.data?.content ?? []).filter((item) => item.mediaType === 'tv'),
     [...trending, ...topRated, ...recentlyAdded],
   );
-  const allSections = [...trending, ...topRated, ...recentlyAdded, ...seasonal];
+  const allSections = [...recommendedForYou, ...peopleYouFollowWatched, ...trending, ...topRated, ...recentlyAdded, ...seasonal];
   const genreOptions = uniqueGenres(allSections);
   const yearOptions = uniqueYears(allSections);
   const hasActiveFilters =
@@ -47,6 +53,28 @@ export function BrowsePage() {
         }}
         showReset={hasActiveFilters}
       />
+
+      {recommendedForYou.length > 0 && (
+        <CatalogSection
+          title="Recommended for you"
+          moreLabel="Based on your library"
+          items={filterBrowseItems(recommendedForYou, { searchValue, genreValue, yearValue, formatValue })}
+          isLoading={recommendationsQuery.isLoading}
+          isError={recommendationsQuery.isError}
+          emptyLabel="No recommended titles match the current filters."
+        />
+      )}
+
+      {peopleYouFollowWatched.length > 0 && (
+        <CatalogSection
+          title="People you follow watched"
+          moreLabel="Social picks"
+          items={filterBrowseItems(peopleYouFollowWatched, { searchValue, genreValue, yearValue, formatValue })}
+          isLoading={recommendationsQuery.isLoading}
+          isError={recommendationsQuery.isError}
+          emptyLabel="No followed-user titles match the current filters."
+        />
+      )}
 
       <CatalogSection
         title="Trending now"
@@ -226,7 +254,7 @@ function CatalogSection({
 }: {
   title: string;
   moreLabel: string;
-  items: MediaSummary[];
+  items: BrowseMediaItem[];
   isLoading: boolean;
   isError: boolean;
   emptyLabel: string;
@@ -250,7 +278,7 @@ function CatalogGrid({
   emptyLabel,
   ranked = false,
 }: {
-  items: MediaSummary[];
+  items: BrowseMediaItem[];
   isLoading: boolean;
   isError: boolean;
   emptyLabel: string;
@@ -271,7 +299,12 @@ function CatalogGrid({
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', gap: 22, alignItems: 'start' }}>
       {items.map((item, index) => (
-        <CatalogPosterCard key={`${item.mediaType}-${item.id}`} media={item} rank={ranked ? index + 1 : undefined} />
+        <CatalogPosterCard
+          key={`${item.mediaType}-${item.id}`}
+          media={item}
+          rank={ranked ? index + 1 : undefined}
+          reason={item.reason}
+        />
       ))}
     </div>
   );
@@ -290,18 +323,18 @@ function uniqueMedia(items: MediaSummary[], seenItems: MediaSummary[]) {
   return items.filter((item) => !seen.has(`${item.mediaType}-${item.id}`));
 }
 
-function uniqueGenres(items: MediaSummary[]) {
+function uniqueGenres(items: BrowseMediaItem[]) {
   return [...new Set(items.flatMap((item) => item.genreNames ?? []))].sort((left, right) => left.localeCompare(right));
 }
 
-function uniqueYears(items: MediaSummary[]) {
+function uniqueYears(items: BrowseMediaItem[]) {
   return [...new Set(items.map((item) => item.releaseYear).filter((value): value is number => typeof value === 'number'))].sort(
     (left, right) => right - left,
   );
 }
 
 function filterBrowseItems(
-  items: MediaSummary[],
+  items: BrowseMediaItem[],
   filters: {
     searchValue: string;
     genreValue: string;
