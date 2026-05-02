@@ -45,7 +45,9 @@ class CatalogControllerTest {
         mockMvc.perform(get("/api/media/movie/101"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.mediaType").value("movie"))
-                .andExpect(jsonPath("$.title").value("The Quiet Hour"));
+                .andExpect(jsonPath("$.title").value("The Quiet Hour"))
+                .andExpect(jsonPath("$.communityRating10").value(8.6))
+                .andExpect(jsonPath("$.communityRatingCount").value(4));
     }
 
     @Test
@@ -108,6 +110,8 @@ class CatalogControllerTest {
                     7.8,
                     78,
                     900,
+                    8.6,
+                    4L,
                     List.of(),
                     List.of("small town"),
                     List.of()

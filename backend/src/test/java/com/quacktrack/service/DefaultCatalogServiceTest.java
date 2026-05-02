@@ -3,6 +3,8 @@ package com.quacktrack.service;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.quacktrack.dto.response.MediaDetailResponse;
 import com.quacktrack.dto.response.MediaSummaryResponse;
@@ -10,7 +12,15 @@ import com.quacktrack.dto.response.PagedResponse;
 import com.quacktrack.dto.response.PersonDetailResponse;
 import com.quacktrack.dto.response.SearchResultResponse;
 import com.quacktrack.dto.response.SeasonEpisodeResponse;
+import com.quacktrack.entity.MediaEntity;
+import com.quacktrack.entity.enums.MediaKind;
+import com.quacktrack.repository.CommunityRatingRepository;
+import com.quacktrack.repository.MediaRepository;
+import java.lang.reflect.Field;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -59,7 +69,12 @@ class DefaultCatalogServiceTest {
                         }
                         """);
 
-        DefaultCatalogService service = new DefaultCatalogService(gateway, objectMapper);
+        DefaultCatalogService service = new DefaultCatalogService(
+                gateway,
+                objectMapper,
+                mock(MediaRepository.class),
+                mock(CommunityRatingRepository.class)
+        );
 
         PagedResponse<SearchResultResponse> response = service.searchMulti("quiet", 1);
 
@@ -139,7 +154,12 @@ class DefaultCatalogServiceTest {
                         }
                         """);
 
-        DefaultCatalogService service = new DefaultCatalogService(gateway, objectMapper);
+        DefaultCatalogService service = new DefaultCatalogService(
+                gateway,
+                objectMapper,
+                mock(MediaRepository.class),
+                mock(CommunityRatingRepository.class)
+        );
 
         PagedResponse<MediaSummaryResponse> trending = service.getTrending("movie", "week", 1);
         PagedResponse<MediaSummaryResponse> discover = service.discover("movie", "popularity.desc", null, 2024, 1);
@@ -219,7 +239,13 @@ class DefaultCatalogServiceTest {
                             ]
                           },
                           "seasons": [
-                            { "season_number": 1, "episode_count": 8, "poster_path": "/s1.jpg", "name": "Season 1" }
+                            {
+                              "season_number": 1,
+                              "episode_count": 8,
+                              "poster_path": "/s1.jpg",
+                              "name": "Season 1",
+                              "vote_average": 8.2
+                            }
                           ],
                           "credits": {
                             "cast": [
@@ -237,7 +263,22 @@ class DefaultCatalogServiceTest {
                         }
                         """);
 
-        DefaultCatalogService service = new DefaultCatalogService(gateway, objectMapper);
+        MediaRepository mediaRepository = mock(MediaRepository.class);
+        CommunityRatingRepository communityRatingRepository = mock(CommunityRatingRepository.class);
+        UUID tvMediaId = UUID.randomUUID();
+        MediaEntity tvMedia = new MediaEntity(MediaKind.tv, 202, "Northwind");
+        setId(tvMedia, tvMediaId);
+        when(mediaRepository.findByMediaTypeAndTmdbId(MediaKind.tv, 202)).thenReturn(Optional.of(tvMedia));
+        when(communityRatingRepository.forMedia(tvMediaId))
+                .thenReturn(new CommunityRatingRepository.RatingStats(8.7, 12));
+        when(communityRatingRepository.forSeasons(tvMediaId))
+                .thenReturn(Map.of(1, new CommunityRatingRepository.RatingStats(9.1, 3)));
+        DefaultCatalogService service = new DefaultCatalogService(
+                gateway,
+                objectMapper,
+                mediaRepository,
+                communityRatingRepository
+        );
 
         MediaDetailResponse movie = service.getMediaDetail("movie", 101);
         MediaDetailResponse tv = service.getMediaDetail("tv", 202);
@@ -251,9 +292,15 @@ class DefaultCatalogServiceTest {
         assertEquals("tv", tv.mediaType());
         assertEquals(2, tv.seasonCount());
         assertEquals(16, tv.episodeCount());
+        assertEquals(8.4, tv.rating10());
+        assertEquals(8.7, tv.communityRating10());
+        assertEquals(12, tv.communityRatingCount());
         assertEquals("Lumen+", tv.networkOrStudio());
         assertEquals("TV-MA", tv.certification());
         assertEquals(1, tv.seasons().size());
+        assertEquals(8.2, tv.seasons().get(0).rating10());
+        assertEquals(9.1, tv.seasons().get(0).communityRating10());
+        assertEquals(3, tv.seasons().get(0).communityRatingCount());
     }
 
     @Test
@@ -300,7 +347,12 @@ class DefaultCatalogServiceTest {
                         }
                         """);
 
-        DefaultCatalogService service = new DefaultCatalogService(gateway, objectMapper);
+        DefaultCatalogService service = new DefaultCatalogService(
+                gateway,
+                objectMapper,
+                mock(MediaRepository.class),
+                mock(CommunityRatingRepository.class)
+        );
 
         List<SeasonEpisodeResponse> episodes = service.getSeasonEpisodes("tv", 202, 1);
         PersonDetailResponse person = service.getPersonDetail(303);
@@ -318,6 +370,12 @@ class DefaultCatalogServiceTest {
         assertEquals("Acting", person.knownForDepartment());
         assertEquals(1, person.combinedCredits().size());
         assertEquals("Northwind", person.combinedCredits().get(0).title());
+    }
+
+    private static void setId(MediaEntity media, UUID id) throws Exception {
+        Field field = MediaEntity.class.getDeclaredField("id");
+        field.setAccessible(true);
+        field.set(media, id);
     }
 
     private static final class StubTmdbGateway implements TmdbGateway {

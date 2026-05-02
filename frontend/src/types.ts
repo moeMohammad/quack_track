@@ -35,6 +35,8 @@ export interface MediaSummary {
   rating10?: number | null;
   communityScore100?: number | null;
   voteCount?: number | null;
+  communityRating10?: number | null;
+  communityRatingCount?: number | null;
 }
 
 export interface MediaCast {
@@ -49,6 +51,9 @@ export interface MediaSeason {
   name: string;
   episodeCount: number;
   posterPath?: string | null;
+  rating10?: number | null;
+  communityRating10?: number | null;
+  communityRatingCount?: number | null;
 }
 
 export interface MediaDetail extends MediaSummary {

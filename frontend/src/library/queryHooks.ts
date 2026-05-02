@@ -176,6 +176,7 @@ export function useUpsertLibraryItem(mediaType: MediaType, tmdbId: number) {
     },
     onSuccess: (data) => {
       qc.setQueryData(key, data);
+      qc.invalidateQueries({ queryKey: ['catalog', 'detail', mediaType, tmdbId] });
       invalidateUserDerived(qc, me.data?.username ?? null);
     },
   });
@@ -368,6 +369,7 @@ export function useUpsertSeasonEntry(mediaType: MediaType, tmdbId: number, seaso
       qc.setQueryData(key, data);
       qc.invalidateQueries({ queryKey: episodeProgressKey(mediaType, tmdbId, seasonNumber) });
       qc.invalidateQueries({ queryKey: libraryKey(mediaType, tmdbId) });
+      qc.invalidateQueries({ queryKey: ['catalog', 'detail', mediaType, tmdbId] });
       invalidateUserDerived(qc, me.data?.username ?? null);
     },
   });

@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useMediaDetail, useSeasonEpisodes } from '../catalog/queryHooks';
 import {
-  formatCommunityScore,
   formatRating10,
   getPersonHref,
   isMediaType,
@@ -143,6 +142,15 @@ export function MediaPage() {
     );
   }
 
+  const isTv = mediaType === 'tv';
+  const selectedSeasonDetail =
+    isTv && selectedSeason !== null
+      ? detail.seasons.find((season) => season.seasonNumber === selectedSeason) ?? null
+      : null;
+  const selectedSeasonMetricLabel = selectedSeasonDetail
+    ? `Season ${selectedSeasonDetail.seasonNumber}`
+    : 'Season';
+
   const infoPairs: Array<[string, string]> = [
     ['Status', detail.status || 'Unknown'],
     ['Runtime', detail.runtime ? `${detail.runtime} min` : '—'],
@@ -153,7 +161,6 @@ export function MediaPage() {
     ['Rated', detail.certification || '—'],
   ];
 
-  const isTv = mediaType === 'tv';
   const episodes = episodesQuery.data || [];
   const seasonWatched = watchedSet.size;
   const seasonTotal = episodes.length;
@@ -434,13 +441,13 @@ export function MediaPage() {
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, marginBottom: 8 }}>
                   <span style={{ color: 'var(--text-mute)', fontSize: 12 }}>Community Score</span>
                   <span style={{ fontWeight: 700, fontFamily: 'var(--font-mono)' }}>
-                    {formatCommunityScore(detail.communityScore100)}
+                    {formatRating10(detail.communityRating10)}
                   </span>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
                   <span style={{ color: 'var(--text-mute)', fontSize: 12 }}>Votes</span>
                   <span style={{ fontWeight: 700, fontFamily: 'var(--font-mono)' }}>
-                    {detail.voteCount?.toLocaleString() || '—'}
+                    {(detail.communityRatingCount ?? 0).toLocaleString()}
                   </span>
                 </div>
               </div>
@@ -505,9 +512,29 @@ export function MediaPage() {
                 </div>
 
                 <div style={{ display: 'grid', gap: 10 }}>
-                  <MetricCard label="TMDB" value={formatRating10(detail.rating10)} accent />
-                  <MetricCard label="Community" value={formatCommunityScore(detail.communityScore100)} />
-                  <MetricCard label="Votes" value={detail.voteCount?.toLocaleString() || '—'} />
+                  {isTv && selectedSeasonDetail ? (
+                    <>
+                      <MetricCard
+                        label={`${selectedSeasonMetricLabel} TMDB`}
+                        value={formatRating10(selectedSeasonDetail.rating10)}
+                        accent
+                      />
+                      <MetricCard
+                        label={`${selectedSeasonMetricLabel} Community`}
+                        value={formatRating10(selectedSeasonDetail.communityRating10)}
+                      />
+                      <MetricCard
+                        label={`${selectedSeasonMetricLabel} Votes`}
+                        value={(selectedSeasonDetail.communityRatingCount ?? 0).toLocaleString()}
+                      />
+                    </>
+                  ) : (
+                    <>
+                      <MetricCard label="TMDB" value={formatRating10(detail.rating10)} accent />
+                      <MetricCard label="Community" value={formatRating10(detail.communityRating10)} />
+                      <MetricCard label="Votes" value={(detail.communityRatingCount ?? 0).toLocaleString()} />
+                    </>
+                  )}
                 </div>
               </div>
             </section>

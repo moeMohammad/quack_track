@@ -21,6 +21,8 @@ public record MediaDetailResponse(
         Double rating10,
         Integer communityScore100,
         Integer voteCount,
+        Double communityRating10,
+        Long communityRatingCount,
         List<MediaCastResponse> cast,
         List<String> tags,
         List<MediaSeasonResponse> seasons

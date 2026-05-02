@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -81,6 +81,50 @@ describe('catalog routes', () => {
     expect(showCard).not.toBeNull();
     expect(within(showCard as HTMLElement).getByText(formatShortDate('2026-02-01T12:00:00Z'))).toBeInTheDocument();
     expect(screen.getByText('Season score')).toBeInTheDocument();
+  });
+
+  test('tv media route shows season stats in overview and show stats in summary', async () => {
+    mockApi();
+
+    renderAt('/media/tv/202');
+
+    expect(await screen.findByRole('heading', { name: 'Northwind' })).toBeInTheDocument();
+
+    const overviewLabel = screen.getByText('Overview');
+    const overviewSection = overviewLabel.closest('section');
+    expect(overviewSection).not.toBeNull();
+    expect(within(overviewSection as HTMLElement).getByText('Season 1 TMDB')).toBeInTheDocument();
+    expect(within(overviewSection as HTMLElement).getByText('8.2')).toBeInTheDocument();
+    expect(within(overviewSection as HTMLElement).getByText('Season 1 Community')).toBeInTheDocument();
+    expect(within(overviewSection as HTMLElement).getByText('9.1')).toBeInTheDocument();
+    expect(within(overviewSection as HTMLElement).getByText('Season 1 Votes')).toBeInTheDocument();
+    expect(within(overviewSection as HTMLElement).getByText('3')).toBeInTheDocument();
+
+    const summaryLabel = screen.getByText('Community Score');
+    const summaryCard = summaryLabel.closest('.card');
+    expect(summaryCard).not.toBeNull();
+    expect(within(summaryCard as HTMLElement).getByText('8.7')).toBeInTheDocument();
+    expect(within(summaryCard as HTMLElement).getByText('12')).toBeInTheDocument();
+  });
+
+  test('season score updates refresh the media detail community stats', async () => {
+    mockApi({ authenticated: true });
+    const user = userEvent.setup();
+
+    renderAt('/media/tv/202');
+
+    expect(await screen.findByRole('heading', { name: 'Northwind' })).toBeInTheDocument();
+    const detailCallsBefore = fetchMock.mock.calls.filter(([input]) => requestPath(input) === '/api/media/tv/202').length;
+    const seasonScore = await screen.findByText('Season score');
+    const seasonScoreCard = seasonScore.closest('section');
+    expect(seasonScoreCard).not.toBeNull();
+
+    await user.click(within(seasonScoreCard as HTMLElement).getAllByRole('button')[8]);
+
+    await waitFor(() => {
+      const detailCallsAfter = fetchMock.mock.calls.filter(([input]) => requestPath(input) === '/api/media/tv/202').length;
+      expect(detailCallsAfter).toBeGreaterThan(detailCallsBefore);
+    });
   });
 
   test('tv media route separates first watch and active rewatch progress', async () => {
@@ -401,9 +445,21 @@ function mockApi(options: { authenticated?: boolean; completedSeason?: boolean; 
         rating10: 8.4,
         communityScore100: 84,
         voteCount: 1200,
+        communityRating10: 8.7,
+        communityRatingCount: 12,
         cast: [{ id: 1, name: 'Jude Okafor', character: 'Samuel Reyes', profilePath: '/jude.jpg' }],
         tags: ['ice storm'],
-        seasons: [{ seasonNumber: 1, name: 'Season 1', episodeCount: 8, posterPath: '/s1.jpg' }],
+        seasons: [
+          {
+            seasonNumber: 1,
+            name: 'Season 1',
+            episodeCount: 8,
+            posterPath: '/s1.jpg',
+            rating10: 8.2,
+            communityRating10: 9.1,
+            communityRatingCount: 3,
+          },
+        ],
       });
     }
 
@@ -603,6 +659,16 @@ function mockApi(options: { authenticated?: boolean; completedSeason?: boolean; 
 
     throw new Error(`Unhandled request: ${url.pathname}${url.search}`);
   });
+}
+
+function requestPath(input: Parameters<typeof fetch>[0]) {
+  const requestUrl =
+    typeof input === 'string'
+      ? input
+      : input instanceof URL
+        ? input.toString()
+        : input.url;
+  return new URL(requestUrl, 'http://localhost').pathname;
 }
 
 function reviewPage() {

@@ -296,10 +296,10 @@ class LibraryServiceTest {
         )).thenReturn(Optional.empty());
         when(catalogService.getMediaDetail("tv", 202)).thenReturn(new com.quacktrack.dto.response.MediaDetailResponse(
                 202, "tv", "Northwind", null, "", "Ended", List.of(), 45, 2, 22,
-                null, null, null, null, null, null, null, null, List.of(), List.of(),
+                null, null, null, null, null, null, null, null, null, null, List.of(), List.of(),
                 List.of(
-                        new com.quacktrack.dto.response.MediaSeasonResponse(1, "Season 1", 10, null),
-                        new com.quacktrack.dto.response.MediaSeasonResponse(2, "Season 2", 12, null)
+                        new com.quacktrack.dto.response.MediaSeasonResponse(1, "Season 1", 10, null, null, null, 0L),
+                        new com.quacktrack.dto.response.MediaSeasonResponse(2, "Season 2", 12, null, null, null, 0L)
                 )
         ));
         when(rewatchPassRepository.countCompletedSeasonRewatchesByLibraryEntryId(entryId))
@@ -890,10 +890,10 @@ class LibraryServiceTest {
         )).thenReturn(1L);
         when(catalogService.getMediaDetail("tv", 202)).thenReturn(new com.quacktrack.dto.response.MediaDetailResponse(
                 202, "tv", "Northwind", null, "", "Ended", List.of(), 45, 2, 4,
-                null, null, null, null, null, null, null, null, List.of(), List.of(),
+                null, null, null, null, null, null, null, null, null, null, List.of(), List.of(),
                 List.of(
-                        new com.quacktrack.dto.response.MediaSeasonResponse(1, "Season 1", 2, null),
-                        new com.quacktrack.dto.response.MediaSeasonResponse(2, "Season 2", 2, null)
+                        new com.quacktrack.dto.response.MediaSeasonResponse(1, "Season 1", 2, null, null, null, 0L),
+                        new com.quacktrack.dto.response.MediaSeasonResponse(2, "Season 2", 2, null, null, null, 0L)
                 )
         ));
         when(rewatchPassRepository.countCompletedSeasonRewatchesByLibraryEntryId(entryId))

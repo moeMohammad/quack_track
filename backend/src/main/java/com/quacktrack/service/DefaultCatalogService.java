@@ -12,20 +12,34 @@ import com.quacktrack.dto.response.PersonCreditResponse;
 import com.quacktrack.dto.response.PersonDetailResponse;
 import com.quacktrack.dto.response.SearchResultResponse;
 import com.quacktrack.dto.response.SeasonEpisodeResponse;
+import com.quacktrack.entity.MediaEntity;
+import com.quacktrack.entity.enums.MediaKind;
+import com.quacktrack.repository.CommunityRatingRepository;
+import com.quacktrack.repository.MediaRepository;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.springframework.stereotype.Service;
 
 @Service
 public class DefaultCatalogService implements CatalogService {
 
     private final TmdbGateway tmdbGateway;
+    private final MediaRepository mediaRepository;
+    private final CommunityRatingRepository communityRatingRepository;
 
-    public DefaultCatalogService(TmdbGateway tmdbGateway, ObjectMapper objectMapper) {
+    public DefaultCatalogService(
+            TmdbGateway tmdbGateway,
+            ObjectMapper objectMapper,
+            MediaRepository mediaRepository,
+            CommunityRatingRepository communityRatingRepository
+    ) {
         this.tmdbGateway = tmdbGateway;
+        this.mediaRepository = mediaRepository;
+        this.communityRatingRepository = communityRatingRepository;
     }
 
     @Override
@@ -92,6 +106,13 @@ public class DefaultCatalogService implements CatalogService {
     public MediaDetailResponse getMediaDetail(String mediaType, int tmdbId) {
         validateMediaType(mediaType);
         JsonNode root = tmdbGateway.getMediaDetail(mediaType, tmdbId);
+        Optional<MediaEntity> localMedia = mediaRepository.findByMediaTypeAndTmdbId(MediaKind.fromString(mediaType), tmdbId);
+        CommunityRatingRepository.RatingStats mediaStats = localMedia
+                .map(media -> communityRatingRepository.forMedia(media.getId()))
+                .orElseGet(CommunityRatingRepository.RatingStats::empty);
+        Map<Integer, CommunityRatingRepository.RatingStats> seasonStats = localMedia
+                .map(media -> communityRatingRepository.forSeasons(media.getId()))
+                .orElseGet(Map::of);
         return new MediaDetailResponse(
                 intValue(root, "id"),
                 mediaType,
@@ -111,9 +132,11 @@ public class DefaultCatalogService implements CatalogService {
                 rating10(root),
                 communityScore100(root),
                 intValue(root, "vote_count"),
+                mediaStats.rating10(),
+                mediaStats.ratingCount(),
                 cast(root.path("credits").path("cast")),
                 tags(root.path("keywords"), mediaType),
-                seasons(root.path("seasons"))
+                seasons(root.path("seasons"), seasonStats)
         );
     }
 
@@ -269,7 +292,10 @@ public class DefaultCatalogService implements CatalogService {
         return names(results, "name");
     }
 
-    private List<MediaSeasonResponse> seasons(JsonNode seasonsNode) {
+    private List<MediaSeasonResponse> seasons(
+            JsonNode seasonsNode,
+            Map<Integer, CommunityRatingRepository.RatingStats> seasonStats
+    ) {
         if (seasonsNode == null || !seasonsNode.isArray()) {
             return List.of();
         }
@@ -279,11 +305,18 @@ public class DefaultCatalogService implements CatalogService {
             if (seasonNumber <= 0) {
                 continue;
             }
+            CommunityRatingRepository.RatingStats stats = seasonStats.getOrDefault(
+                    seasonNumber,
+                    CommunityRatingRepository.RatingStats.empty()
+            );
             seasons.add(new MediaSeasonResponse(
                     seasonNumber,
                     text(item, "name"),
                     intValue(item, "episode_count"),
-                    text(item, "poster_path")
+                    text(item, "poster_path"),
+                    seasonRating10(item),
+                    stats.rating10(),
+                    stats.ratingCount()
             ));
         }
         return seasons;
@@ -338,6 +371,11 @@ public class DefaultCatalogService implements CatalogService {
     private Double rating10(JsonNode node) {
         JsonNode value = node.path("vote_average");
         return value.isNumber() ? value.doubleValue() : null;
+    }
+
+    private Double seasonRating10(JsonNode node) {
+        JsonNode value = node.path("vote_average");
+        return value.isNumber() && value.doubleValue() > 0 ? value.doubleValue() : null;
     }
 
     private Integer communityScore100(JsonNode node) {
