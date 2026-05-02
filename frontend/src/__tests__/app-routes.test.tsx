@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -86,6 +86,19 @@ describe('catalog routes', () => {
     expect(await screen.findByText('Watched at')).toBeInTheDocument();
     expect(screen.getByText(formatShortDate('2026-01-18T22:05:00Z'))).toBeInTheDocument();
     expect(screen.queryByText('Started')).not.toBeInTheDocument();
+  });
+
+  test('media route places share next to favorite before collections', async () => {
+    mockApi({ authenticated: true });
+
+    renderAt('/media/movie/101');
+
+    const favorite = await screen.findByRole('button', { name: 'Favorite' });
+    const share = screen.getByRole('button', { name: 'Share' });
+    const collections = screen.getByRole('button', { name: 'Collections' });
+
+    expect(favorite.compareDocumentPosition(share)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(share.compareDocumentPosition(collections)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
   test('movie media route can log a completed rewatch', async () => {
@@ -235,6 +248,172 @@ describe('catalog routes', () => {
     expect(await screen.findByText(hasText('A bold episode take'))).toBeInTheDocument();
   });
 
+  test('collection detail route renders description and ordered media', async () => {
+    mockApi();
+
+    renderAt('/u/Duck%20Fan/collections/halloween');
+
+    expect(await screen.findByRole('heading', { name: 'Halloween' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Back to collections' })).toHaveAttribute(
+      'href',
+      '/u/Duck%20Fan/collections',
+    );
+    expect(screen.getByText('October watches.')).toBeInTheDocument();
+    expect(screen.getByText('The Quiet Hour')).toBeInTheDocument();
+    expect(screen.getByText('Northwind')).toBeInTheDocument();
+    expect(screen.getByText('The Quiet Hour').compareDocumentPosition(screen.getByText('Northwind'))).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(screen.queryByText(/manual order/i)).not.toBeInTheDocument();
+  });
+
+  test('collection add title results close when search loses focus or clicking outside', async () => {
+    mockApi({ authenticated: true });
+    const user = userEvent.setup();
+
+    renderAt('/u/Duck%20Fan/collections/halloween');
+
+    expect(await screen.findByRole('heading', { name: 'Halloween' })).toBeInTheDocument();
+    const searchInput = screen.getByLabelText('Search titles to add');
+    await user.type(searchInput, 'sherlock');
+
+    expect(await screen.findByText('Sherlock')).toBeInTheDocument();
+    fireEvent.blur(searchInput);
+
+    await waitFor(() => {
+      expect(screen.queryByText('Sherlock')).not.toBeInTheDocument();
+    });
+
+    fireEvent.focus(searchInput);
+    expect(await screen.findByText('Sherlock')).toBeInTheDocument();
+
+    await user.click(screen.getByText('Sherlock'));
+
+    await waitFor(() => {
+      expect(screen.queryByText('Sherlock')).not.toBeInTheDocument();
+    });
+
+    fireEvent.focus(searchInput);
+    expect(await screen.findByText('Sherlock')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('heading', { name: 'Add title' }));
+
+    await waitFor(() => {
+      expect(screen.queryByText('Sherlock')).not.toBeInTheDocument();
+    });
+
+    await user.click(searchInput);
+    expect(await screen.findByText('Sherlock')).toBeInTheDocument();
+  });
+
+  test('collection add title marks existing and newly added media as added', async () => {
+    mockApi({ authenticated: true });
+    const user = userEvent.setup();
+
+    renderAt('/u/Duck%20Fan/collections/halloween');
+
+    expect(await screen.findByRole('heading', { name: 'Halloween' })).toBeInTheDocument();
+    const searchInput = screen.getByLabelText('Search titles to add');
+
+    await user.type(searchInput, 'north');
+    const existingButton = await screen.findByRole('button', { name: 'Added Northwind' });
+    expect(existingButton).toBeDisabled();
+
+    await user.clear(searchInput);
+    await user.type(searchInput, 'sherlock');
+    const addButton = await screen.findByRole('button', { name: 'Add Sherlock' });
+    expect(addButton).toBeEnabled();
+
+    await user.click(addButton);
+
+    const addedButton = await screen.findByRole('button', { name: 'Added Sherlock' });
+    expect(addedButton).toBeDisabled();
+    expect(addedButton).toHaveTextContent('Added');
+  });
+
+  test('collection detail uses horizontal item controls with distinct hover hooks', async () => {
+    mockApi({ authenticated: true });
+
+    renderAt('/u/Duck%20Fan/collections/halloween');
+
+    expect(await screen.findByRole('heading', { name: 'Halloween' })).toBeInTheDocument();
+
+    const left = screen.getByRole('button', { name: 'Move The Quiet Hour left' });
+    const right = screen.getByRole('button', { name: 'Move The Quiet Hour right' });
+    const lastLeft = screen.getByRole('button', { name: 'Move Northwind left' });
+    const lastRight = screen.getByRole('button', { name: 'Move Northwind right' });
+    const remove = screen.getByRole('button', { name: 'Remove The Quiet Hour' });
+
+    expect(left).toBeDisabled();
+    expect(left).toHaveClass('collection-item-control-disabled');
+    expect(right).toBeEnabled();
+    expect(right).not.toHaveClass('collection-item-control-disabled');
+    expect(lastLeft).toBeEnabled();
+    expect(lastLeft).not.toHaveClass('collection-item-control-disabled');
+    expect(lastRight).toBeDisabled();
+    expect(lastRight).toHaveClass('collection-item-control-disabled');
+    expect(left).toHaveClass('collection-item-control-move');
+    expect(right).toHaveClass('collection-item-control-move');
+    expect(remove).toHaveClass('collection-item-control-delete');
+    expect(screen.queryByRole('button', { name: 'Move The Quiet Hour up' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Move The Quiet Hour down' })).not.toBeInTheDocument();
+  });
+
+  test('media page collection picker adds the current media to an existing collection', async () => {
+    mockApi({ authenticated: true });
+    const user = userEvent.setup();
+
+    renderAt('/media/movie/101');
+
+    await user.click(await screen.findByRole('button', { name: 'Collections' }));
+    await user.click(await screen.findByRole('button', { name: 'Add to Halloween' }));
+
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(([input, init]) => {
+          return (
+            requestPath(input) === '/api/collections/collection-1/items' &&
+            init?.method === 'POST' &&
+            typeof init.body === 'string' &&
+            JSON.parse(init.body).mediaType === 'movie' &&
+            JSON.parse(init.body).tmdbId === 101
+          );
+        }),
+      ).toBe(true);
+    });
+  });
+
+  test('media page collection picker can create a collection and add the current media', async () => {
+    mockApi({ authenticated: true });
+    const user = userEvent.setup();
+
+    renderAt('/media/movie/101');
+
+    await user.click(await screen.findByRole('button', { name: 'Collections' }));
+    await user.click(await screen.findByRole('button', { name: 'New collection' }));
+    expect(screen.getByLabelText('Description (Optional)')).toBeInTheDocument();
+    await user.type(screen.getByLabelText('Collection name'), 'Halloween Night');
+    await user.click(screen.getByRole('button', { name: 'Create and add' }));
+
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(([input, init]) => {
+          return (
+            requestPath(input) === '/api/collections' &&
+            init?.method === 'POST' &&
+            typeof init.body === 'string' &&
+            JSON.parse(init.body).name === 'Halloween Night'
+          );
+        }),
+      ).toBe(true);
+      expect(
+        fetchMock.mock.calls.some(([input, init]) => {
+          return requestPath(input) === '/api/collections/collection-2/items' && init?.method === 'POST';
+        }),
+      ).toBe(true);
+    });
+  });
+
   test('person route renders biography and known credits', async () => {
     mockApi();
 
@@ -300,6 +479,38 @@ function mockApi(options: {
   unairedEpisode?: boolean;
   recommendations?: boolean;
 } = {}) {
+  let collections = [
+    {
+      id: 'collection-1',
+      name: 'Halloween',
+      slug: 'halloween',
+      description: 'October watches.',
+      itemCount: 2,
+      previewItems: [
+        {
+          mediaType: 'movie',
+          tmdbId: 101,
+          title: 'The Quiet Hour',
+          releaseYear: 2024,
+          posterPath: '/quiet.jpg',
+          backdropPath: null,
+        },
+        {
+          mediaType: 'tv',
+          tmdbId: 202,
+          title: 'Northwind',
+          releaseYear: 2025,
+          posterPath: '/northwind.jpg',
+          backdropPath: null,
+        },
+      ],
+      createdAt: '2026-05-01T00:00:00Z',
+      updatedAt: '2026-05-01T00:00:00Z',
+      ownedByViewer: options.authenticated ?? false,
+      containsRequestedMedia: false,
+    },
+  ];
+
   fetchMock.mockImplementation(async (input, init) => {
     const requestUrl =
       typeof input === 'string'
@@ -320,6 +531,28 @@ function mockApi(options: {
               title: 'Elaine Vosse',
               profilePath: '/elaine.jpg',
               knownForDepartment: 'Acting',
+            },
+          ],
+          page: 1,
+          size: 1,
+          totalElements: 1,
+          totalPages: 1,
+          last: true,
+        });
+      }
+
+      if (query.includes('sherlock')) {
+        return jsonResponse({
+          content: [
+            {
+              resultType: 'media',
+              id: 303,
+              mediaType: 'tv',
+              title: 'Sherlock',
+              releaseYear: 2010,
+              posterPath: '/sherlock.jpg',
+              rating10: 8.9,
+              communityScore100: 89,
             },
           ],
           page: 1,
@@ -415,6 +648,111 @@ function mockApi(options: {
 
     if (url.pathname === '/api/users/Duck%20Fan/reviews' || url.pathname === '/api/users/Duck Fan/reviews') {
       return jsonResponse(reviewPage());
+    }
+
+    if (url.pathname === '/api/users/Duck%20Fan/collections' || url.pathname === '/api/users/Duck Fan/collections') {
+      return jsonResponse(collections);
+    }
+
+    if (
+      url.pathname === '/api/users/Duck%20Fan/collections/halloween' ||
+      url.pathname === '/api/users/Duck Fan/collections/halloween'
+    ) {
+      return jsonResponse({
+        id: 'collection-1',
+        owner: {
+          id: 'user-1',
+          username: 'Duck Fan',
+          avatarUrl: null,
+        },
+        name: 'Halloween',
+        slug: 'halloween',
+        description: 'October watches.',
+        itemCount: 2,
+        items: [
+          {
+            id: 'item-1',
+            mediaType: 'movie',
+            tmdbId: 101,
+            title: 'The Quiet Hour',
+            releaseYear: 2024,
+            posterPath: '/quiet.jpg',
+            backdropPath: null,
+            position: 0,
+            addedAt: '2026-05-01T00:00:00Z',
+          },
+          {
+            id: 'item-2',
+            mediaType: 'tv',
+            tmdbId: 202,
+            title: 'Northwind',
+            releaseYear: 2025,
+            posterPath: '/northwind.jpg',
+            backdropPath: null,
+            position: 1,
+            addedAt: '2026-05-01T00:00:00Z',
+          },
+        ],
+        createdAt: '2026-05-01T00:00:00Z',
+        updatedAt: '2026-05-01T00:00:00Z',
+        ownedByViewer: options.authenticated ?? false,
+      });
+    }
+
+    if (url.pathname === '/api/collections' && init?.method !== 'POST') {
+      return jsonResponse(collections);
+    }
+
+    if (url.pathname === '/api/collections' && init?.method === 'POST') {
+      const body = typeof init.body === 'string' ? JSON.parse(init.body) : {};
+      const created = {
+        id: 'collection-2',
+        name: body.name,
+        slug: 'halloween-night',
+        description: body.description ?? null,
+        itemCount: 0,
+        previewItems: [],
+        createdAt: '2026-05-02T00:00:00Z',
+        updatedAt: '2026-05-02T00:00:00Z',
+        ownedByViewer: true,
+        containsRequestedMedia: false,
+      };
+      collections = [...collections, created];
+      return jsonResponse(created, 201);
+    }
+
+    if (url.pathname === '/api/collections/collection-1/items' && init?.method === 'POST') {
+      const body = typeof init.body === 'string' ? JSON.parse(init.body) : {};
+      collections = collections.map((collection) =>
+        collection.id === 'collection-1'
+          ? { ...collection, containsRequestedMedia: true, itemCount: collection.itemCount + 1 }
+          : collection,
+      );
+      return jsonResponse({
+        id: body.tmdbId === 303 ? 'item-sherlock' : 'item-existing',
+        mediaType: body.mediaType ?? 'movie',
+        tmdbId: body.tmdbId ?? 101,
+        title: body.tmdbId === 303 ? 'Sherlock' : 'The Quiet Hour',
+        releaseYear: body.tmdbId === 303 ? 2010 : 2024,
+        posterPath: body.tmdbId === 303 ? '/sherlock.jpg' : '/quiet.jpg',
+        backdropPath: null,
+        position: 2,
+        addedAt: '2026-05-02T00:00:00Z',
+      });
+    }
+
+    if (url.pathname === '/api/collections/collection-2/items' && init?.method === 'POST') {
+      return jsonResponse({
+        id: 'item-new',
+        mediaType: 'movie',
+        tmdbId: 101,
+        title: 'The Quiet Hour',
+        releaseYear: 2024,
+        posterPath: '/quiet.jpg',
+        backdropPath: null,
+        position: 0,
+        addedAt: '2026-05-02T00:00:00Z',
+      });
     }
 
     if (url.pathname === '/api/media/trending') {

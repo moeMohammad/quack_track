@@ -58,6 +58,7 @@ public class SecurityConfig {
                         .requestMatchers("/api/posts/**").authenticated()
                         .requestMatchers("/api/notifications/**").authenticated()
                         .requestMatchers("/api/recommendations/**").authenticated()
+                        .requestMatchers("/api/collections/**").authenticated()
                         .requestMatchers("/api/auth/me", "/api/auth/logout").authenticated()
                         .requestMatchers("/api/profile-media/**").authenticated()
                         .requestMatchers("/api/library/**").authenticated()
@@ -65,6 +66,8 @@ public class SecurityConfig {
                                 org.springframework.http.HttpMethod.GET,
                                 "/api/users",
                                 "/api/users/*",
+                                "/api/users/*/collections",
+                                "/api/users/*/collections/*",
                                 "/api/users/*/reviews",
                                 "/api/users/*/library",
                                 "/api/users/*/following",

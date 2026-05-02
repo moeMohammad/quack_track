@@ -28,6 +28,7 @@ import { isEpisodeUnaired } from '../library/airDates';
 import { ReviewSection } from '../reviews/ReviewSection';
 import type { LibraryStatus } from '../library/api';
 import type { MediaType } from '../types';
+import { CollectionPickerDialog } from '../collections/CollectionPickerDialog';
 
 const STATUS_OPTIONS: Array<{ value: LibraryStatus; label: string }> = [
   { value: 'watching', label: 'Watching' },
@@ -57,6 +58,7 @@ export function MediaPage() {
 
   const me = useMe();
   const loggedIn = Boolean(me.data);
+  const [collectionsOpen, setCollectionsOpen] = useState(false);
 
   const detailQuery = useMediaDetail(mediaType, tmdbId);
   const detail = detailQuery.data;
@@ -386,7 +388,8 @@ export function MediaPage() {
 
               <div
                 style={{
-                  display: 'flex',
+                  display: 'grid',
+                  gridTemplateColumns: loggedIn ? 'minmax(0, 1fr) 42px' : '1fr',
                   gap: 6,
                   marginTop: loggedIn ? 8 : 0,
                 }}
@@ -396,7 +399,7 @@ export function MediaPage() {
                     className="btn"
                     onClick={() => favoriteMutation.mutate()}
                     style={{
-                      flex: 1,
+                      minWidth: 0,
                       justifyContent: 'center',
                       color: isFavorite ? 'var(--accent)' : undefined,
                     }}
@@ -410,7 +413,11 @@ export function MediaPage() {
                 <button
                   className="btn"
                   onClick={handleShare}
-                  style={loggedIn ? { padding: '9px 10px' } : { flex: 1, justifyContent: 'center' }}
+                  style={
+                    loggedIn
+                      ? { padding: '9px 10px', width: 42, justifyContent: 'center' }
+                      : { justifyContent: 'center' }
+                  }
                   aria-label="Share"
                 >
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -418,6 +425,17 @@ export function MediaPage() {
                   </svg>
                   {!loggedIn && <span style={{ marginLeft: 6 }}>Share</span>}
                 </button>
+                {loggedIn && (
+                  <button
+                    className="btn"
+                    type="button"
+                    onClick={() => setCollectionsOpen(true)}
+                    style={{ gridColumn: '1 / -1', justifyContent: 'center', minWidth: 0 }}
+                  >
+                    <FolderIcon />
+                    Collections
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1012,7 +1030,24 @@ export function MediaPage() {
           </main>
         </div>
       </div>
+      {loggedIn && (
+        <CollectionPickerDialog
+          open={collectionsOpen}
+          mediaType={mediaType}
+          tmdbId={tmdbId}
+          title={detail.title}
+          onClose={() => setCollectionsOpen(false)}
+        />
+      )}
     </div>
+  );
+}
+
+function FolderIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
+    </svg>
   );
 }
 

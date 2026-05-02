@@ -34,13 +34,14 @@ import {
   type ProfileMediaSlot,
 } from '../profile/api';
 import { ProfileMediaEditor } from '../profile/ProfileMediaEditor';
+import { CollectionsTab } from '../collections/CollectionsTab';
 
 const BIO_MAX_LENGTH = 280;
 const ACCEPTED_PROFILE_MEDIA_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
-export type ProfileTab = 'overview' | 'shows' | 'movies' | 'stats' | 'social' | 'reviews';
+export type ProfileTab = 'overview' | 'shows' | 'movies' | 'collections' | 'stats' | 'social' | 'reviews';
 
-const PROFILE_TABS: ProfileTab[] = ['overview', 'shows', 'movies', 'stats', 'social', 'reviews'];
+const PROFILE_TABS: ProfileTab[] = ['overview', 'shows', 'movies', 'collections', 'stats', 'social', 'reviews'];
 
 const JOINED_FORMAT = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' });
 const SHORT_DATE_FORMAT = new Intl.DateTimeFormat(undefined, {
@@ -425,6 +426,7 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
         {tab === 'overview' && <OverviewTab onNav={onNav} username={targetUsername} isSelf={isSelf} />}
         {tab === 'shows' && <ShowListTab onNav={onNav} username={targetUsername} isSelf={isSelf} />}
         {tab === 'movies' && <ShowListTab onNav={onNav} username={targetUsername} isSelf={isSelf} moviesOnly />}
+        {tab === 'collections' && <CollectionsTab onNav={onNav} username={targetUsername} isSelf={isSelf} />}
         {tab === 'stats' && <StatsTab onNav={onNav} username={targetUsername} />}
         {tab === 'social' && <SocialTab username={targetUsername} isSelf={isSelf} />}
         {tab === 'reviews' && <ReviewsTab username={targetUsername} />}

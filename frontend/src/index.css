@@ -165,6 +165,43 @@ img {
   background: var(--bg-hover);
 }
 
+.collection-item-control {
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.collection-item-control-disabled,
+.collection-item-control:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+  color: var(--text-mute);
+}
+
+.collection-item-control-disabled:hover,
+.collection-item-control:disabled:hover {
+  background: var(--bg-card);
+  border-color: var(--border);
+  color: var(--text-mute);
+}
+
+.collection-item-control-move:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-hover));
+  border-color: color-mix(in srgb, var(--accent) 46%, var(--border));
+  color: var(--accent-soft);
+}
+
+.collection-item-control-delete:hover:not(:disabled) {
+  background: color-mix(in srgb, #ef4444 16%, var(--bg-hover));
+  border-color: color-mix(in srgb, #ef4444 48%, var(--border));
+  color: #fca5a5;
+}
+
+[data-theme='light'] .collection-item-control-delete:hover:not(:disabled) {
+  color: #b91c1c;
+}
+
 .pill {
   display: inline-flex;
   align-items: center;

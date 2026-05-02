@@ -16,6 +16,7 @@ import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { SocialPage } from './pages/SocialPage';
 import { PostPage } from './pages/PostPage';
 import { NotificationsPage } from './pages/NotificationsPage';
+import { CollectionPage } from './collections/CollectionPage';
 import { useMe } from './auth/queryHooks';
 
 const STORAGE_THEME = 'qt-theme';
@@ -26,6 +27,7 @@ function pageForPath(pathname: string): PageId {
   if (pathname.startsWith('/profile/shows')) return 'shows';
   if (pathname.startsWith('/profile/movies')) return 'movies';
   if (pathname === '/profile' || pathname.startsWith('/profile/')) return 'profile';
+  if (pathname.startsWith('/u/')) return 'profile';
   if (pathname === '/browse') return 'browse';
   if (pathname === '/social') return 'social';
   if (pathname === '/notifications') return 'notifications';
@@ -130,6 +132,7 @@ function App() {
         />
         <Route path="/profile/:tab" element={<ProfileTabRoute onNav={nav} requireAuth />} />
         <Route path="/u/:username" element={<UserProfileRoute onNav={nav} />} />
+        <Route path="/u/:username/collections/:collectionSlug" element={<CollectionPage />} />
         <Route path="/u/:username/:tab" element={<UserProfileRoute onNav={nav} />} />
         <Route path="/shows" element={<Navigate to="/profile/shows" replace />} />
         <Route path="/movies" element={<Navigate to="/profile/movies" replace />} />

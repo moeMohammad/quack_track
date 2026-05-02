@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.quacktrack.dto.response.UserSummaryResponse;
 import com.quacktrack.repository.UserRepository;
+import com.quacktrack.service.CollectionService;
 import com.quacktrack.service.LibraryService;
 import com.quacktrack.service.ReviewService;
 import com.quacktrack.service.UserProfileService;
@@ -79,7 +80,8 @@ class UserControllerTest {
                         userProfileService,
                         mock(LibraryService.class),
                         mock(ReviewService.class),
-                        mock(UserRepository.class)
+                        mock(UserRepository.class),
+                        mock(CollectionService.class)
                 ))
                 .build();
     }

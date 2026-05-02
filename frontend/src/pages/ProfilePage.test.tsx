@@ -134,6 +134,26 @@ describe('ProfilePage media editing', () => {
     expect(screen.queryByRole('button', { name: 'Message' })).not.toBeInTheDocument();
   });
 
+  test('profile collections tab renders folder cards with collection links', async () => {
+    renderProfilePage({ tab: 'collections' });
+
+    const folder = await screen.findByRole('link', { name: /Halloween/i });
+
+    expect(folder).toHaveAttribute('href', '/u/duckfan/collections/halloween');
+    expect(screen.getByText('3 titles')).toBeInTheDocument();
+  });
+
+  test('owners can open the collection create form from their profile', async () => {
+    const user = userEvent.setup();
+
+    renderProfilePage({ tab: 'collections' });
+
+    await user.click(await screen.findByRole('button', { name: 'New collection' }));
+
+    expect(screen.getByLabelText('Collection name')).toBeInTheDocument();
+    expect(screen.getByLabelText('Description (Optional)')).toBeInTheDocument();
+  });
+
   test('shows season start and finish dates in the expanded shows list view', async () => {
     const user = userEvent.setup();
     mockProfileApi({
@@ -427,7 +447,45 @@ function mockProfileApi(options: { library?: unknown[] } = {}) {
       return jsonResponse(library);
     }
 
+    if (url.pathname === '/api/users/duckfan/collections') {
+      return jsonResponse([
+        {
+          id: 'collection-1',
+          name: 'Halloween',
+          slug: 'halloween',
+          description: 'October watches.',
+          itemCount: 3,
+          previewItems: [
+            {
+              mediaType: 'movie',
+              tmdbId: 101,
+              title: 'The Quiet Hour',
+              releaseYear: 2024,
+              posterPath: '/quiet.jpg',
+              backdropPath: null,
+            },
+            {
+              mediaType: 'tv',
+              tmdbId: 202,
+              title: 'Northwind',
+              releaseYear: 2025,
+              posterPath: '/northwind.jpg',
+              backdropPath: null,
+            },
+          ],
+          createdAt: '2026-05-01T00:00:00Z',
+          updatedAt: '2026-05-01T00:00:00Z',
+          ownedByViewer: true,
+          containsRequestedMedia: null,
+        },
+      ]);
+    }
+
     if (url.pathname === '/api/users/goosefan/library') {
+      return jsonResponse([]);
+    }
+
+    if (url.pathname === '/api/users/goosefan/collections') {
       return jsonResponse([]);
     }
 

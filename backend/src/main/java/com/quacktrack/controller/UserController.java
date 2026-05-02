@@ -1,6 +1,8 @@
 package com.quacktrack.controller;
 
 import com.quacktrack.dto.response.LibraryItemDetailResponse;
+import com.quacktrack.dto.response.CollectionDetailResponse;
+import com.quacktrack.dto.response.CollectionSummaryResponse;
 import com.quacktrack.dto.response.PagedResponse;
 import com.quacktrack.dto.response.ReviewResponse;
 import com.quacktrack.dto.response.UserProfileResponse;
@@ -10,6 +12,7 @@ import com.quacktrack.entity.enums.LibraryStatus;
 import com.quacktrack.entity.enums.MediaKind;
 import com.quacktrack.repository.UserRepository;
 import com.quacktrack.security.SessionPrincipal;
+import com.quacktrack.service.CollectionService;
 import com.quacktrack.service.LibraryService;
 import com.quacktrack.service.ReviewService;
 import com.quacktrack.service.UserProfileService;
@@ -34,17 +37,20 @@ public class UserController {
     private final LibraryService libraryService;
     private final ReviewService reviewService;
     private final UserRepository userRepository;
+    private final CollectionService collectionService;
 
     public UserController(
             UserProfileService userProfileService,
             LibraryService libraryService,
             ReviewService reviewService,
-            UserRepository userRepository
+            UserRepository userRepository,
+            CollectionService collectionService
     ) {
         this.userProfileService = userProfileService;
         this.libraryService = libraryService;
         this.reviewService = reviewService;
         this.userRepository = userRepository;
+        this.collectionService = collectionService;
     }
 
     @GetMapping
@@ -75,6 +81,23 @@ public class UserController {
             Authentication authentication
     ) {
         return reviewService.listUserReviews(viewerIdOrNull(authentication), username, page, size);
+    }
+
+    @GetMapping("/{username}/collections")
+    public List<CollectionSummaryResponse> getCollections(
+            @PathVariable String username,
+            Authentication authentication
+    ) {
+        return collectionService.listUserCollections(username, viewerIdOrNull(authentication));
+    }
+
+    @GetMapping("/{username}/collections/{slug}")
+    public CollectionDetailResponse getCollection(
+            @PathVariable String username,
+            @PathVariable String slug,
+            Authentication authentication
+    ) {
+        return collectionService.getUserCollection(username, slug, viewerIdOrNull(authentication));
     }
 
     @PostMapping("/{username}/follow")
