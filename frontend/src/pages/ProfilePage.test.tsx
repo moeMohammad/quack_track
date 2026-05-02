@@ -233,6 +233,59 @@ describe('ProfilePage media editing', () => {
     expect(screen.getByText('2 rewatches')).toBeInTheDocument();
   });
 
+  test('removes planning shows from your shows list', async () => {
+    const user = userEvent.setup();
+    mockProfileApi({
+      library: [
+        {
+          mediaType: 'tv',
+          tmdbId: 303,
+          title: 'Sky Harbor',
+          releaseYear: 2026,
+          posterPath: '/sky-harbor.jpg',
+          backdropPath: null,
+          rating10: null,
+          status: 'planning',
+          favorite: false,
+          score: null,
+          startedAt: null,
+          completedAt: null,
+          lastInteractedAt: '2026-01-18T22:05:00Z',
+          watchedEpisodeCount: 0,
+          rewatches: 0,
+          activeRewatch: null,
+          genres: [],
+          seasons: [],
+        },
+      ],
+    });
+
+    renderProfilePage({ tab: 'shows' });
+
+    await user.click(await screen.findByRole('button', { name: 'List view' }));
+    await user.click(await screen.findByRole('button', { name: 'Remove Sky Harbor from planning' }));
+
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(([input, init]) => {
+          const requestUrl =
+            typeof input === 'string'
+              ? input
+              : input instanceof URL
+                ? input.toString()
+                : input.url;
+          return (
+            new URL(requestUrl, 'http://localhost').pathname === '/api/library/tv/303' &&
+            init?.method === 'DELETE'
+          );
+        }),
+      ).toBe(true);
+    });
+    await waitFor(() => {
+      expect(screen.queryByText('Sky Harbor')).not.toBeInTheDocument();
+    });
+  });
+
   test('overview score distribution counts whole-title ratings and shows hover count', async () => {
     const user = userEvent.setup();
     mockProfileApi({
@@ -291,7 +344,9 @@ function renderProfilePage(props: Partial<ComponentProps<typeof ProfilePage>> = 
 }
 
 function mockProfileApi(options: { library?: unknown[] } = {}) {
-  fetchMock.mockImplementation(async (input) => {
+  let library = [...(options.library ?? [])];
+
+  fetchMock.mockImplementation(async (input, init) => {
     const requestUrl =
       typeof input === 'string'
         ? input
@@ -299,6 +354,9 @@ function mockProfileApi(options: { library?: unknown[] } = {}) {
           ? input.toString()
           : input.url;
     const url = new URL(requestUrl, 'http://localhost');
+    const requestMethod =
+      init?.method ??
+      (typeof input === 'object' && input !== null && 'method' in input ? input.method : 'GET');
 
     if (url.pathname === '/api/auth/me') {
       return jsonResponse({
@@ -366,7 +424,7 @@ function mockProfileApi(options: { library?: unknown[] } = {}) {
     }
 
     if (url.pathname === '/api/users/duckfan/library') {
-      return jsonResponse(options.library ?? []);
+      return jsonResponse(library);
     }
 
     if (url.pathname === '/api/users/goosefan/library') {
@@ -391,6 +449,17 @@ function mockProfileApi(options: { library?: unknown[] } = {}) {
           avatarUrl: null,
         },
       ]);
+    }
+
+    const deleteLibraryMatch = url.pathname.match(/^\/api\/library\/([^/]+)\/(\d+)$/);
+    if (deleteLibraryMatch && requestMethod === 'DELETE') {
+      const [, mediaType, tmdbIdRaw] = deleteLibraryMatch;
+      const tmdbId = Number(tmdbIdRaw);
+      library = library.filter((entry) => {
+        const item = entry as { mediaType?: string; tmdbId?: number };
+        return item.mediaType !== mediaType || item.tmdbId !== tmdbId;
+      });
+      return new Response(null, { status: 204 });
     }
 
     throw new Error(`Unhandled request: ${url.pathname}${url.search}`);

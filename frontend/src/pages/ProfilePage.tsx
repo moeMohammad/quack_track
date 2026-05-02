@@ -17,6 +17,7 @@ import type { FeedItem } from '../feed/api';
 import {
   useMarkNextEpisode,
   useNextAiredEpisode,
+  useRemoveLibraryItem,
   useUpsertLibraryItem,
   useUserLibrary,
 } from '../library/queryHooks';
@@ -1167,6 +1168,7 @@ function LibraryListRow({
   const upsert = useUpsertLibraryItem(entry.mediaType, entry.tmdbId);
   const kind = posterButtonKind(entry, canMarkNext);
   const showMarkButton = kind !== 'none';
+  const showRemoveFromPlanning = canMarkNext && entry.status === 'planning';
   const isTvPlusButton = kind === 'tv-next';
   const isMovieCheckButton = kind === 'movie-complete';
 
@@ -1306,6 +1308,7 @@ function LibraryListRow({
                 )}
               </button>
             )}
+            {showRemoveFromPlanning && <RemoveFromPlanningButton entry={entry} />}
           </div>
         </td>
         {!showsSeasons && (
@@ -1328,6 +1331,81 @@ function LibraryListRow({
         </tr>
       )}
     </>
+  );
+}
+
+function RemoveFromPlanningButton({
+  entry,
+  variant = 'list',
+}: {
+  entry: LibraryEntryDetail;
+  variant?: 'list' | 'poster';
+}) {
+  const remove = useRemoveLibraryItem(entry.mediaType, entry.tmdbId);
+  const isPoster = variant === 'poster';
+  const baseBackground = isPoster ? 'rgba(0,0,0,0.55)' : 'transparent';
+  const baseBorder = isPoster ? 'rgba(255,255,255,0.35)' : 'var(--border)';
+  const baseColor = isPoster ? '#fff' : 'var(--text-dim)';
+
+  const onRemove = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    remove.mutate(undefined, {
+      onError: (err) => {
+        window.alert(err instanceof Error ? err.message : 'Could not remove from planning');
+      },
+    });
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={onRemove}
+      disabled={remove.isPending}
+      title="Remove from planning"
+      aria-label={`Remove ${entry.title} from planning`}
+      style={{
+        width: isPoster ? 26 : 22,
+        height: isPoster ? 26 : 22,
+        borderRadius: isPoster ? 6 : 5,
+        border: `1px solid ${baseBorder}`,
+        background: baseBackground,
+        color: baseColor,
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        cursor: remove.isPending ? 'wait' : 'pointer',
+        opacity: remove.isPending ? 0.55 : 1,
+      }}
+      onMouseEnter={(e) => {
+        if (remove.isPending) return;
+        e.currentTarget.style.background = '#ef4444';
+        e.currentTarget.style.color = '#fff';
+        e.currentTarget.style.borderColor = '#ef4444';
+      }}
+      onMouseLeave={(e) => {
+        e.currentTarget.style.background = baseBackground;
+        e.currentTarget.style.color = baseColor;
+        e.currentTarget.style.borderColor = baseBorder;
+      }}
+    >
+      <svg
+        width={isPoster ? 12 : 10}
+        height={isPoster ? 12 : 10}
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d="M3 6h18" />
+        <path d="M8 6V4h8v2" />
+        <path d="M19 6l-1 14H6L5 6" />
+        <path d="M10 11v5" />
+        <path d="M14 11v5" />
+      </svg>
+    </button>
   );
 }
 
@@ -1453,11 +1531,13 @@ function LibraryPoster({
   const markNext = useMarkNextEpisode(entry.mediaType, entry.tmdbId);
   const upsert = useUpsertLibraryItem(entry.mediaType, entry.tmdbId);
   const kind = posterButtonKind(entry, canMarkNext);
+  const showMarkButton = kind !== 'none';
+  const showRemoveFromPlanning = canMarkNext && entry.status === 'planning';
   const isTvPlusButton = kind === 'tv-next';
   const isMovieCheckButton = kind === 'movie-complete';
-  const showOverlay = kind !== 'none';
+  const showOverlay = showMarkButton || showRemoveFromPlanning;
 
-  const nextAired = useNextAiredEpisode(entry.mediaType, entry.tmdbId, showOverlay);
+  const nextAired = useNextAiredEpisode(entry.mediaType, entry.tmdbId, showMarkButton);
   const lastWatched = nextAired.data?.lastWatched ?? null;
   const currentLabel = lastWatched
     ? `S${lastWatched.seasonNumber}E${lastWatched.episodeNumber}`
@@ -1546,59 +1626,64 @@ function LibraryPoster({
                     ? '…'
                     : currentLabel ?? 'Not started'}
               </div>
-              <button
-                type="button"
-                onClick={onMark}
-                disabled={buttonDisabled}
-                title={
-                  isMovieCheckButton
-                    ? !canAdvance && !checking
-                      ? 'Not released yet'
-                      : 'Mark as completed'
-                    : !canAdvance && !checking && lastWatched != null
-                      ? 'No new episodes aired yet'
-                      : 'Mark next episode'
-                }
-                aria-label={isMovieCheckButton ? 'Mark completed' : 'Mark next episode'}
-                style={{
-                  width: 26,
-                  height: 26,
-                  borderRadius: 6,
-                  border: '1px solid rgba(255,255,255,0.35)',
-                  background: 'rgba(0,0,0,0.55)',
-                  color: '#fff',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  cursor: buttonDisabled
-                    ? !canAdvance && !checking
-                      ? 'not-allowed'
-                      : 'wait'
-                    : 'pointer',
-                  opacity: buttonDisabled ? 0.5 : 1,
-                }}
-                onMouseEnter={(e) => {
-                  if (buttonDisabled) return;
-                  e.currentTarget.style.background = 'var(--accent)';
-                  e.currentTarget.style.color = '#1a1409';
-                  e.currentTarget.style.borderColor = 'var(--accent)';
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.background = 'rgba(0,0,0,0.55)';
-                  e.currentTarget.style.color = '#fff';
-                  e.currentTarget.style.borderColor = 'rgba(255,255,255,0.35)';
-                }}
-              >
-                {isMovieCheckButton ? (
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
-                    <path d="m5 12 5 5L20 7" />
-                  </svg>
-                ) : (
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
-                    <path d="M12 5v14M5 12h14" />
-                  </svg>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                {showMarkButton && (
+                  <button
+                    type="button"
+                    onClick={onMark}
+                    disabled={buttonDisabled}
+                    title={
+                      isMovieCheckButton
+                        ? !canAdvance && !checking
+                          ? 'Not released yet'
+                          : 'Mark as completed'
+                        : !canAdvance && !checking && lastWatched != null
+                          ? 'No new episodes aired yet'
+                          : 'Mark next episode'
+                    }
+                    aria-label={isMovieCheckButton ? 'Mark completed' : 'Mark next episode'}
+                    style={{
+                      width: 26,
+                      height: 26,
+                      borderRadius: 6,
+                      border: '1px solid rgba(255,255,255,0.35)',
+                      background: 'rgba(0,0,0,0.55)',
+                      color: '#fff',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      cursor: buttonDisabled
+                        ? !canAdvance && !checking
+                          ? 'not-allowed'
+                          : 'wait'
+                        : 'pointer',
+                      opacity: buttonDisabled ? 0.5 : 1,
+                    }}
+                    onMouseEnter={(e) => {
+                      if (buttonDisabled) return;
+                      e.currentTarget.style.background = 'var(--accent)';
+                      e.currentTarget.style.color = '#1a1409';
+                      e.currentTarget.style.borderColor = 'var(--accent)';
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.background = 'rgba(0,0,0,0.55)';
+                      e.currentTarget.style.color = '#fff';
+                      e.currentTarget.style.borderColor = 'rgba(255,255,255,0.35)';
+                    }}
+                  >
+                    {isMovieCheckButton ? (
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
+                        <path d="m5 12 5 5L20 7" />
+                      </svg>
+                    ) : (
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
+                        <path d="M12 5v14M5 12h14" />
+                      </svg>
+                    )}
+                  </button>
                 )}
-              </button>
+                {showRemoveFromPlanning && <RemoveFromPlanningButton entry={entry} variant="poster" />}
+              </div>
             </div>
           </div>
         )}

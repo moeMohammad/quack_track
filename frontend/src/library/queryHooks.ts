@@ -22,6 +22,7 @@ import {
   logMovieRewatch,
   markNextEpisode,
   peekNextEpisode,
+  removeLibraryItem,
   setRewatchEpisodeWatched,
   setEpisodeWatched,
   startSeasonRewatch,
@@ -176,6 +177,32 @@ export function useUpsertLibraryItem(mediaType: MediaType, tmdbId: number) {
     },
     onSuccess: (data) => {
       qc.setQueryData(key, data);
+      qc.invalidateQueries({ queryKey: ['catalog', 'detail', mediaType, tmdbId] });
+      invalidateUserDerived(qc, me.data?.username ?? null);
+    },
+  });
+}
+
+export function useRemoveLibraryItem(mediaType: MediaType, tmdbId: number) {
+  const qc = useQueryClient();
+  const me = useMe();
+  const key = libraryKey(mediaType, tmdbId);
+  return useMutation({
+    mutationFn: () => removeLibraryItem(mediaType, tmdbId),
+    onSuccess: () => {
+      const previous = qc.getQueryData<LibraryItem>(key);
+      if (previous) {
+        qc.setQueryData<LibraryItem>(key, {
+          mediaType,
+          tmdbId,
+          status: null,
+          favorite: false,
+          score: null,
+          startedAt: null,
+          completedAt: null,
+          rewatches: 0,
+        });
+      }
       qc.invalidateQueries({ queryKey: ['catalog', 'detail', mediaType, tmdbId] });
       invalidateUserDerived(qc, me.data?.username ?? null);
     },
