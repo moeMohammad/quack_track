@@ -5,7 +5,9 @@ import com.quacktrack.dto.response.ProfileMediaUploadResponse;
 import com.quacktrack.entity.UserEntity;
 import com.quacktrack.repository.UserRepository;
 import java.time.Duration;
+import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
@@ -96,6 +98,30 @@ public class ProfileMediaService {
         }
 
         return savedUser;
+    }
+
+    public void deleteManagedProfileMedia(UserEntity user) {
+        Set<String> objectKeys = new LinkedHashSet<>();
+        String avatarKey = managedKeyFromPublicUrl(user.getAvatarUrl());
+        String bannerKey = managedKeyFromPublicUrl(user.getBannerUrl());
+        if (avatarKey != null) {
+            objectKeys.add(avatarKey);
+        }
+        if (bannerKey != null) {
+            objectKeys.add(bannerKey);
+        }
+
+        for (String objectKey : objectKeys) {
+            try {
+                storageClient.deleteObject(objectKey);
+            } catch (RuntimeException exception) {
+                throw new ResponseStatusException(
+                        HttpStatus.SERVICE_UNAVAILABLE,
+                        "Could not delete profile media",
+                        exception
+                );
+            }
+        }
     }
 
     private void requireWebp(String contentType) {

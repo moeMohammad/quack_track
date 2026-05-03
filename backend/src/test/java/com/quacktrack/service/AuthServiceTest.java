@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.quacktrack.config.AuthProperties;
@@ -13,8 +15,11 @@ import com.quacktrack.entity.UserCredentialEntity;
 import com.quacktrack.entity.UserEntity;
 import com.quacktrack.repository.UserCredentialRepository;
 import com.quacktrack.repository.UserRepository;
+import java.util.Optional;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
 
 class AuthServiceTest {
@@ -27,7 +32,8 @@ class AuthServiceTest {
                 userRepository,
                 credentialRepository,
                 new BCryptPasswordEncoder(),
-                new AuthProperties("qt_session", "", false, "Lax", 14, "pepper")
+                new AuthProperties("qt_session", "", false, "Lax", 14, "pepper"),
+                mock(ProfileMediaService.class)
         );
 
         when(userRepository.existsByEmailIgnoreCase("duck@example.com")).thenReturn(false);
@@ -38,11 +44,42 @@ class AuthServiceTest {
         UserEntity response = authService.register(new RegisterRequest(
                 "duck@example.com",
                 "Duck Fan",
-                "Password123!"
+                "Password123!",
+                true,
+                true
         ));
 
         assertEquals("duck@example.com", response.getEmail());
         assertEquals("Duck Fan", response.getUsername());
+        org.junit.jupiter.api.Assertions.assertNotNull(response.getAgeConfirmedAt());
+        org.junit.jupiter.api.Assertions.assertNotNull(response.getTermsAcceptedAt());
+    }
+
+    @Test
+    void registerRejectsMissingLegalAcknowledgements() {
+        AuthService authService = new AuthService(
+                mock(UserRepository.class),
+                mock(UserCredentialRepository.class),
+                new BCryptPasswordEncoder(),
+                new AuthProperties("qt_session", "", false, "Lax", 14, "pepper"),
+                mock(ProfileMediaService.class)
+        );
+
+        assertThrows(ResponseStatusException.class, () -> authService.register(new RegisterRequest(
+                "duck@example.com",
+                "Duck Fan",
+                "Password123!",
+                false,
+                true
+        )));
+
+        assertThrows(ResponseStatusException.class, () -> authService.register(new RegisterRequest(
+                "duck@example.com",
+                "Duck Fan",
+                "Password123!",
+                true,
+                false
+        )));
     }
 
     @Test
@@ -54,7 +91,8 @@ class AuthServiceTest {
                 userRepository,
                 credentialRepository,
                 encoder,
-                new AuthProperties("qt_session", "", false, "Lax", 14, "pepper")
+                new AuthProperties("qt_session", "", false, "Lax", 14, "pepper"),
+                mock(ProfileMediaService.class)
         );
 
         UserEntity user = new UserEntity("duck@example.com", "Duck Fan", "", null, null);
@@ -64,5 +102,61 @@ class AuthServiceTest {
         ));
 
         assertThrows(ResponseStatusException.class, () -> authService.login(new LoginRequest("duck@example.com", "wrong-password")));
+    }
+
+    @Test
+    void deleteAccountRejectsWrongPassword() {
+        UserRepository userRepository = mock(UserRepository.class);
+        UserCredentialRepository credentialRepository = mock(UserCredentialRepository.class);
+        BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
+        ProfileMediaService profileMediaService = mock(ProfileMediaService.class);
+        AuthService authService = new AuthService(
+                userRepository,
+                credentialRepository,
+                encoder,
+                new AuthProperties("qt_session", "", false, "Lax", 14, "pepper"),
+                profileMediaService
+        );
+
+        UUID userId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+        UserEntity user = new UserEntity("duck@example.com", "Duck Fan", "", null, null);
+        ReflectionTestUtils.setField(user, "id", userId);
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        when(credentialRepository.findById(userId)).thenReturn(Optional.of(
+                new UserCredentialEntity(user, encoder.encode("CorrectPassword123!pepper"))
+        ));
+
+        assertThrows(ResponseStatusException.class, () -> authService.deleteAccount(userId, "wrong-password"));
+
+        verify(profileMediaService, never()).deleteManagedProfileMedia(any());
+        verify(userRepository, never()).delete(any());
+    }
+
+    @Test
+    void deleteAccountDeletesManagedProfileMediaBeforeUser() {
+        UserRepository userRepository = mock(UserRepository.class);
+        UserCredentialRepository credentialRepository = mock(UserCredentialRepository.class);
+        BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
+        ProfileMediaService profileMediaService = mock(ProfileMediaService.class);
+        AuthService authService = new AuthService(
+                userRepository,
+                credentialRepository,
+                encoder,
+                new AuthProperties("qt_session", "", false, "Lax", 14, "pepper"),
+                profileMediaService
+        );
+
+        UUID userId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+        UserEntity user = new UserEntity("duck@example.com", "Duck Fan", "", null, null);
+        ReflectionTestUtils.setField(user, "id", userId);
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        when(credentialRepository.findById(userId)).thenReturn(Optional.of(
+                new UserCredentialEntity(user, encoder.encode("CorrectPassword123!pepper"))
+        ));
+
+        authService.deleteAccount(userId, "CorrectPassword123!");
+
+        verify(profileMediaService).deleteManagedProfileMedia(user);
+        verify(userRepository).delete(user);
     }
 }

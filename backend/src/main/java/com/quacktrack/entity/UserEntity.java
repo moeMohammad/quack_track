@@ -38,6 +38,12 @@ public class UserEntity {
     @Column(name = "is_active", nullable = false)
     private boolean active = true;
 
+    @Column(name = "age_confirmed_at")
+    private OffsetDateTime ageConfirmedAt;
+
+    @Column(name = "terms_accepted_at")
+    private OffsetDateTime termsAcceptedAt;
+
     @Column(name = "created_at", nullable = false)
     private OffsetDateTime createdAt;
 
@@ -102,6 +108,22 @@ public class UserEntity {
 
     public void setBannerUrl(String bannerUrl) {
         this.bannerUrl = bannerUrl;
+    }
+
+    public OffsetDateTime getAgeConfirmedAt() {
+        return ageConfirmedAt;
+    }
+
+    public void setAgeConfirmedAt(OffsetDateTime ageConfirmedAt) {
+        this.ageConfirmedAt = ageConfirmedAt;
+    }
+
+    public OffsetDateTime getTermsAcceptedAt() {
+        return termsAcceptedAt;
+    }
+
+    public void setTermsAcceptedAt(OffsetDateTime termsAcceptedAt) {
+        this.termsAcceptedAt = termsAcceptedAt;
     }
 
     public boolean isActive() {

@@ -413,6 +413,16 @@ export function Navbar({ current, onNav, theme, onToggleTheme }: Props) {
                   </button>
                   <button
                     role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      navigate('/settings/account');
+                    }}
+                    style={menuItemStyle}
+                  >
+                    Account settings
+                  </button>
+                  <button
+                    role="menuitem"
                     disabled={logoutMutation.isPending}
                     onClick={() => {
                       logoutMutation.mutate(undefined, {

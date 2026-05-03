@@ -9,6 +9,7 @@ import com.quacktrack.entity.UserCredentialEntity;
 import com.quacktrack.entity.UserEntity;
 import com.quacktrack.repository.UserCredentialRepository;
 import com.quacktrack.repository.UserRepository;
+import java.time.OffsetDateTime;
 import java.util.Locale;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -24,17 +25,20 @@ public class AuthService {
     private final UserCredentialRepository credentialRepository;
     private final PasswordEncoder passwordEncoder;
     private final AuthProperties authProperties;
+    private final ProfileMediaService profileMediaService;
 
     public AuthService(
             UserRepository userRepository,
             UserCredentialRepository credentialRepository,
             PasswordEncoder passwordEncoder,
-            AuthProperties authProperties
+            AuthProperties authProperties,
+            ProfileMediaService profileMediaService
     ) {
         this.userRepository = userRepository;
         this.credentialRepository = credentialRepository;
         this.passwordEncoder = passwordEncoder;
         this.authProperties = authProperties;
+        this.profileMediaService = profileMediaService;
     }
 
     public UserEntity register(RegisterRequest request) {
@@ -45,6 +49,14 @@ public class AuthService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Username must be 3-30 characters");
         }
 
+        if (!Boolean.TRUE.equals(request.ageConfirmed())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "You must confirm you are at least 16 years old");
+        }
+
+        if (!Boolean.TRUE.equals(request.acceptedTerms())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "You must accept the Terms of Service");
+        }
+
         if (userRepository.existsByEmailIgnoreCase(normalizedEmail)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Email is already in use");
         }
@@ -53,13 +65,17 @@ public class AuthService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Username is already taken");
         }
 
-        UserEntity user = userRepository.save(new UserEntity(
+        UserEntity user = new UserEntity(
                 normalizedEmail,
                 normalizedUsername,
                 "",
                 null,
                 null
-        ));
+        );
+        OffsetDateTime now = OffsetDateTime.now();
+        user.setAgeConfirmedAt(now);
+        user.setTermsAcceptedAt(now);
+        user = userRepository.save(user);
 
         credentialRepository.save(new UserCredentialEntity(
                 user,
@@ -97,6 +113,22 @@ public class AuthService {
         }
 
         return userRepository.save(user);
+    }
+
+    @Transactional
+    public void deleteAccount(UUID userId, String password) {
+        UserEntity user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+        UserCredentialEntity credentials = credentialRepository.findById(userId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid credentials"));
+
+        boolean matches = passwordEncoder.matches(password + authProperties.passwordPepper(), credentials.getPasswordHash());
+        if (!matches) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid credentials");
+        }
+
+        profileMediaService.deleteManagedProfileMedia(user);
+        userRepository.delete(user);
     }
 
     public AuthUserResponse toResponse(UserEntity user) {

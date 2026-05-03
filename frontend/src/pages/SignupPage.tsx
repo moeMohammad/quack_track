@@ -3,11 +3,13 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useRegister } from '../auth/queryHooks';
 import { PasswordInput } from '../components/PasswordInput';
 
-function validate(input: { email: string; username: string; password: string }): string | null {
+function validate(input: { email: string; username: string; password: string; ageConfirmed: boolean; acceptedTerms: boolean }): string | null {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email)) return 'Enter a valid email.';
   if (input.username.length < 3 || input.username.length > 30) return 'Username must be 3-30 characters.';
   if (!/^[A-Za-z0-9_. ]+$/.test(input.username)) return 'Username can only contain letters, digits, dots, underscores, and spaces.';
   if (input.password.length < 8 || input.password.length > 120) return 'Password must be 8-120 characters.';
+  if (!input.ageConfirmed) return 'Confirm you are at least 16 years old.';
+  if (!input.acceptedTerms) return 'Accept the Terms of Service to create an account.';
   return null;
 }
 
@@ -17,6 +19,8 @@ export function SignupPage() {
   const [email, setEmail] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [ageConfirmed, setAgeConfirmed] = useState(false);
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [clientError, setClientError] = useState<string | null>(null);
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -25,6 +29,8 @@ export function SignupPage() {
       email: email.trim(),
       username: username.trim().replace(/ +/g, ' '),
       password,
+      ageConfirmed,
+      acceptedTerms,
     };
     const validationError = validate(trimmed);
     if (validationError) {
@@ -48,7 +54,12 @@ export function SignupPage() {
         Start tracking the shows and movies you love.
       </p>
 
-      <form onSubmit={handleSubmit} className="card" style={{ padding: 24, display: 'grid', gap: 16 }}>
+      <form
+        aria-label="Create account"
+        onSubmit={handleSubmit}
+        className="card"
+        style={{ padding: 24, display: 'grid', gap: 16 }}
+      >
         <Field label="Email">
           <input
             type="email"
@@ -74,6 +85,34 @@ export function SignupPage() {
         <Field label="Password" hint="At least 8 characters">
           <PasswordInput value={password} onChange={setPassword} required autoComplete="new-password" />
         </Field>
+
+        <label style={checkboxStyle}>
+          <input
+            type="checkbox"
+            checked={ageConfirmed}
+            onChange={(e) => setAgeConfirmed(e.target.checked)}
+          />
+          <span>I confirm I am at least 16 years old.</span>
+        </label>
+
+        <label style={checkboxStyle}>
+          <input
+            type="checkbox"
+            checked={acceptedTerms}
+            onChange={(e) => setAcceptedTerms(e.target.checked)}
+          />
+          <span>
+            I agree to the{' '}
+            <Link to="/terms" style={{ color: 'var(--accent)', fontWeight: 600 }}>
+              Terms of Service
+            </Link>{' '}
+            and have read the{' '}
+            <Link to="/privacy" style={{ color: 'var(--accent)', fontWeight: 600 }}>
+              Privacy Policy
+            </Link>
+            .
+          </span>
+        </label>
 
         {errorMessage && <div style={errorStyle}>{errorMessage}</div>}
 
@@ -127,4 +166,13 @@ const errorStyle: React.CSSProperties = {
   borderRadius: 8,
   fontSize: 12,
   color: 'var(--text)',
+};
+
+const checkboxStyle: React.CSSProperties = {
+  display: 'flex',
+  alignItems: 'flex-start',
+  gap: 10,
+  color: 'var(--text-dim)',
+  fontSize: 12.5,
+  lineHeight: 1.45,
 };

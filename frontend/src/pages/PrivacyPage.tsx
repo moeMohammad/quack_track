@@ -1,0 +1,242 @@
+import { Link } from 'react-router-dom';
+
+export function PrivacyPage() {
+  return (
+    <main className="container" style={pageStyle}>
+      <header style={headerStyle}>
+        <p style={eyebrowStyle}>Legal</p>
+        <h1 style={titleStyle}>Privacy Policy</h1>
+        <p style={effectiveStyle}>Effective date: May 3, 2026</p>
+        <p style={leadStyle}>
+          This policy explains what QuackTrack collects, why it is used, how long it is kept,
+          and the choices available to you. For account help, email <a href="mailto:support@quacktrack.tv" style={linkStyle}>support@quacktrack.tv</a>.
+          For privacy rights requests, email <a href="mailto:legal@quacktrack.tv" style={linkStyle}>legal@quacktrack.tv</a>.
+        </p>
+      </header>
+
+      <Section title="Who This Applies To">
+        <p style={paragraphStyle}>
+          QuackTrack is a global movie and TV tracking service for people who are at least 16 years old.
+          Do not create an account if you are under 16. If we learn that an account belongs to someone
+          under 16, we will delete it.
+        </p>
+      </Section>
+
+      <Section title="Information We Collect">
+        <BulletList items={[
+          'Account data: email address, username, profile bio, account timestamps, and your 16+ and Terms acceptance timestamps.',
+          'Password data: QuackTrack stores password hashes and password reset tokens, not your raw password.',
+          'Profile media: avatar and banner image URLs and the managed Cloudflare R2 objects you upload.',
+          'Session and security data: the qt_session necessary HTTP-only session cookie, hashed session tokens, IP address, user agent, expiry, last-seen, and revocation timestamps.',
+          'Library and progress data: watched and watchlist statuses, episode and season progress, rewatches, ratings, favorites, dates, and related notes or metadata.',
+          'Public and social data: reviews, posts, comments, reactions, follows, public profiles, public collections, and notification records.',
+          'Recommendation data: generated recommendation cache entries and the signals needed to explain recommendations.',
+          'Preferences: qt-theme in localStorage stores your light or dark theme preference.',
+        ]} />
+      </Section>
+
+      <Section title="How We Use Information">
+        <div style={tableStyle}>
+          <PolicyRow purpose="Provide the service" data="Account, profile, library, progress, social, collection, recommendation, and notification data." basis="Contract necessity." />
+          <PolicyRow purpose="Secure accounts" data="Password hashes, sessions, IP addresses, user agents, reset tokens, and abuse signals." basis="Legitimate interests and contract necessity." />
+          <PolicyRow purpose="Show public content" data="Profiles, reviews, posts, comments, collections, follows, and reactions you choose to create." basis="Contract necessity and legitimate interests." />
+          <PolicyRow purpose="Send service email" data="Email address and password reset or account emails sent through Resend." basis="Contract necessity and legitimate interests." />
+          <PolicyRow purpose="Meet legal obligations" data="Records needed to respond to lawful requests, enforce Terms, and handle reports." basis="Legal obligation and legitimate interests." />
+        </div>
+      </Section>
+
+      <Section title="Cookies, Local Storage, Fonts, And TMDB">
+        <p style={paragraphStyle}>
+          QuackTrack uses <strong>qt_session</strong> as a necessary HTTP-only session cookie so you can stay signed in.
+          QuackTrack also stores <strong>qt-theme</strong> in localStorage so the site remembers your theme preference.
+          We do not currently use advertising cookies, analytics cookies, tracking pixels, or non-essential tracking.
+        </p>
+        <p style={paragraphStyle}>
+          The site loads Google Fonts from Google servers in the browser. Browser requests may disclose technical request
+          data such as your IP address and user agent to Google. QuackTrack also uses TMDB APIs and TMDB image URLs for
+          movie and TV metadata and artwork, which may cause your browser or our backend to request TMDB-hosted resources.
+        </p>
+      </Section>
+
+      <Section title="Service Providers And Disclosures">
+        <BulletList items={[
+          'Supabase/Postgres stores QuackTrack database records.',
+          'Cloudflare R2 stores managed profile media such as uploaded avatars and banners.',
+          'Resend sends transactional service email such as password reset messages.',
+          'Google serves the fonts loaded by the frontend.',
+          'TMDB provides movie and TV metadata and artwork through its APIs and image service.',
+        ]} />
+        <p style={paragraphStyle}>
+          QuackTrack does not currently sell personal information, share personal information for cross-context behavioral
+          advertising, show ads, or use analytics/tracking tools. If that changes, this policy must be updated before those
+          features are used.
+        </p>
+      </Section>
+
+      <Section title="International Transfers">
+        <p style={paragraphStyle}>
+          QuackTrack and its providers may process information in countries other than where you live. For users in the
+          EEA, UK, or Switzerland, this can include transfers outside your region. Where required, transfers should rely on
+          an adequacy decision, standard contractual clauses, or another valid transfer mechanism.
+        </p>
+      </Section>
+
+      <Section title="Retention And Deletion">
+        <p style={paragraphStyle}>
+          We keep account data while your account is active and keep operational logs, sessions, reset tokens, and
+          moderation records only as long as needed for security, legal, operational, and abuse-prevention purposes.
+          Specific retention can vary based on account activity, legal requirements, backups, and technical constraints.
+        </p>
+        <p style={paragraphStyle}>
+          You can delete your account from <Link to="/settings/account" style={linkStyle}>Account settings</Link>.
+          Deletion hard-deletes your user account and user-owned database rows through database cascades, including
+          credentials, sessions, password reset tokens, library/progress, reviews, posts, comments, reactions, follows,
+          notifications, collections, and recommendation cache. Managed avatar and banner objects are deleted before the
+          account row is removed. Shared catalog metadata and TMDB cache records can remain because they are not
+          user-specific after your links are removed.
+        </p>
+      </Section>
+
+      <Section title="Your Rights">
+        <p style={paragraphStyle}>
+          Depending on where you live, you may have rights to access, correct, delete, export, restrict, or object to the
+          processing of your personal information. You may also have the right to withdraw consent where processing is based
+          on consent, and to complain to your local data protection authority. To make a request, email
+          {' '}<a href="mailto:legal@quacktrack.tv" style={linkStyle}>legal@quacktrack.tv</a>.
+        </p>
+      </Section>
+
+      <Section title="Changes">
+        <p style={paragraphStyle}>
+          We may update this policy as QuackTrack changes. If a change materially affects how your information is handled,
+          we will provide a reasonable notice in the product or by email when appropriate.
+        </p>
+      </Section>
+    </main>
+  );
+}
+
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <section style={sectionStyle}>
+      <h2 style={sectionTitleStyle}>{title}</h2>
+      <div style={{ display: 'grid', gap: 12 }}>{children}</div>
+    </section>
+  );
+}
+
+function BulletList({ items }: { items: string[] }) {
+  return (
+    <ul style={listStyle}>
+      {items.map((item) => (
+        <li key={item}>{item}</li>
+      ))}
+    </ul>
+  );
+}
+
+function PolicyRow({ purpose, data, basis }: { purpose: string; data: string; basis: string }) {
+  return (
+    <div style={rowStyle}>
+      <div>
+        <strong>{purpose}</strong>
+        <p style={rowTextStyle}>{data}</p>
+      </div>
+      <div style={basisStyle}>{basis}</div>
+    </div>
+  );
+}
+
+const pageStyle: React.CSSProperties = {
+  paddingTop: 56,
+  paddingBottom: 72,
+  maxWidth: 900,
+};
+
+const headerStyle: React.CSSProperties = {
+  marginBottom: 34,
+};
+
+const eyebrowStyle: React.CSSProperties = {
+  margin: 0,
+  marginBottom: 8,
+  color: 'var(--accent)',
+  fontSize: 12,
+  fontWeight: 700,
+  textTransform: 'uppercase',
+  letterSpacing: 0,
+};
+
+const titleStyle: React.CSSProperties = {
+  margin: 0,
+  fontSize: 34,
+  lineHeight: 1.1,
+};
+
+const effectiveStyle: React.CSSProperties = {
+  margin: '10px 0 0',
+  color: 'var(--text-mute)',
+  fontSize: 13,
+};
+
+const leadStyle: React.CSSProperties = {
+  maxWidth: 760,
+  margin: '16px 0 0',
+  color: 'var(--text-dim)',
+  fontSize: 15,
+  lineHeight: 1.65,
+};
+
+const sectionStyle: React.CSSProperties = {
+  marginTop: 30,
+};
+
+const sectionTitleStyle: React.CSSProperties = {
+  margin: 0,
+  marginBottom: 12,
+  fontSize: 20,
+};
+
+const paragraphStyle: React.CSSProperties = {
+  margin: 0,
+  color: 'var(--text-dim)',
+  fontSize: 14,
+  lineHeight: 1.7,
+};
+
+const listStyle: React.CSSProperties = {
+  margin: 0,
+  paddingLeft: 20,
+  color: 'var(--text-dim)',
+  fontSize: 14,
+  lineHeight: 1.7,
+};
+
+const linkStyle: React.CSSProperties = {
+  color: 'var(--accent)',
+  fontWeight: 600,
+};
+
+const tableStyle: React.CSSProperties = {
+  display: 'grid',
+  gap: 10,
+};
+
+const rowStyle: React.CSSProperties = {
+  display: 'grid',
+  gridTemplateColumns: 'minmax(0, 1fr) minmax(180px, 0.55fr)',
+  gap: 14,
+  padding: '14px 0',
+  borderBottom: '1px solid var(--border-soft)',
+};
+
+const rowTextStyle: React.CSSProperties = {
+  ...paragraphStyle,
+  marginTop: 4,
+};
+
+const basisStyle: React.CSSProperties = {
+  color: 'var(--text-dim)',
+  fontSize: 13,
+  lineHeight: 1.5,
+};

@@ -5,6 +5,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -14,6 +15,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.quacktrack.dto.response.AuthUserResponse;
 import com.quacktrack.entity.UserEntity;
 import com.quacktrack.exception.GlobalExceptionHandler;
+import com.quacktrack.security.SessionPrincipal;
 import com.quacktrack.service.AuthService;
 import com.quacktrack.service.PasswordResetService;
 import com.quacktrack.service.SessionService;
@@ -22,6 +24,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseCookie;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.server.ResponseStatusException;
@@ -66,12 +69,50 @@ class AuthControllerTest {
                                 {
                                   "email": "duck@example.com",
                                   "username": "Duck Fan",
-                                  "password": "Password123!"
+                                  "password": "Password123!",
+                                  "ageConfirmed": true,
+                                  "acceptedTerms": true
                                 }
                                 """))
                 .andExpect(status().isOk())
                 .andExpect(header().string("Set-Cookie", org.hamcrest.Matchers.containsString("qt_session=raw-token")))
                 .andExpect(jsonPath("$.username").value("Duck Fan"));
+    }
+
+    @Test
+    void deleteMeDeletesAccountAndClearsSessionCookie() throws Exception {
+        AuthService authService = mock(AuthService.class);
+        SessionService sessionService = mock(SessionService.class);
+        PasswordResetService passwordResetService = mock(PasswordResetService.class);
+        UUID userId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+        UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(
+                new SessionPrincipal(userId, "duck@example.com", "Duck Fan", "", null, null),
+                null
+        );
+        when(sessionService.cookieName()).thenReturn("qt_session");
+        when(sessionService.clearSessionCookie()).thenReturn(
+                ResponseCookie.from("qt_session", "").httpOnly(true).path("/").maxAge(0).build()
+        );
+
+        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(new AuthController(authService, sessionService, passwordResetService))
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .build();
+
+        mockMvc.perform(delete("/api/auth/me")
+                        .principal(authentication)
+                        .cookie(new jakarta.servlet.http.Cookie("qt_session", "raw-token"))
+                        .contentType("application/json")
+                        .content("""
+                                {
+                                  "password": "Password123!"
+                                }
+                                """))
+                .andExpect(status().isNoContent())
+                .andExpect(header().string("Set-Cookie", org.hamcrest.Matchers.containsString("qt_session=")))
+                .andExpect(header().string("Set-Cookie", org.hamcrest.Matchers.containsString("Max-Age=0")));
+
+        verify(authService).deleteAccount(userId, "Password123!");
+        verify(sessionService).revoke("raw-token");
     }
 
     @Test

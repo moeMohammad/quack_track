@@ -1,5 +1,6 @@
 package com.quacktrack.controller;
 
+import com.quacktrack.dto.request.DeleteAccountRequest;
 import com.quacktrack.dto.request.ForgotPasswordRequest;
 import com.quacktrack.dto.request.LoginRequest;
 import com.quacktrack.dto.request.RegisterRequest;
@@ -15,6 +16,7 @@ import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
@@ -69,6 +71,26 @@ public class AuthController {
             sessionService.revoke(rawToken);
         }
         response.addHeader(HttpHeaders.SET_COOKIE, sessionService.clearSessionCookie().toString());
+    }
+
+    @DeleteMapping("/me")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteMe(
+            Authentication authentication,
+            @Valid @RequestBody DeleteAccountRequest request,
+            HttpServletRequest httpRequest,
+            HttpServletResponse httpResponse
+    ) {
+        if (authentication == null || !(authentication.getPrincipal() instanceof SessionPrincipal principal)) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+
+        authService.deleteAccount(principal.userId(), request.password());
+        String rawToken = readCookie(httpRequest, sessionService.cookieName());
+        if (rawToken != null && !rawToken.isBlank()) {
+            sessionService.revoke(rawToken);
+        }
+        httpResponse.addHeader(HttpHeaders.SET_COOKIE, sessionService.clearSessionCookie().toString());
     }
 
     @PostMapping("/forgot-password")

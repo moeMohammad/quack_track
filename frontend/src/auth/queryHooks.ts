@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { getMe, login, logout, register, requestPasswordReset, resetPassword, updateMe } from './api';
+import { deleteMe, getMe, login, logout, register, requestPasswordReset, resetPassword, updateMe } from './api';
 import type {
   AuthUser,
+  DeleteAccountInput,
   ForgotPasswordInput,
   LoginInput,
   RegisterInput,
@@ -66,6 +67,17 @@ export function useLogout() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: () => logout(),
+    onSuccess: () => {
+      qc.setQueryData(ME_KEY, null);
+      qc.invalidateQueries();
+    },
+  });
+}
+
+export function useDeleteMe() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: DeleteAccountInput) => deleteMe(input),
     onSuccess: () => {
       qc.setQueryData(ME_KEY, null);
       qc.invalidateQueries();

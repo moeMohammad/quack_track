@@ -1,5 +1,6 @@
 import type {
   AuthUser,
+  DeleteAccountInput,
   ForgotPasswordInput,
   LoginInput,
   RegisterInput,
@@ -63,6 +64,22 @@ export function resetPassword(input: ResetPasswordInput): Promise<void> {
 
 export function logout(): Promise<void> {
   return apiPost<void>('/api/auth/logout', {});
+}
+
+export async function deleteMe(input: DeleteAccountInput): Promise<void> {
+  const response = await fetch(`${API_BASE_URL}/api/auth/me`, {
+    method: 'DELETE',
+    credentials: 'include',
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(input),
+  });
+
+  if (!response.ok) {
+    throw new Error(await parseError(response));
+  }
 }
 
 export async function updateMe(input: UpdateProfileInput): Promise<AuthUser> {

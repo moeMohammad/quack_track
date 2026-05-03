@@ -11,6 +11,8 @@ export interface RegisterInput {
   email: string;
   username: string;
   password: string;
+  ageConfirmed: boolean;
+  acceptedTerms: boolean;
 }
 
 export interface LoginInput {
@@ -30,4 +32,8 @@ export interface ResetPasswordInput {
 
 export interface UpdateProfileInput {
   bio?: string;
+}
+
+export interface DeleteAccountInput {
+  password: string;
 }

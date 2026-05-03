@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import type { PageId, Theme } from './types';
 import { Navbar } from './components/Navbar';
 import { DuckMark } from './components/DuckMark';
@@ -13,6 +13,10 @@ import { LoginPage } from './pages/LoginPage';
 import { SignupPage } from './pages/SignupPage';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
+import { AboutPage } from './pages/AboutPage';
+import { PrivacyPage } from './pages/PrivacyPage';
+import { TermsPage } from './pages/TermsPage';
+import { AccountSettingsPage } from './pages/AccountSettingsPage';
 import { SocialPage } from './pages/SocialPage';
 import { PostPage } from './pages/PostPage';
 import { NotificationsPage } from './pages/NotificationsPage';
@@ -24,6 +28,8 @@ const ACCENT_HUE = 60;
 const ACCENT_CHROMA = 0.15;
 
 function pageForPath(pathname: string): PageId {
+  if (pathname === '/about' || pathname === '/terms' || pathname === '/privacy') return 'legal';
+  if (pathname.startsWith('/settings')) return 'settings';
   if (pathname.startsWith('/profile/shows')) return 'shows';
   if (pathname.startsWith('/profile/movies')) return 'movies';
   if (pathname === '/profile' || pathname.startsWith('/profile/')) return 'profile';
@@ -56,6 +62,10 @@ function pathForPage(page: PageId) {
       return '/login';
     case 'signup':
       return '/signup';
+    case 'legal':
+      return '/about';
+    case 'settings':
+      return '/settings/account';
     case 'home':
     default:
       return '/';
@@ -157,6 +167,17 @@ function App() {
         <Route path="/signup" element={<SignupPage />} />
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
         <Route path="/reset-password" element={<ResetPasswordPage />} />
+        <Route path="/about" element={<AboutPage />} />
+        <Route path="/privacy" element={<PrivacyPage />} />
+        <Route path="/terms" element={<TermsPage />} />
+        <Route
+          path="/settings/account"
+          element={
+            <RequireAuth>
+              <AccountSettingsPage />
+            </RequireAuth>
+          }
+        />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
 
@@ -180,15 +201,19 @@ function App() {
             <span>QuackTrack · 2026</span>
           </div>
           <div style={{ display: 'flex', gap: 18 }}>
-            <span>About</span>
-            <span>API</span>
-            <span>Terms</span>
-            <span>Privacy</span>
+            <Link to="/about" style={footerLinkStyle}>About</Link>
+            <Link to="/terms" style={footerLinkStyle}>Terms</Link>
+            <Link to="/privacy" style={footerLinkStyle}>Privacy</Link>
           </div>
         </div>
       </footer>
     </div>
   );
 }
+
+const footerLinkStyle: React.CSSProperties = {
+  color: 'var(--text-mute)',
+  textDecoration: 'none',
+};
 
 export default App;

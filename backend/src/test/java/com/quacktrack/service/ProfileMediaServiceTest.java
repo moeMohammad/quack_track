@@ -142,6 +142,33 @@ class ProfileMediaServiceTest {
         verify(userRepository).save(user);
     }
 
+    @Test
+    void deleteManagedProfileMediaDeletesAvatarAndBannerObjects() {
+        UserRepository userRepository = mock(UserRepository.class);
+        RecordingStorageClient storageClient = new RecordingStorageClient();
+        ProfileMediaService service = new ProfileMediaService(
+                userRepository,
+                storageClient,
+                properties(),
+                UUID::randomUUID
+        );
+
+        UserEntity user = new UserEntity(
+                "duck@example.com",
+                "duckfan",
+                "",
+                "https://cdn.quacktrack.test/users/bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb/profile/avatar/11111111-1111-1111-1111-111111111111.webp",
+                "https://cdn.quacktrack.test/users/bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb/profile/banner/22222222-2222-2222-2222-222222222222.webp"
+        );
+
+        service.deleteManagedProfileMedia(user);
+
+        assertEquals(java.util.List.of(
+                "users/bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb/profile/avatar/11111111-1111-1111-1111-111111111111.webp",
+                "users/bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb/profile/banner/22222222-2222-2222-2222-222222222222.webp"
+        ), storageClient.deletedObjectKeys);
+    }
+
     private ProfileMediaProperties properties() {
         return new ProfileMediaProperties(
                 new ProfileMediaProperties.R2Properties(
@@ -163,6 +190,7 @@ class ProfileMediaServiceTest {
         private String lastContentType;
         private Duration lastExpiry;
         private String deletedObjectKey;
+        private java.util.List<String> deletedObjectKeys = new java.util.ArrayList<>();
 
         @Override
         public URI createPresignedUploadUrl(String objectKey, String contentType, Duration expiry) {
@@ -175,6 +203,7 @@ class ProfileMediaServiceTest {
         @Override
         public void deleteObject(String objectKey) {
             deletedObjectKey = objectKey;
+            deletedObjectKeys.add(objectKey);
         }
     }
 }

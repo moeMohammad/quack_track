@@ -156,7 +156,9 @@ export type PageId =
   | 'social'
   | 'notifications'
   | 'login'
-  | 'signup';
+  | 'signup'
+  | 'legal'
+  | 'settings';
 export type Theme = 'dark' | 'light';
 
 export type NavFn = (p: PageId) => void;
