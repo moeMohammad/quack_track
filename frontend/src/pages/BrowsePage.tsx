@@ -35,7 +35,7 @@ export function BrowsePage() {
     searchValue.trim().length > 0 || genreValue !== 'all' || yearValue !== 'all' || formatValue !== 'all';
 
   return (
-    <div className="container" style={{ paddingTop: 32, paddingBottom: 80 }}>
+    <div className="container page-shell">
       <BrowseToolbar
         searchValue={searchValue}
         genreValue={genreValue}
@@ -153,7 +153,7 @@ function BrowseToolbar({
         <h1 style={{ margin: 0, fontSize: 34, lineHeight: 1.08, letterSpacing: '-0.03em' }}>Discover movies and TV</h1>
       </div>
 
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 18, alignItems: 'flex-end' }}>
+      <div className="browse-filters">
         <FilterField label="Search" style={{ flex: '1 1 220px' }}>
           <div style={{ position: 'relative' }}>
             <span
@@ -219,7 +219,7 @@ function BrowseToolbar({
         </FilterField>
 
         {showReset ? (
-          <button className="btn" type="button" onClick={onReset} style={{ height: 46 }}>
+          <button className="btn phone-full-width" type="button" onClick={onReset} style={{ height: 46 }}>
             Reset
           </button>
         ) : null}
@@ -317,7 +317,7 @@ function CatalogGrid({
   }
 
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', gap: 22, alignItems: 'start' }}>
+    <div className="catalog-grid">
       {items.map((item, index) => (
         <CatalogPosterCard
           key={`${item.mediaType}-${item.id}`}

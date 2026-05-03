@@ -56,6 +56,7 @@ function NavbarContent({ current, onNav, theme, onToggleTheme }: Props) {
   const markAllNotificationsRead = useMarkAllNotificationsRead();
   const [menuOpen, setMenuOpen] = useState(false);
   const [notificationOpen, setNotificationOpen] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const notificationRef = useRef<HTMLDivElement>(null);
 
@@ -81,6 +82,17 @@ function NavbarContent({ current, onNav, theme, onToggleTheme }: Props) {
     return () => document.removeEventListener('mousedown', onMouseDown);
   }, [notificationOpen]);
 
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMobileNavOpen(false);
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [mobileNavOpen]);
+
   const items: { id: PageId; label: string }[] = meQuery.data
     ? [
         { id: 'home', label: 'Home' },
@@ -95,195 +107,69 @@ function NavbarContent({ current, onNav, theme, onToggleTheme }: Props) {
         { id: 'social', label: 'Social' },
       ];
 
+  const handleNav = (id: PageId) => {
+    setMobileNavOpen(false);
+    onNav(id);
+  };
+
+  const handleSearchResultOpen = (result: MediaSearchResult) => {
+    navigate(searchResultHref(result));
+    setSearchQ('');
+    setMobileNavOpen(false);
+  };
+
   return (
-    <nav
-      style={{
-        position: 'sticky',
-        top: 0,
-        zIndex: 100,
-        background: 'var(--bg)',
-        borderBottom: '1px solid var(--border-soft)',
-      }}
-    >
-      <div className="container" style={{ display: 'flex', alignItems: 'center', gap: 24, height: 60 }}>
+    <nav className="navbar">
+      <div className="container navbar-inner">
         <button
-          onClick={() => onNav('home')}
-          style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 16, letterSpacing: '-0.01em' }}
+          type="button"
+          className="btn btn-ghost navbar-menu-button"
+          aria-label="Open navigation"
+          aria-expanded={mobileNavOpen}
+          onClick={() => {
+            setMenuOpen(false);
+            setNotificationOpen(false);
+            setMobileNavOpen(true);
+          }}
         >
-          <span style={{ color: 'var(--accent)', display: 'inline-flex' }}>
+          <MenuIcon />
+        </button>
+        <button
+          onClick={() => handleNav('home')}
+          className="navbar-brand"
+        >
+          <span className="navbar-brand-mark">
             <DuckMark size={22} />
           </span>
           <span>QuackTrack</span>
         </button>
 
-        <div style={{ display: 'flex', gap: 2, marginLeft: 12 }}>
+        <div className="navbar-links">
           {items.map((i) => (
             <button
               key={i.id}
-              onClick={() => onNav(i.id)}
-              style={{
-                padding: '8px 14px',
-                fontSize: 13,
-                fontWeight: 500,
-                color: current === i.id ? 'var(--text)' : 'var(--text-dim)',
-                borderRadius: 6,
-                position: 'relative',
-              }}
+              onClick={() => handleNav(i.id)}
+              className={`navbar-link${current === i.id ? ' navbar-link-active' : ''}`}
             >
               {i.label}
-              {current === i.id && (
-                <div
-                  style={{
-                    position: 'absolute',
-                    bottom: -19,
-                    left: 14,
-                    right: 14,
-                    height: 2,
-                    background: 'var(--accent)',
-                    borderRadius: 2,
-                  }}
-                />
-              )}
+              {current === i.id && <div className="navbar-link-indicator" />}
             </button>
           ))}
         </div>
 
-        <div style={{ flex: 1, maxWidth: 360, marginLeft: 'auto', position: 'relative' }}>
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              padding: '8px 12px',
-              background: 'var(--bg-card)',
-              border: `1px solid ${searchFocus ? 'var(--accent)' : 'var(--border)'}`,
-              borderRadius: 8,
-              transition: 'border-color 0.15s',
-            }}
-          >
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              style={{ color: 'var(--text-mute)' }}
-            >
-              <circle cx="11" cy="11" r="8" />
-              <path d="m21 21-4.35-4.35" />
-            </svg>
-            <input
-              placeholder="Search shows and movies…"
-              value={searchQ}
-              onChange={(e) => setSearchQ(e.target.value)}
-              onFocus={() => setSearchFocus(true)}
-              onBlur={() => setSearchFocus(false)}
-              style={{
-                flex: 1,
-                background: 'transparent',
-                border: 'none',
-                outline: 'none',
-                color: 'var(--text)',
-                fontSize: 13,
-                fontFamily: 'inherit',
-              }}
-            />
-          </div>
+        <NavbarSearch
+          className="navbar-search navbar-search-header"
+          searchFocus={searchFocus}
+          searchQ={searchQ}
+          deferredSearchQ={deferredSearchQ}
+          searchQuery={searchQuery}
+          results={results}
+          onFocusChange={setSearchFocus}
+          onSearchChange={setSearchQ}
+          onOpenResult={handleSearchResultOpen}
+        />
 
-          {deferredSearchQ.length >= 2 && (
-            <div
-              style={{
-                position: 'absolute',
-                top: 'calc(100% + 6px)',
-                left: 0,
-                right: 0,
-                background: 'var(--bg-elev)',
-                border: '1px solid var(--border)',
-                borderRadius: 10,
-                boxShadow: 'var(--shadow)',
-                padding: 6,
-                zIndex: 200,
-              }}
-            >
-              {searchQuery.isLoading && (
-                <div style={{ padding: 10, fontSize: 12, color: 'var(--text-dim)' }}>Searching TMDB…</div>
-              )}
-
-              {searchQuery.isError && (
-                <div style={{ padding: 10, fontSize: 12, color: 'var(--text-dim)' }}>
-                  Search is live now, but this request failed.
-                </div>
-              )}
-
-              {!searchQuery.isLoading && !searchQuery.isError && results.length === 0 && (
-                <div style={{ padding: 10, fontSize: 12, color: 'var(--text-dim)' }}>No results yet.</div>
-              )}
-
-              {results.map((result) => {
-                const imageUrl = tmdbImageUrl(result.posterPath, 'w185');
-
-                return (
-                  <button
-                    key={`${result.resultType}-${result.id}`}
-                    onMouseDown={() => {
-                      navigate(searchResultHref(result));
-                      setSearchQ('');
-                    }}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 10,
-                      width: '100%',
-                      padding: 8,
-                      borderRadius: 6,
-                      textAlign: 'left',
-                    }}
-                  >
-                    <div
-                      style={{
-                        width: 30,
-                        height: 44,
-                        borderRadius: 4,
-                        flexShrink: 0,
-                        overflow: 'hidden',
-                        background: 'var(--bg-hover)',
-                        ...(!imageUrl ? searchResultPosterStyle(result) : {}),
-                      }}
-                    >
-                      {imageUrl ? (
-                        <img
-                          src={imageUrl}
-                          alt={searchResultLabel(result)}
-                          style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-                        />
-                      ) : null}
-                    </div>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div
-                        style={{
-                          fontSize: 13,
-                          fontWeight: 600,
-                          whiteSpace: 'nowrap',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                        }}
-                      >
-                        {searchResultLabel(result)}
-                      </div>
-                      <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>{searchResultMeta(result)}</div>
-                    </div>
-                    <div style={{ fontSize: 11, color: 'var(--accent)', fontWeight: 700 }}>
-                      {formatRating10(result.rating10)}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <div className="navbar-actions">
           <button className="btn-ghost btn" onClick={onToggleTheme} title="Toggle theme" style={{ padding: 8 }}>
             {theme === 'dark' ? (
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -365,10 +251,10 @@ function NavbarContent({ current, onNav, theme, onToggleTheme }: Props) {
             <div style={{ width: 30, height: 30 }} />
           ) : !meQuery.data ? (
             <>
-              <button className="btn btn-ghost" onClick={() => onNav('login')} style={{ padding: '6px 12px', fontSize: 13 }}>
+              <button className="btn btn-ghost navbar-header-auth" onClick={() => handleNav('login')} style={{ padding: '6px 12px', fontSize: 13 }}>
                 Log in
               </button>
-              <button className="btn btn-primary" onClick={() => onNav('signup')} style={{ padding: '6px 14px', fontSize: 13 }}>
+              <button className="btn btn-primary navbar-header-auth" onClick={() => handleNav('signup')} style={{ padding: '6px 14px', fontSize: 13 }}>
                 Sign up
               </button>
             </>
@@ -448,7 +334,226 @@ function NavbarContent({ current, onNav, theme, onToggleTheme }: Props) {
           )}
         </div>
       </div>
+      {mobileNavOpen && (
+        <>
+          <div
+            className="navbar-drawer-backdrop"
+            role="presentation"
+            onMouseDown={() => setMobileNavOpen(false)}
+          />
+          <div className="navbar-drawer" role="dialog" aria-modal="true" aria-label="Navigation">
+            <div className="navbar-drawer-head">
+              <button type="button" className="navbar-brand" onClick={() => handleNav('home')}>
+                <span className="navbar-brand-mark">
+                  <DuckMark size={22} />
+                </span>
+                <span>QuackTrack</span>
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                aria-label="Close navigation"
+                onClick={() => setMobileNavOpen(false)}
+                style={{ width: 34, height: 34, padding: 0, justifyContent: 'center' }}
+              >
+                <CloseIcon />
+              </button>
+            </div>
+
+            <NavbarSearch
+              className="navbar-search navbar-drawer-search"
+              searchFocus={searchFocus}
+              searchQ={searchQ}
+              deferredSearchQ={deferredSearchQ}
+              searchQuery={searchQuery}
+              results={results}
+              onFocusChange={setSearchFocus}
+              onSearchChange={setSearchQ}
+              onOpenResult={handleSearchResultOpen}
+            />
+
+            <div className="navbar-drawer-links">
+              {items.map((i) => (
+                <button
+                  key={i.id}
+                  type="button"
+                  onClick={() => handleNav(i.id)}
+                  className={`navbar-drawer-link${current === i.id ? ' navbar-drawer-link-active' : ''}`}
+                >
+                  {i.label}
+                </button>
+              ))}
+            </div>
+
+            {!meQuery.isPending && !meQuery.data && (
+              <div className="navbar-drawer-actions">
+                <button className="btn btn-ghost" type="button" onClick={() => handleNav('login')}>
+                  Log in
+                </button>
+                <button className="btn btn-primary" type="button" onClick={() => handleNav('signup')}>
+                  Sign up
+                </button>
+              </div>
+            )}
+          </div>
+        </>
+      )}
     </nav>
+  );
+}
+
+function NavbarSearch({
+  className,
+  searchFocus,
+  searchQ,
+  deferredSearchQ,
+  searchQuery,
+  results,
+  onFocusChange,
+  onSearchChange,
+  onOpenResult,
+}: {
+  className: string;
+  searchFocus: boolean;
+  searchQ: string;
+  deferredSearchQ: string;
+  searchQuery: ReturnType<typeof useCatalogSearch>;
+  results: MediaSearchResult[];
+  onFocusChange: (focused: boolean) => void;
+  onSearchChange: (value: string) => void;
+  onOpenResult: (result: MediaSearchResult) => void;
+}) {
+  return (
+    <div className={className}>
+      <div className={`navbar-search-box${searchFocus ? ' navbar-search-box-focused' : ''}`}>
+        <svg
+          width="14"
+          height="14"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          style={{ color: 'var(--text-mute)' }}
+        >
+          <circle cx="11" cy="11" r="8" />
+          <path d="m21 21-4.35-4.35" />
+        </svg>
+        <input
+          className="navbar-search-input"
+          placeholder="Search shows and movies…"
+          value={searchQ}
+          onChange={(e) => onSearchChange(e.target.value)}
+          onFocus={() => onFocusChange(true)}
+          onBlur={() => onFocusChange(false)}
+        />
+      </div>
+
+      {deferredSearchQ.length >= 2 && (
+        <div
+          style={{
+            position: 'absolute',
+            top: 'calc(100% + 6px)',
+            left: 0,
+            right: 0,
+            background: 'var(--bg-elev)',
+            border: '1px solid var(--border)',
+            borderRadius: 10,
+            boxShadow: 'var(--shadow)',
+            padding: 6,
+            zIndex: 260,
+          }}
+        >
+          {searchQuery.isLoading && (
+            <div style={{ padding: 10, fontSize: 12, color: 'var(--text-dim)' }}>Searching TMDB…</div>
+          )}
+
+          {searchQuery.isError && (
+            <div style={{ padding: 10, fontSize: 12, color: 'var(--text-dim)' }}>
+              Search is live now, but this request failed.
+            </div>
+          )}
+
+          {!searchQuery.isLoading && !searchQuery.isError && results.length === 0 && (
+            <div style={{ padding: 10, fontSize: 12, color: 'var(--text-dim)' }}>No results yet.</div>
+          )}
+
+          {results.map((result) => {
+            const imageUrl = tmdbImageUrl(result.posterPath, 'w185');
+
+            return (
+              <button
+                key={`${result.resultType}-${result.id}`}
+                onMouseDown={() => onOpenResult(result)}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 10,
+                  width: '100%',
+                  padding: 8,
+                  borderRadius: 6,
+                  textAlign: 'left',
+                }}
+              >
+                <div
+                  style={{
+                    width: 30,
+                    height: 44,
+                    borderRadius: 4,
+                    flexShrink: 0,
+                    overflow: 'hidden',
+                    background: 'var(--bg-hover)',
+                    ...(!imageUrl ? searchResultPosterStyle(result) : {}),
+                  }}
+                >
+                  {imageUrl ? (
+                    <img
+                      src={imageUrl}
+                      alt={searchResultLabel(result)}
+                      style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                    />
+                  ) : null}
+                </div>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div
+                    style={{
+                      fontSize: 13,
+                      fontWeight: 600,
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                    }}
+                  >
+                    {searchResultLabel(result)}
+                  </div>
+                  <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>{searchResultMeta(result)}</div>
+                </div>
+                <div style={{ fontSize: 11, color: 'var(--accent)', fontWeight: 700 }}>
+                  {formatRating10(result.rating10)}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MenuIcon() {
+  return (
+    <span className="navbar-menu-lines" aria-hidden="true">
+      <span className="navbar-menu-line" />
+      <span className="navbar-menu-line" />
+      <span className="navbar-menu-line" />
+    </span>
+  );
+}
+
+function CloseIcon() {
+  return (
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <path d="M18 6 6 18M6 6l12 12" />
+    </svg>
   );
 }
 

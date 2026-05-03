@@ -23,7 +23,7 @@ export function SocialPage({ onNav }: Props) {
   const posts = feed.data?.content ?? [];
 
   return (
-    <div className="container" style={{ paddingTop: 32, paddingBottom: 80, maxWidth: 860 }}>
+    <div className="container page-shell" style={{ maxWidth: 860 }}>
       <div style={{ marginBottom: 22 }}>
         <h1 style={{ margin: 0, fontSize: 22, fontWeight: 600, letterSpacing: '-0.02em' }}>Social</h1>
       </div>

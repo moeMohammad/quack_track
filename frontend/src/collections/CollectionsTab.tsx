@@ -49,14 +49,7 @@ export function CollectionsTab({ username, isSelf, onNav }: Props) {
       )}
 
       {collections.length > 0 && (
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))',
-            gap: 18,
-            alignItems: 'stretch',
-          }}
-        >
+        <div className="collection-folder-grid">
           {collections.map((collection) => (
             <CollectionFolderCard key={collection.id} collection={collection} username={username} />
           ))}
@@ -96,15 +89,11 @@ function CreateCollectionForm({
 
   return (
     <form
-      className="card"
+      className="card form-grid"
       onSubmit={submit}
       style={{
         padding: 18,
         marginBottom: 22,
-        display: 'grid',
-        gridTemplateColumns: 'minmax(180px, 1fr) minmax(220px, 1.6fr) auto',
-        gap: 12,
-        alignItems: 'end',
       }}
     >
       <label style={{ display: 'grid', gap: 6, fontSize: 12, color: 'var(--text-dim)' }}>
@@ -127,7 +116,7 @@ function CreateCollectionForm({
           style={inputStyle}
         />
       </label>
-      <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+      <div className="form-actions">
         <button className="btn btn-ghost" type="button" onClick={onCancel}>
           Cancel
         </button>

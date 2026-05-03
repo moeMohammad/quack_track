@@ -37,6 +37,7 @@ vi.mock('../profile/cropImage', async () => {
 describe('ProfilePage media editing', () => {
   beforeEach(() => {
     vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal('matchMedia', createMatchMedia(false));
     vi.stubGlobal('URL', class extends nativeUrl {
       static createObjectURL = vi.fn(() => 'blob:duck');
       static revokeObjectURL = vi.fn();
@@ -306,6 +307,189 @@ describe('ProfilePage media editing', () => {
     });
   });
 
+  test('shows profile overview next-episode action on touch devices without hover', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal('matchMedia', createMatchMedia(true));
+    mockProfileApi({
+      library: [
+        {
+          mediaType: 'tv',
+          tmdbId: 202,
+          title: 'Northwind',
+          releaseYear: 2026,
+          posterPath: '/northwind.jpg',
+          backdropPath: null,
+          rating10: null,
+          status: 'watching',
+          favorite: false,
+          score: null,
+          startedAt: '2026-01-04T10:15:30Z',
+          completedAt: null,
+          lastInteractedAt: '2026-04-27T12:00:00Z',
+          watchedEpisodeCount: 3,
+          rewatches: 0,
+          activeRewatch: null,
+          genres: [],
+          seasons: [],
+        },
+      ],
+      nextEpisode: { seasonNumber: 1, episodeNumber: 4 },
+    });
+
+    renderProfilePage();
+
+    expect(await screen.findByText('Currently watching')).toBeInTheDocument();
+    const markNextButton = await screen.findByRole('button', { name: 'Mark next episode' });
+    await waitFor(() => expect(markNextButton).not.toBeDisabled());
+    await user.click(markNextButton);
+
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(([input, init]) => {
+          const requestUrl =
+            typeof input === 'string'
+              ? input
+              : input instanceof URL
+                ? input.toString()
+                : input.url;
+          return (
+            new URL(requestUrl, 'http://localhost').pathname === '/api/library/tv/202/mark-next-episode' &&
+            init?.method === 'POST'
+          );
+        }),
+      ).toBe(true);
+    });
+  });
+
+  test('shows profile movie grid completion action on touch devices without hover', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal('matchMedia', createMatchMedia(true));
+    mockProfileApi({
+      library: [
+        {
+          mediaType: 'movie',
+          tmdbId: 101,
+          title: 'The Quiet Hour',
+          releaseYear: 2024,
+          posterPath: '/quiet.jpg',
+          backdropPath: null,
+          rating10: null,
+          status: 'planning',
+          favorite: false,
+          score: null,
+          startedAt: null,
+          completedAt: null,
+          lastInteractedAt: '2026-04-27T12:00:00Z',
+          watchedEpisodeCount: 0,
+          rewatches: 0,
+          activeRewatch: null,
+          genres: [],
+          seasons: [],
+        },
+      ],
+      nextEpisode: null,
+    });
+
+    renderProfilePage({ tab: 'movies' });
+
+    expect(await screen.findByText('The Quiet Hour')).toBeInTheDocument();
+    const markCompletedButton = await screen.findByRole('button', { name: 'Mark completed' });
+    await waitFor(() => expect(markCompletedButton).not.toBeDisabled());
+    await user.click(markCompletedButton);
+
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(([input, init]) => {
+          const requestUrl =
+            typeof input === 'string'
+              ? input
+              : input instanceof URL
+                ? input.toString()
+                : input.url;
+          return (
+            new URL(requestUrl, 'http://localhost').pathname === '/api/library/movie/101' &&
+            init?.method === 'PUT' &&
+            String(init.body).includes('"status":"completed"')
+          );
+        }),
+      ).toBe(true);
+    });
+  });
+
+  test('phone show list hides status counts and only offers grid view', async () => {
+    vi.stubGlobal('matchMedia', createMatchMedia(true));
+    mockProfileApi({
+      library: [
+        {
+          mediaType: 'tv',
+          tmdbId: 202,
+          title: 'Northwind',
+          releaseYear: 2026,
+          posterPath: '/northwind.jpg',
+          backdropPath: null,
+          rating10: null,
+          status: 'watching',
+          favorite: false,
+          score: null,
+          startedAt: '2026-01-04T10:15:30Z',
+          completedAt: null,
+          lastInteractedAt: '2026-04-27T12:00:00Z',
+          watchedEpisodeCount: 3,
+          rewatches: 0,
+          activeRewatch: null,
+          genres: [],
+          seasons: [],
+        },
+      ],
+    });
+
+    renderProfilePage({ tab: 'shows' });
+
+    expect(await screen.findByText('Northwind')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'List view' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'All' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Watching' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'All1' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Watching1' })).not.toBeInTheDocument();
+  });
+
+  test('phone movie list hides status counts and only offers grid view', async () => {
+    vi.stubGlobal('matchMedia', createMatchMedia(true));
+    mockProfileApi({
+      library: [
+        {
+          mediaType: 'movie',
+          tmdbId: 101,
+          title: 'The Quiet Hour',
+          releaseYear: 2024,
+          posterPath: '/quiet.jpg',
+          backdropPath: null,
+          rating10: null,
+          status: 'planning',
+          favorite: false,
+          score: null,
+          startedAt: null,
+          completedAt: null,
+          lastInteractedAt: '2026-04-27T12:00:00Z',
+          watchedEpisodeCount: 0,
+          rewatches: 0,
+          activeRewatch: null,
+          genres: [],
+          seasons: [],
+        },
+      ],
+    });
+
+    renderProfilePage({ tab: 'movies' });
+
+    expect(await screen.findByText('The Quiet Hour')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'List view' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'All' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Planning' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'All1' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Planning1' })).not.toBeInTheDocument();
+  });
+
   test('overview score distribution counts whole-title ratings and shows hover count', async () => {
     const user = userEvent.setup();
     mockProfileApi({
@@ -363,7 +547,10 @@ function renderProfilePage(props: Partial<ComponentProps<typeof ProfilePage>> = 
   );
 }
 
-function mockProfileApi(options: { library?: unknown[] } = {}) {
+function mockProfileApi(options: {
+  library?: unknown[];
+  nextEpisode?: { seasonNumber: number; episodeNumber: number } | null;
+} = {}) {
   let library = [...(options.library ?? [])];
 
   fetchMock.mockImplementation(async (input, init) => {
@@ -509,6 +696,48 @@ function mockProfileApi(options: { library?: unknown[] } = {}) {
       ]);
     }
 
+    if (url.pathname === '/api/library/tv/202/next-episode') {
+      return jsonResponse({
+        canAdvance: true,
+        lastWatched: options.nextEpisode ?? null,
+      });
+    }
+
+    if (url.pathname === '/api/library/movie/101/next-episode') {
+      return jsonResponse({
+        canAdvance: true,
+        lastWatched: null,
+      });
+    }
+
+    if (url.pathname === '/api/library/tv/202/mark-next-episode' && requestMethod === 'POST') {
+      return jsonResponse({
+        mediaType: 'tv',
+        tmdbId: 202,
+        seasonNumber: options.nextEpisode?.seasonNumber ?? 1,
+        episodeNumber: options.nextEpisode?.episodeNumber ?? 1,
+        watched: true,
+      });
+    }
+
+    const putLibraryMatch = url.pathname.match(/^\/api\/library\/([^/]+)\/(\d+)$/);
+    if (putLibraryMatch && requestMethod === 'PUT') {
+      const [, mediaType, tmdbIdRaw] = putLibraryMatch;
+      const tmdbId = Number(tmdbIdRaw);
+      const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      library = library.map((entry) => {
+        const item = entry as { mediaType?: string; tmdbId?: number };
+        return item.mediaType === mediaType && item.tmdbId === tmdbId
+          ? { ...(entry as object), ...body }
+          : entry;
+      });
+      const updated = library.find((entry) => {
+        const item = entry as { mediaType?: string; tmdbId?: number };
+        return item.mediaType === mediaType && item.tmdbId === tmdbId;
+      });
+      return jsonResponse(updated ?? { mediaType, tmdbId, ...body });
+    }
+
     const deleteLibraryMatch = url.pathname.match(/^\/api\/library\/([^/]+)\/(\d+)$/);
     if (deleteLibraryMatch && requestMethod === 'DELETE') {
       const [, mediaType, tmdbIdRaw] = deleteLibraryMatch;
@@ -521,6 +750,19 @@ function mockProfileApi(options: { library?: unknown[] } = {}) {
     }
 
     throw new Error(`Unhandled request: ${url.pathname}${url.search}`);
+  });
+}
+
+function createMatchMedia(matches: boolean) {
+  return (query: string): MediaQueryList => ({
+    matches,
+    media: query,
+    onchange: null,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    dispatchEvent: vi.fn(),
   });
 }
 

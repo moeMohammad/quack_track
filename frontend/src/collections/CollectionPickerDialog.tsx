@@ -182,7 +182,7 @@ function CreateAndAddForm({
           style={inputStyle}
         />
       </label>
-      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+      <div className="dialog-actions">
         <button className="btn btn-ghost" type="button" onClick={onDone}>
           Cancel
         </button>
@@ -209,11 +209,8 @@ function CollectionPickerRow({
   const included = collection.containsRequestedMedia === true;
   return (
     <div
+      className="collection-picker-row"
       style={{
-        display: 'grid',
-        gridTemplateColumns: 'minmax(0, 1fr) auto',
-        gap: 12,
-        alignItems: 'center',
         padding: 12,
         borderRadius: 8,
         background: 'var(--bg-card)',

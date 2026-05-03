@@ -1,6 +1,6 @@
 export function TermsPage() {
   return (
-    <main className="container" style={pageStyle}>
+    <main className="container page-shell" style={pageStyle}>
       <header style={headerStyle}>
         <p style={eyebrowStyle}>Legal</p>
         <h1 style={titleStyle}>Terms of Service</h1>
@@ -143,8 +143,6 @@ function BulletList({ items }: { items: string[] }) {
 }
 
 const pageStyle: React.CSSProperties = {
-  paddingTop: 56,
-  paddingBottom: 72,
   maxWidth: 900,
 };
 

@@ -108,11 +108,9 @@ export function ActivityCard({
         tabIndex={cardHref ? 0 : undefined}
         onClick={openPost}
         onKeyDown={handleCardKeyDown}
+        className={`activity-card-main${media ? ' activity-card-main-with-media' : ''}`}
         style={{
-          display: 'flex',
-          minHeight: 100,
           cursor: cardHref ? 'pointer' : 'default',
-          outline: 'none',
         }}
       >
         {media && (
@@ -120,12 +118,8 @@ export function ActivityCard({
             to={mediaHref!}
             onClick={stopCardClick}
             onKeyDown={stopCardKeyDown}
+            className="activity-card-poster"
             style={{
-              width: 76,
-              flexShrink: 0,
-              display: 'block',
-              color: 'inherit',
-              textDecoration: 'none',
               ...(posterUrl ? { background: '#000' } : posterHatch(hue)),
             }}
             aria-label={`Open ${media.title}`}
@@ -140,17 +134,7 @@ export function ActivityCard({
           </Link>
         )}
 
-        <div
-          style={{
-            flex: 1,
-            minWidth: 0,
-            padding: '16px 20px',
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'center',
-            gap: 8,
-          }}
-        >
+        <div className="activity-card-content">
           <Link
             to={actorHref}
             onClick={stopCardClick}
@@ -185,7 +169,7 @@ export function ActivityCard({
             ) : null}
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+          <div className="activity-card-author-row">
             <Link
               to={actorHref}
               aria-label={`Open ${item.actor.username} profile`}
@@ -197,17 +181,7 @@ export function ActivityCard({
           </div>
         </div>
 
-        <div
-          style={{
-            padding: '16px 20px',
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'space-between',
-            alignItems: 'flex-end',
-            flexShrink: 0,
-            minWidth: 96,
-          }}
-        >
+        <div className="activity-card-side">
           <span style={{ fontSize: 12, color: 'var(--text-mute)' }}>{timeAgo(item.createdAt)} ago</span>
           {isPost && (
             <div

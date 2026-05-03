@@ -190,17 +190,14 @@ function App() {
           fontSize: 12,
         }}
       >
-        <div
-          className="container"
-          style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div className="container footer-inner">
+          <div className="footer-brand">
             <span style={{ color: 'var(--accent)', display: 'inline-flex' }}>
               <DuckMark size={14} />
             </span>
             <span>QuackTrack · 2026</span>
           </div>
-          <div style={{ display: 'flex', gap: 18 }}>
+          <div className="footer-links">
             <Link to="/about" style={footerLinkStyle}>About</Link>
             <Link to="/terms" style={footerLinkStyle}>Terms</Link>
             <Link to="/privacy" style={footerLinkStyle}>Privacy</Link>

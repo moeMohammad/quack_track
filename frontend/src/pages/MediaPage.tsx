@@ -312,8 +312,8 @@ export function MediaPage() {
       </div>
 
       <div className="container" style={{ marginTop: -96, position: 'relative', zIndex: 1, paddingBottom: 80 }}>
-        <div style={{ display: 'grid', gridTemplateColumns: '220px 1fr', gap: 32, alignItems: 'start' }}>
-          <aside style={{ position: 'sticky', top: 76 }}>
+        <div className="media-detail-layout">
+          <aside className="media-sidebar">
             <div
               className="card"
               style={{
@@ -491,16 +491,7 @@ export function MediaPage() {
                 </span>
               </div>
 
-              <h1
-                style={{
-                  margin: 0,
-                  fontSize: 44,
-                  fontWeight: 700,
-                  letterSpacing: '-0.03em',
-                  lineHeight: 1.05,
-                  textWrap: 'balance',
-                }}
-              >
+              <h1 className="media-title">
                 {detail.title}
               </h1>
 
@@ -520,7 +511,7 @@ export function MediaPage() {
             </div>
 
             <section className="card" style={{ padding: 24, marginBottom: 28 }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 220px', gap: 24 }}>
+              <div className="media-overview-grid">
                 <div>
                   <div
                     style={{
@@ -875,10 +866,9 @@ export function MediaPage() {
                               ? 'Start a rewatch pass first'
                               : undefined
                         }
+                        className="episode-row"
                         style={{
-                          display: 'flex',
                           alignItems: 'center',
-                          gap: 14,
                           padding: '12px 16px',
                           borderBottom: index < episodes.length - 1 ? '1px solid var(--border-soft)' : 'none',
                           cursor: 'default',
@@ -1011,7 +1001,7 @@ export function MediaPage() {
                 <div className="section-head">
                   <h2>Cast</h2>
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12 }}>
+                <div className="media-cast-grid">
                   {detail.cast.map((person, index) => (
                     <Link
                       key={`${person.id}-${person.name}`}
@@ -1128,7 +1118,7 @@ function MetricCard({ label, value, accent = false }: { label: string; value: st
 
 function InvalidState({ title }: { title: string }) {
   return (
-    <div className="container" style={{ paddingTop: 40, paddingBottom: 80 }}>
+    <div className="container page-shell">
       <CenteredState title={title} description="Try browsing the catalog again from the navigation bar." />
     </div>
   );
@@ -1136,7 +1126,7 @@ function InvalidState({ title }: { title: string }) {
 
 function CenteredState({ title, description }: { title: string; description: string }) {
   return (
-    <div className="container" style={{ paddingTop: 40, paddingBottom: 80 }}>
+    <div className="container page-shell">
       <div className="card" style={{ padding: 28, maxWidth: 640, margin: '0 auto', textAlign: 'center' }}>
         <h1 style={{ margin: 0, fontSize: 28, letterSpacing: '-0.02em' }}>{title}</h1>
         <p style={{ margin: '10px 0 0', color: 'var(--text-dim)', lineHeight: 1.6 }}>{description}</p>

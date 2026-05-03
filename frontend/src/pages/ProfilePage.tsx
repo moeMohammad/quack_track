@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import type { NavFn } from '../types';
@@ -297,19 +297,8 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
       </div>
 
       <div className="container" style={{ marginTop: -72, position: 'relative', zIndex: 10 }}>
-        <div style={{ display: 'flex', alignItems: 'flex-end', gap: 24, marginBottom: 32 }}>
-          <div
-            style={{
-              width: 132,
-              height: 132,
-              borderRadius: '50%',
-              border: '4px solid var(--bg)',
-              background: 'var(--bg-elev)',
-              overflow: 'hidden',
-              flexShrink: 0,
-              position: 'relative',
-            }}
-          >
+        <div className="profile-header">
+          <div className="profile-avatar">
             {user?.avatarUrl ? (
               <img
                 src={user.avatarUrl}
@@ -379,7 +368,7 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
               </div>
             )}
             {profile && (
-              <div style={{ display: 'flex', gap: 14, fontSize: 12, color: 'var(--text-mute)' }}>
+              <div className="profile-meta">
                 <span>Joined {formatJoinedDate(profile.createdAt)}</span>
                 <span>·</span>
                 <span>
@@ -404,7 +393,7 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
 
         <StatsBar stats={profile?.stats ?? null} />
 
-        <div style={{ display: 'flex', gap: 4, borderBottom: '1px solid var(--border-soft)', marginBottom: 28 }}>
+        <div className="profile-tabs scroll-tabs">
           {PROFILE_TABS.map((t) => (
             <button
               key={t}
@@ -530,12 +519,7 @@ function StatsBar({ stats: data }: { stats: ProfileStats | null }) {
 
   return (
     <div
-      className="card"
-      style={{
-        display: 'grid',
-        gridTemplateColumns: 'repeat(5, 1fr)',
-        marginBottom: 32,
-      }}
+      className="card profile-stats-grid"
     >
       {stats.map((s, i) => (
         <div
@@ -607,15 +591,7 @@ function OverviewTab({
   }
 
   return (
-    <div
-      style={{
-        display: 'grid',
-        gridTemplateColumns: '2fr 1fr',
-        gap: 32,
-        paddingBottom: 80,
-        alignItems: 'start',
-      }}
-    >
+    <div className="profile-overview-layout">
       <div style={{ display: 'flex', flexDirection: 'column', gap: 32 }}>
         {favorites.length > 0 && (
           <section>
@@ -880,6 +856,8 @@ export function ShowListTab({
 }) {
   const [filter, setFilter] = useState<ShowListFilter>('all');
   const [view, setView] = useState<ShowListView>('grid');
+  const phoneGridOnly = useMediaQuery('(max-width: 640px)');
+  const effectiveView = phoneGridOnly ? 'grid' : view;
   const query = useUserLibrary(username, { mediaType: moviesOnly ? 'movie' : 'tv' });
   const entries = query.data ?? EMPTY_LIBRARY_ENTRIES;
   const filtered = filter === 'all' ? entries : entries.filter((e) => e.status === filter);
@@ -920,9 +898,9 @@ export function ShowListTab({
   }
 
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '220px 1fr', gap: 28, paddingBottom: 80 }}>
+    <div className="profile-split-layout">
       <aside>
-        <div style={{ position: 'sticky', top: 76, display: 'flex', flexDirection: 'column', gap: 18 }}>
+        <div className="profile-side-nav">
           <div>
             <div
               style={{
@@ -935,7 +913,7 @@ export function ShowListTab({
             >
               Lists
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+            <div className="profile-side-nav-list">
               {LIST_STATUSES
                 .filter((s) => !moviesOnly || !MOVIE_HIDDEN_STATUSES.includes(s.id))
                 .map((s) => (
@@ -967,9 +945,11 @@ export function ShowListTab({
                     )}
                     {s.label}
                   </span>
-                  <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--text-mute)' }}>
-                    {counts.get(s.id) ?? 0}
-                  </span>
+                  {!phoneGridOnly && (
+                    <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--text-mute)' }}>
+                      {counts.get(s.id) ?? 0}
+                    </span>
+                  )}
                 </button>
               ))}
             </div>
@@ -990,7 +970,7 @@ export function ShowListTab({
             <span style={{ color: 'var(--text)', fontWeight: 600 }}>{filtered.length}</span>{' '}
             {moviesOnly ? 'movies' : 'shows'}
           </div>
-          <ViewToggle view={view} onChange={setView} />
+          {!phoneGridOnly && <ViewToggle view={view} onChange={setView} />}
         </div>
 
         {GROUP_ORDER.map((gk) => {
@@ -1022,7 +1002,7 @@ export function ShowListTab({
                   {group.length}
                 </span>
               </h3>
-              {view === 'grid' ? (
+              {effectiveView === 'grid' ? (
                 <PosterGrid entries={group} canMarkNext={isSelf} />
               ) : (
                 <LibraryListView
@@ -1107,7 +1087,7 @@ function LibraryListView({
   canMarkNext: boolean;
 }) {
   return (
-    <div className="card" style={{ overflow: 'hidden' }}>
+    <div className="card table-scroll">
       <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
         <thead>
           <tr style={{ borderBottom: '1px solid var(--border-soft)' }}>
@@ -1509,7 +1489,7 @@ function PosterGrid({
   canMarkNext?: boolean;
 }) {
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: 14 }}>
+    <div className="poster-grid">
       {entries.map((entry) => (
         <LibraryPoster
           key={`${entry.mediaType}-${entry.tmdbId}`}
@@ -1531,6 +1511,7 @@ function LibraryPoster({
   const posterUrl = tmdbImageUrl(entry.posterPath, 'w342');
   const hue = entry.mediaType === 'movie' ? 24 : 210;
   const [hovered, setHovered] = useState(false);
+  const touchControlsVisible = useMediaQuery('(max-width: 640px), (hover: none), (pointer: coarse)');
   const markNext = useMarkNextEpisode(entry.mediaType, entry.tmdbId);
   const upsert = useUpsertLibraryItem(entry.mediaType, entry.tmdbId);
   const kind = posterButtonKind(entry, canMarkNext);
@@ -1594,7 +1575,7 @@ function LibraryPoster({
             style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
           />
         )}
-        {showOverlay && hovered && (
+        {showOverlay && (hovered || touchControlsVisible) && (
           <div
             style={{
               position: 'absolute',
@@ -1731,6 +1712,31 @@ function LibraryPoster({
   );
 }
 
+function useMediaQuery(query: string) {
+  const [matches, setMatches] = useState(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+    return window.matchMedia(query).matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+
+    const mediaQuery = window.matchMedia(query);
+    const update = () => setMatches(mediaQuery.matches);
+    update();
+
+    if (typeof mediaQuery.addEventListener === 'function') {
+      mediaQuery.addEventListener('change', update);
+      return () => mediaQuery.removeEventListener('change', update);
+    }
+
+    mediaQuery.addListener(update);
+    return () => mediaQuery.removeListener(update);
+  }, [query]);
+
+  return matches;
+}
+
 
 function StatsTab({ onNav, username }: { onNav: NavFn; username: string | null }) {
   const query = useUserLibrary(username);
@@ -1753,14 +1759,7 @@ function StatsTab({ onNav, username }: { onNav: NavFn; username: string | null }
   }
 
   return (
-    <div
-      style={{
-        display: 'grid',
-        gridTemplateColumns: '1fr 1fr',
-        gap: 24,
-        paddingBottom: 80,
-      }}
-    >
+    <div className="profile-stats-layout">
       <section>
         <div className="section-head"><h2>Genres watched</h2></div>
         <div className="card" style={{ padding: 24 }}>
@@ -1924,9 +1923,9 @@ function SocialTab({ username, isSelf }: { username: string | null; isSelf: bool
   const loading = activeQuery.isLoading;
 
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '220px 1fr', gap: 28, paddingBottom: 80 }}>
+    <div className="profile-split-layout">
       <aside>
-        <div style={{ position: 'sticky', top: 76 }}>
+        <div className="profile-side-nav">
           <div
             style={{
               fontSize: 10,
@@ -1938,7 +1937,7 @@ function SocialTab({ username, isSelf }: { username: string | null; isSelf: bool
           >
             Social
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+          <div className="profile-side-nav-list">
             {(['following', 'followers'] as SocialListTab[]).map((item) => (
               <button
                 key={item}

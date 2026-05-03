@@ -227,8 +227,8 @@ function ReviewComposer({
         </div>
       )}
 
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, marginTop: 12, flexWrap: 'wrap' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+      <div className="review-composer-footer">
+        <div className="review-composer-tools">
           <MarkdownToolbar
             textareaRef={textareaRef}
             value={body}
@@ -240,7 +240,7 @@ function ReviewComposer({
             {error ?? `${body.length}/${REVIEW_MAX}`}
           </span>
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div className="review-composer-actions">
           {existingReview && (
             <button
               type="button"

@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom';
 
 export function PrivacyPage() {
   return (
-    <main className="container" style={pageStyle}>
+    <main className="container page-shell" style={pageStyle}>
       <header style={headerStyle}>
         <p style={eyebrowStyle}>Legal</p>
         <h1 style={titleStyle}>Privacy Policy</h1>
@@ -149,8 +149,6 @@ function PolicyRow({ purpose, data, basis }: { purpose: string; data: string; ba
 }
 
 const pageStyle: React.CSSProperties = {
-  paddingTop: 56,
-  paddingBottom: 72,
   maxWidth: 900,
 };
 

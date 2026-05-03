@@ -26,7 +26,7 @@ export function AccountSettingsPage() {
   const errorMessage = clientError ?? (deleteMutation.isError ? deleteMutation.error.message : null);
 
   return (
-    <main className="container" style={pageStyle}>
+    <main className="container page-shell" style={pageStyle}>
       <header style={{ marginBottom: 28 }}>
         <p style={eyebrowStyle}>Settings</p>
         <h1 style={titleStyle}>Account settings</h1>
@@ -65,8 +65,6 @@ export function AccountSettingsPage() {
 }
 
 const pageStyle: React.CSSProperties = {
-  paddingTop: 56,
-  paddingBottom: 72,
   maxWidth: 620,
 };
 

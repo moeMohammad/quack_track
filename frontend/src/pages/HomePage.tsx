@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { NavFn } from '../types';
 import { Avatar } from '../components/Avatar';
@@ -43,15 +43,8 @@ export function HomePage({ onNav }: Props) {
   const [feedTab, setFeedTab] = useState<FeedTab>('following');
 
   return (
-    <div className="container" style={{ paddingTop: 32, paddingBottom: 80 }}>
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: '1fr 320px',
-          gap: 32,
-          alignItems: 'start',
-        }}
-      >
+    <div className="container page-shell">
+      <div className="home-layout">
         <div>
           <div
             style={{
@@ -104,15 +97,7 @@ export function HomePage({ onNav }: Props) {
           <FeedList tab={feedTab} onNav={onNav} />
         </div>
 
-        <aside
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 28,
-            position: 'sticky',
-            top: 76,
-          }}
-        >
+        <aside className="home-sidebar">
           <AiringSoonSection username={username} />
           <InProgressSection username={username} onNav={onNav} />
         </aside>
@@ -241,15 +226,7 @@ function InProgressSection({ username, onNav }: { username: string; onNav: NavFn
           the catalog to start watching.
         </div>
       ) : (
-        <div
-          className="card"
-          style={{
-            padding: 10,
-            display: 'grid',
-            gridTemplateColumns: '1fr 1fr',
-            gap: 10,
-          }}
-        >
+        <div className="card side-card-grid">
           {items.map((item) => (
             <InProgressCard
               key={item.key}
@@ -305,15 +282,7 @@ function AiringSoonSection({ username }: { username: string }) {
           Track shows to see upcoming episodes here.
         </div>
       ) : (
-        <div
-          className="card"
-          style={{
-            padding: 10,
-            display: 'grid',
-            gridTemplateColumns: '1fr 1fr',
-            gap: 8,
-          }}
-        >
+        <div className="card side-card-grid airing-card-grid">
           {items.slice(0, 4).map((item) => (
             <AiringCard key={`${item.mediaType}-${item.tmdbId}-${item.seasonNumber}-${item.episodeNumber}`} item={item} />
           ))}
@@ -538,6 +507,7 @@ function InProgressCard({
   onDismissContinuation: () => void;
 }) {
   const [hovered, setHovered] = useState(false);
+  const touchControlsVisible = useMediaQuery('(max-width: 640px), (hover: none), (pointer: coarse)');
   const posterUrl = tmdbImageUrl(entry.posterPath, 'w342');
   const hue = entry.mediaType === 'movie' ? 24 : 210;
   const activeRewatch = mode === 'rewatch' ? entry.activeRewatch : null;
@@ -673,7 +643,7 @@ function InProgressCard({
             {activeRewatch.totalEpisodeCount != null ? `/${activeRewatch.totalEpisodeCount}` : ''}
           </div>
         )}
-        {(hovered || showContinuationPrompt) && (
+        {(hovered || showContinuationPrompt || touchControlsVisible) && (
           <div
             style={{
               position: 'absolute',
@@ -823,4 +793,29 @@ function InProgressCard({
       </div>
     </Link>
   );
+}
+
+function useMediaQuery(query: string) {
+  const [matches, setMatches] = useState(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+    return window.matchMedia(query).matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+
+    const mediaQuery = window.matchMedia(query);
+    const update = () => setMatches(mediaQuery.matches);
+    update();
+
+    if (typeof mediaQuery.addEventListener === 'function') {
+      mediaQuery.addEventListener('change', update);
+      return () => mediaQuery.removeEventListener('change', update);
+    }
+
+    mediaQuery.addListener(update);
+    return () => mediaQuery.removeListener(update);
+  }, [query]);
+
+  return matches;
 }

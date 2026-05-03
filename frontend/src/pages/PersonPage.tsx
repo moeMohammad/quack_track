@@ -29,9 +29,9 @@ export function PersonPage() {
   }
 
   return (
-    <div className="container" style={{ paddingTop: 32, paddingBottom: 80 }}>
+    <div className="container page-shell">
       <section className="card" style={{ padding: 24, marginBottom: 28 }}>
-        <div style={{ display: 'grid', gridTemplateColumns: '220px 1fr', gap: 28, alignItems: 'start' }}>
+        <div className="person-layout">
           <div
             style={{
               aspectRatio: '2 / 3',
@@ -77,7 +77,7 @@ export function PersonPage() {
             TMDB returned the profile, but there aren't any combined credits to render yet.
           </div>
         ) : (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 14 }}>
+          <div className="person-credit-grid">
             {person.combinedCredits.map((credit) => (
               <CatalogPosterCard key={`${credit.mediaType}-${credit.id}`} media={credit} />
             ))}
@@ -90,7 +90,7 @@ export function PersonPage() {
 
 function PersonState({ title, description }: { title: string; description: string }) {
   return (
-    <div className="container" style={{ paddingTop: 40, paddingBottom: 80 }}>
+    <div className="container page-shell">
       <div className="card" style={{ padding: 28, maxWidth: 640, margin: '0 auto', textAlign: 'center' }}>
         <h1 style={{ margin: 0, fontSize: 28, letterSpacing: '-0.02em' }}>{title}</h1>
         <p style={{ margin: '10px 0 0', color: 'var(--text-dim)', lineHeight: 1.6 }}>{description}</p>
