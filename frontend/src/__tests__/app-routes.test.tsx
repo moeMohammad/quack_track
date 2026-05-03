@@ -28,9 +28,7 @@ describe('catalog routes', () => {
     const trendingSection = trendingHeading.closest('section');
     const trendingGrid = Array.from(trendingSection?.children ?? []).find((child) => child !== trendingHeading.parentElement);
 
-    expect(trendingGrid).toHaveStyle({
-      gridTemplateColumns: 'repeat(5, minmax(0, 1fr))',
-    });
+    expect(trendingGrid).toHaveClass('catalog-grid');
   });
 
   test('authenticated browse route renders personalized recommendation sections with reasons', async () => {

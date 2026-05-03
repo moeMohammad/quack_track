@@ -11,7 +11,7 @@ export function PostPage() {
     : null;
 
   return (
-    <div className="container" style={{ paddingTop: 32, paddingBottom: 80, maxWidth: 820 }}>
+    <div className="container page-shell" style={{ maxWidth: 820 }}>
       {post.isLoading ? (
         <div className="card" style={{ padding: 24, color: 'var(--text-dim)', textAlign: 'center', fontSize: 13 }}>
           Loading post…

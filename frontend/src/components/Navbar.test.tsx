@@ -1,9 +1,14 @@
+/// <reference types="node" />
+
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { readFileSync } from 'node:fs';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { Navbar } from './Navbar';
+
+const indexCss = readFileSync('src/index.css', 'utf8');
 
 const fetchMock = vi.fn<typeof fetch>();
 
@@ -153,9 +158,96 @@ describe('Navbar', () => {
       expect.objectContaining({ method: 'PATCH' }),
     );
   });
+
+  test('opens the mobile navigation drawer and closes it after route navigation', async () => {
+    const user = userEvent.setup();
+    const onNav = vi.fn();
+    mockSignedInNavbarApi();
+
+    renderNavbar({ onNav });
+
+    await user.click(await screen.findByRole('button', { name: 'Open navigation' }));
+    const drawer = screen.getByRole('dialog', { name: 'Navigation' });
+
+    await user.click(within(drawer).getByRole('button', { name: 'Profile' }));
+
+    expect(onNav).toHaveBeenCalledWith('profile');
+    expect(screen.queryByRole('dialog', { name: 'Navigation' })).not.toBeInTheDocument();
+  });
+
+  test('closes the mobile navigation drawer with Escape', async () => {
+    const user = userEvent.setup();
+    mockSignedInNavbarApi();
+
+    renderNavbar();
+
+    await user.click(await screen.findByRole('button', { name: 'Open navigation' }));
+    expect(screen.getByRole('dialog', { name: 'Navigation' })).toBeInTheDocument();
+
+    await user.keyboard('{Escape}');
+
+    expect(screen.queryByRole('dialog', { name: 'Navigation' })).not.toBeInTheDocument();
+  });
+
+  test('shows signed-out actions in the mobile navigation drawer', async () => {
+    const user = userEvent.setup();
+    const onNav = vi.fn();
+    mockSignedOutNavbarApi();
+
+    renderNavbar({ onNav });
+
+    await user.click(await screen.findByRole('button', { name: 'Open navigation' }));
+    const drawer = screen.getByRole('dialog', { name: 'Navigation' });
+
+    await user.click(within(drawer).getByRole('button', { name: 'Log in' }));
+
+    expect(onNav).toHaveBeenCalledWith('login');
+    expect(screen.queryByRole('dialog', { name: 'Navigation' })).not.toBeInTheDocument();
+  });
+
+  test('keeps focus outline on the search shell instead of the inner input', () => {
+    expect(indexCss).toMatch(/\.navbar-search-input:focus-visible\s*\{[^}]*outline:\s*none;/);
+  });
+
+  test('keeps phone navigation and search discoverable in the top bar', () => {
+    expect(indexCss).toMatch(
+      /@media \(max-width: 640px\)[\s\S]*\.navbar-search-header\s*\{[\s\S]*display:\s*block;[\s\S]*flex-basis:\s*100%;/,
+    );
+    expect(indexCss).not.toMatch(/\.navbar-brand span:last-child\s*\{[^}]*display:\s*none;/);
+  });
+
+  test('uses a full-screen phone drawer without pushing drawer links to the bottom', () => {
+    expect(indexCss).toMatch(/\.navbar-drawer-search\s*\{[^}]*flex:\s*0 0 auto;/);
+    expect(indexCss).toMatch(
+      /@media \(max-width: 640px\)[\s\S]*\.navbar-drawer\s*\{[\s\S]*inset:\s*0;[\s\S]*width:\s*100vw;[\s\S]*border-right:\s*none;/,
+    );
+  });
+
+  test('renders the mobile navigation trigger as three hamburger lines', async () => {
+    mockSignedInNavbarApi();
+
+    renderNavbar();
+
+    const menuButton = await screen.findByRole('button', { name: 'Open navigation' });
+    expect(menuButton.querySelectorAll('.navbar-menu-line')).toHaveLength(3);
+    expect(indexCss).toMatch(/\.navbar-menu-lines\s*\{[^}]*width:\s*18px;/);
+    expect(indexCss).toMatch(/\.navbar-menu-line\s*\{[^}]*width:\s*18px;[^}]*height:\s*2px;[^}]*background:\s*currentColor;/);
+  });
+
+  test('keeps the phone hamburger button transparent', () => {
+    expect(indexCss).toMatch(
+      /@media \(max-width: 640px\)[\s\S]*\.navbar-menu-button\s*\{[\s\S]*background:\s*transparent;[\s\S]*border-color:\s*transparent;/,
+    );
+  });
 });
 
-function renderNavbar() {
+function renderNavbar({
+  current = 'home',
+  onNav = () => {},
+}: {
+  current?: React.ComponentProps<typeof Navbar>['current'];
+  onNav?: React.ComponentProps<typeof Navbar>['onNav'];
+} = {}) {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false },
@@ -166,10 +258,65 @@ function renderNavbar() {
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>
-        <Navbar current="home" onNav={() => {}} theme="dark" onToggleTheme={() => {}} />
+        <Navbar current={current} onNav={onNav} theme="dark" onToggleTheme={() => {}} />
       </MemoryRouter>
     </QueryClientProvider>,
   );
+}
+
+function mockSignedInNavbarApi() {
+  fetchMock.mockImplementation(async (input) => {
+    const requestUrl =
+      typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.toString()
+          : input.url;
+    const url = new URL(requestUrl, 'http://localhost');
+
+    if (url.pathname === '/api/auth/me') {
+      return jsonResponse({
+        id: 'user-1',
+        email: 'duck@example.com',
+        username: 'duckfan',
+        bio: '',
+        avatarUrl: null,
+        bannerUrl: null,
+      });
+    }
+
+    if (url.pathname === '/api/notifications') {
+      return jsonResponse({
+        content: [],
+        page: 0,
+        size: 5,
+        totalElements: 0,
+        totalPages: 0,
+        last: true,
+        unreadCount: 0,
+      });
+    }
+
+    return jsonResponse({ content: [] });
+  });
+}
+
+function mockSignedOutNavbarApi() {
+  fetchMock.mockImplementation(async (input) => {
+    const requestUrl =
+      typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.toString()
+          : input.url;
+    const url = new URL(requestUrl, 'http://localhost');
+
+    if (url.pathname === '/api/auth/me') {
+      return jsonResponse({}, 401);
+    }
+
+    return jsonResponse({ content: [] });
+  });
 }
 
 function jsonResponse(body: unknown, status = 200) {

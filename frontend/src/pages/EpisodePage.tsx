@@ -44,7 +44,7 @@ export function EpisodePage() {
   const progressDisabled = !loggedIn || unaired || progressQuery.isLoading || setEpisodeWatched.isPending;
 
   return (
-    <div className="container" style={{ paddingTop: 32, paddingBottom: 80, maxWidth: 980 }}>
+    <div className="container page-shell" style={{ maxWidth: 980 }}>
       <div style={{ marginBottom: 18, fontSize: 12, color: 'var(--text-mute)' }}>
         <Link to={`/media/tv/${tmdbId}`} style={{ color: 'var(--accent)', textDecoration: 'none', fontWeight: 700 }}>
           {detail.title}
@@ -52,7 +52,7 @@ export function EpisodePage() {
         <span> / Season {seasonNumber} / Episode {episodeNumber}</span>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '340px 1fr', gap: 28, alignItems: 'start' }}>
+      <div className="episode-layout">
         <div
           className="card"
           style={{
@@ -161,7 +161,7 @@ export function EpisodePage() {
 
 function EpisodeState({ title }: { title: string }) {
   return (
-    <div className="container" style={{ paddingTop: 40, paddingBottom: 80 }}>
+    <div className="container page-shell">
       <div className="card" style={{ padding: 28, maxWidth: 640, margin: '0 auto', textAlign: 'center' }}>
         <h1 style={{ margin: 0, fontSize: 28, letterSpacing: '-0.02em' }}>{title}</h1>
       </div>

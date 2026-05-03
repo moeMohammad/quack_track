@@ -1,6 +1,6 @@
 export function AboutPage() {
   return (
-    <main className="container" style={pageStyle}>
+    <main className="container page-shell" style={pageStyle}>
       <section style={heroStyle}>
         <p style={eyebrowStyle}>About</p>
         <h1 style={titleStyle}>About QuackTrack</h1>
@@ -44,8 +44,6 @@ function Feature({ title, body }: { title: string; body: string }) {
 }
 
 const pageStyle: React.CSSProperties = {
-  paddingTop: 56,
-  paddingBottom: 72,
   maxWidth: 980,
 };
 

@@ -79,8 +79,8 @@ function CollectionDetailView({ username, collectionSlug }: { username: string; 
   };
 
   return (
-    <div className="container" style={{ paddingTop: 36, paddingBottom: 80 }}>
-      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 24 }}>
+    <div className="container page-shell">
+      <div className="collection-page-head">
         <div style={{ minWidth: 0 }}>
           <Link
             to={`/u/${encodeURIComponent(username)}/collections`}
@@ -203,14 +203,7 @@ function CollectionDetailView({ username, collectionSlug }: { username: string; 
           This collection is empty.
         </div>
       ) : (
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(148px, 1fr))',
-            gap: 18,
-            alignItems: 'start',
-          }}
-        >
+        <div className="collection-grid">
           {detail.items.map((item, index) => (
             <CollectionPosterCard
               key={item.id}
@@ -248,7 +241,7 @@ function OwnerActions({
   };
 
   return (
-    <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
+    <div className="owner-actions">
       <button className="btn" type="button" onClick={onEdit} disabled={editing}>
         Edit
       </button>
@@ -295,15 +288,11 @@ function EditCollectionForm({
 
   return (
     <form
-      className="card"
+      className="card form-grid"
       onSubmit={submit}
       style={{
         padding: 18,
         marginTop: 24,
-        display: 'grid',
-        gridTemplateColumns: 'minmax(180px, 1fr) minmax(220px, 1.6fr) auto',
-        gap: 12,
-        alignItems: 'end',
       }}
     >
       <label style={{ display: 'grid', gap: 6, fontSize: 12, color: 'var(--text-dim)' }}>
@@ -326,7 +315,7 @@ function EditCollectionForm({
           style={inputStyle}
         />
       </label>
-      <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+      <div className="form-actions">
         <button className="btn btn-ghost" type="button" onClick={onCancel}>
           Cancel
         </button>
@@ -357,11 +346,8 @@ function SearchResultRow({
 
   return (
     <div
+      className="collection-search-row"
       style={{
-        display: 'grid',
-        gridTemplateColumns: '34px minmax(0, 1fr) auto',
-        gap: 10,
-        alignItems: 'center',
         padding: 8,
         borderRadius: 8,
         background: added ? 'var(--bg-elev)' : 'var(--bg-card)',
@@ -521,7 +507,7 @@ function CollectionPosterCard({
 
 function CenteredState({ title }: { title: string }) {
   return (
-    <div className="container" style={{ padding: '80px 0', color: 'var(--text-dim)', fontSize: 14 }}>
+    <div className="container page-shell" style={{ color: 'var(--text-dim)', fontSize: 14 }}>
       {title}
     </div>
   );

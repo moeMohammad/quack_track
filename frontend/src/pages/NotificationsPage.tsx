@@ -20,7 +20,7 @@ export function NotificationsPage() {
   };
 
   return (
-    <div className="container" style={{ paddingTop: 32, paddingBottom: 80, maxWidth: 820 }}>
+    <div className="container page-shell" style={{ maxWidth: 820 }}>
       <div className="section-head" style={{ alignItems: 'center' }}>
         <h1 style={{ margin: 0, fontSize: 22, fontWeight: 600, letterSpacing: '-0.02em' }}>Notifications</h1>
         <button

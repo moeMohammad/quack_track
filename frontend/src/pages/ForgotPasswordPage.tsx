@@ -36,7 +36,7 @@ export function ForgotPasswordPage() {
   const errorMessage = clientError ?? (requestReset.isError ? requestReset.error.message : null);
 
   return (
-    <div className="container" style={{ paddingTop: 64, paddingBottom: 80, maxWidth: 440 }}>
+    <div className="container page-shell-roomy" style={{ maxWidth: 440 }}>
       <h1 style={{ fontSize: 24, fontWeight: 600, margin: 0, marginBottom: 8, letterSpacing: '-0.02em' }}>
         Reset your password
       </h1>

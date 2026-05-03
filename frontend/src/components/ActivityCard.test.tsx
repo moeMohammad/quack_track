@@ -1,11 +1,15 @@
+/// <reference types="node" />
+
 import { render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import userEvent from '@testing-library/user-event';
+import { readFileSync } from 'node:fs';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { FeedItem } from '../feed/api';
 import { ActivityCard } from './ActivityCard';
 
+const indexCss = readFileSync('src/index.css', 'utf8');
 const fetchMock = vi.fn<typeof fetch>();
 
 describe('ActivityCard', () => {
@@ -223,6 +227,42 @@ describe('ActivityCard', () => {
 
     expect(await screen.findByText('Media detail route')).toBeInTheDocument();
     expect(screen.queryByText('Post detail route')).not.toBeInTheDocument();
+  });
+
+  test('marks media activity cards for the compact phone layout', () => {
+    const { container } = renderCard({
+      id: 'post-9',
+      feedItemType: 'post',
+      actor: { id: 'user-1', username: 'reviewer', avatarUrl: null },
+      media: {
+        mediaType: 'tv',
+        tmdbId: 202,
+        title: 'Northwind',
+        posterPath: '/northwind.jpg',
+      },
+      body: 'Compact media card check',
+      activityType: null,
+      seasonNumber: null,
+      episodeNumber: null,
+      createdAt: '2026-04-22T18:00:00Z',
+      likeCount: 4,
+      commentCount: 2,
+      likedByViewer: false,
+    });
+
+    expect(container.querySelector('.activity-card-main-with-media')).toBeInTheDocument();
+  });
+
+  test('uses a compact phone media activity layout instead of wrapping the side rail below the poster', () => {
+    expect(indexCss).toMatch(
+      /@media \(max-width: 640px\)[\s\S]*\.activity-card-main-with-media\s*\{[\s\S]*display:\s*grid;[\s\S]*grid-template-columns:\s*64px minmax\(0,\s*1fr\);/,
+    );
+    expect(indexCss).toMatch(
+      /@media \(max-width: 640px\)[\s\S]*\.activity-card-main-with-media \.activity-card-side\s*\{[\s\S]*grid-column:\s*2;[\s\S]*width:\s*auto;/,
+    );
+    expect(indexCss).not.toMatch(
+      /@media \(max-width: 640px\)[\s\S]*\.activity-card-main\s*\{[^}]*flex-wrap:\s*wrap;/,
+    );
   });
 
   test('mentions episode and season scope for review activity', () => {

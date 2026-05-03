@@ -10,6 +10,7 @@ const fetchMock = vi.fn<typeof fetch>();
 describe('HomePage status composer', () => {
   beforeEach(() => {
     vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal('matchMedia', createMatchMedia(false));
   });
 
   afterEach(() => {
@@ -183,6 +184,56 @@ describe('HomePage status composer', () => {
     await user.hover(posters[1]);
     expect(await screen.findByText('Rewatch S1E2')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Mark next rewatch episode' })).toBeInTheDocument();
+  });
+
+  test('shows the next-episode action on touch devices without hover', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal('matchMedia', createMatchMedia(true));
+    mockHomeApi({
+      nextEpisode: { seasonNumber: 1, episodeNumber: 4 },
+      library: [
+        {
+          mediaType: 'tv',
+          tmdbId: 202,
+          title: 'Northwind',
+          releaseYear: 2026,
+          posterPath: '/northwind.jpg',
+          backdropPath: null,
+          rating10: null,
+          status: 'watching',
+          favorite: false,
+          score: null,
+          startedAt: '2026-01-04T10:15:30Z',
+          completedAt: null,
+          lastInteractedAt: '2026-04-27T12:00:00Z',
+          watchedEpisodeCount: 3,
+          rewatches: 0,
+          activeRewatch: null,
+          genres: [],
+          seasons: [],
+        },
+      ],
+    });
+
+    renderHomePage();
+
+    expect(await screen.findByAltText('Northwind')).toBeInTheDocument();
+    const markNextButton = await screen.findByRole('button', { name: 'Mark next episode' });
+    await waitFor(() => expect(markNextButton).not.toBeDisabled());
+    await user.click(markNextButton);
+
+    await waitFor(() => {
+      const markNextCall = fetchMock.mock.calls.find(([input, init]) => {
+        const url =
+          typeof input === 'string'
+            ? input
+            : input instanceof URL
+              ? input.toString()
+              : input.url;
+        return url.includes('/api/library/tv/202/mark-next-episode') && init?.method === 'POST';
+      });
+      expect(markNextCall).toBeTruthy();
+    });
   });
 
   test('offers to start the next season after completing a rewatch season from home', async () => {
@@ -458,6 +509,16 @@ function mockHomeApi(options: {
       });
     }
 
+    if (url.pathname === '/api/library/tv/202/mark-next-episode' && init?.method === 'POST') {
+      return jsonResponse({
+        mediaType: 'tv',
+        tmdbId: 202,
+        seasonNumber: options.nextEpisode?.seasonNumber ?? 1,
+        episodeNumber: options.nextEpisode?.episodeNumber ?? 1,
+        watched: true,
+      });
+    }
+
     if (
       url.pathname === '/api/library/tv/202/seasons/1/rewatch/episodes/1' &&
       init?.method === 'PUT'
@@ -512,6 +573,19 @@ function mockHomeApi(options: {
     }
 
     throw new Error(`Unhandled request: ${url.pathname}${url.search}`);
+  });
+}
+
+function createMatchMedia(matches: boolean) {
+  return (query: string): MediaQueryList => ({
+    matches,
+    media: query,
+    onchange: null,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    dispatchEvent: vi.fn(),
   });
 }
 
