@@ -122,7 +122,7 @@ export interface MediaReview {
   ownedByViewer: boolean;
 }
 
-export interface PersonCredit extends MediaSummary {}
+export type PersonCredit = MediaSummary;
 
 export interface PersonDetail {
   id: number;

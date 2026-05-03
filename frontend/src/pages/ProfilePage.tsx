@@ -38,6 +38,7 @@ import { CollectionsTab } from '../collections/CollectionsTab';
 
 const BIO_MAX_LENGTH = 280;
 const ACCEPTED_PROFILE_MEDIA_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const EMPTY_LIBRARY_ENTRIES: LibraryEntryDetail[] = [];
 
 export type ProfileTab = 'overview' | 'shows' | 'movies' | 'collections' | 'stats' | 'social' | 'reviews';
 
@@ -582,7 +583,7 @@ function OverviewTab({
   isSelf: boolean;
 }) {
   const query = useUserLibrary(username);
-  const entries = query.data ?? [];
+  const entries = query.data ?? EMPTY_LIBRARY_ENTRIES;
   const favorites = entries.filter((e) => e.favorite).slice(0, 6);
   const activeRewatches = entries.filter((e) => e.activeRewatch).slice(0, 6);
   const watching = entries.filter((e) => e.status === 'watching' && !e.activeRewatch).slice(0, 6);
@@ -880,7 +881,7 @@ export function ShowListTab({
   const [filter, setFilter] = useState<ShowListFilter>('all');
   const [view, setView] = useState<ShowListView>('grid');
   const query = useUserLibrary(username, { mediaType: moviesOnly ? 'movie' : 'tv' });
-  const entries = query.data ?? [];
+  const entries = query.data ?? EMPTY_LIBRARY_ENTRIES;
   const filtered = filter === 'all' ? entries : entries.filter((e) => e.status === filter);
 
   const counts = useMemo(() => {
@@ -1733,7 +1734,7 @@ function LibraryPoster({
 
 function StatsTab({ onNav, username }: { onNav: NavFn; username: string | null }) {
   const query = useUserLibrary(username);
-  const entries = query.data ?? [];
+  const entries = query.data ?? EMPTY_LIBRARY_ENTRIES;
 
   const scoreDistribution = useMemo(() => buildScoreDistribution(entries), [entries]);
   const genreBreakdown = useMemo(() => buildGenreBreakdown(entries), [entries]);

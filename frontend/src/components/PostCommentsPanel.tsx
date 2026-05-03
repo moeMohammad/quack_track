@@ -8,6 +8,7 @@ import { MarkdownContent } from './MarkdownContent';
 import { MarkdownToolbar } from './MarkdownToolbar';
 
 const COMMENT_MAX_LEN = 1000;
+const EMPTY_COMMENTS: PostComment[] = [];
 
 interface Props {
   postId: string;
@@ -31,7 +32,7 @@ export function PostCommentsPanel({
   const [replyTarget, setReplyTarget] = useState<PostComment | null>(null);
   const [error, setError] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const comments = commentsQuery.data?.content ?? [];
+  const comments = commentsQuery.data?.content ?? EMPTY_COMMENTS;
   const total = commentsQuery.data?.totalElements ?? comments.length;
   const showRenderedDraft = draft.trim().length > 0 && hasMarkdownSyntax(draft);
 

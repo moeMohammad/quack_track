@@ -56,6 +56,14 @@ export function ReviewSection({
   const reviews = reviewsQuery.data?.content ?? [];
   const me = useMe();
   const ownReview = reviews.find((review) => review.ownedByViewer) ?? null;
+  const composerKey = [
+    mediaType,
+    tmdbId,
+    targetType,
+    seasonNumber ?? 'all',
+    episodeNumber ?? 'all',
+    ownReview?.id ?? 'new',
+  ].join(':');
 
   useEffect(() => {
     if (!reviewsQuery.isSuccess || typeof window === 'undefined') return;
@@ -74,7 +82,7 @@ export function ReviewSection({
       </div>
 
       {me.data ? (
-        <ReviewComposer target={target} existingReview={ownReview} />
+        <ReviewComposer key={composerKey} target={target} existingReview={ownReview} />
       ) : (
         <div className="card" style={{ padding: 14, marginBottom: 12, color: 'var(--text-dim)', fontSize: 13 }}>
           <Link to="/login" style={{ color: 'var(--accent)', fontWeight: 700, textDecoration: 'none' }}>
@@ -157,12 +165,6 @@ function ReviewComposer({
   const [body, setBody] = useState(existingReview?.body ?? '');
   const [sentiment, setSentiment] = useState<ReviewSentiment | null>(existingReview?.sentiment ?? null);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    setBody(existingReview?.body ?? '');
-    setSentiment(existingReview?.sentiment ?? null);
-    setError(null);
-  }, [existingReview?.id, existingReview?.body, existingReview?.sentiment]);
 
   const submit = async () => {
     if (!body.trim()) return;
@@ -512,7 +514,7 @@ function SentimentFaceIcon({ sentiment }: { sentiment: ReviewSentiment }) {
   );
 }
 
-export function reviewTargetLabel(review: Pick<MediaReview, 'targetType' | 'seasonNumber' | 'episodeNumber'>) {
+function reviewTargetLabel(review: Pick<MediaReview, 'targetType' | 'seasonNumber' | 'episodeNumber'>) {
   if (review.targetType === 'episode') {
     return `Season ${review.seasonNumber}, Episode ${review.episodeNumber}`;
   }
@@ -522,7 +524,7 @@ export function reviewTargetLabel(review: Pick<MediaReview, 'targetType' | 'seas
   return 'Show review';
 }
 
-export function reviewHref(review: Pick<MediaReview, 'media' | 'targetType' | 'seasonNumber' | 'episodeNumber'>) {
+function reviewHref(review: Pick<MediaReview, 'media' | 'targetType' | 'seasonNumber' | 'episodeNumber'>) {
   if (review.targetType === 'episode') {
     if (review.seasonNumber != null && review.episodeNumber != null) {
       return `/media/${review.media.mediaType}/${review.media.tmdbId}/seasons/${review.seasonNumber}/episodes/${review.episodeNumber}`;
@@ -540,7 +542,7 @@ function reviewDetailHref(
   return `${reviewHref(review)}#${reviewAnchorId(review.id)}`;
 }
 
-export function reviewAnchorId(reviewId: string) {
+function reviewAnchorId(reviewId: string) {
   return `review-${reviewId}`;
 }
 

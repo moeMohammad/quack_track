@@ -1,4 +1,4 @@
-import type { RefObject } from 'react';
+import type { ReactNode, RefObject } from 'react';
 
 interface Props {
   textareaRef: RefObject<HTMLTextAreaElement | null>;
@@ -8,9 +8,128 @@ interface Props {
 }
 
 type Mutation = { value: string; selStart: number; selEnd: number };
+type MutationFn = (ta: HTMLTextAreaElement, v: string) => Mutation;
+type MarkdownButton = { title: string; mutate: MutationFn; render: ReactNode };
+
+const wrap = (before: string, after: string, placeholder: string) => (ta: HTMLTextAreaElement, v: string): Mutation => {
+  const start = ta.selectionStart;
+  const end = ta.selectionEnd;
+  const hasSelection = start !== end;
+  const inner = hasSelection ? v.slice(start, end) : placeholder;
+  const next = v.slice(0, start) + before + inner + after + v.slice(end);
+  return {
+    value: next,
+    selStart: start + before.length,
+    selEnd: start + before.length + inner.length,
+  };
+};
+
+const prefixLines = (prefix: string | ((index: number) => string)) => (ta: HTMLTextAreaElement, v: string): Mutation => {
+  const start = ta.selectionStart;
+  const end = ta.selectionEnd;
+  const lineStart = v.lastIndexOf('\n', start - 1) + 1;
+  const lineEnd = (() => {
+    const next = v.indexOf('\n', end);
+    return next === -1 ? v.length : next;
+  })();
+  const block = v.slice(lineStart, lineEnd);
+  const lines = block.split('\n');
+  const transformed = lines
+    .map((line, i) => {
+      const p = typeof prefix === 'function' ? prefix(i) : prefix;
+      return p + line;
+    })
+    .join('\n');
+  const next = v.slice(0, lineStart) + transformed + v.slice(lineEnd);
+  const delta = transformed.length - block.length;
+  return { value: next, selStart: lineStart, selEnd: lineEnd + delta };
+};
+
+const insertLink = (ta: HTMLTextAreaElement, v: string): Mutation => {
+  const start = ta.selectionStart;
+  const end = ta.selectionEnd;
+  const hasSelection = start !== end;
+  const text = hasSelection ? v.slice(start, end) : 'link text';
+  const urlPlaceholder = 'https://example.com';
+  const snippet = `[${text}](${urlPlaceholder})`;
+  const next = v.slice(0, start) + snippet + v.slice(end);
+  const urlStart = start + text.length + 3;
+  const urlEnd = urlStart + urlPlaceholder.length;
+  return { value: next, selStart: urlStart, selEnd: urlEnd };
+};
+
+const insertCode = (ta: HTMLTextAreaElement, v: string): Mutation => {
+  const start = ta.selectionStart;
+  const end = ta.selectionEnd;
+  const selected = v.slice(start, end);
+  const isBlock = selected.includes('\n');
+  if (isBlock) {
+    const snippet = '```\n' + (selected || 'code') + '\n```';
+    const next = v.slice(0, start) + snippet + v.slice(end);
+    return {
+      value: next,
+      selStart: start + 4,
+      selEnd: start + 4 + (selected || 'code').length,
+    };
+  }
+  return wrap('`', '`', 'code')(ta, v);
+};
+
+const MARKDOWN_BUTTONS: MarkdownButton[] = [
+  {
+    title: 'Bold',
+    mutate: wrap('**', '**', 'bold text'),
+    render: <span style={{ fontWeight: 700 }}>B</span>,
+  },
+  {
+    title: 'Italic',
+    mutate: wrap('*', '*', 'italic text'),
+    render: <span style={{ fontStyle: 'italic', fontFamily: 'serif' }}>I</span>,
+  },
+  {
+    title: 'Strikethrough',
+    mutate: wrap('~~', '~~', 'strikethrough'),
+    render: <span style={{ textDecoration: 'line-through' }}>S</span>,
+  },
+  {
+    title: 'Spoiler',
+    mutate: wrap('||', '||', 'spoiler'),
+    render: <EyeOffIcon />,
+  },
+  {
+    title: 'Link',
+    mutate: insertLink,
+    render: <LinkIcon />,
+  },
+  {
+    title: 'Heading',
+    mutate: prefixLines('## '),
+    render: <span style={{ fontWeight: 700, fontSize: 13 }}>H</span>,
+  },
+  {
+    title: 'Quote',
+    mutate: prefixLines('> '),
+    render: <QuoteIcon />,
+  },
+  {
+    title: 'Bullet list',
+    mutate: prefixLines('- '),
+    render: <ListIcon />,
+  },
+  {
+    title: 'Numbered list',
+    mutate: prefixLines((i) => `${i + 1}. `),
+    render: <OrderedListIcon />,
+  },
+  {
+    title: 'Code',
+    mutate: insertCode,
+    render: <CodeIcon />,
+  },
+];
 
 export function MarkdownToolbar({ textareaRef, value, onChange, maxLength }: Props) {
-  const run = (mutate: (ta: HTMLTextAreaElement, v: string) => Mutation) => {
+  const run = (mutate: MutationFn) => {
     const ta = textareaRef.current;
     if (!ta) return;
     const result = mutate(ta, value);
@@ -28,123 +147,6 @@ export function MarkdownToolbar({ textareaRef, value, onChange, maxLength }: Pro
     });
   };
 
-  const wrap = (before: string, after: string, placeholder: string) => (ta: HTMLTextAreaElement, v: string): Mutation => {
-    const start = ta.selectionStart;
-    const end = ta.selectionEnd;
-    const hasSelection = start !== end;
-    const inner = hasSelection ? v.slice(start, end) : placeholder;
-    const next = v.slice(0, start) + before + inner + after + v.slice(end);
-    return {
-      value: next,
-      selStart: start + before.length,
-      selEnd: start + before.length + inner.length,
-    };
-  };
-
-  const prefixLines = (prefix: string | ((index: number) => string)) => (ta: HTMLTextAreaElement, v: string): Mutation => {
-    const start = ta.selectionStart;
-    const end = ta.selectionEnd;
-    const lineStart = v.lastIndexOf('\n', start - 1) + 1;
-    const lineEnd = (() => {
-      const next = v.indexOf('\n', end);
-      return next === -1 ? v.length : next;
-    })();
-    const block = v.slice(lineStart, lineEnd);
-    const lines = block.split('\n');
-    const transformed = lines
-      .map((line, i) => {
-        const p = typeof prefix === 'function' ? prefix(i) : prefix;
-        return p + line;
-      })
-      .join('\n');
-    const next = v.slice(0, lineStart) + transformed + v.slice(lineEnd);
-    const delta = transformed.length - block.length;
-    return { value: next, selStart: lineStart, selEnd: lineEnd + delta };
-  };
-
-  const insertLink = (ta: HTMLTextAreaElement, v: string): Mutation => {
-    const start = ta.selectionStart;
-    const end = ta.selectionEnd;
-    const hasSelection = start !== end;
-    const text = hasSelection ? v.slice(start, end) : 'link text';
-    const urlPlaceholder = 'https://example.com';
-    const snippet = `[${text}](${urlPlaceholder})`;
-    const next = v.slice(0, start) + snippet + v.slice(end);
-    const urlStart = start + text.length + 3;
-    const urlEnd = urlStart + urlPlaceholder.length;
-    return { value: next, selStart: urlStart, selEnd: urlEnd };
-  };
-
-  const insertCode = (ta: HTMLTextAreaElement, v: string): Mutation => {
-    const start = ta.selectionStart;
-    const end = ta.selectionEnd;
-    const selected = v.slice(start, end);
-    const isBlock = selected.includes('\n');
-    if (isBlock) {
-      const snippet = '```\n' + (selected || 'code') + '\n```';
-      const next = v.slice(0, start) + snippet + v.slice(end);
-      return {
-        value: next,
-        selStart: start + 4,
-        selEnd: start + 4 + (selected || 'code').length,
-      };
-    }
-    return wrap('`', '`', 'code')(ta, v);
-  };
-
-  const buttons: { title: string; onClick: () => void; render: React.ReactNode }[] = [
-    {
-      title: 'Bold',
-      onClick: () => run(wrap('**', '**', 'bold text')),
-      render: <span style={{ fontWeight: 700 }}>B</span>,
-    },
-    {
-      title: 'Italic',
-      onClick: () => run(wrap('*', '*', 'italic text')),
-      render: <span style={{ fontStyle: 'italic', fontFamily: 'serif' }}>I</span>,
-    },
-    {
-      title: 'Strikethrough',
-      onClick: () => run(wrap('~~', '~~', 'strikethrough')),
-      render: <span style={{ textDecoration: 'line-through' }}>S</span>,
-    },
-    {
-      title: 'Spoiler',
-      onClick: () => run(wrap('||', '||', 'spoiler')),
-      render: <EyeOffIcon />,
-    },
-    {
-      title: 'Link',
-      onClick: () => run(insertLink),
-      render: <LinkIcon />,
-    },
-    {
-      title: 'Heading',
-      onClick: () => run(prefixLines('## ')),
-      render: <span style={{ fontWeight: 700, fontSize: 13 }}>H</span>,
-    },
-    {
-      title: 'Quote',
-      onClick: () => run(prefixLines('> ')),
-      render: <QuoteIcon />,
-    },
-    {
-      title: 'Bullet list',
-      onClick: () => run(prefixLines('- ')),
-      render: <ListIcon />,
-    },
-    {
-      title: 'Numbered list',
-      onClick: () => run(prefixLines((i) => `${i + 1}. `)),
-      render: <OrderedListIcon />,
-    },
-    {
-      title: 'Code',
-      onClick: () => run(insertCode),
-      render: <CodeIcon />,
-    },
-  ];
-
   return (
     <div
       style={{
@@ -154,7 +156,7 @@ export function MarkdownToolbar({ textareaRef, value, onChange, maxLength }: Pro
         flexWrap: 'wrap',
       }}
     >
-      {buttons.map((b) => (
+      {MARKDOWN_BUTTONS.map((b) => (
         <button
           key={b.title}
           type="button"
@@ -162,7 +164,7 @@ export function MarkdownToolbar({ textareaRef, value, onChange, maxLength }: Pro
           aria-label={b.title}
           onClick={(e) => {
             e.preventDefault();
-            b.onClick();
+            run(b.mutate);
           }}
           style={{
             width: 28,

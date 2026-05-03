@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useMediaDetail, useSeasonEpisodes } from '../catalog/queryHooks';
 import {
@@ -38,6 +38,11 @@ const STATUS_OPTIONS: Array<{ value: LibraryStatus; label: string }> = [
   { value: 'dropped', label: 'Dropped' },
 ];
 
+type SeasonSelection = {
+  key: string;
+  seasonNumber: number;
+};
+
 function formatStartedDate(value: string | null | undefined): string {
   if (!value) return '—';
   const date = new Date(value);
@@ -64,18 +69,22 @@ export function MediaPage() {
   const detail = detailQuery.data;
   const seasonOneNumber = detail?.seasons.find((season) => season.seasonNumber === 1)?.seasonNumber ?? null;
 
-  const [selectedSeason, setSelectedSeason] = useState<number | null>(null);
+  const [manualSeasonSelection, setManualSeasonSelection] = useState<SeasonSelection | null>(null);
   const [episodeMode, setEpisodeMode] = useState<'first' | 'rewatch'>('first');
 
-  useEffect(() => {
+  const seasonSelectionKey = detail ? `${mediaType}:${tmdbId}:${seasonParam ?? ''}:${detail.id}` : null;
+  const defaultSelectedSeason = (() => {
     if (detail?.seasons?.length) {
       const requestedSeason = seasonParam ? Number(seasonParam) : NaN;
       const season = detail.seasons.find((entry) => entry.seasonNumber === requestedSeason) ?? detail.seasons[0];
-      setSelectedSeason(season.seasonNumber);
-    } else {
-      setSelectedSeason(null);
+      return season.seasonNumber;
     }
-  }, [detail?.id, detail?.seasons, seasonParam]);
+    return null;
+  })();
+  const selectedSeason =
+    seasonSelectionKey && manualSeasonSelection?.key === seasonSelectionKey
+      ? manualSeasonSelection.seasonNumber
+      : defaultSelectedSeason;
 
   const episodesQuery = useSeasonEpisodes(mediaType, tmdbId, selectedSeason);
   const libraryQuery = useLibraryItem(mediaType, tmdbId);
@@ -614,7 +623,14 @@ export function MediaPage() {
                     {detail.seasons.map((season) => (
                       <button
                         key={season.seasonNumber}
-                        onClick={() => setSelectedSeason(season.seasonNumber)}
+                        onClick={() => {
+                          if (seasonSelectionKey) {
+                            setManualSeasonSelection({
+                              key: seasonSelectionKey,
+                              seasonNumber: season.seasonNumber,
+                            });
+                          }
+                        }}
                         style={{
                           padding: '6px 14px',
                           fontSize: 12,

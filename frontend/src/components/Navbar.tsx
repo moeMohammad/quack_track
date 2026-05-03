@@ -26,11 +26,24 @@ interface Props {
 }
 
 export function Navbar({ current, onNav, theme, onToggleTheme }: Props) {
+  const location = useLocation();
+
+  return (
+    <NavbarContent
+      key={location.pathname}
+      current={current}
+      onNav={onNav}
+      theme={theme}
+      onToggleTheme={onToggleTheme}
+    />
+  );
+}
+
+function NavbarContent({ current, onNav, theme, onToggleTheme }: Props) {
   const [searchFocus, setSearchFocus] = useState(false);
   const [searchQ, setSearchQ] = useState('');
   const deferredSearchQ = useDeferredValue(searchQ.trim());
   const navigate = useNavigate();
-  const location = useLocation();
   const searchQuery = useCatalogSearch(deferredSearchQ);
   const results = (searchQuery.data?.content ?? []).filter(
     (result): result is MediaSearchResult => result.resultType === 'media',
@@ -45,13 +58,6 @@ export function Navbar({ current, onNav, theme, onToggleTheme }: Props) {
   const [notificationOpen, setNotificationOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const notificationRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    setSearchQ('');
-    setSearchFocus(false);
-    setMenuOpen(false);
-    setNotificationOpen(false);
-  }, [location.pathname]);
 
   useEffect(() => {
     if (!menuOpen) return;
