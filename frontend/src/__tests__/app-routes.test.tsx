@@ -77,6 +77,16 @@ describe('catalog routes', () => {
     expect(await screen.findByText('Pilot')).toBeInTheDocument();
   });
 
+  test('tv media route adds vertical spacing before season reviews', async () => {
+    mockApi();
+
+    renderAt('/media/tv/202');
+
+    const seasonReviews = await screen.findByRole('heading', { name: 'Season reviews' });
+
+    expect(seasonReviews.closest('section')).toHaveStyle({ marginTop: '32px' });
+  });
+
   test('movie media route labels the completed date as watched at', async () => {
     mockApi({ authenticated: true });
 
@@ -237,15 +247,26 @@ describe('catalog routes', () => {
 
   test('profile reviews tab renders a user review with target context', async () => {
     mockApi();
+    const user = userEvent.setup();
 
     renderAt('/u/Duck%20Fan/reviews');
 
     expect(await screen.findByRole('heading', { name: 'Duck Fan' })).toBeInTheDocument();
-    expect(await screen.findByText('Northwind')).toBeInTheDocument();
+    expect((await screen.findByText('Northwind')).closest('a')).toHaveAttribute(
+      'href',
+      '/media/tv/202/seasons/1/episodes/1#review-review-1',
+    );
     expect(await screen.findByText('Season 1, Episode 1')).toBeInTheDocument();
     const mehBadge = await screen.findByTitle('Meh');
     expect(mehBadge.querySelector('svg')).toBeInTheDocument();
-    expect(await screen.findByText(hasText('A bold episode take'))).toBeInTheDocument();
+    const reviewBody = await screen.findByText(hasText('A bold episode take'));
+    expect(reviewBody).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Open' })).not.toBeInTheDocument();
+
+    await user.click(reviewBody);
+
+    expect(await screen.findByRole('heading', { name: 'Pilot' })).toBeInTheDocument();
+    expect(await screen.findByText('Episode review')).toBeInTheDocument();
   });
 
   test('collection detail route renders description and ordered media', async () => {

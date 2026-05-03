@@ -970,6 +970,7 @@ export function MediaPage() {
                     targetType="season"
                     seasonNumber={selectedSeason}
                     title="Season reviews"
+                    topSpacing={32}
                   />
                 )}
               </section>

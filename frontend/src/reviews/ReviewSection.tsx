@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import type {
   MediaReview,
@@ -35,6 +35,7 @@ interface Props {
   seasonNumber?: number | null;
   episodeNumber?: number | null;
   title: string;
+  topSpacing?: number;
 }
 
 export function ReviewSection({
@@ -44,6 +45,7 @@ export function ReviewSection({
   seasonNumber = null,
   episodeNumber = null,
   title,
+  topSpacing,
 }: Props) {
   const [sort, setSort] = useState<'top' | 'recent'>('top');
   const target = useMemo<ReviewTargetParams>(
@@ -65,7 +67,7 @@ export function ReviewSection({
   }, [reviews.length, reviewsQuery.isSuccess]);
 
   return (
-    <section style={{ marginBottom: 32 }}>
+    <section style={{ marginTop: topSpacing, marginBottom: 32 }}>
       <div className="section-head">
         <h2>{title}</h2>
         <SortToggle sort={sort} onChange={setSort} />
@@ -309,7 +311,24 @@ export function ReviewCard({ review, showMedia = false }: { review: MediaReview;
   const navigate = useNavigate();
   const voteReview = useVoteReview();
   const clearVote = useClearReviewVote();
-  const mediaHref = reviewHref(review);
+  const detailHref = reviewDetailHref(review);
+  const navigatesToReview = showMedia;
+
+  const stopCardNavigation = (event: KeyboardEvent<HTMLElement> | MouseEvent<HTMLElement>) => {
+    event.stopPropagation();
+  };
+
+  const openReview = () => {
+    if (navigatesToReview) {
+      navigate(detailHref);
+    }
+  };
+
+  const handleCardKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!navigatesToReview || (event.key !== 'Enter' && event.key !== ' ')) return;
+    event.preventDefault();
+    openReview();
+  };
 
   const toggleVote = (vote: ReviewVote) => {
     if (review.viewerVote === vote) {
@@ -320,9 +339,22 @@ export function ReviewCard({ review, showMedia = false }: { review: MediaReview;
   };
 
   return (
-    <div id={reviewAnchorId(review.id)} className="card" style={{ padding: 18, scrollMarginTop: 80 }}>
+    <div
+      id={reviewAnchorId(review.id)}
+      className="card"
+      role={navigatesToReview ? 'link' : undefined}
+      tabIndex={navigatesToReview ? 0 : undefined}
+      onClick={navigatesToReview ? openReview : undefined}
+      onKeyDown={navigatesToReview ? handleCardKeyDown : undefined}
+      style={{ padding: 18, scrollMarginTop: 80, cursor: navigatesToReview ? 'pointer' : 'default' }}
+    >
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
-        <Link to={`/u/${encodeURIComponent(review.author.username)}`} style={{ display: 'inline-flex' }}>
+        <Link
+          to={`/u/${encodeURIComponent(review.author.username)}`}
+          onClick={stopCardNavigation}
+          onKeyDown={stopCardNavigation}
+          style={{ display: 'inline-flex' }}
+        >
           <Avatar
             name={review.author.username}
             imageUrl={review.author.avatarUrl}
@@ -333,6 +365,8 @@ export function ReviewCard({ review, showMedia = false }: { review: MediaReview;
         <div style={{ flex: 1, minWidth: 0 }}>
           <Link
             to={`/u/${encodeURIComponent(review.author.username)}`}
+            onClick={stopCardNavigation}
+            onKeyDown={stopCardNavigation}
             style={{ color: 'var(--text)', textDecoration: 'none', fontSize: 13, fontWeight: 700 }}
           >
             {review.author.username}
@@ -346,7 +380,9 @@ export function ReviewCard({ review, showMedia = false }: { review: MediaReview;
 
       {showMedia && (
         <Link
-          to={mediaHref}
+          to={detailHref}
+          onClick={stopCardNavigation}
+          onKeyDown={stopCardNavigation}
           style={{
             display: 'inline-flex',
             gap: 8,
@@ -381,15 +417,6 @@ export function ReviewCard({ review, showMedia = false }: { review: MediaReview;
           disabled={review.ownedByViewer || voteReview.isPending || clearVote.isPending}
           symbol="↓"
         />
-        {showMedia && (
-          <button
-            type="button"
-            onClick={() => navigate(mediaHref)}
-            style={{ color: 'inherit', fontSize: 12, fontWeight: 700 }}
-          >
-            Open
-          </button>
-        )}
       </div>
     </div>
   );
@@ -415,7 +442,11 @@ function VoteButton({
       type="button"
       aria-label={label}
       title={label}
-      onClick={onClick}
+      onClick={(event) => {
+        event.stopPropagation();
+        onClick();
+      }}
+      onKeyDown={(event) => event.stopPropagation()}
       disabled={disabled}
       style={{
         display: 'inline-flex',
@@ -493,9 +524,20 @@ export function reviewTargetLabel(review: Pick<MediaReview, 'targetType' | 'seas
 
 export function reviewHref(review: Pick<MediaReview, 'media' | 'targetType' | 'seasonNumber' | 'episodeNumber'>) {
   if (review.targetType === 'episode') {
-    return `/media/${review.media.mediaType}/${review.media.tmdbId}/seasons/${review.seasonNumber}/episodes/${review.episodeNumber}`;
+    if (review.seasonNumber != null && review.episodeNumber != null) {
+      return `/media/${review.media.mediaType}/${review.media.tmdbId}/seasons/${review.seasonNumber}/episodes/${review.episodeNumber}`;
+    }
+  }
+  if (review.targetType === 'season' && review.seasonNumber != null) {
+    return `/media/${review.media.mediaType}/${review.media.tmdbId}?season=${review.seasonNumber}`;
   }
   return `/media/${review.media.mediaType}/${review.media.tmdbId}`;
+}
+
+function reviewDetailHref(
+  review: Pick<MediaReview, 'id' | 'media' | 'targetType' | 'seasonNumber' | 'episodeNumber'>,
+) {
+  return `${reviewHref(review)}#${reviewAnchorId(review.id)}`;
 }
 
 export function reviewAnchorId(reviewId: string) {
