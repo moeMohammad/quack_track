@@ -607,8 +607,16 @@ export function MediaPage() {
 
             {detail.mediaType === 'tv' && detail.seasons.length > 0 && (
               <section style={{ marginBottom: 32 }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
-                  <h2 style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>Episodes</h2>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 16,
+                    marginBottom: 14,
+                  }}
+                >
+                  <h2 style={{ margin: 0, fontSize: 18, fontWeight: 600, flexShrink: 0 }}>Episodes</h2>
                   <div
                     style={{
                       display: 'flex',
@@ -617,7 +625,11 @@ export function MediaPage() {
                       padding: 3,
                       borderRadius: 10,
                       border: '1px solid var(--border-soft)',
-                      flexWrap: 'wrap',
+                      flex: '1 1 auto',
+                      flexWrap: 'nowrap',
+                      minWidth: 0,
+                      overflowX: 'auto',
+                      scrollbarWidth: 'thin',
                     }}
                   >
                     {detail.seasons.map((season) => (
@@ -635,10 +647,12 @@ export function MediaPage() {
                           padding: '6px 14px',
                           fontSize: 12,
                           fontWeight: 600,
+                          flexShrink: 0,
                           borderRadius: 7,
                           background:
                             selectedSeason === season.seasonNumber ? 'var(--bg-hover)' : 'transparent',
                           color: selectedSeason === season.seasonNumber ? 'var(--text)' : 'var(--text-dim)',
+                          whiteSpace: 'nowrap',
                         }}
                       >
                         {season.name || `Season ${season.seasonNumber}`}

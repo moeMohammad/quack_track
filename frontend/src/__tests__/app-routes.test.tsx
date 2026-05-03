@@ -86,6 +86,25 @@ describe('catalog routes', () => {
     expect(await screen.findByText('Pilot')).toBeInTheDocument();
   });
 
+  test('tv media route keeps season tabs on one scrollable row for long-running shows', async () => {
+    mockApi({ manySeasons: true });
+
+    renderAt('/media/tv/202');
+
+    const seasonTen = await screen.findByRole('button', { name: 'Season 10' });
+    const seasonSelector = seasonTen.parentElement;
+
+    expect(seasonSelector).not.toBeNull();
+    expect(seasonSelector as HTMLElement).toHaveStyle({
+      flexWrap: 'nowrap',
+      overflowX: 'auto',
+    });
+    expect(seasonTen).toHaveStyle({
+      flexShrink: '0',
+      whiteSpace: 'nowrap',
+    });
+  });
+
   test('tv media route adds vertical spacing before season reviews', async () => {
     mockApi();
 
@@ -506,6 +525,7 @@ function renderAt(route: string) {
 function mockApi(options: {
   authenticated?: boolean;
   completedSeason?: boolean;
+  manySeasons?: boolean;
   unairedEpisode?: boolean;
   pendingRecommendations?: boolean;
   recommendations?: boolean;
@@ -877,6 +897,31 @@ function mockApi(options: {
     }
 
     if (url.pathname === '/api/media/tv/202') {
+      const seasons = options.manySeasons
+        ? Array.from({ length: 10 }, (_, index) => {
+            const seasonNumber = index + 1;
+            return {
+              seasonNumber,
+              name: `Season ${seasonNumber}`,
+              episodeCount: 8,
+              posterPath: `/s${seasonNumber}.jpg`,
+              rating10: 8.2,
+              communityRating10: 9.1,
+              communityRatingCount: 3,
+            };
+          })
+        : [
+            {
+              seasonNumber: 1,
+              name: 'Season 1',
+              episodeCount: 8,
+              posterPath: '/s1.jpg',
+              rating10: 8.2,
+              communityRating10: 9.1,
+              communityRatingCount: 3,
+            },
+          ];
+
       return jsonResponse({
         id: 202,
         mediaType: 'tv',
@@ -886,8 +931,8 @@ function mockApi(options: {
         status: 'Returning Series',
         genres: ['Mystery'],
         runtime: 52,
-        seasonCount: 2,
-        episodeCount: 16,
+        seasonCount: seasons.length,
+        episodeCount: seasons.reduce((total, season) => total + season.episodeCount, 0),
         networkOrStudio: 'Lumen+',
         country: 'US',
         certification: 'TV-MA',
@@ -900,17 +945,7 @@ function mockApi(options: {
         communityRatingCount: 12,
         cast: [{ id: 1, name: 'Jude Okafor', character: 'Samuel Reyes', profilePath: '/jude.jpg' }],
         tags: ['ice storm'],
-        seasons: [
-          {
-            seasonNumber: 1,
-            name: 'Season 1',
-            episodeCount: 8,
-            posterPath: '/s1.jpg',
-            rating10: 8.2,
-            communityRating10: 9.1,
-            communityRatingCount: 3,
-          },
-        ],
+        seasons,
       });
     }
 
