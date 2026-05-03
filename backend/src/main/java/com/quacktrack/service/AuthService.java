@@ -128,6 +128,7 @@ public class AuthService {
         }
 
         profileMediaService.deleteManagedProfileMedia(user);
+        credentialRepository.delete(credentials);
         userRepository.delete(user);
     }
 

@@ -89,10 +89,11 @@ export function PrivacyPage() {
         </p>
         <p style={paragraphStyle}>
           You can delete your account from <Link to="/settings/account" style={linkStyle}>Account settings</Link>.
+          Account deletion is immediate and does not have a waiting period, grace period, or delayed removal window.
           Deletion hard-deletes your user account and user-owned database rows through database cascades, including
           credentials, sessions, password reset tokens, library/progress, reviews, posts, comments, reactions, follows,
-          notifications, collections, and recommendation cache. Managed avatar and banner objects are deleted before the
-          account row is removed. Shared catalog metadata and TMDB cache records can remain because they are not
+          notifications, collections, and recommendation cache. Managed avatar and banner objects are deleted before
+          the account row is removed. Shared catalog metadata and TMDB cache records can remain because they are not
           user-specific after your links are removed.
         </p>
       </Section>

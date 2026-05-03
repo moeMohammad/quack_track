@@ -3,6 +3,7 @@ package com.quacktrack.service;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -18,6 +19,7 @@ import com.quacktrack.repository.UserRepository;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
@@ -129,6 +131,7 @@ class AuthServiceTest {
         assertThrows(ResponseStatusException.class, () -> authService.deleteAccount(userId, "wrong-password"));
 
         verify(profileMediaService, never()).deleteManagedProfileMedia(any());
+        verify(credentialRepository, never()).delete(any());
         verify(userRepository, never()).delete(any());
     }
 
@@ -156,7 +159,9 @@ class AuthServiceTest {
 
         authService.deleteAccount(userId, "CorrectPassword123!");
 
-        verify(profileMediaService).deleteManagedProfileMedia(user);
-        verify(userRepository).delete(user);
+        InOrder inOrder = inOrder(profileMediaService, credentialRepository, userRepository);
+        inOrder.verify(profileMediaService).deleteManagedProfileMedia(user);
+        inOrder.verify(credentialRepository).delete(any(UserCredentialEntity.class));
+        inOrder.verify(userRepository).delete(user);
     }
 }

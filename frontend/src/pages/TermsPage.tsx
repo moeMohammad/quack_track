@@ -62,7 +62,8 @@ export function TermsPage() {
 
       <Section title="Account Deletion">
         <p style={paragraphStyle}>
-          You may delete your account from Account settings. Deletion removes your user account and user-owned
+          You may delete your account from Account settings. Account deletion is immediate and does not have a
+          waiting period, grace period, or delayed removal window. Deletion removes your user account and user-owned
           database rows, including credentials, sessions, password reset tokens, library/progress, reviews, posts,
           comments, reactions, follows, notifications, collections, and recommendation cache. Managed avatar and
           banner objects are deleted before your account row is removed. Shared catalog metadata and TMDB cache

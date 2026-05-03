@@ -37,7 +37,8 @@ export function AccountSettingsPage() {
         <div>
           <h2 style={{ margin: 0, fontSize: 18 }}>Delete account</h2>
           <p style={paragraphStyle}>
-            This permanently deletes your QuackTrack account and user-owned data. This action cannot be undone.
+            Deletion starts immediately and does not have a waiting period or recovery window. This permanently
+            deletes your QuackTrack account and user-owned data. This action cannot be undone.
           </p>
         </div>
 

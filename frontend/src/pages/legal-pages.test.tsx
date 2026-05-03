@@ -36,6 +36,7 @@ describe('legal pages and account controls', () => {
     renderAt('/privacy');
     expect(await screen.findByRole('heading', { name: 'Privacy Policy' })).toBeInTheDocument();
     expect(screen.getByText('Effective date: May 3, 2026')).toBeInTheDocument();
+    expect(screen.getByText(/Account deletion is immediate and does not have a waiting period/)).toBeInTheDocument();
 
     cleanup();
     fetchMock.mockReset();
@@ -44,6 +45,7 @@ describe('legal pages and account controls', () => {
     renderAt('/terms');
     expect(await screen.findByRole('heading', { name: 'Terms of Service' })).toBeInTheDocument();
     expect(screen.getByText('Effective date: May 3, 2026')).toBeInTheDocument();
+    expect(screen.getByText(/Account deletion is immediate and does not have a waiting period/)).toBeInTheDocument();
   });
 
   test('signup requires age confirmation and terms acceptance before registering', async () => {
@@ -87,6 +89,7 @@ describe('legal pages and account controls', () => {
     renderAt('/settings/account');
 
     expect(await screen.findByRole('heading', { name: 'Account settings' })).toBeInTheDocument();
+    expect(screen.getByText(/Deletion starts immediately and does not have a waiting period/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Delete account' }));
 
     expect(screen.getByText('Enter your current password to delete your account.')).toBeInTheDocument();
