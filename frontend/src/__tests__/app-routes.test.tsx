@@ -46,6 +46,15 @@ describe('catalog routes', () => {
     expect(screen.getByText('Watched by Goose Fan')).toBeInTheDocument();
   });
 
+  test('authenticated browse route shows personalized loading state while recommendations load', async () => {
+    mockApi({ authenticated: true, pendingRecommendations: true });
+
+    renderAt('/browse');
+
+    expect(await screen.findByRole('heading', { name: 'Recommended for you' })).toBeInTheDocument();
+    expect(screen.getByText('Loading personalized recommendations...')).toBeInTheDocument();
+  });
+
   test('anonymous browse route does not fetch personalized recommendations', async () => {
     mockApi();
 
@@ -498,6 +507,7 @@ function mockApi(options: {
   authenticated?: boolean;
   completedSeason?: boolean;
   unairedEpisode?: boolean;
+  pendingRecommendations?: boolean;
   recommendations?: boolean;
 } = {}) {
   let collections = [
@@ -822,6 +832,10 @@ function mockApi(options: {
         totalPages: 1,
         last: true,
       });
+    }
+
+    if (url.pathname === '/api/recommendations/browse' && options.pendingRecommendations) {
+      return new Promise<Response>(() => {});
     }
 
     if (url.pathname === '/api/recommendations/browse' && options.recommendations) {

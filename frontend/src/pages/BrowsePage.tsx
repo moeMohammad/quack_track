@@ -19,6 +19,8 @@ export function BrowsePage() {
 
   const recommendedForYou = recommendationsQuery.data?.recommendedForYou ?? [];
   const peopleYouFollowWatched = recommendationsQuery.data?.peopleYouFollowWatched ?? [];
+  const showRecommendedForYou =
+    recommendationsQuery.isLoading || recommendationsQuery.isError || recommendedForYou.length > 0;
   const trending = trendingQuery.data?.content ?? [];
   const topRated = uniqueMedia(topRatedQuery.data?.content ?? [], trending);
   const recentlyAdded = uniqueMedia(recentlyAddedQuery.data?.content ?? [], [...trending, ...topRated]);
@@ -54,13 +56,15 @@ export function BrowsePage() {
         showReset={hasActiveFilters}
       />
 
-      {recommendedForYou.length > 0 && (
+      {showRecommendedForYou && (
         <CatalogSection
           title="Recommended for you"
           moreLabel="Based on your library"
           items={filterBrowseItems(recommendedForYou, { searchValue, genreValue, yearValue, formatValue })}
           isLoading={recommendationsQuery.isLoading}
           isError={recommendationsQuery.isError}
+          loadingLabel="Loading personalized recommendations..."
+          errorLabel="Personalized recommendations failed to load."
           emptyLabel="No recommended titles match the current filters."
         />
       )}
@@ -249,6 +253,8 @@ function CatalogSection({
   items,
   isLoading,
   isError,
+  loadingLabel,
+  errorLabel,
   emptyLabel,
   ranked = false,
 }: {
@@ -257,6 +263,8 @@ function CatalogSection({
   items: BrowseMediaItem[];
   isLoading: boolean;
   isError: boolean;
+  loadingLabel?: string;
+  errorLabel?: string;
   emptyLabel: string;
   ranked?: boolean;
 }) {
@@ -266,7 +274,15 @@ function CatalogSection({
         <h2>{title}</h2>
         <span className="more">{moreLabel}</span>
       </div>
-      <CatalogGrid items={items} isLoading={isLoading} isError={isError} emptyLabel={emptyLabel} ranked={ranked} />
+      <CatalogGrid
+        items={items}
+        isLoading={isLoading}
+        isError={isError}
+        loadingLabel={loadingLabel}
+        errorLabel={errorLabel}
+        emptyLabel={emptyLabel}
+        ranked={ranked}
+      />
     </section>
   );
 }
@@ -275,21 +291,25 @@ function CatalogGrid({
   items,
   isLoading,
   isError,
+  loadingLabel = 'Loading live catalog cards…',
+  errorLabel = 'That TMDB section failed to load.',
   emptyLabel,
   ranked = false,
 }: {
   items: BrowseMediaItem[];
   isLoading: boolean;
   isError: boolean;
+  loadingLabel?: string;
+  errorLabel?: string;
   emptyLabel: string;
   ranked?: boolean;
 }) {
   if (isLoading) {
-    return <CatalogState label="Loading live catalog cards…" />;
+    return <CatalogState label={loadingLabel} />;
   }
 
   if (isError) {
-    return <CatalogState label="That TMDB section failed to load." />;
+    return <CatalogState label={errorLabel} />;
   }
 
   if (items.length === 0) {
