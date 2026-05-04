@@ -42,7 +42,7 @@ public class PostService {
         return new FeedItemResponse(
                 post.getId(),
                 "post",
-                new ActorSummaryResponse(actor.getId(), actor.getUsername(), actor.getAvatarUrl()),
+                new ActorSummaryResponse(actor.getId(), actor.getUsername(), actor.getAvatarUrl(), actor.getRole()),
                 null,
                 post.getBody(),
                 null,

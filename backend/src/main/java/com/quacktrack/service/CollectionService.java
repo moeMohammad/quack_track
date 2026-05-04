@@ -270,7 +270,7 @@ public class CollectionService {
     ) {
         return new CollectionDetailResponse(
                 collection.getId(),
-                new UserSummaryResponse(owner.getId(), owner.getUsername(), owner.getAvatarUrl()),
+                new UserSummaryResponse(owner.getId(), owner.getUsername(), owner.getAvatarUrl(), owner.getRole()),
                 collection.getName(),
                 collection.getSlug(),
                 collection.getDescription(),

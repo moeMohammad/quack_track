@@ -51,7 +51,8 @@ public class SessionService {
                         user.getUsername(),
                         user.getBio(),
                         user.getAvatarUrl(),
-                        user.getBannerUrl()
+                        user.getBannerUrl(),
+                        user.getRole()
                 ));
     }
 

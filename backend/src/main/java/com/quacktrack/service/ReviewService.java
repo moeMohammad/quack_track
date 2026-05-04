@@ -80,7 +80,7 @@ public class ReviewService {
                 select
                   r.id, r.target_type, r.season_number, r.episode_number, r.sentiment, r.body,
                   r.created_at, r.updated_at,
-                  u.id as author_id, u.username as author_username, u.avatar_url as author_avatar,
+                  u.id as author_id, u.username as author_username, u.avatar_url as author_avatar, u.role::text as author_role,
                   m.media_type as media_type, m.tmdb_id, m.title, m.poster_path,
                   count(ur.id) filter (where ur.reaction_type::text = 'upvote') as upvote_count,
                   count(ur.id) filter (where ur.reaction_type::text = 'downvote') as downvote_count,
@@ -211,7 +211,7 @@ public class ReviewService {
                     select
                       r.id, r.target_type, r.season_number, r.episode_number, r.sentiment, r.body,
                       r.created_at, r.updated_at,
-                      u.id as author_id, u.username as author_username, u.avatar_url as author_avatar,
+                      u.id as author_id, u.username as author_username, u.avatar_url as author_avatar, u.role::text as author_role,
                       m.media_type as media_type, m.tmdb_id, m.title, m.poster_path,
                       count(ur.id) filter (where ur.reaction_type::text = 'upvote') as upvote_count,
                       count(ur.id) filter (where ur.reaction_type::text = 'downvote') as downvote_count,
@@ -258,7 +258,7 @@ public class ReviewService {
                 select
                   r.id, r.target_type, r.season_number, r.episode_number, r.sentiment, r.body,
                   r.created_at, r.updated_at,
-                  u.id as author_id, u.username as author_username, u.avatar_url as author_avatar,
+                  u.id as author_id, u.username as author_username, u.avatar_url as author_avatar, u.role::text as author_role,
                   m.media_type as media_type, m.tmdb_id, m.title, m.poster_path,
                   count(ur.id) filter (where ur.reaction_type::text = 'upvote') as upvote_count,
                   count(ur.id) filter (where ur.reaction_type::text = 'downvote') as downvote_count,
@@ -299,7 +299,8 @@ public class ReviewService {
                 new ActorSummaryResponse(
                         authorId,
                         rs.getString("author_username"),
-                        rs.getString("author_avatar")
+                        rs.getString("author_avatar"),
+                        rs.getString("author_role")
                 ),
                 new FeedMediaSummaryResponse(
                         rs.getString("media_type"),

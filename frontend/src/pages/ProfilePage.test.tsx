@@ -128,6 +128,18 @@ describe('ProfilePage media editing', () => {
     expect(followerTile).toHaveAttribute('href', '/u/Heron%20Fan');
   });
 
+  test('shows owner role tag beside the profile name', async () => {
+    mockProfileApi({ profileRole: 'owner' });
+
+    renderProfilePage();
+
+    const heading = await screen.findByRole('heading', { name: 'duckfan' });
+    const header = heading.closest('.profile-header');
+
+    expect(header).not.toBeNull();
+    expect(within(header as HTMLElement).getByText('Owner')).toHaveClass('user-role-tag-owner');
+  });
+
   test('shows the follow button on another user profile', async () => {
     renderProfilePage({ username: 'goosefan' });
 
@@ -595,6 +607,7 @@ function renderProfilePage(props: Partial<ComponentProps<typeof ProfilePage>> = 
 function mockProfileApi(options: {
   library?: unknown[];
   nextEpisode?: { seasonNumber: number; episodeNumber: number } | null;
+  profileRole?: 'user' | 'moderator' | 'admin' | 'owner';
 } = {}) {
   let library = [...(options.library ?? [])];
 
@@ -616,6 +629,7 @@ function mockProfileApi(options: {
         email: 'duck@example.com',
         username: 'duckfan',
         bio: '',
+        role: options.profileRole ?? 'user',
         avatarUrl: null,
         bannerUrl: null,
       });
@@ -626,6 +640,7 @@ function mockProfileApi(options: {
         id: 'user-1',
         username: 'duckfan',
         bio: '',
+        role: options.profileRole ?? 'user',
         avatarUrl: null,
         bannerUrl: null,
         createdAt: '2026-04-01T00:00:00Z',
@@ -653,6 +668,7 @@ function mockProfileApi(options: {
         id: 'user-2',
         username: 'goosefan',
         bio: 'Watching everything.',
+        role: 'user',
         avatarUrl: null,
         bannerUrl: null,
         createdAt: '2026-04-02T00:00:00Z',

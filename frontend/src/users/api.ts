@@ -1,3 +1,5 @@
+import type { UserRole } from './roles';
+
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 
 export interface ProfileStats {
@@ -16,6 +18,7 @@ export interface ProfileStats {
 export interface UserProfile {
   id: string;
   username: string;
+  role?: UserRole;
   bio: string | null;
   avatarUrl: string | null;
   bannerUrl: string | null;
@@ -30,6 +33,7 @@ export interface UserProfile {
 export interface UserSummary {
   id: string;
   username: string;
+  role?: UserRole;
   avatarUrl: string | null;
 }
 

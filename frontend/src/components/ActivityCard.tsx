@@ -8,6 +8,7 @@ import { useLikePost, useUnlikePost } from '../posts/queryHooks';
 import { Avatar } from './Avatar';
 import { MarkdownContent } from './MarkdownContent';
 import { PostCommentsPanel } from './PostCommentsPanel';
+import { UserRoleTag } from './UserRoleTag';
 
 function timeAgo(iso: string): string {
   const then = new Date(iso).getTime();
@@ -135,22 +136,24 @@ export function ActivityCard({
         )}
 
         <div className="activity-card-content">
-          <Link
-            to={actorHref}
-            onClick={stopCardClick}
-            style={{
-              padding: 0,
-              fontSize: 14,
-              fontWeight: 600,
-              color: 'var(--accent)',
-              textAlign: 'left',
-              lineHeight: 1.2,
-              alignSelf: 'flex-start',
-              textDecoration: 'none',
-            }}
-          >
-            {item.actor.username}
-          </Link>
+          <div className="activity-card-title-row">
+            <Link
+              to={actorHref}
+              onClick={stopCardClick}
+              style={{
+                padding: 0,
+                fontSize: 14,
+                fontWeight: 600,
+                color: 'var(--accent)',
+                textAlign: 'left',
+                lineHeight: 1.2,
+                textDecoration: 'none',
+              }}
+            >
+              {item.actor.username}
+            </Link>
+            <UserRoleTag role={item.actor.role} />
+          </div>
 
           <div style={{ fontSize: 13, color: 'var(--text-dim)', lineHeight: 1.4 }}>
             {item.body ? (

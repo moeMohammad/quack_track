@@ -137,6 +137,7 @@ public class AuthService {
                 user.getId(),
                 user.getEmail(),
                 user.getUsername(),
+                user.getRole(),
                 user.getBio(),
                 user.getAvatarUrl(),
                 user.getBannerUrl()

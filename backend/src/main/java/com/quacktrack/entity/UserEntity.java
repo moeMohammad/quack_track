@@ -35,6 +35,9 @@ public class UserEntity {
     @Column(name = "banner_url")
     private String bannerUrl;
 
+    @Column(name = "role", insertable = false, updatable = false)
+    private String role = "user";
+
     @Column(name = "is_active", nullable = false)
     private boolean active = true;
 
@@ -108,6 +111,10 @@ public class UserEntity {
 
     public void setBannerUrl(String bannerUrl) {
         this.bannerUrl = bannerUrl;
+    }
+
+    public String getRole() {
+        return role == null || role.isBlank() ? "user" : role;
     }
 
     public OffsetDateTime getAgeConfirmedAt() {

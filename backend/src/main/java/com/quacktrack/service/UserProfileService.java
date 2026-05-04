@@ -103,7 +103,7 @@ public class UserProfileService {
     }
 
     private UserSummaryResponse toSummary(UserEntity user) {
-        return new UserSummaryResponse(user.getId(), user.getUsername(), user.getAvatarUrl());
+        return new UserSummaryResponse(user.getId(), user.getUsername(), user.getAvatarUrl(), user.getRole());
     }
 
     private UserProfileResponse toResponse(UserEntity user, UUID viewerId) {
@@ -116,6 +116,7 @@ public class UserProfileService {
         return new UserProfileResponse(
                 user.getId(),
                 user.getUsername(),
+                user.getRole(),
                 user.getBio(),
                 user.getAvatarUrl(),
                 user.getBannerUrl(),
