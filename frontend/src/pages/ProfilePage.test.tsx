@@ -137,7 +137,13 @@ describe('ProfilePage media editing', () => {
     const header = heading.closest('.profile-header');
 
     expect(header).not.toBeNull();
-    expect(within(header as HTMLElement).getByText('Owner')).toHaveClass('user-role-tag-owner');
+    const tag = within(header as HTMLElement).getByLabelText('Owner role');
+    expect(tag).toHaveClass('user-role-tag-owner');
+    expect(tag.querySelector('.user-role-tag-icon')).toHaveAttribute('aria-hidden', 'true');
+    expect(tag.querySelector('.user-role-tag-face')).toBeInTheDocument();
+    expect(tag.querySelector('.user-role-tag-crown')).toBeInTheDocument();
+    expect(tag.querySelector('.user-role-tag-crown-band')).toBeInTheDocument();
+    expect(tag.querySelector('.user-role-tag-crown-gem')).toBeInTheDocument();
   });
 
   test('shows the follow button on another user profile', async () => {

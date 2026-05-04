@@ -649,104 +649,228 @@ img {
 }
 
 .user-role-tag {
-  --role-accent: var(--text-dim);
-  --role-border: color-mix(in srgb, var(--role-accent) 58%, var(--accent));
-  --role-dot: var(--accent);
+  --role-border: var(--accent);
+  --role-text: var(--accent-soft);
+  --role-glow: rgba(245, 179, 66, 0.35);
+  --role-icon-surface: rgba(245, 179, 66, 0.18);
+  --role-icon-border: rgba(255, 255, 255, 0.16);
+  --role-face-fill: #fff5a3;
+  --role-face-shadow: #e9c84d;
+  --role-accessory: var(--accent);
   --role-surface: linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--role-accent) 34%, var(--bg-elev)),
-    color-mix(in srgb, var(--role-accent) 16%, var(--bg-card))
+    90deg,
+    color-mix(in srgb, var(--role-border) 20%, rgba(10, 14, 19, 0.92)),
+    rgba(10, 14, 19, 0.78)
   );
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  min-height: 22px;
-  padding: 3px 8px 3px 7px;
-  border: 1px solid color-mix(in srgb, var(--role-border) 72%, var(--border));
-  border-radius: var(--radius-sm);
+  gap: 6px;
+  min-height: 24px;
+  padding: 1px 10px 1px 2px;
+  border: 2px solid var(--role-border);
+  border-radius: 999px;
   background: var(--role-surface);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.18),
-    0 0 0 1px color-mix(in srgb, var(--role-border) 18%, transparent),
-    0 6px 16px color-mix(in srgb, var(--role-border) 18%, transparent);
-  color: #fff;
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    inset 0 0 18px color-mix(in srgb, var(--role-glow) 42%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--role-border) 24%, transparent),
+    0 0 20px color-mix(in srgb, var(--role-glow) 60%, transparent);
+  color: var(--role-text);
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 800;
   line-height: 1;
   letter-spacing: 0;
   position: relative;
-  text-shadow: 0 1px 1px rgba(15, 20, 25, 0.45);
+  isolation: isolate;
+  overflow: hidden;
+  text-shadow: 0 0 12px color-mix(in srgb, var(--role-text) 46%, transparent);
   white-space: nowrap;
 }
 
-.user-role-tag::before {
-  content: '';
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--role-dot);
-  box-shadow:
-    0 0 0 1px rgba(255, 255, 255, 0.24),
-    0 0 10px var(--role-dot);
+.user-role-tag::after {
+  content: "";
+  position: absolute;
+  inset: 2px 7px 2px 22px;
+  z-index: -1;
+  border-radius: inherit;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--role-border) 18%, transparent),
+    transparent 70%
+  );
+  opacity: 0.7;
+}
+
+.user-role-tag-icon {
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: 0 0 auto;
+  border-radius: 50%;
+  border: 1px solid var(--role-icon-border);
+  background: var(--role-icon-surface);
+  box-shadow:
+    inset 0 0 12px color-mix(in srgb, var(--role-glow) 60%, transparent),
+    0 0 14px color-mix(in srgb, var(--role-glow) 70%, transparent);
+  overflow: hidden;
+}
+
+.user-role-tag-svg {
+  width: 22px;
+  height: 22px;
+  display: block;
+  overflow: visible;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.42));
+}
+
+.user-role-tag-label {
+  color: var(--role-text);
+}
+
+.user-role-tag-face-shadow {
+  fill: var(--role-face-shadow);
+  opacity: 0.34;
+}
+
+.user-role-tag-face {
+  fill: var(--role-face-fill);
+}
+
+.user-role-tag-bill {
+  fill: #ff8a24;
+  stroke: rgba(70, 34, 10, 0.35);
+  stroke-width: 0.7;
+  stroke-linejoin: round;
+}
+
+.user-role-tag-bill-shadow {
+  fill: #e75f1a;
+  opacity: 0.75;
+}
+
+.user-role-tag-eye {
+  fill: #111820;
+}
+
+.user-role-tag-eye-shine {
+  fill: #fff;
+}
+
+.user-role-tag-clapper path,
+.user-role-tag-shield {
+  fill: var(--role-accessory);
+}
+
+.user-role-tag-crown-points {
+  fill: #ffe875;
+  stroke: rgba(75, 52, 7, 0.34);
+  stroke-width: 0.9;
+  stroke-linejoin: round;
+}
+
+.user-role-tag-crown-band {
+  fill: #f3b829;
+  stroke: rgba(75, 52, 7, 0.36);
+  stroke-width: 0.8;
+  stroke-linejoin: round;
+}
+
+.user-role-tag-crown-gem {
+  fill: #fff5a3;
+}
+
+.user-role-tag-crown-gem-center {
+  fill: #ff8a24;
+}
+
+.user-role-tag-shield {
+  fill: color-mix(in srgb, var(--role-accessory) 22%, transparent);
+  stroke: var(--role-accessory);
+  stroke-width: 3.2;
+  stroke-linejoin: round;
 }
 
 .activity-card-title-row .user-role-tag {
   gap: 3px;
   min-height: 17px;
-  padding: 2px 5px;
-  border-radius: 5px;
+  padding: 0 6px 0 1px;
+  border-width: 1px;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.14),
-    0 0 0 1px color-mix(in srgb, var(--role-border) 12%, transparent),
-    0 3px 9px color-mix(in srgb, var(--role-border) 12%, transparent);
-  font-size: 10px;
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    inset 0 0 10px color-mix(in srgb, var(--role-glow) 30%, transparent),
+    0 0 10px color-mix(in srgb, var(--role-glow) 48%, transparent);
+  font-size: 9px;
 }
 
-.activity-card-title-row .user-role-tag::before {
-  width: 4px;
-  height: 4px;
-  box-shadow:
-    0 0 0 1px rgba(255, 255, 255, 0.2),
-    0 0 6px var(--role-dot);
+.activity-card-title-row .user-role-tag::after {
+  inset: 2px 6px 2px 16px;
+}
+
+.activity-card-title-row .user-role-tag-icon {
+  width: 15px;
+  height: 15px;
+}
+
+.activity-card-title-row .user-role-tag-svg {
+  width: 17px;
+  height: 17px;
 }
 
 .user-role-tag-moderator {
-  --role-accent: oklch(61% 0.15 218);
-  --role-border: oklch(76% 0.13 202);
-  --role-dot: oklch(88% 0.14 186);
+  --role-border: #42d568;
+  --role-text: #90f6aa;
+  --role-glow: rgba(66, 213, 104, 0.38);
+  --role-icon-surface: radial-gradient(circle at 38% 34%, rgba(144, 246, 170, 0.22), rgba(9, 50, 26, 0.82));
+  --role-face-fill: #f7fbf5;
+  --role-face-shadow: #9bf0ad;
+  --role-accessory: #42d568;
   --role-surface: linear-gradient(
-    135deg,
-    oklch(42% 0.12 225),
-    oklch(56% 0.16 206) 54%,
-    color-mix(in srgb, var(--accent) 20%, oklch(58% 0.15 192))
+    90deg,
+    rgba(26, 91, 47, 0.7),
+    rgba(7, 36, 24, 0.82)
   );
 }
 
 .user-role-tag-admin {
-  --role-accent: var(--accent);
-  --role-border: var(--accent-soft);
-  --role-dot: #fff0a8;
+  --role-border: #55bfff;
+  --role-text: #78caff;
+  --role-glow: rgba(85, 191, 255, 0.42);
+  --role-icon-surface: radial-gradient(circle at 38% 34%, rgba(120, 202, 255, 0.2), rgba(8, 39, 64, 0.84));
+  --role-face-fill: #f7fbff;
+  --role-face-shadow: #9ddcff;
+  --role-accessory: #f7f9fd;
   --role-surface: linear-gradient(
-    135deg,
-    var(--accent-deep),
-    var(--accent) 58%,
-    oklch(82% 0.14 92)
+    90deg,
+    rgba(28, 88, 130, 0.72),
+    rgba(6, 33, 56, 0.84)
   );
-  color: #211707;
-  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.34);
+}
+
+.user-role-tag-admin .user-role-tag-clapper path:nth-child(1),
+.user-role-tag-admin .user-role-tag-clapper path:nth-child(4) {
+  fill: #202734;
+}
+
+.user-role-tag-admin .user-role-tag-clapper path:nth-child(2),
+.user-role-tag-admin .user-role-tag-clapper path:nth-child(3) {
+  fill: #f7f9fd;
 }
 
 .user-role-tag-owner {
-  --role-accent: oklch(67% 0.18 29);
-  --role-border: oklch(83% 0.14 54);
-  --role-dot: oklch(88% 0.16 75);
+  --role-border: #ffe465;
+  --role-text: #ffe875;
+  --role-glow: rgba(255, 228, 101, 0.42);
+  --role-icon-surface: radial-gradient(circle at 38% 34%, rgba(255, 232, 117, 0.3), rgba(62, 48, 8, 0.86));
+  --role-face-fill: #ffe56a;
+  --role-face-shadow: #b89014;
+  --role-accessory: #ffe465;
   --role-surface: linear-gradient(
-    135deg,
-    oklch(50% 0.18 16),
-    oklch(66% 0.18 28) 48%,
-    var(--accent) 100%
+    90deg,
+    rgba(100, 76, 11, 0.72),
+    rgba(42, 35, 10, 0.84)
   );
 }
 

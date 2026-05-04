@@ -125,8 +125,13 @@ describe('ActivityCard', () => {
 
     renderCard(item);
 
-    expect(screen.getByText('Moderator')).toBeInTheDocument();
-    expect(screen.getByText('Moderator')).toHaveClass('user-role-tag-moderator');
+    const tag = screen.getByLabelText('Moderator role');
+
+    expect(within(tag).getByText('Moderator')).toBeInTheDocument();
+    expect(tag).toHaveClass('user-role-tag-moderator');
+    expect(tag.querySelector('.user-role-tag-icon')).toHaveAttribute('aria-hidden', 'true');
+    expect(tag.querySelector('.user-role-tag-face')).toBeInTheDocument();
+    expect(tag.querySelector('.user-role-tag-bill')).toBeInTheDocument();
   });
 
   test('hides the role tag for regular post actors', () => {
@@ -320,7 +325,12 @@ describe('ActivityCard', () => {
 
   test('styles role tags as colorful branded badges', () => {
     expect(indexCss).toMatch(/\.user-role-tag\s*\{[\s\S]*background:\s*var\(--role-surface\);/);
-    expect(indexCss).toMatch(/\.user-role-tag::before\s*\{[\s\S]*background:\s*var\(--role-dot\);/);
+    expect(indexCss).toMatch(/\.user-role-tag\s*\{[\s\S]*border-radius:\s*999px;/);
+    expect(indexCss).toMatch(/\.user-role-tag\s*\{[\s\S]*border:\s*2px solid var\(--role-border\);/);
+    expect(indexCss).toMatch(/\.user-role-tag\s*\{[\s\S]*min-height:\s*24px;/);
+    expect(indexCss).toMatch(/\.user-role-tag\s*\{[\s\S]*font-size:\s*12px;/);
+    expect(indexCss).toMatch(/\.user-role-tag-icon\s*\{[\s\S]*border-radius:\s*50%;/);
+    expect(indexCss).toMatch(/\.user-role-tag-label\s*\{[\s\S]*color:\s*var\(--role-text\);/);
     expect(indexCss).toMatch(/\.user-role-tag-moderator\s*\{[\s\S]*--role-surface:\s*linear-gradient/);
     expect(indexCss).toMatch(/\.user-role-tag-admin\s*\{[\s\S]*--role-surface:\s*linear-gradient/);
     expect(indexCss).toMatch(/\.user-role-tag-owner\s*\{[\s\S]*--role-surface:\s*linear-gradient/);
@@ -328,10 +338,10 @@ describe('ActivityCard', () => {
 
   test('uses a smaller role tag in post bylines than profile headers', () => {
     expect(indexCss).toMatch(
-      /\.activity-card-title-row \.user-role-tag\s*\{[\s\S]*min-height:\s*17px;[\s\S]*font-size:\s*10px;/,
+      /\.activity-card-title-row \.user-role-tag\s*\{[\s\S]*min-height:\s*17px;[\s\S]*font-size:\s*9px;/,
     );
     expect(indexCss).toMatch(
-      /\.activity-card-title-row \.user-role-tag::before\s*\{[\s\S]*width:\s*4px;[\s\S]*height:\s*4px;/,
+      /\.activity-card-title-row \.user-role-tag-icon\s*\{[\s\S]*width:\s*15px;[\s\S]*height:\s*15px;/,
     );
   });
 
