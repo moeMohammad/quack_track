@@ -1320,12 +1320,16 @@ function LibraryListRow({
 function RemoveFromPlanningButton({
   entry,
   variant = 'list',
+  compact = false,
 }: {
   entry: LibraryEntryDetail;
   variant?: 'list' | 'poster';
+  compact?: boolean;
 }) {
   const remove = useRemoveLibraryItem(entry.mediaType, entry.tmdbId);
   const isPoster = variant === 'poster';
+  const controlSize = isPoster ? (compact ? 34 : 26) : 22;
+  const iconSize = isPoster ? (compact ? 14 : 12) : 10;
   const baseBackground = isPoster ? 'rgba(0,0,0,0.55)' : 'transparent';
   const baseBorder = isPoster ? 'rgba(255,255,255,0.35)' : 'var(--border)';
   const baseColor = isPoster ? '#fff' : 'var(--text-dim)';
@@ -1348,8 +1352,8 @@ function RemoveFromPlanningButton({
       title="Remove from planning"
       aria-label={`Remove ${entry.title} from planning`}
       style={{
-        width: isPoster ? 26 : 22,
-        height: isPoster ? 26 : 22,
+        width: controlSize,
+        height: controlSize,
         borderRadius: isPoster ? 6 : 5,
         border: `1px solid ${baseBorder}`,
         background: baseBackground,
@@ -1373,8 +1377,8 @@ function RemoveFromPlanningButton({
       }}
     >
       <svg
-        width={isPoster ? 12 : 10}
-        height={isPoster ? 12 : 10}
+        width={iconSize}
+        height={iconSize}
         viewBox="0 0 24 24"
         fill="none"
         stroke="currentColor"
@@ -1512,6 +1516,7 @@ function LibraryPoster({
   const hue = entry.mediaType === 'movie' ? 24 : 210;
   const [hovered, setHovered] = useState(false);
   const touchControlsVisible = useMediaQuery('(max-width: 640px), (hover: none), (pointer: coarse)');
+  const compactTouchControls = touchControlsVisible;
   const markNext = useMarkNextEpisode(entry.mediaType, entry.tmdbId);
   const upsert = useUpsertLibraryItem(entry.mediaType, entry.tmdbId);
   const kind = posterButtonKind(entry, canMarkNext);
@@ -1528,6 +1533,8 @@ function LibraryPoster({
     : null;
   const canAdvance = nextAired.data?.canAdvance === true;
   const checking = nextAired.isLoading;
+  const posterActionSize = compactTouchControls ? 34 : 26;
+  const posterActionIconSize = compactTouchControls ? 14 : 12;
 
   const buttonDisabled = isTvPlusButton
     ? markNext.isPending || checking || (lastWatched != null && !canAdvance)
@@ -1593,23 +1600,25 @@ function LibraryPoster({
               style={{
                 display: 'flex',
                 alignItems: 'center',
-                justifyContent: 'space-between',
+                justifyContent: compactTouchControls ? 'flex-end' : 'space-between',
                 gap: 6,
               }}
             >
-              <div
-                style={{
-                  fontSize: 11,
-                  fontFamily: 'var(--font-mono)',
-                  fontWeight: 600,
-                }}
-              >
-                {isMovieCheckButton
-                  ? 'Planning'
-                  : checking
-                    ? '…'
-                    : currentLabel ?? 'Not started'}
-              </div>
+              {!compactTouchControls && (
+                <div
+                  style={{
+                    fontSize: 11,
+                    fontFamily: 'var(--font-mono)',
+                    fontWeight: 600,
+                  }}
+                >
+                  {isMovieCheckButton
+                    ? 'Planning'
+                    : checking
+                      ? '…'
+                      : currentLabel ?? 'Not started'}
+                </div>
+              )}
               <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                 {showMarkButton && (
                   <button
@@ -1627,8 +1636,8 @@ function LibraryPoster({
                     }
                     aria-label={isMovieCheckButton ? 'Mark completed' : 'Mark next episode'}
                     style={{
-                      width: 26,
-                      height: 26,
+                      width: posterActionSize,
+                      height: posterActionSize,
                       borderRadius: 6,
                       border: '1px solid rgba(255,255,255,0.35)',
                       background: 'rgba(0,0,0,0.55)',
@@ -1656,17 +1665,19 @@ function LibraryPoster({
                     }}
                   >
                     {isMovieCheckButton ? (
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
+                      <svg width={posterActionIconSize} height={posterActionIconSize} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
                         <path d="m5 12 5 5L20 7" />
                       </svg>
                     ) : (
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
+                      <svg width={posterActionIconSize} height={posterActionIconSize} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
                         <path d="M12 5v14M5 12h14" />
                       </svg>
                     )}
                   </button>
                 )}
-                {showRemoveFromPlanning && <RemoveFromPlanningButton entry={entry} variant="poster" />}
+                {showRemoveFromPlanning && (
+                  <RemoveFromPlanningButton entry={entry} variant="poster" compact={compactTouchControls} />
+                )}
               </div>
             </div>
           </div>

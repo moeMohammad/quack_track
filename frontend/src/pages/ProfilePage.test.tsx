@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ComponentProps } from 'react';
 import { MemoryRouter } from 'react-router-dom';
@@ -394,6 +394,8 @@ describe('ProfilePage media editing', () => {
 
     expect(await screen.findByText('The Quiet Hour')).toBeInTheDocument();
     const markCompletedButton = await screen.findByRole('button', { name: 'Mark completed' });
+    expect(markCompletedButton.closest('a')).not.toHaveTextContent('Planning');
+    expect(markCompletedButton).toHaveStyle({ width: '34px', height: '34px' });
     await waitFor(() => expect(markCompletedButton).not.toBeDisabled());
     await user.click(markCompletedButton);
 
@@ -414,6 +416,49 @@ describe('ProfilePage media editing', () => {
         }),
       ).toBe(true);
     });
+  });
+
+  test('touch planning posters hide progress text and use larger poster actions', async () => {
+    vi.stubGlobal('matchMedia', createMatchMedia(true));
+    mockProfileApi({
+      library: [
+        {
+          mediaType: 'tv',
+          tmdbId: 202,
+          title: 'Northwind',
+          releaseYear: 2026,
+          posterPath: '/northwind.jpg',
+          backdropPath: null,
+          rating10: null,
+          status: 'planning',
+          favorite: false,
+          score: null,
+          startedAt: null,
+          completedAt: null,
+          lastInteractedAt: '2026-04-27T12:00:00Z',
+          watchedEpisodeCount: 0,
+          rewatches: 0,
+          activeRewatch: null,
+          genres: [],
+          seasons: [],
+        },
+      ],
+      nextEpisode: null,
+    });
+
+    renderProfilePage({ tab: 'shows' });
+
+    expect(await screen.findByText('Northwind')).toBeInTheDocument();
+    const markNextButton = await screen.findByRole('button', { name: 'Mark next episode' });
+    const posterLink = markNextButton.closest('a');
+
+    expect(posterLink).not.toHaveTextContent('Not started');
+    expect(markNextButton).toHaveStyle({ width: '34px', height: '34px' });
+    expect(
+      within(posterLink as HTMLElement).getByRole('button', {
+        name: 'Remove Northwind from planning',
+      }),
+    ).toHaveStyle({ width: '34px', height: '34px' });
   });
 
   test('phone show list hides status counts and only offers grid view', async () => {

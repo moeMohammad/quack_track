@@ -1093,6 +1093,16 @@ img {
   }
 }
 
+@media (max-width: 1024px) and (hover: hover) and (pointer: fine) {
+  .navbar-menu-button {
+    display: none;
+  }
+
+  .navbar-links {
+    display: flex;
+  }
+}
+
 @media (max-width: 820px) {
   .catalog-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));

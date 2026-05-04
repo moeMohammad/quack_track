@@ -216,6 +216,18 @@ describe('Navbar', () => {
     expect(indexCss).not.toMatch(/\.navbar-brand span:last-child\s*\{[^}]*display:\s*none;/);
   });
 
+  test('keeps tablet navigation in the hamburger while restoring desktop pointer navigation', () => {
+    expect(indexCss).toMatch(
+      /@media \(max-width: 1024px\)[\s\S]*\.navbar-menu-button\s*\{[\s\S]*display:\s*inline-flex;/,
+    );
+    expect(indexCss).toMatch(
+      /@media \(max-width: 1024px\) and \(hover: hover\) and \(pointer: fine\)[\s\S]*\.navbar-menu-button\s*\{[\s\S]*display:\s*none;/,
+    );
+    expect(indexCss).toMatch(
+      /@media \(max-width: 1024px\) and \(hover: hover\) and \(pointer: fine\)[\s\S]*\.navbar-links\s*\{[\s\S]*display:\s*flex;/,
+    );
+  });
+
   test('uses a full-screen phone drawer without pushing drawer links to the bottom', () => {
     expect(indexCss).toMatch(/\.navbar-drawer-search\s*\{[^}]*flex:\s*0 0 auto;/);
     expect(indexCss).toMatch(
