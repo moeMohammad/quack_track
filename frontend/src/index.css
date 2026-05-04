@@ -222,7 +222,7 @@ img {
   display: inline-flex;
 }
 
-.navbar-menu-button {
+.btn.navbar-menu-button {
   display: none;
   width: 34px;
   height: 34px;
@@ -1002,7 +1002,7 @@ img {
     gap: 12px;
   }
 
-  .navbar-menu-button {
+  .btn.navbar-menu-button {
     display: inline-flex;
   }
 
@@ -1094,7 +1094,7 @@ img {
 }
 
 @media (max-width: 1024px) and (hover: hover) and (pointer: fine) {
-  .navbar-menu-button {
+  .btn.navbar-menu-button {
     display: none;
   }
 
@@ -1136,7 +1136,7 @@ img {
     row-gap: 10px;
   }
 
-  .navbar-menu-button {
+  .btn.navbar-menu-button {
     order: 0;
     background: transparent;
     border-color: transparent;

@@ -218,6 +218,9 @@ describe('Navbar', () => {
 
   test('keeps tablet navigation in the hamburger while restoring desktop pointer navigation', () => {
     expect(indexCss).toMatch(
+      /\.btn\.navbar-menu-button\s*\{[\s\S]*display:\s*none;/,
+    );
+    expect(indexCss).toMatch(
       /@media \(max-width: 1024px\)[\s\S]*\.navbar-menu-button\s*\{[\s\S]*display:\s*inline-flex;/,
     );
     expect(indexCss).toMatch(
