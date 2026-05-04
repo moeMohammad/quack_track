@@ -6,7 +6,7 @@ export function PrivacyPage() {
       <header style={headerStyle}>
         <p style={eyebrowStyle}>Legal</p>
         <h1 style={titleStyle}>Privacy Policy</h1>
-        <p style={effectiveStyle}>Effective date: May 3, 2026</p>
+        <p style={effectiveStyle}>Effective date: May 4, 2026</p>
         <p style={leadStyle}>
           This policy explains what QuackTrack collects, why it is used, how long it is kept,
           and the choices available to you. For account help, email <a href="mailto:support@quacktrack.tv" style={linkStyle}>support@quacktrack.tv</a>.
@@ -52,9 +52,10 @@ export function PrivacyPage() {
           We do not currently use advertising cookies, analytics cookies, tracking pixels, or non-essential tracking.
         </p>
         <p style={paragraphStyle}>
-          The site loads Google Fonts from Google servers in the browser. Browser requests may disclose technical request
-          data such as your IP address and user agent to Google. QuackTrack also uses TMDB APIs and TMDB image URLs for
-          movie and TV metadata and artwork, which may cause your browser or our backend to request TMDB-hosted resources.
+          The site loads Geist and Geist Mono through Bunny Fonts from <strong>fonts.bunny.net</strong>. Bunny states that
+          Bunny Fonts does not store personal data or logs and does not use cookies. QuackTrack also uses TMDB APIs and
+          TMDB image URLs for movie and TV metadata and artwork, which may cause your browser or our backend to request
+          TMDB-hosted resources.
         </p>
       </Section>
 
@@ -63,7 +64,7 @@ export function PrivacyPage() {
           'Supabase/Postgres stores QuackTrack database records.',
           'Cloudflare R2 stores managed profile media such as uploaded avatars and banners.',
           'Resend sends transactional service email such as password reset messages.',
-          'Google serves the fonts loaded by the frontend.',
+          'Bunny Fonts serves the Geist and Geist Mono fonts loaded by the frontend.',
           'TMDB provides movie and TV metadata and artwork through its APIs and image service.',
         ]} />
         <p style={paragraphStyle}>

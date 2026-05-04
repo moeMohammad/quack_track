@@ -4,7 +4,7 @@ export function TermsPage() {
       <header style={headerStyle}>
         <p style={eyebrowStyle}>Legal</p>
         <h1 style={titleStyle}>Terms of Service</h1>
-        <p style={effectiveStyle}>Effective date: May 3, 2026</p>
+        <p style={effectiveStyle}>Effective date: May 4, 2026</p>
         <p style={leadStyle}>
           These Terms govern your use of QuackTrack. By creating an account or using the service,
           you agree to these Terms and our Privacy Policy.
@@ -82,7 +82,7 @@ export function TermsPage() {
       <Section title="Third-Party Services">
         <p style={paragraphStyle}>
           QuackTrack currently uses Supabase/Postgres for database storage, Cloudflare R2 for managed profile
-          media, Resend for transactional email, Google Fonts for font loading, and TMDB for catalog metadata
+          media, Resend for transactional email, Bunny Fonts for font loading, and TMDB for catalog metadata
           and images. These services may process technical data needed to provide their services.
         </p>
       </Section>
