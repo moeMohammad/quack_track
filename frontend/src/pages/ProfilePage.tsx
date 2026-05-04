@@ -5,6 +5,7 @@ import type { NavFn } from '../types';
 import type { PagedResponse, MediaReview } from '../types';
 import { MarkdownContent } from '../components/MarkdownContent';
 import { MarkdownToolbar } from '../components/MarkdownToolbar';
+import { UserRoleTag } from '../components/UserRoleTag';
 import { useMe, useUpdateMe } from '../auth/queryHooks';
 import {
   useFollowUser,
@@ -358,9 +359,12 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
             )}
           </div>
           <div style={{ flex: 1, paddingBottom: 8 }}>
-            <h1 style={{ margin: 0, fontSize: 30, fontWeight: 700, letterSpacing: '-0.02em' }}>
-              {displayName}
-            </h1>
+            <div className="profile-title-row">
+              <h1 style={{ margin: 0, fontSize: 30, fontWeight: 700, letterSpacing: 0 }}>
+                {displayName}
+              </h1>
+              <UserRoleTag role={user?.role} />
+            </div>
             {user && (isSelf ? <EditableBio bio={user.bio} /> : <ReadOnlyBio bio={user.bio} />)}
             {isSelf && mediaError && !editor && (
               <div style={{ margin: '0 0 10px', fontSize: 12, color: 'salmon' }}>
@@ -546,7 +550,7 @@ function StatsBar({ stats: data }: { stats: ProfileStats | null }) {
               fontWeight: 600,
               fontFamily: s.mono ? 'var(--font-mono)' : 'inherit',
               color: s.accent ? 'var(--accent)' : 'var(--text)',
-              letterSpacing: '-0.02em',
+              letterSpacing: 0,
             }}
           >
             {s.val}
@@ -2234,7 +2238,7 @@ function EmptyState({ label, onNav }: { label: string; onNav: NavFn }) {
           textAlign: 'center',
         }}
       >
-        <div style={{ fontSize: 18, fontWeight: 600, marginBottom: 8, letterSpacing: '-0.01em' }}>
+        <div style={{ fontSize: 18, fontWeight: 600, marginBottom: 8, letterSpacing: 0 }}>
           {label}
         </div>
         <p style={{ margin: '0 0 20px', color: 'var(--text-dim)', fontSize: 13.5, lineHeight: 1.6 }}>

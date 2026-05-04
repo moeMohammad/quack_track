@@ -1,3 +1,5 @@
+import type { UserRole } from './users/roles';
+
 export type MediaType = 'movie' | 'tv';
 
 export interface ActivityItem {
@@ -94,6 +96,7 @@ export type ReviewVote = 'upvote' | 'downvote';
 export interface ReviewAuthor {
   id: string;
   username: string;
+  role?: UserRole;
   avatarUrl?: string | null;
 }
 

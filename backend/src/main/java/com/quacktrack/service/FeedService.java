@@ -36,7 +36,7 @@ public class FeedService {
         StringBuilder sql = new StringBuilder("""
                 select
                   f.feed_item_id, f.feed_item_type, f.actor_id,
-                  u.username as actor_username, u.avatar_url as actor_avatar,
+                  u.username as actor_username, u.avatar_url as actor_avatar, u.role::text as actor_role,
                   m.media_type as m_type, m.tmdb_id as m_tmdb, m.title as m_title, m.poster_path as m_poster,
                   f.post_id, f.body, f.activity_type, ae.review_id as review_id,
                   case
@@ -101,7 +101,8 @@ public class FeedService {
         ActorSummaryResponse actor = new ActorSummaryResponse(
                 actorId,
                 rs.getString("actor_username"),
-                rs.getString("actor_avatar")
+                rs.getString("actor_avatar"),
+                rs.getString("actor_role")
         );
         FeedMediaSummaryResponse media = null;
         String mediaType = rs.getString("m_type");

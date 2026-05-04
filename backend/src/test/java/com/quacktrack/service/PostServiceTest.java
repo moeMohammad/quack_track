@@ -32,6 +32,7 @@ class PostServiceTest {
         UUID userId = UUID.randomUUID();
         UserEntity actor = new UserEntity("duck@example.com", "Duck Fan", "", null, null);
         ReflectionTestUtils.setField(actor, "id", userId);
+        ReflectionTestUtils.setField(actor, "role", "moderator");
 
         when(userRepository.findById(userId)).thenReturn(Optional.of(actor));
         when(postRepository.save(any(PostEntity.class))).thenAnswer(invocation -> {
@@ -53,6 +54,7 @@ class PostServiceTest {
         assertEquals("post", response.feedItemType());
         assertNull(response.media());
         assertEquals("Duck Fan", response.actor().username());
+        assertEquals("moderator", response.actor().role());
     }
 
     @Test

@@ -40,7 +40,7 @@ public class NotificationService {
         List<NotificationResponse> items = jdbc.query("""
                 select
                   n.id, n.notification_type, n.post_id, n.comment_id, n.preview, n.read_at, n.created_at,
-                  u.id as actor_id, u.username as actor_username, u.avatar_url as actor_avatar
+                  u.id as actor_id, u.username as actor_username, u.avatar_url as actor_avatar, u.role::text as actor_role
                 from public.notifications n
                 join public.users u on u.id = n.actor_id
                 where n.recipient_id = ?
@@ -53,7 +53,8 @@ public class NotificationService {
                         new ActorSummaryResponse(
                                 (UUID) rs.getObject("actor_id"),
                                 rs.getString("actor_username"),
-                                rs.getString("actor_avatar")
+                                rs.getString("actor_avatar"),
+                                rs.getString("actor_role")
                         ),
                         (UUID) rs.getObject("post_id"),
                         (UUID) rs.getObject("comment_id"),

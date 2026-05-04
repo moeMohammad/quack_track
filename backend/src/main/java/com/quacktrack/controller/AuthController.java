@@ -115,6 +115,7 @@ public class AuthController {
                 principal.userId(),
                 principal.email(),
                 principal.username(),
+                principal.role(),
                 principal.bio(),
                 principal.avatarUrl(),
                 principal.bannerUrl()

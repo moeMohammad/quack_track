@@ -1,7 +1,10 @@
+import type { UserRole } from '../users/roles';
+
 export interface AuthUser {
   id: string;
   email: string;
   username: string;
+  role?: UserRole;
   bio: string | null;
   avatarUrl: string | null;
   bannerUrl: string | null;

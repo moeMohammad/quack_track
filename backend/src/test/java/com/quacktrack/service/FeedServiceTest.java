@@ -56,6 +56,18 @@ class FeedServiceTest {
         assertTrue(sql.contains("left join public.activity_events ae on ae.id = f.activity_event_id"));
     }
 
+    @Test
+    void feedSelectsActorRoleForUserRoleTags() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        stubFeedQuery(jdbc);
+        FeedService service = new FeedService(jdbc);
+
+        service.feed(null, "global", 0, 20);
+
+        String sql = capturedSql(jdbc);
+        assertTrue(sql.contains("u.role::text as actor_role"));
+    }
+
     @SuppressWarnings({"unchecked", "rawtypes"})
     private void stubFeedQuery(JdbcTemplate jdbc) {
         when(jdbc.query(anyString(), any(RowMapper.class), any(Object[].class))).thenReturn(List.<FeedItemResponse>of());

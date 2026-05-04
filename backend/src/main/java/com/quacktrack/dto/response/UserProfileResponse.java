@@ -6,6 +6,7 @@ import java.util.UUID;
 public record UserProfileResponse(
         UUID id,
         String username,
+        String role,
         String bio,
         String avatarUrl,
         String bannerUrl,
@@ -16,4 +17,7 @@ public record UserProfileResponse(
         boolean isSelf,
         ProfileStatsResponse stats
 ) {
+    public UserProfileResponse {
+        role = role == null || role.isBlank() ? "user" : role;
+    }
 }

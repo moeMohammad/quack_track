@@ -1,4 +1,5 @@
 import type { MediaType, PagedResponse } from '../types';
+import type { UserRole } from '../users/roles';
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 
@@ -7,6 +8,7 @@ export type FeedScope = 'following' | 'global';
 export interface FeedActor {
   id: string;
   username: string;
+  role?: UserRole;
   avatarUrl: string | null;
 }
 

@@ -35,7 +35,7 @@ public class PostEngagementService {
         StringBuilder sql = new StringBuilder("""
                 select
                   p.id as feed_item_id, 'post' as feed_item_type, p.user_id as actor_id,
-                  u.username as actor_username, u.avatar_url as actor_avatar,
+                  u.username as actor_username, u.avatar_url as actor_avatar, u.role::text as actor_role,
                   m.media_type as m_type, m.tmdb_id as m_tmdb, m.title as m_title, m.poster_path as m_poster,
                   p.body, null as activity_type, null as season_number, null as episode_number, p.created_at,
                   (select count(*) from public.reactions r where r.post_id = p.id and r.reaction_type = 'like') as like_count,
@@ -111,8 +111,8 @@ public class PostEngagementService {
         String sql = """
                 select
                   c.id, c.parent_comment_id, c.body, c.created_at,
-                  a.id as author_id, a.username as author_username, a.avatar_url as author_avatar,
-                  r.id as reply_to_id, r.username as reply_to_username, r.avatar_url as reply_to_avatar
+                  a.id as author_id, a.username as author_username, a.avatar_url as author_avatar, a.role::text as author_role,
+                  r.id as reply_to_id, r.username as reply_to_username, r.avatar_url as reply_to_avatar, r.role::text as reply_to_role
                 from public.comments c
                 join public.users a on a.id = c.author_id
                 left join public.users r on r.id = c.reply_to_user_id
@@ -209,7 +209,7 @@ public class PostEngagementService {
     private ActorSummaryResponse findReplyTarget(UUID postId, UUID parentCommentId) {
         try {
             return jdbc.queryForObject("""
-                    select u.id, u.username, u.avatar_url
+                    select u.id, u.username, u.avatar_url, u.role::text as role
                     from public.comments c
                     join public.users u on u.id = c.author_id
                     where c.id = ? and c.post_id = ?
@@ -217,7 +217,8 @@ public class PostEngagementService {
                     (rs, idx) -> new ActorSummaryResponse(
                             (UUID) rs.getObject("id"),
                             rs.getString("username"),
-                            rs.getString("avatar_url")
+                            rs.getString("avatar_url"),
+                            rs.getString("role")
                     ),
                     parentCommentId,
                     postId
@@ -230,14 +231,15 @@ public class PostEngagementService {
     private ActorSummaryResponse requireActor(UUID userId) {
         try {
             return jdbc.queryForObject("""
-                    select id, username, avatar_url
+                    select id, username, avatar_url, role::text as role
                     from public.users
                     where id = ?
                     """,
                     (rs, idx) -> new ActorSummaryResponse(
                             (UUID) rs.getObject("id"),
                             rs.getString("username"),
-                            rs.getString("avatar_url")
+                            rs.getString("avatar_url"),
+                            rs.getString("role")
                     ),
                     userId
             );
@@ -282,7 +284,8 @@ public class PostEngagementService {
                 new ActorSummaryResponse(
                         (UUID) rs.getObject("actor_id"),
                         rs.getString("actor_username"),
-                        rs.getString("actor_avatar")
+                        rs.getString("actor_avatar"),
+                        rs.getString("actor_role")
                 ),
                 media,
                 rs.getString("body"),
@@ -304,7 +307,8 @@ public class PostEngagementService {
             replyTo = new ActorSummaryResponse(
                     replyToId,
                     rs.getString("reply_to_username"),
-                    rs.getString("reply_to_avatar")
+                    rs.getString("reply_to_avatar"),
+                    rs.getString("reply_to_role")
             );
         }
         return new PostCommentResponse(
@@ -312,7 +316,8 @@ public class PostEngagementService {
                 new ActorSummaryResponse(
                         (UUID) rs.getObject("author_id"),
                         rs.getString("author_username"),
-                        rs.getString("author_avatar")
+                        rs.getString("author_avatar"),
+                        rs.getString("author_role")
                 ),
                 replyTo,
                 (UUID) rs.getObject("parent_comment_id"),

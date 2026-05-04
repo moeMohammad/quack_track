@@ -102,6 +102,59 @@ describe('ActivityCard', () => {
     expect(screen.getByRole('link', { name: 'Open rev2 profile' })).toHaveAttribute('href', '/u/rev2');
   });
 
+  test('renders moderator role tag beside privileged post actors', () => {
+    const item: FeedItem = {
+      id: 'post-role-1',
+      feedItemType: 'post',
+      actor: {
+        id: 'user-4',
+        username: 'modfan',
+        avatarUrl: null,
+        role: 'moderator',
+      },
+      media: null,
+      body: 'Role tag check',
+      activityType: null,
+      seasonNumber: null,
+      episodeNumber: null,
+      createdAt: '2026-04-22T18:00:00Z',
+      likeCount: 0,
+      commentCount: 0,
+      likedByViewer: false,
+    };
+
+    renderCard(item);
+
+    expect(screen.getByText('Moderator')).toBeInTheDocument();
+    expect(screen.getByText('Moderator')).toHaveClass('user-role-tag-moderator');
+  });
+
+  test('hides the role tag for regular post actors', () => {
+    const item: FeedItem = {
+      id: 'post-role-2',
+      feedItemType: 'post',
+      actor: {
+        id: 'user-5',
+        username: 'regularfan',
+        avatarUrl: null,
+        role: 'user',
+      },
+      media: null,
+      body: 'Regular user check',
+      activityType: null,
+      seasonNumber: null,
+      episodeNumber: null,
+      createdAt: '2026-04-22T18:00:00Z',
+      likeCount: 0,
+      commentCount: 0,
+      likedByViewer: false,
+    };
+
+    renderCard(item);
+
+    expect(screen.queryByText('User')).not.toBeInTheDocument();
+  });
+
   test('expands a flat comment thread with reply mentions', async () => {
     const user = userEvent.setup();
     fetchMock.mockImplementation(async (input) => {
@@ -262,6 +315,23 @@ describe('ActivityCard', () => {
     );
     expect(indexCss).not.toMatch(
       /@media \(max-width: 640px\)[\s\S]*\.activity-card-main\s*\{[^}]*flex-wrap:\s*wrap;/,
+    );
+  });
+
+  test('styles role tags as colorful branded badges', () => {
+    expect(indexCss).toMatch(/\.user-role-tag\s*\{[\s\S]*background:\s*var\(--role-surface\);/);
+    expect(indexCss).toMatch(/\.user-role-tag::before\s*\{[\s\S]*background:\s*var\(--role-dot\);/);
+    expect(indexCss).toMatch(/\.user-role-tag-moderator\s*\{[\s\S]*--role-surface:\s*linear-gradient/);
+    expect(indexCss).toMatch(/\.user-role-tag-admin\s*\{[\s\S]*--role-surface:\s*linear-gradient/);
+    expect(indexCss).toMatch(/\.user-role-tag-owner\s*\{[\s\S]*--role-surface:\s*linear-gradient/);
+  });
+
+  test('uses a smaller role tag in post bylines than profile headers', () => {
+    expect(indexCss).toMatch(
+      /\.activity-card-title-row \.user-role-tag\s*\{[\s\S]*min-height:\s*17px;[\s\S]*font-size:\s*10px;/,
+    );
+    expect(indexCss).toMatch(
+      /\.activity-card-title-row \.user-role-tag::before\s*\{[\s\S]*width:\s*4px;[\s\S]*height:\s*4px;/,
     );
   });
 

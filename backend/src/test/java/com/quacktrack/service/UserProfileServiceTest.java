@@ -7,6 +7,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.quacktrack.dto.response.ProfileStatsResponse;
 import com.quacktrack.dto.response.UserSummaryResponse;
 import com.quacktrack.entity.UserEntity;
 import com.quacktrack.repository.FollowRepository;
@@ -96,6 +97,23 @@ class UserProfileServiceTest {
 
         assertEquals(1, results.size());
         assertEquals("Heron Fan", results.getFirst().username());
+    }
+
+    @Test
+    void getProfileReturnsRoleForProfileTag() {
+        UserRepository userRepository = mock(UserRepository.class);
+        FollowRepository followRepository = mock(FollowRepository.class);
+        ProfileStatsRepository statsRepository = mock(ProfileStatsRepository.class);
+        UserProfileService service = new UserProfileService(userRepository, followRepository, statsRepository);
+
+        UserEntity owner = user("owner-1", "owner@example.com", "Owner Fan", null);
+        ReflectionTestUtils.setField(owner, "role", "owner");
+        when(userRepository.findByUsernameIgnoreCase("Owner Fan")).thenReturn(Optional.of(owner));
+        when(statsRepository.statsFor(owner.getId())).thenReturn(ProfileStatsResponse.empty());
+
+        var response = service.getProfile("Owner Fan", null);
+
+        assertEquals("owner", response.role());
     }
 
     private UserEntity user(String seed, String email, String username, String avatarUrl) {
