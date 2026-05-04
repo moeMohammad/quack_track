@@ -760,7 +760,7 @@ img {
 }
 
 .user-role-tag-clapper path,
-.user-role-tag-shield {
+.user-role-tag-clapper rect {
   fill: var(--role-accessory);
 }
 
@@ -786,11 +786,37 @@ img {
   fill: #ff8a24;
 }
 
+.user-role-tag-shield-bg {
+  fill: color-mix(in srgb, var(--role-accessory) 26%, transparent);
+}
+
 .user-role-tag-shield {
-  fill: color-mix(in srgb, var(--role-accessory) 22%, transparent);
+  fill: none;
   stroke: var(--role-accessory);
-  stroke-width: 3.2;
+  stroke-width: 3.4;
   stroke-linejoin: round;
+}
+
+.user-role-tag-sparkle {
+  fill: var(--role-sparkle, var(--role-accessory));
+}
+
+.user-role-tag-trail-sparkle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 10px;
+  height: 10px;
+  margin-left: 2px;
+  margin-right: 2px;
+  color: var(--role-sparkle, var(--role-accessory));
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--role-glow) 80%, transparent));
+}
+
+.user-role-tag-trail-sparkle svg {
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 
 .activity-card-title-row .user-role-tag {
@@ -849,13 +875,16 @@ img {
   );
 }
 
-.user-role-tag-admin .user-role-tag-clapper path:nth-child(1),
-.user-role-tag-admin .user-role-tag-clapper path:nth-child(4) {
-  fill: #202734;
+.user-role-tag-admin .user-role-tag-clapper rect,
+.user-role-tag-admin .user-role-tag-clapper path:nth-of-type(1) {
+  fill: #1a2230;
+  stroke: rgba(123, 196, 255, 0.5);
+  stroke-width: 0.6;
 }
 
-.user-role-tag-admin .user-role-tag-clapper path:nth-child(2),
-.user-role-tag-admin .user-role-tag-clapper path:nth-child(3) {
+.user-role-tag-admin .user-role-tag-clapper path:nth-of-type(2),
+.user-role-tag-admin .user-role-tag-clapper path:nth-of-type(3),
+.user-role-tag-admin .user-role-tag-clapper path:nth-of-type(4) {
   fill: #f7f9fd;
 }
 
