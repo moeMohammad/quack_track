@@ -15,6 +15,7 @@ import { SignupPage } from './pages/SignupPage';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { AboutPage } from './pages/AboutPage';
+import { ContactPage } from './pages/ContactPage';
 import { PrivacyPage } from './pages/PrivacyPage';
 import { TermsPage } from './pages/TermsPage';
 import { AccountSettingsPage } from './pages/AccountSettingsPage';
@@ -36,7 +37,7 @@ function emailVerificationStatusForSearch(search: string): EmailVerificationStat
 }
 
 function pageForPath(pathname: string): PageId {
-  if (pathname === '/about' || pathname === '/terms' || pathname === '/privacy') return 'legal';
+  if (pathname === '/about' || pathname === '/contact' || pathname === '/terms' || pathname === '/privacy') return 'legal';
   if (pathname.startsWith('/settings')) return 'settings';
   if (pathname.startsWith('/profile/shows')) return 'shows';
   if (pathname.startsWith('/profile/movies')) return 'movies';
@@ -193,6 +194,7 @@ function App() {
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
         <Route path="/reset-password" element={<ResetPasswordPage />} />
         <Route path="/about" element={<AboutPage />} />
+        <Route path="/contact" element={<ContactPage />} />
         <Route path="/privacy" element={<PrivacyPage />} />
         <Route path="/terms" element={<TermsPage />} />
         <Route
@@ -224,6 +226,7 @@ function App() {
           </div>
           <div className="footer-links">
             <Link to="/about" style={footerLinkStyle}>About</Link>
+            <Link to="/contact" style={footerLinkStyle}>Contact</Link>
             <Link to="/terms" style={footerLinkStyle}>Terms</Link>
             <Link to="/privacy" style={footerLinkStyle}>Privacy</Link>
           </div>

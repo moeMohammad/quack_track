@@ -332,6 +332,16 @@ function NavbarContent({ current, onNav, theme, onToggleTheme }: Props) {
                   </button>
                   <button
                     role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      navigate('/contact');
+                    }}
+                    style={menuItemStyle}
+                  >
+                    Contact us
+                  </button>
+                  <button
+                    role="menuitem"
                     disabled={logoutMutation.isPending}
                     onClick={() => {
                       logoutMutation.mutate(undefined, {

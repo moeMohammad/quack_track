@@ -305,6 +305,7 @@ describe('catalog routes', () => {
     expect(await screen.findByText('Season 1, Episode 1')).toBeInTheDocument();
     const mehBadge = await screen.findByTitle('Meh');
     expect(mehBadge.querySelector('svg')).toBeInTheDocument();
+    expect(await screen.findByLabelText('Admin role')).toHaveClass('user-role-tag-admin');
     const reviewBody = await screen.findByText(hasText('A bold episode take'));
     expect(reviewBody).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Open' })).not.toBeInTheDocument();
@@ -1185,6 +1186,7 @@ function reviewPage() {
         author: {
           id: 'user-1',
           username: 'Duck Fan',
+          role: 'admin',
           avatarUrl: null,
         },
         media: {

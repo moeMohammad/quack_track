@@ -52,6 +52,34 @@ describe('legal pages and account controls', () => {
     expect(screen.queryByText(/Google\s+Fonts/)).not.toBeInTheDocument();
   });
 
+  test('contact route renders email and Discord support channels', async () => {
+    mockApi();
+
+    renderAt('/contact');
+
+    expect(await screen.findByRole('heading', { name: 'Contact us' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'support@quacktrack.tv' })).toHaveAttribute(
+      'href',
+      'mailto:support@quacktrack.tv',
+    );
+    expect(screen.getByRole('link', { name: 'QuackTrack' })).toHaveAttribute(
+      'href',
+      'https://discord.gg/gtMWWYYV',
+    );
+  });
+
+  test('signed-in account menu links to the contact page', async () => {
+    const user = userEvent.setup();
+    mockApi({ authenticated: true });
+
+    renderAt('/browse');
+
+    await user.click(await screen.findByRole('button', { name: 'DU' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Contact us' }));
+
+    expect(await screen.findByRole('heading', { name: 'Contact us' })).toBeInTheDocument();
+  });
+
   test('signup requires age confirmation and terms acceptance before registering', async () => {
     const user = userEvent.setup();
     mockApi();

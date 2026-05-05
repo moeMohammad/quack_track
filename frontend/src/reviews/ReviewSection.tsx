@@ -11,6 +11,7 @@ import { useMe } from '../auth/queryHooks';
 import { Avatar } from '../components/Avatar';
 import { MarkdownContent } from '../components/MarkdownContent';
 import { MarkdownToolbar } from '../components/MarkdownToolbar';
+import { UserRoleTag } from '../components/UserRoleTag';
 import {
   useClearReviewVote,
   useDeleteReview,
@@ -365,14 +366,17 @@ export function ReviewCard({ review, showMedia = false }: { review: MediaReview;
           />
         </Link>
         <div style={{ flex: 1, minWidth: 0 }}>
-          <Link
-            to={`/u/${encodeURIComponent(review.author.username)}`}
-            onClick={stopCardNavigation}
-            onKeyDown={stopCardNavigation}
-            style={{ color: 'var(--text)', textDecoration: 'none', fontSize: 13, fontWeight: 700 }}
-          >
-            {review.author.username}
-          </Link>
+          <div className="review-card-author-line">
+            <Link
+              to={`/u/${encodeURIComponent(review.author.username)}`}
+              onClick={stopCardNavigation}
+              onKeyDown={stopCardNavigation}
+              style={{ color: 'var(--text)', textDecoration: 'none', fontSize: 13, fontWeight: 700 }}
+            >
+              {review.author.username}
+            </Link>
+            <UserRoleTag role={review.author.role} />
+          </div>
           <div style={{ fontSize: 11, color: 'var(--text-mute)', marginTop: 2 }}>
             {formatReviewDate(review.updatedAt)}
           </div>
