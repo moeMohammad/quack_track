@@ -8,8 +8,10 @@ import com.quacktrack.dto.request.ResetPasswordRequest;
 import com.quacktrack.dto.request.UpdateProfileRequest;
 import com.quacktrack.dto.response.AuthUserResponse;
 import com.quacktrack.entity.UserEntity;
+import com.quacktrack.config.EmailVerificationProperties;
 import com.quacktrack.security.SessionPrincipal;
 import com.quacktrack.service.AuthService;
+import com.quacktrack.service.EmailVerificationService;
 import com.quacktrack.service.PasswordResetService;
 import com.quacktrack.service.SessionService;
 import jakarta.servlet.http.Cookie;
@@ -19,12 +21,14 @@ import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
@@ -36,11 +40,21 @@ public class AuthController {
     private final AuthService authService;
     private final SessionService sessionService;
     private final PasswordResetService passwordResetService;
+    private final EmailVerificationService emailVerificationService;
+    private final EmailVerificationProperties emailVerificationProperties;
 
-    public AuthController(AuthService authService, SessionService sessionService, PasswordResetService passwordResetService) {
+    public AuthController(
+            AuthService authService,
+            SessionService sessionService,
+            PasswordResetService passwordResetService,
+            EmailVerificationService emailVerificationService,
+            EmailVerificationProperties emailVerificationProperties
+    ) {
         this.authService = authService;
         this.sessionService = sessionService;
         this.passwordResetService = passwordResetService;
+        this.emailVerificationService = emailVerificationService;
+        this.emailVerificationProperties = emailVerificationProperties;
     }
 
     @PostMapping("/register")
@@ -105,6 +119,29 @@ public class AuthController {
         passwordResetService.resetPassword(request);
     }
 
+    @PostMapping("/resend-verification-email")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void resendVerificationEmail(Authentication authentication) {
+        if (authentication == null || !(authentication.getPrincipal() instanceof SessionPrincipal principal)) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+
+        emailVerificationService.resendVerificationEmail(principal.userId());
+    }
+
+    @GetMapping("/verify-email")
+    public ResponseEntity<Void> verifyEmail(@RequestParam("token") String token) {
+        String status = "success";
+        try {
+            emailVerificationService.verifyEmail(token);
+        } catch (ResponseStatusException exception) {
+            status = "failed";
+        }
+        String redirect = emailVerificationProperties.frontendBaseUrl().replaceAll("/+$", "")
+                + "/?emailVerification=" + status;
+        return ResponseEntity.status(HttpStatus.FOUND).header(HttpHeaders.LOCATION, redirect).build();
+    }
+
     @GetMapping("/me")
     public AuthUserResponse me(Authentication authentication) {
         if (authentication == null || !(authentication.getPrincipal() instanceof SessionPrincipal principal)) {
@@ -118,7 +155,8 @@ public class AuthController {
                 principal.role(),
                 principal.bio(),
                 principal.avatarUrl(),
-                principal.bannerUrl()
+                principal.bannerUrl(),
+                principal.emailVerified()
         );
     }
 

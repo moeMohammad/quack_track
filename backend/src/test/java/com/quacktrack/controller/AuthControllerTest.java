@@ -12,11 +12,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.quacktrack.config.EmailVerificationProperties;
 import com.quacktrack.dto.response.AuthUserResponse;
 import com.quacktrack.entity.UserEntity;
 import com.quacktrack.exception.GlobalExceptionHandler;
 import com.quacktrack.security.SessionPrincipal;
 import com.quacktrack.service.AuthService;
+import com.quacktrack.service.EmailVerificationService;
 import com.quacktrack.service.PasswordResetService;
 import com.quacktrack.service.SessionService;
 import java.time.OffsetDateTime;
@@ -59,7 +61,7 @@ class AuthControllerTest {
                 ResponseCookie.from("qt_session", "raw-token").httpOnly(true).path("/").build()
         );
 
-        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(new AuthController(authService, sessionService, passwordResetService))
+        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(controller(authService, sessionService, passwordResetService))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
 
@@ -94,7 +96,7 @@ class AuthControllerTest {
                 ResponseCookie.from("qt_session", "").httpOnly(true).path("/").maxAge(0).build()
         );
 
-        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(new AuthController(authService, sessionService, passwordResetService))
+        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(controller(authService, sessionService, passwordResetService))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
 
@@ -121,7 +123,7 @@ class AuthControllerTest {
         SessionService sessionService = mock(SessionService.class);
         PasswordResetService passwordResetService = mock(PasswordResetService.class);
 
-        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(new AuthController(authService, sessionService, passwordResetService))
+        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(controller(authService, sessionService, passwordResetService))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
 
@@ -135,7 +137,7 @@ class AuthControllerTest {
         SessionService sessionService = mock(SessionService.class);
         PasswordResetService passwordResetService = mock(PasswordResetService.class);
 
-        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(new AuthController(authService, sessionService, passwordResetService))
+        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(controller(authService, sessionService, passwordResetService))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
 
@@ -160,7 +162,7 @@ class AuthControllerTest {
                 .when(passwordResetService)
                 .requestPasswordReset("missing@example.com");
 
-        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(new AuthController(authService, sessionService, passwordResetService))
+        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(controller(authService, sessionService, passwordResetService))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
 
@@ -181,7 +183,7 @@ class AuthControllerTest {
         SessionService sessionService = mock(SessionService.class);
         PasswordResetService passwordResetService = mock(PasswordResetService.class);
 
-        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(new AuthController(authService, sessionService, passwordResetService))
+        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(controller(authService, sessionService, passwordResetService))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
 
@@ -197,5 +199,71 @@ class AuthControllerTest {
                 .andExpect(status().isNoContent());
 
         verify(passwordResetService).resetPassword(any());
+    }
+
+    @Test
+    void resendVerificationEmailUsesAuthenticatedUser() throws Exception {
+        AuthService authService = mock(AuthService.class);
+        SessionService sessionService = mock(SessionService.class);
+        PasswordResetService passwordResetService = mock(PasswordResetService.class);
+        EmailVerificationService emailVerificationService = mock(EmailVerificationService.class);
+        UUID userId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+        UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(
+                new SessionPrincipal(userId, "duck@example.com", "Duck Fan", "", null, null, "user", false),
+                null
+        );
+
+        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(new AuthController(
+                        authService,
+                        sessionService,
+                        passwordResetService,
+                        emailVerificationService,
+                        new EmailVerificationProperties("http://localhost:5173", "http://localhost:8080", 60)
+                ))
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .build();
+
+        mockMvc.perform(post("/api/auth/resend-verification-email").principal(authentication))
+                .andExpect(status().isNoContent());
+
+        verify(emailVerificationService).resendVerificationEmail(userId);
+    }
+
+    @Test
+    void verifyEmailRedirectsToSuccessStatus() throws Exception {
+        AuthService authService = mock(AuthService.class);
+        SessionService sessionService = mock(SessionService.class);
+        PasswordResetService passwordResetService = mock(PasswordResetService.class);
+        EmailVerificationService emailVerificationService = mock(EmailVerificationService.class);
+
+        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(new AuthController(
+                        authService,
+                        sessionService,
+                        passwordResetService,
+                        emailVerificationService,
+                        new EmailVerificationProperties("http://localhost:5173", "http://localhost:8080", 60)
+                ))
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .build();
+
+        mockMvc.perform(get("/api/auth/verify-email?token=raw-token"))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(header().string("Location", "http://localhost:5173/?emailVerification=success"));
+
+        verify(emailVerificationService).verifyEmail("raw-token");
+    }
+
+    private AuthController controller(
+            AuthService authService,
+            SessionService sessionService,
+            PasswordResetService passwordResetService
+    ) {
+        return new AuthController(
+                authService,
+                sessionService,
+                passwordResetService,
+                mock(EmailVerificationService.class),
+                new EmailVerificationProperties("http://localhost:5173", "http://localhost:8080", 60)
+        );
     }
 }

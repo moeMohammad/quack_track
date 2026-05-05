@@ -49,7 +49,8 @@ public class SecurityConfig {
                                 "/api/auth/register",
                                 "/api/auth/login",
                                 "/api/auth/forgot-password",
-                                "/api/auth/reset-password"
+                                "/api/auth/reset-password",
+                                "/api/auth/verify-email"
                         ).permitAll()
                         .requestMatchers("/api/search/**", "/api/media/**", "/api/people/**").permitAll()
                         .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/feed").permitAll()
@@ -59,7 +60,7 @@ public class SecurityConfig {
                         .requestMatchers("/api/notifications/**").authenticated()
                         .requestMatchers("/api/recommendations/**").authenticated()
                         .requestMatchers("/api/collections/**").authenticated()
-                        .requestMatchers("/api/auth/me", "/api/auth/logout").authenticated()
+                        .requestMatchers("/api/auth/me", "/api/auth/logout", "/api/auth/resend-verification-email").authenticated()
                         .requestMatchers("/api/profile-media/**").authenticated()
                         .requestMatchers("/api/library/**").authenticated()
                         .requestMatchers(

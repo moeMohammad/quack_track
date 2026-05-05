@@ -52,7 +52,8 @@ public class SessionService {
                         user.getBio(),
                         user.getAvatarUrl(),
                         user.getBannerUrl(),
-                        user.getRole()
+                        user.getRole(),
+                        user.isEmailVerified()
                 ));
     }
 

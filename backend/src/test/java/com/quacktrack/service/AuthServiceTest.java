@@ -30,12 +30,14 @@ class AuthServiceTest {
     void registerCreatesUserAndReturnsProfile() {
         UserRepository userRepository = mock(UserRepository.class);
         UserCredentialRepository credentialRepository = mock(UserCredentialRepository.class);
+        EmailVerificationService emailVerificationService = mock(EmailVerificationService.class);
         AuthService authService = new AuthService(
                 userRepository,
                 credentialRepository,
                 new BCryptPasswordEncoder(),
                 new AuthProperties("qt_session", "", false, "Lax", 14, "pepper"),
-                mock(ProfileMediaService.class)
+                mock(ProfileMediaService.class),
+                emailVerificationService
         );
 
         when(userRepository.existsByEmailIgnoreCase("duck@example.com")).thenReturn(false);
@@ -55,6 +57,8 @@ class AuthServiceTest {
         assertEquals("Duck Fan", response.getUsername());
         org.junit.jupiter.api.Assertions.assertNotNull(response.getAgeConfirmedAt());
         org.junit.jupiter.api.Assertions.assertNotNull(response.getTermsAcceptedAt());
+        verify(emailVerificationService).sendVerificationEmail(response);
+        assertEquals(false, authService.toResponse(response).emailVerified());
     }
 
     @Test
@@ -64,7 +68,8 @@ class AuthServiceTest {
                 mock(UserCredentialRepository.class),
                 new BCryptPasswordEncoder(),
                 new AuthProperties("qt_session", "", false, "Lax", 14, "pepper"),
-                mock(ProfileMediaService.class)
+                mock(ProfileMediaService.class),
+                mock(EmailVerificationService.class)
         );
 
         assertThrows(ResponseStatusException.class, () -> authService.register(new RegisterRequest(
@@ -94,7 +99,8 @@ class AuthServiceTest {
                 credentialRepository,
                 encoder,
                 new AuthProperties("qt_session", "", false, "Lax", 14, "pepper"),
-                mock(ProfileMediaService.class)
+                mock(ProfileMediaService.class),
+                mock(EmailVerificationService.class)
         );
 
         UserEntity user = new UserEntity("duck@example.com", "Duck Fan", "", null, null);
@@ -117,7 +123,8 @@ class AuthServiceTest {
                 credentialRepository,
                 encoder,
                 new AuthProperties("qt_session", "", false, "Lax", 14, "pepper"),
-                profileMediaService
+                profileMediaService,
+                mock(EmailVerificationService.class)
         );
 
         UUID userId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
@@ -146,7 +153,8 @@ class AuthServiceTest {
                 credentialRepository,
                 encoder,
                 new AuthProperties("qt_session", "", false, "Lax", 14, "pepper"),
-                profileMediaService
+                profileMediaService,
+                mock(EmailVerificationService.class)
         );
 
         UUID userId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");

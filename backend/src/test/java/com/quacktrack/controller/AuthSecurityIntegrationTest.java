@@ -1,9 +1,11 @@
 package com.quacktrack.controller;
 
 import static org.mockito.Mockito.verify;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.quacktrack.service.EmailVerificationService;
 import com.quacktrack.service.PasswordResetService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -22,6 +24,9 @@ class AuthSecurityIntegrationTest {
 
     @MockitoBean
     private PasswordResetService passwordResetService;
+
+    @MockitoBean
+    private EmailVerificationService emailVerificationService;
 
     @Test
     void forgotPasswordIsPublicThroughSecurityFilterChain() throws Exception {
@@ -47,5 +52,19 @@ class AuthSecurityIntegrationTest {
                 .andExpect(status().isNoContent());
 
         verify(passwordResetService).resetPassword(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void verifyEmailIsPublicThroughSecurityFilterChain() throws Exception {
+        mockMvc.perform(get("/api/auth/verify-email?token=raw-token"))
+                .andExpect(status().is3xxRedirection());
+
+        verify(emailVerificationService).verifyEmail("raw-token");
+    }
+
+    @Test
+    void resendVerificationEmailRequiresAuthenticationThroughSecurityFilterChain() throws Exception {
+        mockMvc.perform(post("/api/auth/resend-verification-email"))
+                .andExpect(status().isUnauthorized());
     }
 }

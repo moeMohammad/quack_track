@@ -14,6 +14,8 @@ import java.util.Locale;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
@@ -21,24 +23,29 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class AuthService {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(AuthService.class);
+
     private final UserRepository userRepository;
     private final UserCredentialRepository credentialRepository;
     private final PasswordEncoder passwordEncoder;
     private final AuthProperties authProperties;
     private final ProfileMediaService profileMediaService;
+    private final EmailVerificationService emailVerificationService;
 
     public AuthService(
             UserRepository userRepository,
             UserCredentialRepository credentialRepository,
             PasswordEncoder passwordEncoder,
             AuthProperties authProperties,
-            ProfileMediaService profileMediaService
+            ProfileMediaService profileMediaService,
+            EmailVerificationService emailVerificationService
     ) {
         this.userRepository = userRepository;
         this.credentialRepository = credentialRepository;
         this.passwordEncoder = passwordEncoder;
         this.authProperties = authProperties;
         this.profileMediaService = profileMediaService;
+        this.emailVerificationService = emailVerificationService;
     }
 
     public UserEntity register(RegisterRequest request) {
@@ -81,6 +88,12 @@ public class AuthService {
                 user,
                 passwordEncoder.encode(request.password() + authProperties.passwordPepper())
         ));
+
+        try {
+            emailVerificationService.sendVerificationEmail(user);
+        } catch (RuntimeException exception) {
+            LOGGER.warn("Could not send verification email for user {}", user.getId(), exception);
+        }
 
         return user;
     }
@@ -140,7 +153,8 @@ public class AuthService {
                 user.getRole(),
                 user.getBio(),
                 user.getAvatarUrl(),
-                user.getBannerUrl()
+                user.getBannerUrl(),
+                user.isEmailVerified()
         );
     }
 }
