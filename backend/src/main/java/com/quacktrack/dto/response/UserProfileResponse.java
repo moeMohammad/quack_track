@@ -10,6 +10,7 @@ public record UserProfileResponse(
         String bio,
         String avatarUrl,
         String bannerUrl,
+        boolean emailVerified,
         OffsetDateTime createdAt,
         long followersCount,
         long followingCount,

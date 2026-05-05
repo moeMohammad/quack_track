@@ -13,6 +13,7 @@ import com.quacktrack.entity.UserEntity;
 import com.quacktrack.repository.FollowRepository;
 import com.quacktrack.repository.ProfileStatsRepository;
 import com.quacktrack.repository.UserRepository;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -114,6 +115,23 @@ class UserProfileServiceTest {
         var response = service.getProfile("Owner Fan", null);
 
         assertEquals("owner", response.role());
+    }
+
+    @Test
+    void getProfileReturnsEmailVerificationState() {
+        UserRepository userRepository = mock(UserRepository.class);
+        FollowRepository followRepository = mock(FollowRepository.class);
+        ProfileStatsRepository statsRepository = mock(ProfileStatsRepository.class);
+        UserProfileService service = new UserProfileService(userRepository, followRepository, statsRepository);
+
+        UserEntity user = user("duck-1", "duck@example.com", "Duck Fan", null);
+        user.markEmailVerified(OffsetDateTime.now().minusDays(1));
+        when(userRepository.findByUsernameIgnoreCase("Duck Fan")).thenReturn(Optional.of(user));
+        when(statsRepository.statsFor(user.getId())).thenReturn(ProfileStatsResponse.empty());
+
+        var response = service.getProfile("Duck Fan", null);
+
+        assertTrue(response.emailVerified());
     }
 
     private UserEntity user(String seed, String email, String username, String avatarUrl) {

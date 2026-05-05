@@ -120,6 +120,7 @@ public class UserProfileService {
                 user.getBio(),
                 user.getAvatarUrl(),
                 user.getBannerUrl(),
+                user.isEmailVerified(),
                 user.getCreatedAt(),
                 followers,
                 following,
