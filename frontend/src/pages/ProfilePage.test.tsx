@@ -148,25 +148,26 @@ describe('ProfilePage media editing', () => {
     expect(tag.querySelector('.user-role-tag-crown-gem')).toBeInTheDocument();
   });
 
-  test('shows verified badge beside the profile name for verified accounts', async () => {
+  test('shows a subtle verified checkmark on the profile avatar for verified accounts', async () => {
     mockProfileApi({ profileEmailVerified: true });
 
     renderProfilePage();
 
     const heading = await screen.findByRole('heading', { name: 'duckfan' });
-    const titleRow = heading.closest('.profile-title-row');
+    const header = heading.closest('.profile-header');
+    const avatar = header?.querySelector('.profile-avatar');
 
-    expect(titleRow).not.toBeNull();
-    const badge = within(titleRow as HTMLElement).getByLabelText('Verified email address');
-    expect(badge).toHaveTextContent('Verified');
+    expect(avatar).not.toBeNull();
+    const badge = within(avatar as HTMLElement).getByLabelText('Verified email address');
+    expect(badge).not.toHaveTextContent('Verified');
     expect(badge.querySelector('.verified-badge-icon')).toHaveAttribute('aria-hidden', 'true');
   });
 
-  test('keeps the verified badge compact inside wrapping profile title rows', () => {
-    expect(indexCss).toMatch(/\.profile-title-row\s*\{[\s\S]*flex-wrap:\s*wrap;/);
-    expect(indexCss).toMatch(/\.verified-badge\s*\{[\s\S]*max-width:\s*100%;/);
+  test('positions the verified checkmark as a compact avatar overlay', () => {
+    expect(indexCss).toMatch(/\.profile-avatar\s*\{[\s\S]*position:\s*relative;/);
+    expect(indexCss).toMatch(/\.verified-badge\s*\{[\s\S]*position:\s*absolute;[\s\S]*right:\s*4px;[\s\S]*bottom:\s*8px;/);
     expect(indexCss).toMatch(
-      /@media \(max-width: 640px\)[\s\S]*\.verified-badge\s*\{[\s\S]*font-size:\s*11px;/,
+      /@media \(max-width: 640px\)[\s\S]*\.verified-badge\s*\{[\s\S]*right:\s*2px;[\s\S]*bottom:\s*6px;/,
     );
   });
 

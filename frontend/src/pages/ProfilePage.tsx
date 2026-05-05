@@ -324,6 +324,7 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
                 {avatarInitials}
               </div>
             )}
+            {user?.emailVerified && <VerifiedBadge />}
             {isSelf && (
               <>
                 <input
@@ -343,7 +344,7 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
                   style={{
                     position: 'absolute',
                     right: 6,
-                    bottom: 6,
+                    top: 6,
                     width: 32,
                     height: 32,
                     padding: 0,
@@ -365,7 +366,6 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
                 {displayName}
               </h1>
               <UserRoleTag role={user?.role} />
-              {user?.emailVerified && <VerifiedBadge />}
             </div>
             {user && (isSelf ? <EditableBio bio={user.bio} /> : <ReadOnlyBio bio={user.bio} />)}
             {isSelf && mediaError && !editor && (
