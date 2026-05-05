@@ -180,17 +180,26 @@ describe('ProfilePage media editing', () => {
     expect(badge.querySelector('.verified-badge-icon')).toHaveAttribute('aria-hidden', 'true');
   });
 
-  test('positions the verified checkmark as a compact avatar overlay', () => {
+  test('positions the verified checkmark as a badge over the avatar edge', () => {
     expect(indexCss).toMatch(/\.profile-avatar\s*\{[\s\S]*position:\s*relative;/);
+    expect(indexCss).toMatch(/\.profile-avatar\s*\{[\s\S]*overflow:\s*visible;/);
+    expect(indexCss).toMatch(
+      /\.profile-avatar-media,\n\.profile-avatar-initials\s*\{[\s\S]*border-radius:\s*50%;[\s\S]*overflow:\s*hidden;/,
+    );
     expect(indexCss).toMatch(/\.profile-avatar-editable\s*\{[\s\S]*cursor:\s*pointer;/);
     expect(indexCss).toMatch(/\.profile-avatar-editable:hover\s*\{[\s\S]*filter:\s*brightness\(1\.08\);/);
     expect(indexCss).toMatch(/\.profile-avatar-editable:focus-visible\s*\{[\s\S]*outline:\s*2px solid var\(--accent\);/);
     expect(indexCss).toMatch(
-      /\.verified-badge\s*\{[\s\S]*position:\s*absolute;[\s\S]*right:\s*8px;[\s\S]*bottom:\s*8px;[\s\S]*width:\s*30px;[\s\S]*height:\s*30px;/,
+      /\.verified-badge\s*\{[\s\S]*position:\s*absolute;[\s\S]*right:\s*-8px;[\s\S]*bottom:\s*-6px;[\s\S]*width:\s*42px;[\s\S]*height:\s*42px;[\s\S]*clip-path:\s*var\(--verified-badge-shape\);/,
     );
+    expect(indexCss).toMatch(/\.verified-badge::before\s*\{[\s\S]*background:\s*#f8fafc;/);
+    expect(indexCss).toMatch(/\.verified-badge::after\s*\{[\s\S]*background:\s*#22c55e;/);
     expect(indexCss).toMatch(
-      /@media \(max-width: 640px\)[\s\S]*\.verified-badge\s*\{[\s\S]*right:\s*6px;[\s\S]*bottom:\s*6px;[\s\S]*width:\s*26px;[\s\S]*height:\s*26px;/,
+      /@media \(max-width: 640px\)[\s\S]*\.verified-badge\s*\{[\s\S]*right:\s*-6px;[\s\S]*bottom:\s*-4px;[\s\S]*width:\s*36px;[\s\S]*height:\s*36px;/,
     );
+
+    const avatarRule = indexCss.match(/\.profile-avatar\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
+    expect(avatarRule).not.toMatch(/#22c55e|#16a34a/);
   });
 
   test('shows the follow button on another user profile', async () => {

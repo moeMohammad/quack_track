@@ -237,23 +237,13 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
     <>
       {user?.avatarUrl ? (
         <img
+          className="profile-avatar-media"
           src={user.avatarUrl}
           alt={displayName}
-          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
         />
       ) : (
         <div
-          style={{
-            width: '100%',
-            height: '100%',
-            background: 'oklch(55% 0.08 28)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            fontSize: 48,
-            fontWeight: 600,
-            color: '#fff',
-          }}
+          className="profile-avatar-initials"
         >
           {avatarInitials}
         </div>

@@ -421,10 +421,33 @@ img {
   border: 4px solid var(--bg);
   background: var(--bg-elev);
   color: #fff;
-  overflow: hidden;
+  overflow: visible;
   flex-shrink: 0;
   position: relative;
   text-align: center;
+  isolation: isolate;
+}
+
+.profile-avatar-media,
+.profile-avatar-initials {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  overflow: hidden;
+}
+
+.profile-avatar-media {
+  object-fit: cover;
+}
+
+.profile-avatar-initials {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: oklch(55% 0.08 28);
+  color: #fff;
+  font-size: 48px;
+  font-weight: 600;
 }
 
 .profile-avatar-editable {
@@ -483,31 +506,81 @@ img {
 }
 
 .verified-badge {
+  --verified-badge-shape: polygon(
+    50% 0%,
+    60% 12%,
+    75% 7%,
+    82% 22%,
+    97% 25%,
+    92% 41%,
+    100% 50%,
+    92% 59%,
+    97% 75%,
+    82% 78%,
+    75% 93%,
+    60% 88%,
+    50% 100%,
+    40% 88%,
+    25% 93%,
+    18% 78%,
+    3% 75%,
+    8% 59%,
+    0% 50%,
+    8% 41%,
+    3% 25%,
+    18% 22%,
+    25% 7%,
+    40% 12%
+  );
   position: absolute;
-  right: 8px;
-  bottom: 8px;
+  right: -8px;
+  bottom: -6px;
   z-index: 4;
-  width: 30px;
-  height: 30px;
+  width: 42px;
+  height: 42px;
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 2px solid var(--bg);
-  border-radius: 50%;
-  color: #f0fdf4;
-  background: color-mix(in srgb, #22c55e 86%, #0f1419);
-  box-shadow:
-    0 2px 8px rgba(0, 0, 0, 0.38),
-    0 0 0 1px color-mix(in srgb, #86efac 38%, transparent);
+  color: #fff;
+  background: #111820;
+  clip-path: var(--verified-badge-shape);
+  filter: drop-shadow(0 3px 9px rgba(0, 0, 0, 0.42));
+  isolation: isolate;
+}
+
+.verified-badge::before,
+.verified-badge::after {
+  content: "";
+  position: absolute;
+  clip-path: var(--verified-badge-shape);
+}
+
+.verified-badge::before {
+  inset: 4px;
+  z-index: 0;
+  background: #f8fafc;
+}
+
+.verified-badge::after {
+  inset: 8px;
+  z-index: 1;
+  background: #22c55e;
 }
 
 .verified-badge-icon {
-  width: 17px;
-  height: 17px;
+  position: relative;
+  z-index: 2;
+  width: 21px;
+  height: 21px;
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+
+.verified-badge-icon svg {
+  width: 100%;
+  height: 100%;
 }
 
 .profile-stats-grid {
@@ -1662,10 +1735,23 @@ img {
   }
 
   .verified-badge {
-    right: 6px;
-    bottom: 6px;
-    width: 26px;
-    height: 26px;
+    right: -6px;
+    bottom: -4px;
+    width: 36px;
+    height: 36px;
+  }
+
+  .verified-badge::before {
+    inset: 3px;
+  }
+
+  .verified-badge::after {
+    inset: 7px;
+  }
+
+  .verified-badge-icon {
+    width: 18px;
+    height: 18px;
   }
 
   .profile-tabs,
