@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ComponentProps } from 'react';
+import { readFileSync } from 'node:fs';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { ProfilePage } from './ProfilePage';
@@ -9,6 +10,7 @@ import type { ProfileMediaUploadTarget } from '../profile/api';
 
 const fetchMock = vi.fn<typeof fetch>();
 const nativeUrl = URL;
+const indexCss = readFileSync('src/index.css', 'utf8');
 
 const profileApiMocks = vi.hoisted(() => ({
   createProfileMediaUpload: vi.fn(),
@@ -144,6 +146,28 @@ describe('ProfilePage media editing', () => {
     expect(tag.querySelector('.user-role-tag-crown')).toBeInTheDocument();
     expect(tag.querySelector('.user-role-tag-crown-band')).toBeInTheDocument();
     expect(tag.querySelector('.user-role-tag-crown-gem')).toBeInTheDocument();
+  });
+
+  test('shows verified badge beside the profile name for verified accounts', async () => {
+    mockProfileApi({ profileEmailVerified: true });
+
+    renderProfilePage();
+
+    const heading = await screen.findByRole('heading', { name: 'duckfan' });
+    const titleRow = heading.closest('.profile-title-row');
+
+    expect(titleRow).not.toBeNull();
+    const badge = within(titleRow as HTMLElement).getByLabelText('Verified email address');
+    expect(badge).toHaveTextContent('Verified');
+    expect(badge.querySelector('.verified-badge-icon')).toHaveAttribute('aria-hidden', 'true');
+  });
+
+  test('keeps the verified badge compact inside wrapping profile title rows', () => {
+    expect(indexCss).toMatch(/\.profile-title-row\s*\{[\s\S]*flex-wrap:\s*wrap;/);
+    expect(indexCss).toMatch(/\.verified-badge\s*\{[\s\S]*max-width:\s*100%;/);
+    expect(indexCss).toMatch(
+      /@media \(max-width: 640px\)[\s\S]*\.verified-badge\s*\{[\s\S]*font-size:\s*11px;/,
+    );
   });
 
   test('shows the follow button on another user profile', async () => {
@@ -614,6 +638,7 @@ function mockProfileApi(options: {
   library?: unknown[];
   nextEpisode?: { seasonNumber: number; episodeNumber: number } | null;
   profileRole?: 'user' | 'moderator' | 'admin' | 'owner';
+  profileEmailVerified?: boolean;
 } = {}) {
   let library = [...(options.library ?? [])];
 
@@ -638,6 +663,7 @@ function mockProfileApi(options: {
         role: options.profileRole ?? 'user',
         avatarUrl: null,
         bannerUrl: null,
+        emailVerified: options.profileEmailVerified ?? false,
       });
     }
 
@@ -649,6 +675,7 @@ function mockProfileApi(options: {
         role: options.profileRole ?? 'user',
         avatarUrl: null,
         bannerUrl: null,
+        emailVerified: options.profileEmailVerified ?? false,
         createdAt: '2026-04-01T00:00:00Z',
         followersCount: 3,
         followingCount: 4,
@@ -677,6 +704,7 @@ function mockProfileApi(options: {
         role: 'user',
         avatarUrl: null,
         bannerUrl: null,
+        emailVerified: false,
         createdAt: '2026-04-02T00:00:00Z',
         followersCount: 1,
         followingCount: 2,

@@ -22,6 +22,7 @@ export interface UserProfile {
   bio: string | null;
   avatarUrl: string | null;
   bannerUrl: string | null;
+  emailVerified: boolean;
   createdAt: string;
   followersCount: number;
   followingCount: number;

@@ -6,6 +6,7 @@ import type { PagedResponse, MediaReview } from '../types';
 import { MarkdownContent } from '../components/MarkdownContent';
 import { MarkdownToolbar } from '../components/MarkdownToolbar';
 import { UserRoleTag } from '../components/UserRoleTag';
+import { VerifiedBadge } from '../components/VerifiedBadge';
 import { useMe, useUpdateMe } from '../auth/queryHooks';
 import {
   useFollowUser,
@@ -364,6 +365,7 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
                 {displayName}
               </h1>
               <UserRoleTag role={user?.role} />
+              {user?.emailVerified && <VerifiedBadge />}
             </div>
             {user && (isSelf ? <EditableBio bio={user.bio} /> : <ReadOnlyBio bio={user.bio} />)}
             {isSelf && mediaError && !editor && (
