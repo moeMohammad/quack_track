@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import type { PageId, Theme } from './types';
 import { Navbar } from './components/Navbar';
@@ -26,6 +27,13 @@ import { useMe } from './auth/queryHooks';
 const STORAGE_THEME = 'qt-theme';
 const ACCENT_HUE = 60;
 const ACCENT_CHROMA = 0.15;
+
+type EmailVerificationStatus = 'success' | 'failed' | null;
+
+function emailVerificationStatusForSearch(search: string): EmailVerificationStatus {
+  const status = new URLSearchParams(search).get('emailVerification');
+  return status === 'success' || status === 'failed' ? status : null;
+}
 
 function pageForPath(pathname: string): PageId {
   if (pathname === '/about' || pathname === '/terms' || pathname === '/privacy') return 'legal';
@@ -97,6 +105,13 @@ function RequireAuth({ children }: { children: React.ReactElement }) {
 function App() {
   const location = useLocation();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const meQuery = useMe();
+  const emailVerificationRefreshStarted = useRef(false);
+  const queryEmailVerificationStatus = emailVerificationStatusForSearch(location.search);
+  const [emailVerificationStatus, setEmailVerificationStatus] = useState<EmailVerificationStatus>(
+    queryEmailVerificationStatus,
+  );
   const [theme, setTheme] = useState<Theme>(() => {
     const stored = localStorage.getItem(STORAGE_THEME);
     return stored === 'light' ? 'light' : 'dark';
@@ -105,6 +120,23 @@ function App() {
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [location.pathname]);
+
+  useEffect(() => {
+    if (!queryEmailVerificationStatus) return;
+    setEmailVerificationStatus(queryEmailVerificationStatus);
+  }, [queryEmailVerificationStatus]);
+
+  useEffect(() => {
+    if (queryEmailVerificationStatus !== 'success') {
+      emailVerificationRefreshStarted.current = false;
+      return;
+    }
+    if (emailVerificationRefreshStarted.current || meQuery.isFetching) {
+      return;
+    }
+    emailVerificationRefreshStarted.current = true;
+    void queryClient.invalidateQueries({ queryKey: ['auth', 'me'] });
+  }, [meQuery.isFetching, queryClient, queryEmailVerificationStatus]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -123,6 +155,7 @@ function App() {
   return (
     <div>
       <Navbar current={currentPage} onNav={nav} theme={theme} onToggleTheme={toggleTheme} />
+      <EmailVerificationStatusBanner status={emailVerificationStatus} />
       <Routes>
         <Route
           path="/"
@@ -204,6 +237,28 @@ function App() {
           </div>
         </div>
       </footer>
+    </div>
+  );
+}
+
+function EmailVerificationStatusBanner({ status }: { status: EmailVerificationStatus }) {
+  if (!status) {
+    return null;
+  }
+
+  const success = status === 'success';
+
+  return (
+    <div
+      className={`email-verification-status email-verification-status-${status}`}
+      role={success ? 'status' : 'alert'}
+    >
+      <strong>{success ? 'Email verified' : 'Verification link is invalid or expired'}</strong>
+      <span>
+        {success
+          ? 'Your account is now marked Verified.'
+          : 'Request a new verification email from the notification in your account.'}
+      </span>
     </div>
   );
 }

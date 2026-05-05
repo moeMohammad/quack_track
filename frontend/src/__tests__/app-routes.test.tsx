@@ -44,6 +44,26 @@ describe('catalog routes', () => {
     expect(screen.getByText('Watched by Goose Fan')).toBeInTheDocument();
   });
 
+  test('email verification success route shows status and refreshes auth user', async () => {
+    mockApi({ authenticated: true });
+
+    renderAt('/browse?emailVerification=success');
+
+    expect(await screen.findByRole('status')).toHaveTextContent('Email verified');
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.filter(([input]) => requestPath(input) === '/api/auth/me')).toHaveLength(2);
+    });
+  });
+
+  test('email verification failure route shows an alert without blocking the app', async () => {
+    mockApi();
+
+    renderAt('/browse?emailVerification=failed');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Verification link is invalid or expired');
+    expect(await screen.findByText('The Quiet Hour')).toBeInTheDocument();
+  });
+
   test('authenticated browse route shows personalized loading state while recommendations load', async () => {
     mockApi({ authenticated: true, pendingRecommendations: true });
 
@@ -642,6 +662,7 @@ function mockApi(options: {
           bio: null,
           avatarUrl: null,
           bannerUrl: null,
+          emailVerified: true,
         });
       }
       return jsonResponse({}, 401);
@@ -675,6 +696,7 @@ function mockApi(options: {
         bio: null,
         avatarUrl: null,
         bannerUrl: null,
+        emailVerified: true,
         createdAt: '2026-01-01T00:00:00Z',
         followersCount: 0,
         followingCount: 0,
