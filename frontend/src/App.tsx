@@ -108,10 +108,7 @@ function App() {
   const queryClient = useQueryClient();
   const meQuery = useMe();
   const emailVerificationRefreshStarted = useRef(false);
-  const queryEmailVerificationStatus = emailVerificationStatusForSearch(location.search);
-  const [emailVerificationStatus, setEmailVerificationStatus] = useState<EmailVerificationStatus>(
-    queryEmailVerificationStatus,
-  );
+  const emailVerificationStatus = emailVerificationStatusForSearch(location.search);
   const [theme, setTheme] = useState<Theme>(() => {
     const stored = localStorage.getItem(STORAGE_THEME);
     return stored === 'light' ? 'light' : 'dark';
@@ -122,12 +119,7 @@ function App() {
   }, [location.pathname]);
 
   useEffect(() => {
-    if (!queryEmailVerificationStatus) return;
-    setEmailVerificationStatus(queryEmailVerificationStatus);
-  }, [queryEmailVerificationStatus]);
-
-  useEffect(() => {
-    if (queryEmailVerificationStatus !== 'success') {
+    if (emailVerificationStatus !== 'success') {
       emailVerificationRefreshStarted.current = false;
       return;
     }
@@ -136,7 +128,7 @@ function App() {
     }
     emailVerificationRefreshStarted.current = true;
     void queryClient.invalidateQueries({ queryKey: ['auth', 'me'] });
-  }, [meQuery.isFetching, queryClient, queryEmailVerificationStatus]);
+  }, [emailVerificationStatus, meQuery.isFetching, queryClient]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);

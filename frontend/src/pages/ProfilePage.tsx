@@ -233,6 +233,35 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
     }
   };
 
+  const avatarContent = (
+    <>
+      {user?.avatarUrl ? (
+        <img
+          src={user.avatarUrl}
+          alt={displayName}
+          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+        />
+      ) : (
+        <div
+          style={{
+            width: '100%',
+            height: '100%',
+            background: 'oklch(55% 0.08 28)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            fontSize: 48,
+            fontWeight: 600,
+            color: '#fff',
+          }}
+        >
+          {avatarInitials}
+        </div>
+      )}
+      {user?.emailVerified && <VerifiedBadge />}
+    </>
+  );
+
 
   return (
     <div>
@@ -300,66 +329,28 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
 
       <div className="container" style={{ marginTop: -72, position: 'relative', zIndex: 10 }}>
         <div className="profile-header">
-          <div className="profile-avatar">
-            {user?.avatarUrl ? (
-              <img
-                src={user.avatarUrl}
-                alt={displayName}
-                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-              />
-            ) : (
-              <div
-                style={{
-                  width: '100%',
-                  height: '100%',
-                  background: 'oklch(55% 0.08 28)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  fontSize: 48,
-                  fontWeight: 600,
-                  color: '#fff',
-                }}
-              >
-                {avatarInitials}
-              </div>
-            )}
-            {user?.emailVerified && <VerifiedBadge />}
-            {isSelf && (
-              <>
-                <input
-                  ref={avatarInputRef}
-                  aria-label="Choose avatar image"
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  onChange={onAvatarFileChange}
-                  style={{ display: 'none' }}
-                />
-                <button
-                  type="button"
-                  className="btn btn-ghost"
-                  aria-label="Change avatar image"
-                  title="Change avatar image"
-                  onClick={() => avatarInputRef.current?.click()}
-                  style={{
-                    position: 'absolute',
-                    right: 6,
-                    top: 6,
-                    width: 32,
-                    height: 32,
-                    padding: 0,
-                    zIndex: 2,
-                    background: 'transparent',
-                    border: 'none',
-                    color: '#fff',
-                    filter: 'drop-shadow(0 1px 4px rgba(0,0,0,0.8))',
-                  }}
-                >
-                  <PencilIcon />
-                </button>
-              </>
-            )}
-          </div>
+          {isSelf && (
+            <input
+              ref={avatarInputRef}
+              aria-label="Choose avatar image"
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              onChange={onAvatarFileChange}
+              style={{ display: 'none' }}
+            />
+          )}
+          {isSelf ? (
+            <button
+              type="button"
+              className="profile-avatar profile-avatar-editable"
+              aria-label="Change avatar image"
+              onClick={() => avatarInputRef.current?.click()}
+            >
+              {avatarContent}
+            </button>
+          ) : (
+            <div className="profile-avatar">{avatarContent}</div>
+          )}
           <div style={{ flex: 1, paddingBottom: 8 }}>
             <div className="profile-title-row">
               <h1 style={{ margin: 0, fontSize: 30, fontWeight: 700, letterSpacing: 0 }}>

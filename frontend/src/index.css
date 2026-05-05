@@ -415,12 +415,55 @@ img {
 .profile-avatar {
   width: 132px;
   height: 132px;
+  display: block;
+  padding: 0;
   border-radius: 50%;
   border: 4px solid var(--bg);
   background: var(--bg-elev);
+  color: #fff;
   overflow: hidden;
   flex-shrink: 0;
   position: relative;
+  text-align: center;
+}
+
+.profile-avatar-editable {
+  cursor: pointer;
+  transition:
+    filter 0.15s ease,
+    transform 0.15s ease,
+    box-shadow 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.profile-avatar-editable:hover {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+.profile-avatar-editable:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+  filter: brightness(1.08);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+.profile-avatar-editable::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: 50%;
+  background: color-mix(in srgb, #000 14%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+}
+
+.profile-avatar-editable:hover::after,
+.profile-avatar-editable:focus-visible::after {
+  opacity: 1;
 }
 
 .profile-meta {
@@ -441,24 +484,26 @@ img {
 
 .verified-badge {
   position: absolute;
-  right: 4px;
+  right: 8px;
   bottom: 8px;
-  z-index: 3;
-  width: 26px;
-  height: 26px;
+  z-index: 4;
+  width: 30px;
+  height: 30px;
   display: flex;
   align-items: center;
   justify-content: center;
   border: 2px solid var(--bg);
   border-radius: 50%;
-  color: #ecfdf5;
-  background: color-mix(in srgb, #16a34a 82%, #0f1419);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.34);
+  color: #f0fdf4;
+  background: color-mix(in srgb, #22c55e 86%, #0f1419);
+  box-shadow:
+    0 2px 8px rgba(0, 0, 0, 0.38),
+    0 0 0 1px color-mix(in srgb, #86efac 38%, transparent);
 }
 
 .verified-badge-icon {
-  width: 14px;
-  height: 14px;
+  width: 17px;
+  height: 17px;
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
@@ -1617,10 +1662,10 @@ img {
   }
 
   .verified-badge {
-    right: 2px;
+    right: 6px;
     bottom: 6px;
-    width: 23px;
-    height: 23px;
+    width: 26px;
+    height: 26px;
   }
 
   .profile-tabs,

@@ -59,11 +59,28 @@ describe('ProfilePage media editing', () => {
     renderProfilePage();
 
     expect(await screen.findByRole('button', { name: 'Change banner image' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Change avatar image' })).toBeInTheDocument();
+    const avatarButton = screen.getByRole('button', { name: 'Change avatar image' });
+
+    expect(avatarButton).toHaveClass('profile-avatar', 'profile-avatar-editable');
+    expect(avatarButton).not.toHaveClass('btn-ghost');
+    expect(avatarButton.querySelector('svg')).not.toBeInTheDocument();
     expect(screen.queryByText('Edit banner')).not.toBeInTheDocument();
     expect(screen.queryByText('Edit avatar')).not.toBeInTheDocument();
     expect(screen.getByLabelText('Choose avatar image')).toBeInTheDocument();
     expect(screen.getByLabelText('Choose banner image')).toBeInTheDocument();
+  });
+
+  test('clicking your profile avatar opens the avatar picker', async () => {
+    const user = userEvent.setup();
+
+    renderProfilePage();
+
+    const avatarInput = screen.getByLabelText('Choose avatar image') as HTMLInputElement;
+    const clickSpy = vi.spyOn(avatarInput, 'click');
+
+    await user.click(await screen.findByRole('button', { name: 'Change avatar image' }));
+
+    expect(clickSpy).toHaveBeenCalledOnce();
   });
 
   test('uploads a cropped avatar and refreshes the rendered profile image', async () => {
@@ -165,9 +182,14 @@ describe('ProfilePage media editing', () => {
 
   test('positions the verified checkmark as a compact avatar overlay', () => {
     expect(indexCss).toMatch(/\.profile-avatar\s*\{[\s\S]*position:\s*relative;/);
-    expect(indexCss).toMatch(/\.verified-badge\s*\{[\s\S]*position:\s*absolute;[\s\S]*right:\s*4px;[\s\S]*bottom:\s*8px;/);
+    expect(indexCss).toMatch(/\.profile-avatar-editable\s*\{[\s\S]*cursor:\s*pointer;/);
+    expect(indexCss).toMatch(/\.profile-avatar-editable:hover\s*\{[\s\S]*filter:\s*brightness\(1\.08\);/);
+    expect(indexCss).toMatch(/\.profile-avatar-editable:focus-visible\s*\{[\s\S]*outline:\s*2px solid var\(--accent\);/);
     expect(indexCss).toMatch(
-      /@media \(max-width: 640px\)[\s\S]*\.verified-badge\s*\{[\s\S]*right:\s*2px;[\s\S]*bottom:\s*6px;/,
+      /\.verified-badge\s*\{[\s\S]*position:\s*absolute;[\s\S]*right:\s*8px;[\s\S]*bottom:\s*8px;[\s\S]*width:\s*30px;[\s\S]*height:\s*30px;/,
+    );
+    expect(indexCss).toMatch(
+      /@media \(max-width: 640px\)[\s\S]*\.verified-badge\s*\{[\s\S]*right:\s*6px;[\s\S]*bottom:\s*6px;[\s\S]*width:\s*26px;[\s\S]*height:\s*26px;/,
     );
   });
 
