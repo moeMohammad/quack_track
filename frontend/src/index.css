@@ -588,6 +588,64 @@ img {
   gap: 8px;
 }
 
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 600;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: color-mix(in srgb, #05070a 62%, transparent);
+}
+
+.verification-dialog {
+  width: 100%;
+  max-width: min(420px, calc(100vw - 32px));
+  display: grid;
+  gap: 14px;
+  padding: 22px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-elev);
+  box-shadow: var(--shadow);
+}
+
+.verification-dialog h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+
+.verification-dialog p {
+  margin: 8px 0 0;
+  color: var(--text-dim);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.verification-dialog-error {
+  color: #fca5a5 !important;
+}
+
+.email-verification-icon {
+  width: 30px;
+  height: 30px;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--border));
+}
+
+.email-verification-icon-large {
+  width: 34px;
+  height: 34px;
+}
+
 .mobile-stack {
   min-width: 0;
 }
@@ -1605,6 +1663,11 @@ img {
 
   .dialog-actions .btn {
     justify-content: center;
+  }
+
+  .verification-dialog {
+    max-width: calc(100vw - 24px);
+    padding: 18px;
   }
 
   .activity-card-main {

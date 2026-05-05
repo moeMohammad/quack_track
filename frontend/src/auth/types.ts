@@ -8,6 +8,7 @@ export interface AuthUser {
   bio: string | null;
   avatarUrl: string | null;
   bannerUrl: string | null;
+  emailVerified?: boolean;
 }
 
 export interface RegisterInput {

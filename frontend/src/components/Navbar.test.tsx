@@ -159,6 +159,64 @@ describe('Navbar', () => {
     );
   });
 
+  test('shows a persistent email verification notification and resends from the dialog', async () => {
+    const user = userEvent.setup();
+    fetchMock.mockImplementation(async (input, init) => {
+      const requestUrl =
+        typeof input === 'string'
+          ? input
+          : input instanceof URL
+            ? input.toString()
+            : input.url;
+      const url = new URL(requestUrl, 'http://localhost');
+
+      if (url.pathname === '/api/auth/me') {
+        return jsonResponse({
+          id: 'user-1',
+          email: 'duck@example.com',
+          username: 'duckfan',
+          bio: '',
+          avatarUrl: null,
+          bannerUrl: null,
+          emailVerified: false,
+        });
+      }
+
+      if (url.pathname === '/api/notifications') {
+        return jsonResponse({
+          content: [],
+          page: 0,
+          size: 5,
+          totalElements: 0,
+          totalPages: 0,
+          last: true,
+          unreadCount: 0,
+        });
+      }
+
+      if (url.pathname === '/api/auth/resend-verification-email' && init?.method === 'POST') {
+        return new Response(null, { status: 204 });
+      }
+
+      throw new Error(`Unhandled request: ${url.pathname}${url.search}`);
+    });
+
+    renderNavbar();
+
+    await user.click(await screen.findByRole('button', { name: 'Notifications' }));
+    await user.click(await screen.findByRole('menuitem', { name: /Please verify your email address/i }));
+
+    const dialog = screen.getByRole('dialog', { name: 'Verify email address' });
+    expect(within(dialog).getByText(/duck@example\.com/)).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole('button', { name: 'Okay' }));
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('/api/auth/resend-verification-email'),
+      expect.objectContaining({ method: 'POST' }),
+    );
+  });
+
   test('opens the mobile navigation drawer and closes it after route navigation', async () => {
     const user = userEvent.setup();
     const onNav = vi.fn();
@@ -252,6 +310,13 @@ describe('Navbar', () => {
   test('keeps the phone hamburger button transparent', () => {
     expect(indexCss).toMatch(
       /@media \(max-width: 640px\)[\s\S]*\.navbar-menu-button\s*\{[\s\S]*background:\s*transparent;[\s\S]*border-color:\s*transparent;/,
+    );
+  });
+
+  test('keeps the verification dialog constrained on phone screens', () => {
+    expect(indexCss).toMatch(/\.verification-dialog\s*\{[\s\S]*max-width:\s*min\(420px,\s*calc\(100vw - 32px\)\);/);
+    expect(indexCss).toMatch(
+      /@media \(max-width: 640px\)[\s\S]*\.verification-dialog\s*\{[\s\S]*max-width:\s*calc\(100vw - 24px\);/,
     );
   });
 });

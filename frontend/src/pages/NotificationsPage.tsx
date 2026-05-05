@@ -1,18 +1,36 @@
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Avatar } from '../components/Avatar';
 import { MarkdownContent } from '../components/MarkdownContent';
+import { useMe } from '../auth/queryHooks';
 import { useNotifications, useMarkAllNotificationsRead, useMarkNotificationRead } from '../notifications/queryHooks';
-import type { NotificationItem } from '../notifications/api';
+import {
+  createEmailVerificationNotification,
+  isEmailVerificationNotification,
+  type DisplayNotificationItem,
+} from '../notifications/emailVerification';
+import { VerificationEmailDialog } from '../notifications/VerificationEmailDialog';
 import { notificationHref, notificationLabel, timeAgo } from '../notifications/utils';
 
 export function NotificationsPage() {
   const navigate = useNavigate();
-  const notifications = useNotifications({ enabled: true, size: 50 });
+  const meQuery = useMe();
+  const notifications = useNotifications({ enabled: Boolean(meQuery.data), size: 50 });
   const markRead = useMarkNotificationRead();
   const markAll = useMarkAllNotificationsRead();
-  const items = notifications.data?.content ?? [];
+  const [verificationDialogOpen, setVerificationDialogOpen] = useState(false);
+  const emailVerificationNotification = createEmailVerificationNotification(meQuery.data);
+  const items: DisplayNotificationItem[] = emailVerificationNotification
+    ? [emailVerificationNotification, ...(notifications.data?.content ?? [])]
+    : (notifications.data?.content ?? []);
+  const loading = meQuery.isLoading || notifications.isLoading;
 
-  const openNotification = async (item: NotificationItem) => {
+  const openNotification = async (item: DisplayNotificationItem) => {
+    if (isEmailVerificationNotification(item)) {
+      setVerificationDialogOpen(true);
+      return;
+    }
+
     if (!item.readAt) {
       await markRead.mutateAsync(item.id);
     }
@@ -34,7 +52,7 @@ export function NotificationsPage() {
         </button>
       </div>
 
-      {notifications.isLoading ? (
+      {loading ? (
         <div className="card" style={{ padding: 24, color: 'var(--text-dim)', textAlign: 'center', fontSize: 13 }}>
           Loading notifications…
         </div>
@@ -60,17 +78,32 @@ export function NotificationsPage() {
                 background: item.readAt ? 'transparent' : 'color-mix(in srgb, var(--accent) 8%, transparent)',
               }}
             >
-              <Avatar name={item.actor.username} imageUrl={item.actor.avatarUrl} hue={28} size={34} />
+              {isEmailVerificationNotification(item) ? (
+                <span className="email-verification-icon email-verification-icon-large" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M4 6h16v12H4z" />
+                    <path d="m4 7 8 6 8-6" />
+                  </svg>
+                </span>
+              ) : (
+                <Avatar name={item.actor.username} imageUrl={item.actor.avatarUrl} hue={28} size={34} />
+              )}
               <NotificationCopy item={item} />
             </button>
           ))}
         </div>
       )}
+      {verificationDialogOpen && meQuery.data && (
+        <VerificationEmailDialog
+          email={meQuery.data.email}
+          onClose={() => setVerificationDialogOpen(false)}
+        />
+      )}
     </div>
   );
 }
 
-function NotificationCopy({ item }: { item: NotificationItem }) {
+function NotificationCopy({ item }: { item: DisplayNotificationItem }) {
   return (
     <div style={{ minWidth: 0, flex: 1 }}>
       <span style={{ display: 'block', color: 'var(--text)', fontSize: 13, fontWeight: item.readAt ? 500 : 700 }}>
@@ -82,7 +115,7 @@ function NotificationCopy({ item }: { item: NotificationItem }) {
         </div>
       )}
       <span style={{ display: 'block', color: 'var(--text-mute)', fontSize: 11, marginTop: 5 }}>
-        {timeAgo(item.createdAt)} ago
+        {isEmailVerificationNotification(item) ? 'Action required' : `${timeAgo(item.createdAt)} ago`}
       </span>
     </div>
   );

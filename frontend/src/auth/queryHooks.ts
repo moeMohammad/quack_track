@@ -1,5 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { deleteMe, getMe, login, logout, register, requestPasswordReset, resetPassword, updateMe } from './api';
+import {
+  deleteMe,
+  getMe,
+  login,
+  logout,
+  register,
+  requestPasswordReset,
+  resendVerificationEmail,
+  resetPassword,
+  updateMe,
+} from './api';
 import type {
   AuthUser,
   DeleteAccountInput,
@@ -50,6 +60,17 @@ export function useRequestPasswordReset() {
 export function useResetPassword() {
   return useMutation({
     mutationFn: (input: ResetPasswordInput) => resetPassword(input),
+  });
+}
+
+export function useResendVerificationEmail() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => resendVerificationEmail(),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ME_KEY });
+      qc.invalidateQueries({ queryKey: ['notifications'] });
+    },
   });
 }
 

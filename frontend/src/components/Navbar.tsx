@@ -12,8 +12,13 @@ import {
 } from '../catalog/utils';
 import { useLogout, useMe } from '../auth/queryHooks';
 import { useNotifications, useMarkAllNotificationsRead, useMarkNotificationRead } from '../notifications/queryHooks';
-import type { NotificationItem } from '../notifications/api';
+import {
+  createEmailVerificationNotification,
+  isEmailVerificationNotification,
+  type DisplayNotificationItem,
+} from '../notifications/emailVerification';
 import { notificationHref, notificationLabel, timeAgo } from '../notifications/utils';
+import { VerificationEmailDialog } from '../notifications/VerificationEmailDialog';
 import { DuckMark } from './DuckMark';
 import { Avatar } from './Avatar';
 import { MarkdownContent } from './MarkdownContent';
@@ -56,9 +61,16 @@ function NavbarContent({ current, onNav, theme, onToggleTheme }: Props) {
   const markAllNotificationsRead = useMarkAllNotificationsRead();
   const [menuOpen, setMenuOpen] = useState(false);
   const [notificationOpen, setNotificationOpen] = useState(false);
+  const [verificationDialogOpen, setVerificationDialogOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const notificationRef = useRef<HTMLDivElement>(null);
+  const emailVerificationNotification = createEmailVerificationNotification(meQuery.data);
+  const serverUnreadCount = notifications.data?.unreadCount ?? 0;
+  const displayUnreadCount = serverUnreadCount + (emailVerificationNotification ? 1 : 0);
+  const notificationItems: DisplayNotificationItem[] = emailVerificationNotification
+    ? [emailVerificationNotification, ...(notifications.data?.content ?? [])]
+    : (notifications.data?.content ?? []);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -200,7 +212,7 @@ function NavbarContent({ current, onNav, theme, onToggleTheme }: Props) {
                   <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
                   <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
                 </svg>
-                {(notifications.data?.unreadCount ?? 0) > 0 && (
+                {displayUnreadCount > 0 && (
                   <span
                     style={{
                       position: 'absolute',
@@ -217,14 +229,14 @@ function NavbarContent({ current, onNav, theme, onToggleTheme }: Props) {
                       fontWeight: 800,
                     }}
                   >
-                    {Math.min(notifications.data?.unreadCount ?? 0, 9)}
+                    {Math.min(displayUnreadCount, 9)}
                   </span>
                 )}
               </button>
               {notificationOpen && (
                 <NotificationDropdown
-                  items={notifications.data?.content ?? []}
-                  unreadCount={notifications.data?.unreadCount ?? 0}
+                  items={notificationItems}
+                  canMarkAll={serverUnreadCount > 0}
                   loading={notifications.isLoading}
                   onShowAll={() => {
                     setNotificationOpen(false);
@@ -232,6 +244,11 @@ function NavbarContent({ current, onNav, theme, onToggleTheme }: Props) {
                   }}
                   onMarkAll={() => markAllNotificationsRead.mutate()}
                   onOpen={(item) => {
+                    if (isEmailVerificationNotification(item)) {
+                      setNotificationOpen(false);
+                      setVerificationDialogOpen(true);
+                      return;
+                    }
                     const href = notificationHref(item);
                     const afterRead = () => {
                       setNotificationOpen(false);
@@ -398,6 +415,12 @@ function NavbarContent({ current, onNav, theme, onToggleTheme }: Props) {
           </div>
         </>
       )}
+      {verificationDialogOpen && meQuery.data && (
+        <VerificationEmailDialog
+          email={meQuery.data.email}
+          onClose={() => setVerificationDialogOpen(false)}
+        />
+      )}
     </nav>
   );
 }
@@ -557,6 +580,17 @@ function CloseIcon() {
   );
 }
 
+function EmailVerificationIcon() {
+  return (
+    <span className="email-verification-icon" aria-hidden="true">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <path d="M4 6h16v12H4z" />
+        <path d="m4 7 8 6 8-6" />
+      </svg>
+    </span>
+  );
+}
+
 const menuItemStyle: React.CSSProperties = {
   display: 'block',
   width: '100%',
@@ -569,16 +603,16 @@ const menuItemStyle: React.CSSProperties = {
 
 function NotificationDropdown({
   items,
-  unreadCount,
+  canMarkAll,
   loading,
   onOpen,
   onShowAll,
   onMarkAll,
 }: {
-  items: NotificationItem[];
-  unreadCount: number;
+  items: DisplayNotificationItem[];
+  canMarkAll: boolean;
   loading: boolean;
-  onOpen: (item: NotificationItem) => void;
+  onOpen: (item: DisplayNotificationItem) => void;
   onShowAll: () => void;
   onMarkAll: () => void;
 }) {
@@ -613,9 +647,9 @@ function NotificationDropdown({
         <div style={{ fontSize: 13, fontWeight: 700 }}>Notifications</div>
         <button
           type="button"
-          disabled={unreadCount === 0}
+          disabled={!canMarkAll}
           onClick={onMarkAll}
-          style={{ color: unreadCount === 0 ? 'var(--text-mute)' : 'var(--accent)', fontSize: 11.5, fontWeight: 700, padding: 0 }}
+          style={{ color: canMarkAll ? 'var(--accent)' : 'var(--text-mute)', fontSize: 11.5, fontWeight: 700, padding: 0 }}
         >
           Mark all as read
         </button>
@@ -644,7 +678,11 @@ function NotificationDropdown({
                 background: item.readAt ? 'transparent' : 'color-mix(in srgb, var(--accent) 8%, transparent)',
               }}
             >
-              <Avatar name={item.actor.username} imageUrl={item.actor.avatarUrl} hue={28} size={30} />
+              {isEmailVerificationNotification(item) ? (
+                <EmailVerificationIcon />
+              ) : (
+                <Avatar name={item.actor.username} imageUrl={item.actor.avatarUrl} hue={28} size={30} />
+              )}
               <div style={{ flex: 1, minWidth: 0 }}>
                 <span style={{ display: 'block', color: 'var(--text)', fontSize: 12.5, fontWeight: item.readAt ? 500 : 700 }}>
                   {notificationLabel(item)}
@@ -666,7 +704,7 @@ function NotificationDropdown({
                   </div>
                 )}
                 <span style={{ display: 'block', color: 'var(--text-mute)', fontSize: 10.5, marginTop: 4 }}>
-                  {timeAgo(item.createdAt)} ago
+                  {isEmailVerificationNotification(item) ? 'Action required' : `${timeAgo(item.createdAt)} ago`}
                 </span>
               </div>
             </button>

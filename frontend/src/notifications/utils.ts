@@ -1,10 +1,17 @@
-import type { NotificationItem } from './api';
+import { isEmailVerificationNotification, type DisplayNotificationItem } from './emailVerification';
 
-export function notificationHref(item: NotificationItem) {
+export function notificationHref(item: DisplayNotificationItem) {
+  if (isEmailVerificationNotification(item)) {
+    return '/notifications';
+  }
   return `/posts/${item.postId}${item.commentId ? `#comment-${item.commentId}` : ''}`;
 }
 
-export function notificationLabel(item: NotificationItem) {
+export function notificationLabel(item: DisplayNotificationItem) {
+  if (isEmailVerificationNotification(item)) {
+    return 'Please verify your email address';
+  }
+
   switch (item.notificationType) {
     case 'post_liked':
       return `${item.actor.username} liked your post`;

@@ -62,6 +62,10 @@ export function resetPassword(input: ResetPasswordInput): Promise<void> {
   return apiPost<void>('/api/auth/reset-password', input);
 }
 
+export function resendVerificationEmail(): Promise<void> {
+  return apiPost<void>('/api/auth/resend-verification-email', {});
+}
+
 export function logout(): Promise<void> {
   return apiPost<void>('/api/auth/logout', {});
 }
