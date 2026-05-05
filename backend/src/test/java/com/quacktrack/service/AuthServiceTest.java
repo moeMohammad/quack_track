@@ -14,8 +14,10 @@ import com.quacktrack.dto.request.LoginRequest;
 import com.quacktrack.dto.request.RegisterRequest;
 import com.quacktrack.entity.UserCredentialEntity;
 import com.quacktrack.entity.UserEntity;
+import com.quacktrack.exception.AccountRestrictedException;
 import com.quacktrack.repository.UserCredentialRepository;
 import com.quacktrack.repository.UserRepository;
+import java.time.OffsetDateTime;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -110,6 +112,42 @@ class AuthServiceTest {
         ));
 
         assertThrows(ResponseStatusException.class, () -> authService.login(new LoginRequest("duck@example.com", "wrong-password")));
+    }
+
+    @Test
+    void loginRejectsSuspendedUserWithRestrictionDetails() {
+        UserRepository userRepository = mock(UserRepository.class);
+        UserCredentialRepository credentialRepository = mock(UserCredentialRepository.class);
+        BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
+        AuthService authService = new AuthService(
+                userRepository,
+                credentialRepository,
+                encoder,
+                new AuthProperties("qt_session", "", false, "Lax", 14, "pepper"),
+                mock(ProfileMediaService.class),
+                mock(EmailVerificationService.class)
+        );
+
+        UUID userId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+        OffsetDateTime suspendedUntil = OffsetDateTime.parse("2026-05-12T08:00:00Z");
+        UserEntity user = new UserEntity("duck@example.com", "Duck Fan", "", null, null);
+        ReflectionTestUtils.setField(user, "id", userId);
+        ReflectionTestUtils.setField(user, "accountStatus", "suspended");
+        ReflectionTestUtils.setField(user, "suspendedUntil", suspendedUntil);
+        ReflectionTestUtils.setField(user, "moderationReason", "Repeated harassment");
+        when(userRepository.findByEmailIgnoreCase("duck@example.com")).thenReturn(Optional.of(user));
+        when(credentialRepository.findById(userId)).thenReturn(Optional.of(
+                new UserCredentialEntity(user, encoder.encode("CorrectPassword123!pepper"))
+        ));
+
+        AccountRestrictedException error = assertThrows(
+                AccountRestrictedException.class,
+                () -> authService.login(new LoginRequest("duck@example.com", "CorrectPassword123!"))
+        );
+
+        assertEquals("suspended", error.accountStatus());
+        assertEquals("Repeated harassment", error.reason());
+        assertEquals(suspendedUntil, error.suspendedUntil());
     }
 
     @Test

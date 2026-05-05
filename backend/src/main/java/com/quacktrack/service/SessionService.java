@@ -45,6 +45,7 @@ public class SessionService {
     public Optional<SessionPrincipal> findPrincipal(String rawToken) {
         return sessionRepository.findActiveSession(hashToken(rawToken), OffsetDateTime.now())
                 .map(UserSessionEntity::getUser)
+                .filter(user -> user.isActive() && !user.isAccountRestricted())
                 .map(user -> new SessionPrincipal(
                         user.getId(),
                         user.getEmail(),

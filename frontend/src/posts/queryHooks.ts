@@ -3,6 +3,7 @@ import type { PagedResponse } from '../types';
 import type { FeedItem } from '../feed/api';
 import {
   createPostComment,
+  deletePost,
   getPost,
   likePost,
   listPostComments,
@@ -59,6 +60,25 @@ export function useCreatePostComment() {
       qc.invalidateQueries({ queryKey: ['post-comments', variables.postId] });
       qc.invalidateQueries({ queryKey: ['post', variables.postId] });
       qc.invalidateQueries({ queryKey: ['feed'] });
+      qc.invalidateQueries({ queryKey: ['notifications'] });
+    },
+  });
+}
+
+export function useDeletePost() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ postId, reason, warnUser }: { postId: string; reason?: string | null; warnUser?: boolean }) =>
+      deletePost(postId, { reason, warnUser }),
+    onSuccess: (_result, variables) => {
+      qc.removeQueries({ queryKey: ['post', variables.postId] });
+      qc.setQueriesData<PagedResponse<FeedItem>>({ queryKey: ['feed'] }, (data) => {
+        if (!data) return data;
+        return {
+          ...data,
+          content: data.content.filter((item) => item.id !== variables.postId),
+        };
+      });
       qc.invalidateQueries({ queryKey: ['notifications'] });
     },
   });

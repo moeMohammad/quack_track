@@ -3,6 +3,7 @@ import type { MediaReview, PagedResponse, ReviewVote } from '../types';
 import {
   clearReviewVote,
   deleteReview,
+  getReview,
   listReviews,
   listUserReviews,
   upsertReview,
@@ -32,6 +33,15 @@ export function useReviews(target: ReviewTargetParams | null, sort: 'top' | 'rec
   });
 }
 
+export function useReview(reviewId: string | null | undefined) {
+  return useQuery<MediaReview>({
+    queryKey: reviewId ? ['review', reviewId] : ['review', 'none'],
+    queryFn: () => getReview(reviewId as string),
+    enabled: Boolean(reviewId),
+    staleTime: 15_000,
+  });
+}
+
 export function useUserReviews(username: string | null | undefined) {
   return useQuery<PagedResponse<MediaReview>>({
     queryKey: username ? ['user-reviews', username.toLowerCase()] : ['user-reviews', 'none'],
@@ -52,7 +62,8 @@ export function useUpsertReview(target: ReviewTargetParams) {
 export function useDeleteReview() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (reviewId: string) => deleteReview(reviewId),
+    mutationFn: ({ reviewId, reason, warnUser }: { reviewId: string; reason?: string | null; warnUser?: boolean }) =>
+      deleteReview(reviewId, { reason, warnUser }),
     onSuccess: () => invalidateReviewData(qc),
   });
 }
@@ -74,6 +85,7 @@ export function useClearReviewVote() {
 }
 
 function invalidateReviewData(qc: ReturnType<typeof useQueryClient>) {
+  qc.invalidateQueries({ queryKey: ['review'] });
   qc.invalidateQueries({ queryKey: ['reviews'] });
   qc.invalidateQueries({ queryKey: ['user-reviews'] });
   qc.invalidateQueries({ queryKey: ['feed'] });

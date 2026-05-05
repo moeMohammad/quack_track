@@ -4,6 +4,9 @@ export function notificationHref(item: DisplayNotificationItem) {
   if (isEmailVerificationNotification(item)) {
     return '/notifications';
   }
+  if (item.notificationType === 'post_deleted' || item.notificationType === 'review_deleted') {
+    return '/notifications';
+  }
   return `/posts/${item.postId}${item.commentId ? `#comment-${item.commentId}` : ''}`;
 }
 
@@ -14,11 +17,15 @@ export function notificationLabel(item: DisplayNotificationItem) {
 
   switch (item.notificationType) {
     case 'post_liked':
-      return `${item.actor.username} liked your post`;
+      return `${item.actor?.username ?? 'Someone'} liked your post`;
     case 'post_commented':
-      return `${item.actor.username} commented on your post`;
+      return `${item.actor?.username ?? 'Someone'} commented on your post`;
     case 'comment_replied':
-      return `${item.actor.username} replied to your comment`;
+      return `${item.actor?.username ?? 'Someone'} replied to your comment`;
+    case 'post_deleted':
+      return 'Your post was deleted';
+    case 'review_deleted':
+      return 'Your review was deleted';
   }
 }
 

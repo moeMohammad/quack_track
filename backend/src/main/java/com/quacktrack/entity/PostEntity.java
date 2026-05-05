@@ -32,6 +32,12 @@ public class PostEntity {
     @Column(name = "deleted_at")
     private OffsetDateTime deletedAt;
 
+    @Column(name = "deleted_by")
+    private UUID deletedBy;
+
+    @Column(name = "deletion_reason")
+    private String deletionReason;
+
     @Column(name = "created_at", nullable = false)
     private OffsetDateTime createdAt;
 
@@ -66,5 +72,9 @@ public class PostEntity {
     public void setBody(String body) { this.body = body; }
     public OffsetDateTime getDeletedAt() { return deletedAt; }
     public void setDeletedAt(OffsetDateTime deletedAt) { this.deletedAt = deletedAt; }
+    public UUID getDeletedBy() { return deletedBy; }
+    public void setDeletedBy(UUID deletedBy) { this.deletedBy = deletedBy; }
+    public String getDeletionReason() { return deletionReason; }
+    public void setDeletionReason(String deletionReason) { this.deletionReason = deletionReason; }
     public OffsetDateTime getCreatedAt() { return createdAt; }
 }

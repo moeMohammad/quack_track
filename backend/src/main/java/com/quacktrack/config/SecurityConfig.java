@@ -58,6 +58,7 @@ public class SecurityConfig {
                         .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/posts/**").permitAll()
                         .requestMatchers("/api/posts/**").authenticated()
                         .requestMatchers("/api/notifications/**").authenticated()
+                        .requestMatchers("/api/reports").authenticated()
                         .requestMatchers("/api/recommendations/**").authenticated()
                         .requestMatchers("/api/collections/**").authenticated()
                         .requestMatchers("/api/auth/me", "/api/auth/logout", "/api/auth/resend-verification-email").authenticated()

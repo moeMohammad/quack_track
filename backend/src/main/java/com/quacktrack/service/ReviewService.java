@@ -98,6 +98,7 @@ public class ReviewService {
                 left join public.reactions ur on ur.review_id = r.id
                   and ur.reaction_type::text in ('upvote', 'downvote')
                 where r.user_id = ?
+                  and r.deleted_at is null
                 group by r.id, u.id, m.id
                 order by r.updated_at desc, r.created_at desc
                 """,
@@ -153,6 +154,7 @@ public class ReviewService {
                     update public.reviews
                     set body = ?, sentiment = ?, updated_at = now()
                     where id = ? and user_id = ?
+                      and deleted_at is null
                     """,
                     body,
                     sentiment,
@@ -205,7 +207,7 @@ public class ReviewService {
                 """, viewerId, reviewId);
     }
 
-    ReviewResponse getReview(UUID viewerId, UUID reviewId) {
+    public ReviewResponse getReview(UUID viewerId, UUID reviewId) {
         try {
             return jdbc.queryForObject("""
                     select
@@ -229,6 +231,7 @@ public class ReviewService {
                     left join public.reactions ur on ur.review_id = r.id
                       and ur.reaction_type::text in ('upvote', 'downvote')
                     where r.id = ?
+                      and r.deleted_at is null
                     group by r.id, u.id, m.id
                     """,
                     (rs, rowNum) -> mapReview(rs, viewerId),
@@ -279,6 +282,7 @@ public class ReviewService {
                   and r.target_type = ?
                   and coalesce(r.season_number, 0) = ?
                   and coalesce(r.episode_number, 0) = ?
+                  and r.deleted_at is null
                 group by r.id, u.id, m.id
                 """,
                 (rs, rowNum) -> mapReview(rs, viewerId),
@@ -332,6 +336,7 @@ public class ReviewService {
                   and target_type = ?
                   and coalesce(season_number, 0) = ?
                   and coalesce(episode_number, 0) = ?
+                  and deleted_at is null
                 limit 1
                 """,
                 (rs, rowNum) -> (UUID) rs.getObject("id"),
@@ -372,6 +377,7 @@ public class ReviewService {
                     select user_id
                     from public.reviews
                     where id = ?
+                      and deleted_at is null
                     """,
                     (rs, rowNum) -> new ReviewOwner((UUID) rs.getObject("user_id")),
                     reviewId

@@ -21,6 +21,7 @@ import { TermsPage } from './pages/TermsPage';
 import { AccountSettingsPage } from './pages/AccountSettingsPage';
 import { SocialPage } from './pages/SocialPage';
 import { PostPage } from './pages/PostPage';
+import { ReviewPage } from './pages/ReviewPage';
 import { NotificationsPage } from './pages/NotificationsPage';
 import { CollectionPage } from './collections/CollectionPage';
 import { useMe } from './auth/queryHooks';
@@ -49,6 +50,7 @@ function pageForPath(pathname: string): PageId {
   if (pathname === '/login' || pathname === '/forgot-password' || pathname === '/reset-password') return 'login';
   if (pathname === '/signup') return 'signup';
   if (pathname.startsWith('/posts/')) return 'social';
+  if (pathname.startsWith('/reviews/')) return 'social';
   if (pathname.startsWith('/media/') || pathname.startsWith('/people/')) return 'browse';
   return 'home';
 }
@@ -175,6 +177,7 @@ function App() {
         <Route path="/browse" element={<BrowsePage />} />
         <Route path="/social" element={<SocialPage onNav={nav} />} />
         <Route path="/posts/:postId" element={<PostPage />} />
+        <Route path="/reviews/:reviewId" element={<ReviewPage />} />
         <Route
           path="/notifications"
           element={

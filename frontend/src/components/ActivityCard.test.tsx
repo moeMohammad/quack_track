@@ -160,6 +160,253 @@ describe('ActivityCard', () => {
     expect(screen.queryByText('User')).not.toBeInTheDocument();
   });
 
+  test('shows share and report actions for another user written post', () => {
+    renderCardAsUser({
+      id: 'post-actions-1',
+      feedItemType: 'post',
+      actor: {
+        id: 'author-1',
+        username: 'regularfan',
+        avatarUrl: null,
+        role: 'user',
+      },
+      media: null,
+      body: 'Written post action check',
+      activityType: null,
+      seasonNumber: null,
+      episodeNumber: null,
+      createdAt: '2026-04-22T18:00:00Z',
+      likeCount: 0,
+      commentCount: 0,
+      likedByViewer: false,
+    });
+
+    expect(screen.getByRole('button', { name: 'Share post' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Report post' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Delete post' })).not.toBeInTheDocument();
+  });
+
+  test('opens a share dialog for written posts', async () => {
+    const user = userEvent.setup();
+
+    renderCardAsUser({
+      id: 'post-share-1',
+      feedItemType: 'post',
+      actor: {
+        id: 'author-share',
+        username: 'regularfan',
+        avatarUrl: null,
+        role: 'user',
+      },
+      media: null,
+      body: 'Written post share check',
+      activityType: null,
+      seasonNumber: null,
+      episodeNumber: null,
+      createdAt: '2026-04-22T18:00:00Z',
+      likeCount: 0,
+      commentCount: 0,
+      likedByViewer: false,
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Share post' }));
+
+    const dialog = screen.getByRole('dialog', { name: 'Share post' });
+    expect(within(dialog).getByDisplayValue('http://localhost:3000/posts/post-share-1')).toBeInTheDocument();
+    expect(within(dialog).getByRole('link', { name: 'Email' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('link', { name: 'WhatsApp' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Copy link' })).toBeInTheDocument();
+  });
+
+  test('shows delete instead of report to privileged users on another user written post', () => {
+    renderCardAsUser(
+      {
+        id: 'post-actions-2',
+        feedItemType: 'post',
+        actor: {
+          id: 'author-2',
+          username: 'regularfan',
+          avatarUrl: null,
+          role: 'user',
+        },
+        media: null,
+        body: 'Moderator action check',
+        activityType: null,
+        seasonNumber: null,
+        episodeNumber: null,
+        createdAt: '2026-04-22T18:00:00Z',
+        likeCount: 0,
+        commentCount: 0,
+        likedByViewer: false,
+      },
+      { id: 'moderator-1', role: 'moderator' },
+    );
+
+    expect(screen.getByRole('button', { name: 'Share post' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Delete post' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Report post' })).not.toBeInTheDocument();
+  });
+
+  test('does not show post actions for generated activity events', () => {
+    renderCardAsUser({
+      id: 'activity-actions-1',
+      feedItemType: 'activity_event',
+      actor: { id: 'user-1', username: 'reviewer', avatarUrl: null },
+      media: {
+        mediaType: 'tv',
+        tmdbId: 202,
+        title: 'Northwind',
+        posterPath: '/northwind.jpg',
+      },
+      body: 'Watched Season 1 Episode 1 of Northwind',
+      activityType: 'episode_watched',
+      reviewId: null,
+      seasonNumber: 1,
+      episodeNumber: 1,
+      createdAt: '2026-04-22T18:00:00Z',
+      likeCount: 0,
+      commentCount: 0,
+      likedByViewer: false,
+    });
+
+    expect(screen.queryByRole('button', { name: 'Share post' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Report post' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Delete post' })).not.toBeInTheDocument();
+  });
+
+  test('does not show report or delete actions for generated post feed items', () => {
+    renderCardAsUser({
+      id: 'activity-actions-2',
+      feedItemType: 'post',
+      actor: { id: 'user-1', username: 'reviewer', avatarUrl: null },
+      media: {
+        mediaType: 'tv',
+        tmdbId: 202,
+        title: 'Northwind',
+        posterPath: '/northwind.jpg',
+      },
+      body: 'Watched Season 1 Episode 1 of Northwind',
+      activityType: 'episode_watched',
+      reviewId: null,
+      seasonNumber: 1,
+      episodeNumber: 1,
+      createdAt: '2026-04-22T18:00:00Z',
+      likeCount: 0,
+      commentCount: 0,
+      likedByViewer: false,
+    });
+
+    expect(screen.queryByRole('button', { name: 'Report post' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Delete post' })).not.toBeInTheDocument();
+  });
+
+  test('marks the report reason as required', async () => {
+    const user = userEvent.setup();
+
+    renderCardAsUser({
+      id: 'post-actions-report-required',
+      feedItemType: 'post',
+      actor: {
+        id: 'author-report-required',
+        username: 'regularfan',
+        avatarUrl: null,
+        role: 'user',
+      },
+      media: null,
+      body: 'Report required reason check',
+      activityType: null,
+      seasonNumber: null,
+      episodeNumber: null,
+      createdAt: '2026-04-22T18:00:00Z',
+      likeCount: 0,
+      commentCount: 0,
+      likedByViewer: false,
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Report post' }));
+
+    const dialog = screen.getByRole('dialog', { name: 'Report post' });
+    expect(within(dialog).getByText('Reason (required)')).toBeInTheDocument();
+    expect(within(dialog).getByRole('textbox')).toBeRequired();
+  });
+
+  test('marks the staff delete reason as required', async () => {
+    const user = userEvent.setup();
+
+    renderCardAsUser(
+      {
+        id: 'post-actions-delete-required',
+        feedItemType: 'post',
+        actor: {
+          id: 'author-delete-required',
+          username: 'regularfan',
+          avatarUrl: null,
+          role: 'user',
+        },
+        media: null,
+        body: 'Delete required reason check',
+        activityType: null,
+        seasonNumber: null,
+        episodeNumber: null,
+        createdAt: '2026-04-22T18:00:00Z',
+        likeCount: 0,
+        commentCount: 0,
+        likedByViewer: false,
+      },
+      { id: 'moderator-1', role: 'moderator' },
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Delete post' }));
+
+    const dialog = screen.getByRole('dialog', { name: 'Delete post' });
+    expect(within(dialog).getByText('Reason (required)')).toBeInTheDocument();
+    expect(within(dialog).getByRole('textbox')).toBeRequired();
+  });
+
+  test('confirms own written post deletion without asking for a reason', async () => {
+    const user = userEvent.setup();
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+
+    renderCardAsUser({
+      id: 'post-actions-3',
+      feedItemType: 'post',
+      actor: {
+        id: 'viewer-1',
+        username: 'viewer',
+        avatarUrl: null,
+        role: 'user',
+      },
+      media: null,
+      body: 'Own post delete check',
+      activityType: null,
+      seasonNumber: null,
+      episodeNumber: null,
+      createdAt: '2026-04-22T18:00:00Z',
+      likeCount: 0,
+      commentCount: 0,
+      likedByViewer: false,
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Delete post' }));
+
+    const dialog = screen.getByRole('dialog', { name: 'Delete post' });
+    expect(within(dialog).getByText('Are you sure want to delete this post')).toBeInTheDocument();
+    expect(within(dialog).queryByRole('textbox')).not.toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole('button', { name: 'Delete post' }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining('/api/posts/post-actions-3'),
+        expect.objectContaining({
+          method: 'DELETE',
+          body: JSON.stringify({ reason: null, warnUser: false }),
+        }),
+      );
+    });
+  });
+
   test('expands a flat comment thread with reply mentions', async () => {
     const user = userEvent.setup();
     fetchMock.mockImplementation(async (input) => {
@@ -323,25 +570,26 @@ describe('ActivityCard', () => {
     );
   });
 
-  test('styles role tags as colorful branded badges', () => {
-    expect(indexCss).toMatch(/\.user-role-tag\s*\{[\s\S]*background:\s*var\(--role-surface\);/);
+  test('styles role tags as flat tinted pills that fit the site', () => {
     expect(indexCss).toMatch(/\.user-role-tag\s*\{[\s\S]*border-radius:\s*999px;/);
-    expect(indexCss).toMatch(/\.user-role-tag\s*\{[\s\S]*border:\s*2px solid var\(--role-border\);/);
-    expect(indexCss).toMatch(/\.user-role-tag\s*\{[\s\S]*min-height:\s*24px;/);
-    expect(indexCss).toMatch(/\.user-role-tag\s*\{[\s\S]*font-size:\s*12px;/);
-    expect(indexCss).toMatch(/\.user-role-tag-icon\s*\{[\s\S]*border-radius:\s*50%;/);
-    expect(indexCss).toMatch(/\.user-role-tag-label\s*\{[\s\S]*color:\s*var\(--role-text\);/);
-    expect(indexCss).toMatch(/\.user-role-tag-moderator\s*\{[\s\S]*--role-surface:\s*linear-gradient/);
-    expect(indexCss).toMatch(/\.user-role-tag-admin\s*\{[\s\S]*--role-surface:\s*linear-gradient/);
-    expect(indexCss).toMatch(/\.user-role-tag-owner\s*\{[\s\S]*--role-surface:\s*linear-gradient/);
+    expect(indexCss).toMatch(/\.user-role-tag\s*\{[\s\S]*border:\s*1px solid color-mix\(in srgb, var\(--role-color\) 36%, transparent\);/);
+    expect(indexCss).toMatch(/\.user-role-tag\s*\{[\s\S]*background:\s*color-mix\(in srgb, var\(--role-color\) 12%, transparent\);/);
+    expect(indexCss).toMatch(/\.user-role-tag\s*\{[\s\S]*color:\s*var\(--role-color\);/);
+    expect(indexCss).toMatch(/\.user-role-tag\s*\{[\s\S]*min-height:\s*22px;/);
+    expect(indexCss).toMatch(/\.user-role-tag\s*\{[\s\S]*font-size:\s*11px;/);
+    expect(indexCss).not.toMatch(/\.user-role-tag\s*\{[^}]*box-shadow:/);
+    expect(indexCss).not.toMatch(/\.user-role-tag\s*\{[^}]*text-shadow:/);
+    expect(indexCss).toMatch(/\.user-role-tag-moderator\s*\{[\s\S]*--role-color:\s*#3fbb5e;/);
+    expect(indexCss).toMatch(/\.user-role-tag-admin\s*\{[\s\S]*--role-color:\s*#4aa6ff;/);
+    expect(indexCss).toMatch(/\.user-role-tag-owner\s*\{[\s\S]*--role-color:\s*var\(--accent\);/);
   });
 
   test('uses a smaller role tag in post bylines than profile headers', () => {
     expect(indexCss).toMatch(
-      /\.activity-card-title-row \.user-role-tag\s*\{[\s\S]*min-height:\s*17px;[\s\S]*font-size:\s*9px;/,
+      /\.activity-card-title-row \.user-role-tag[^{]*\{[^}]*min-height:\s*18px;[^}]*font-size:\s*9px;/,
     );
     expect(indexCss).toMatch(
-      /\.activity-card-title-row \.user-role-tag-icon\s*\{[\s\S]*width:\s*15px;[\s\S]*height:\s*15px;/,
+      /\.activity-card-title-row \.user-role-tag-icon[^{]*\{[^}]*width:\s*14px;[^}]*height:\s*14px;/,
     );
   });
 
@@ -543,7 +791,7 @@ function EpisodeReviewRoute() {
   return <div>Episode review route {location.hash}</div>;
 }
 
-function renderCardAsUser(item: FeedItem) {
+function renderCardAsUser(item: FeedItem, user: Partial<{ id: string; role: string }> = {}) {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false },
@@ -551,9 +799,10 @@ function renderCardAsUser(item: FeedItem) {
     },
   });
   queryClient.setQueryData(['auth', 'me'], {
-    id: 'viewer-1',
+    id: user.id ?? 'viewer-1',
     email: 'viewer@example.com',
     username: 'viewer',
+    role: user.role ?? 'user',
     avatarUrl: null,
     bio: null,
     bannerUrl: null,

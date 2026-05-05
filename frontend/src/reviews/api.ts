@@ -28,6 +28,11 @@ export interface ReviewDraft {
   sentiment?: ReviewSentiment | null;
 }
 
+export interface DeleteReviewInput {
+  reason?: string | null;
+  warnUser?: boolean;
+}
+
 function query(params: Record<string, string | number | undefined | null>) {
   const search = new URLSearchParams();
   Object.entries(params).forEach(([key, value]) => {
@@ -85,6 +90,10 @@ export function listReviews(params: ReviewListParams) {
   );
 }
 
+export function getReview(reviewId: string) {
+  return apiFetch<MediaReview>(`/api/reviews/${encodeURIComponent(reviewId)}`);
+}
+
 export function upsertReview(target: ReviewTargetParams, draft: ReviewDraft) {
   return apiFetch<MediaReview>(
     `/api/media/${target.mediaType}/${target.tmdbId}/reviews${targetQuery(target)}`,
@@ -101,8 +110,17 @@ export function upsertReview(target: ReviewTargetParams, draft: ReviewDraft) {
   );
 }
 
-export function deleteReview(reviewId: string) {
-  return apiFetch<void>(`/api/reviews/${reviewId}`, { method: 'DELETE' });
+export function deleteReview(reviewId: string, input: DeleteReviewInput) {
+  return apiFetch<void>(`/api/reviews/${reviewId}`, {
+    method: 'DELETE',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      reason: input.reason ?? null,
+      warnUser: Boolean(input.warnUser),
+    }),
+  });
 }
 
 export function voteReview(reviewId: string, vote: ReviewVote) {

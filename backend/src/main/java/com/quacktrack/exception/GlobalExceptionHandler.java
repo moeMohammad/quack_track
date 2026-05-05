@@ -1,6 +1,7 @@
 package com.quacktrack.exception;
 
 import com.quacktrack.dto.response.ApiErrorResponse;
+import com.quacktrack.dto.response.AccountRestrictionResponse;
 import java.time.OffsetDateTime;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -15,6 +16,22 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(UpstreamApiException.class)
     public ResponseEntity<ApiErrorResponse> handleUpstream(UpstreamApiException exception) {
         return build(exception.getStatus(), exception.getMessage());
+    }
+
+    @ExceptionHandler(AccountRestrictedException.class)
+    public ResponseEntity<AccountRestrictionResponse> handleAccountRestricted(AccountRestrictedException exception) {
+        HttpStatus status = HttpStatus.FORBIDDEN;
+        AccountRestrictionResponse body = new AccountRestrictionResponse(
+                status.value(),
+                status.getReasonPhrase(),
+                exception.getMessage(),
+                OffsetDateTime.now(),
+                exception.accountStatus(),
+                exception.reason(),
+                exception.suspendedUntil(),
+                exception.banDeleteAfter()
+        );
+        return ResponseEntity.status(status).body(body);
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

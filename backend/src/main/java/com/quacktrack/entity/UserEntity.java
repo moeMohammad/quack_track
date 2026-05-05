@@ -38,6 +38,24 @@ public class UserEntity {
     @Column(name = "role", insertable = false, updatable = false)
     private String role = "user";
 
+    @Column(name = "account_status", insertable = false, updatable = false)
+    private String accountStatus = "active";
+
+    @Column(name = "suspended_until", insertable = false, updatable = false)
+    private OffsetDateTime suspendedUntil;
+
+    @Column(name = "moderation_reason", insertable = false, updatable = false)
+    private String moderationReason;
+
+    @Column(name = "restriction_started_at", insertable = false, updatable = false)
+    private OffsetDateTime restrictionStartedAt;
+
+    @Column(name = "restriction_actioned_by", insertable = false, updatable = false)
+    private UUID restrictionActionedBy;
+
+    @Column(name = "ban_delete_after", insertable = false, updatable = false)
+    private OffsetDateTime banDeleteAfter;
+
     @Column(name = "is_active", nullable = false)
     private boolean active = true;
 
@@ -118,6 +136,49 @@ public class UserEntity {
 
     public String getRole() {
         return role == null || role.isBlank() ? "user" : role;
+    }
+
+    public String getAccountStatus() {
+        return accountStatus == null || accountStatus.isBlank() ? "active" : accountStatus;
+    }
+
+    public OffsetDateTime getSuspendedUntil() {
+        return suspendedUntil;
+    }
+
+    public String getModerationReason() {
+        return moderationReason;
+    }
+
+    public OffsetDateTime getRestrictionStartedAt() {
+        return restrictionStartedAt;
+    }
+
+    public UUID getRestrictionActionedBy() {
+        return restrictionActionedBy;
+    }
+
+    public OffsetDateTime getBanDeleteAfter() {
+        return banDeleteAfter;
+    }
+
+    public boolean isAccountRestricted() {
+        return !"active".equals(getAccountStatus());
+    }
+
+    public boolean isSuspensionExpired(OffsetDateTime now) {
+        return "suspended".equals(getAccountStatus())
+                && suspendedUntil != null
+                && !suspendedUntil.isAfter(now);
+    }
+
+    public void markRestrictionCleared() {
+        accountStatus = "active";
+        suspendedUntil = null;
+        moderationReason = null;
+        restrictionStartedAt = null;
+        restrictionActionedBy = null;
+        banDeleteAfter = null;
     }
 
     public OffsetDateTime getAgeConfirmedAt() {

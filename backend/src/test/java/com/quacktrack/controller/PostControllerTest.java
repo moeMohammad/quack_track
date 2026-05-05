@@ -15,6 +15,7 @@ import com.quacktrack.dto.response.FeedItemResponse;
 import com.quacktrack.dto.response.PostCommentResponse;
 import com.quacktrack.security.SessionPrincipal;
 import com.quacktrack.service.FeedService;
+import com.quacktrack.service.ModerationService;
 import com.quacktrack.service.PostEngagementService;
 import com.quacktrack.service.PostService;
 import com.quacktrack.service.SessionService;
@@ -44,6 +45,9 @@ class PostControllerTest {
 
     @MockitoBean
     private PostEngagementService postEngagementService;
+
+    @MockitoBean
+    private ModerationService moderationService;
 
     @MockitoBean
     private SessionService sessionService;
@@ -119,6 +123,40 @@ class PostControllerTest {
                 .andExpect(jsonPath("$.id").value(commentId.toString()))
                 .andExpect(jsonPath("$.replyToUser.username").value("rev2"))
                 .andExpect(jsonPath("$.body").value("Nice take"));
+    }
+
+    @Test
+    void authenticatedViewerCanDeletePostWithReasonAndWarning() throws Exception {
+        UUID moderatorId = UUID.randomUUID();
+        UUID postId = UUID.randomUUID();
+        given(sessionService.findPrincipal("raw-token")).willReturn(Optional.of(
+                new SessionPrincipal(moderatorId, "mod@example.com", "Mod Fan", "", null, null, "moderator", true)
+        ));
+
+        mockMvc.perform(delete("/api/posts/{postId}", postId)
+                        .cookie(new jakarta.servlet.http.Cookie("qt_session", "raw-token"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"Harassment\",\"warnUser\":true}"))
+                .andExpect(status().isNoContent());
+
+        verify(moderationService).deletePost(moderatorId, "moderator", postId, "Harassment", true);
+    }
+
+    @Test
+    void ownerCanDeleteOwnPostWithoutReason() throws Exception {
+        UUID userId = UUID.randomUUID();
+        UUID postId = UUID.randomUUID();
+        given(sessionService.findPrincipal("raw-token")).willReturn(Optional.of(
+                new SessionPrincipal(userId, "duck@example.com", "Duck Fan", "", null, null, "user", true)
+        ));
+
+        mockMvc.perform(delete("/api/posts/{postId}", postId)
+                        .cookie(new jakarta.servlet.http.Cookie("qt_session", "raw-token"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isNoContent());
+
+        verify(moderationService).deletePost(userId, "user", postId, null, false);
     }
 
     private FeedItemResponse feedItem(UUID postId, boolean likedByViewer, long likeCount, long commentCount) {

@@ -12,6 +12,11 @@ import { Avatar } from '../components/Avatar';
 import { MarkdownContent } from '../components/MarkdownContent';
 import { MarkdownToolbar } from '../components/MarkdownToolbar';
 import { UserRoleTag } from '../components/UserRoleTag';
+import { ConfirmDialog } from '../moderation/ConfirmDialog';
+import { ReasonDialog } from '../moderation/ReasonDialog';
+import { ShareDialog } from '../moderation/ShareDialog';
+import { useCreateReport } from '../moderation/queryHooks';
+import { isPrivilegedUserRole } from '../users/roles';
 import {
   useClearReviewVote,
   useDeleteReview,
@@ -166,6 +171,7 @@ function ReviewComposer({
   const [body, setBody] = useState(existingReview?.body ?? '');
   const [sentiment, setSentiment] = useState<ReviewSentiment | null>(existingReview?.sentiment ?? null);
   const [error, setError] = useState<string | null>(null);
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
 
   const submit = async () => {
     if (!body.trim()) return;
@@ -181,9 +187,10 @@ function ReviewComposer({
     if (!existingReview) return;
     setError(null);
     try {
-      await deleteReview.mutateAsync(existingReview.id);
+      await deleteReview.mutateAsync({ reviewId: existingReview.id, reason: null, warnUser: false });
       setBody('');
       setSentiment(null);
+      setDeleteDialogOpen(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not delete review');
     }
@@ -246,7 +253,10 @@ function ReviewComposer({
             <button
               type="button"
               className="btn"
-              onClick={remove}
+              onClick={() => {
+                setError(null);
+                setDeleteDialogOpen(true);
+              }}
               disabled={deleteReview.isPending}
               style={{ padding: '7px 12px', fontSize: 12 }}
             >
@@ -264,6 +274,17 @@ function ReviewComposer({
           </button>
         </div>
       </div>
+      {deleteDialogOpen && (
+        <ConfirmDialog
+          title="Delete review"
+          message="Are you sure want to delete this review"
+          confirmLabel="Delete review"
+          pending={deleteReview.isPending}
+          error={error}
+          onCancel={() => setDeleteDialogOpen(false)}
+          onConfirm={() => void remove()}
+        />
+      )}
     </div>
   );
 }
@@ -310,12 +331,33 @@ function SentimentPicker({
   );
 }
 
-export function ReviewCard({ review, showMedia = false }: { review: MediaReview; showMedia?: boolean }) {
+export function ReviewCard({
+  review,
+  showMedia = false,
+  linkCardToTarget = showMedia,
+}: {
+  review: MediaReview;
+  showMedia?: boolean;
+  linkCardToTarget?: boolean;
+}) {
+  const me = useMe();
   const navigate = useNavigate();
   const voteReview = useVoteReview();
   const clearVote = useClearReviewVote();
+  const deleteReview = useDeleteReview();
+  const createReport = useCreateReport();
+  const [reasonDialog, setReasonDialog] = useState<null | 'report' | 'delete'>(null);
+  const [confirmOwnDelete, setConfirmOwnDelete] = useState(false);
+  const [shareDialogOpen, setShareDialogOpen] = useState(false);
+  const [warnUser, setWarnUser] = useState(false);
   const detailHref = reviewDetailHref(review);
-  const navigatesToReview = showMedia;
+  const shareHref = `/reviews/${review.id}`;
+  const navigatesToReview = linkCardToTarget;
+  const viewer = me.data;
+  const viewerIsStaff = isPrivilegedUserRole(viewer?.role);
+  const canDeleteReview = Boolean(viewer && (review.ownedByViewer || viewerIsStaff));
+  const canReportReview = Boolean(viewer && !review.ownedByViewer && !viewerIsStaff);
+  const canWarnOnDelete = canDeleteReview && Boolean(viewer && viewerIsStaff && !review.ownedByViewer);
 
   const stopCardNavigation = (event: KeyboardEvent<HTMLElement> | MouseEvent<HTMLElement>) => {
     event.stopPropagation();
@@ -341,10 +383,65 @@ export function ReviewCard({ review, showMedia = false }: { review: MediaReview;
     voteReview.mutate({ reviewId: review.id, vote });
   };
 
+  const openReportDialog = () => {
+    if (!viewer) {
+      navigate('/login');
+      return;
+    }
+    createReport.reset();
+    setReasonDialog('report');
+  };
+
+  const openDeleteDialog = () => {
+    if (!viewer) {
+      navigate('/login');
+      return;
+    }
+    deleteReview.reset();
+    setWarnUser(false);
+    if (review.ownedByViewer) {
+      setConfirmOwnDelete(true);
+      return;
+    }
+    setReasonDialog('delete');
+  };
+
+  const closeReasonDialog = () => {
+    setReasonDialog(null);
+    setWarnUser(false);
+  };
+
+  const closeOwnDeleteDialog = () => {
+    setConfirmOwnDelete(false);
+  };
+
+  const confirmOwnReviewDelete = () => {
+    deleteReview.mutate(
+      { reviewId: review.id, reason: null, warnUser: false },
+      { onSuccess: closeOwnDeleteDialog },
+    );
+  };
+
+  const submitReason = (reason: string) => {
+    if (reasonDialog === 'report') {
+      createReport.mutate(
+        { targetType: 'review', targetId: review.id, reason },
+        { onSuccess: closeReasonDialog },
+      );
+      return;
+    }
+    if (reasonDialog === 'delete') {
+      deleteReview.mutate(
+        { reviewId: review.id, reason, warnUser: canWarnOnDelete && warnUser },
+        { onSuccess: closeReasonDialog },
+      );
+    }
+  };
+
   return (
     <div
       id={reviewAnchorId(review.id)}
-      className="card"
+      className="card review-card"
       role={navigatesToReview ? 'link' : undefined}
       tabIndex={navigatesToReview ? 0 : undefined}
       onClick={navigatesToReview ? openReview : undefined}
@@ -381,7 +478,46 @@ export function ReviewCard({ review, showMedia = false }: { review: MediaReview;
             {formatReviewDate(review.updatedAt)}
           </div>
         </div>
-        {review.sentiment && <SentimentBadge sentiment={review.sentiment} />}
+        <div
+          className="review-card-header-actions"
+          aria-label="Review actions"
+          onClick={stopCardNavigation}
+          onKeyDown={stopCardNavigation}
+        >
+          <div className="review-card-action-strip">
+            <button
+              type="button"
+              className="activity-card-icon-action"
+              onClick={() => setShareDialogOpen(true)}
+              aria-label="Share review"
+              title="Share"
+            >
+              <ShareIcon />
+            </button>
+            {canDeleteReview ? (
+              <button
+                type="button"
+                className="activity-card-icon-action"
+                onClick={openDeleteDialog}
+                aria-label="Delete review"
+                title="Delete"
+              >
+                <TrashIcon />
+              </button>
+            ) : canReportReview ? (
+              <button
+                type="button"
+                className="activity-card-icon-action"
+                onClick={openReportDialog}
+                aria-label="Report review"
+                title="Report"
+              >
+                <FlagIcon />
+              </button>
+            ) : null}
+          </div>
+          {review.sentiment && <SentimentBadge sentiment={review.sentiment} />}
+        </div>
       </div>
 
       {showMedia && (
@@ -424,6 +560,42 @@ export function ReviewCard({ review, showMedia = false }: { review: MediaReview;
           symbol="↓"
         />
       </div>
+      {reasonDialog && (
+        <ReasonDialog
+          title={reasonDialog === 'report' ? 'Report review' : 'Delete review'}
+          submitLabel={reasonDialog === 'report' ? 'Submit report' : 'Delete review'}
+          pending={reasonDialog === 'report' ? createReport.isPending : deleteReview.isPending}
+          error={
+            reasonDialog === 'report'
+              ? createReport.error?.message ?? null
+              : deleteReview.error?.message ?? null
+          }
+          warnOption={reasonDialog === 'delete' && canWarnOnDelete}
+          warnValue={warnUser}
+          onWarnChange={setWarnUser}
+          onCancel={closeReasonDialog}
+          onSubmit={submitReason}
+        />
+      )}
+      {confirmOwnDelete && (
+        <ConfirmDialog
+          title="Delete review"
+          message="Are you sure want to delete this review"
+          confirmLabel="Delete review"
+          pending={deleteReview.isPending}
+          error={deleteReview.error?.message ?? null}
+          onCancel={closeOwnDeleteDialog}
+          onConfirm={confirmOwnReviewDelete}
+        />
+      )}
+      {shareDialogOpen && (
+        <ShareDialog
+          title="Share review"
+          shareTitle={`Review by ${review.author.username}`}
+          url={shareHref}
+          onClose={() => setShareDialogOpen(false)}
+        />
+      )}
     </div>
   );
 }
@@ -476,6 +648,7 @@ function SentimentBadge({ sentiment }: { sentiment: ReviewSentiment }) {
   return (
     <span
       title={item.label}
+      aria-label={`${item.label} review sentiment`}
       style={{
         width: 28,
         height: 28,
@@ -514,6 +687,39 @@ function SentimentFaceIcon({ sentiment }: { sentiment: ReviewSentiment }) {
       {sentiment === 'good' && <path d="M8.5 14.2c1 1.4 2.1 2.1 3.5 2.1s2.5-.7 3.5-2.1" />}
       {sentiment === 'meh' && <path d="M8.5 15h7" />}
       {sentiment === 'bad' && <path d="M8.5 16c1-1.3 2.1-2 3.5-2s2.5.7 3.5 2" />}
+    </svg>
+  );
+}
+
+function ShareIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <circle cx="18" cy="5" r="3" />
+      <circle cx="6" cy="12" r="3" />
+      <circle cx="18" cy="19" r="3" />
+      <path d="m8.6 10.7 6.8-4.4" />
+      <path d="m8.6 13.3 6.8 4.4" />
+    </svg>
+  );
+}
+
+function FlagIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <path d="M5 21V4" />
+      <path d="M5 4h11l-1.5 4L16 12H5" />
+    </svg>
+  );
+}
+
+function TrashIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <path d="M3 6h18" />
+      <path d="M8 6V4h8v2" />
+      <path d="M19 6 18 20H6L5 6" />
+      <path d="M10 11v5" />
+      <path d="M14 11v5" />
     </svg>
   );
 }

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { useMediaDetail, useSeasonEpisodes } from '../catalog/queryHooks';
 import {
   formatRating10,
@@ -29,6 +29,7 @@ import { ReviewSection } from '../reviews/ReviewSection';
 import type { LibraryStatus } from '../library/api';
 import type { MediaType } from '../types';
 import { CollectionPickerDialog } from '../collections/CollectionPickerDialog';
+import { ShareDialog } from '../moderation/ShareDialog';
 
 const STATUS_OPTIONS: Array<{ value: LibraryStatus; label: string }> = [
   { value: 'watching', label: 'Watching' },
@@ -56,6 +57,7 @@ function formatStartedDate(value: string | null | undefined): string {
 
 export function MediaPage() {
   const params = useParams();
+  const location = useLocation();
   const [searchParams] = useSearchParams();
   const mediaType = isMediaType(params.mediaType) ? params.mediaType : null;
   const tmdbId = params.tmdbId ? Number(params.tmdbId) : null;
@@ -64,6 +66,7 @@ export function MediaPage() {
   const me = useMe();
   const loggedIn = Boolean(me.data);
   const [collectionsOpen, setCollectionsOpen] = useState(false);
+  const [shareDialogOpen, setShareDialogOpen] = useState(false);
 
   const detailQuery = useMediaDetail(mediaType, tmdbId);
   const detail = detailQuery.data;
@@ -253,24 +256,8 @@ export function MediaPage() {
     upsertSeason.mutate({ score: value });
   };
 
-  const handleShare = async () => {
-    const shareData = {
-      title: detail.title,
-      url: window.location.href,
-    };
-    if (typeof navigator.share === 'function') {
-      try {
-        await navigator.share(shareData);
-        return;
-      } catch {
-        // user cancelled or unsupported — fall through to clipboard
-      }
-    }
-    try {
-      await navigator.clipboard.writeText(window.location.href);
-    } catch {
-      // clipboard also failed — nothing to do
-    }
+  const handleShare = () => {
+    setShareDialogOpen(true);
   };
 
   return (
@@ -1058,6 +1045,14 @@ export function MediaPage() {
           tmdbId={tmdbId}
           title={detail.title}
           onClose={() => setCollectionsOpen(false)}
+        />
+      )}
+      {shareDialogOpen && (
+        <ShareDialog
+          title={`Share ${detail.title}`}
+          shareTitle={detail.title}
+          url={`${location.pathname}${location.search}${location.hash}`}
+          onClose={() => setShareDialogOpen(false)}
         />
       )}
     </div>

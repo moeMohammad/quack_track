@@ -38,7 +38,9 @@ public class FeedService {
                   f.feed_item_id, f.feed_item_type, f.actor_id,
                   u.username as actor_username, u.avatar_url as actor_avatar, u.role::text as actor_role,
                   m.media_type as m_type, m.tmdb_id as m_tmdb, m.title as m_title, m.poster_path as m_poster,
-                  f.post_id, f.body, f.activity_type, ae.review_id as review_id,
+                  f.post_id, f.body,
+                  coalesce(f.activity_type, generated_post_activity.activity_type) as activity_type,
+                  ae.review_id as review_id,
                   case
                     when f.activity_type::text = 'review_published'
                       and f.metadata ->> 'scope' in ('season', 'episode')
@@ -74,7 +76,21 @@ public class FeedService {
                 join public.users u on u.id = f.actor_id
                 left join public.media m on m.id = f.media_id
                 left join public.activity_events ae on ae.id = f.activity_event_id
+                left join lateral (
+                  select pae.activity_type
+                  from public.activity_events pae
+                  where pae.post_id = f.post_id
+                    and f.feed_item_type = 'post'
+                    and pae.activity_type <> 'post_created'::public.activity_type
+                  order by pae.created_at desc
+                  limit 1
+                ) generated_post_activity on true
+                left join public.reviews rv on rv.id = ae.review_id
                 where (f.feed_item_type = 'post' or f.post_id is null)
+                  and (
+                    f.activity_type::text is distinct from 'review_published'
+                    or (rv.id is not null and rv.deleted_at is null)
+                  )
                 """);
         if (following) {
             sql.append(" and (f.actor_id = ? or f.actor_id in (select followee_id from public.follows where follower_id = ?))");

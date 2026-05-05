@@ -7,6 +7,7 @@ import com.quacktrack.dto.request.UpdateProfileRequest;
 import com.quacktrack.dto.response.AuthUserResponse;
 import com.quacktrack.entity.UserCredentialEntity;
 import com.quacktrack.entity.UserEntity;
+import com.quacktrack.exception.AccountRestrictedException;
 import com.quacktrack.repository.UserCredentialRepository;
 import com.quacktrack.repository.UserRepository;
 import java.time.OffsetDateTime;
@@ -98,6 +99,7 @@ public class AuthService {
         return user;
     }
 
+    @Transactional
     public UserEntity login(LoginRequest request) {
         String identifier = request.identifier().trim();
         UserEntity user = (identifier.contains("@")
@@ -111,6 +113,19 @@ public class AuthService {
         boolean matches = passwordEncoder.matches(request.password() + authProperties.passwordPepper(), credentials.getPasswordHash());
         if (!matches) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid credentials");
+        }
+
+        OffsetDateTime now = OffsetDateTime.now();
+        if (user.isSuspensionExpired(now)) {
+            userRepository.clearAccountRestriction(user.getId());
+            user.markRestrictionCleared();
+        } else if (user.isAccountRestricted()) {
+            throw new AccountRestrictedException(
+                    user.getAccountStatus(),
+                    user.getModerationReason(),
+                    user.getSuspendedUntil(),
+                    user.getBanDeleteAfter()
+            );
         }
 
         return user;

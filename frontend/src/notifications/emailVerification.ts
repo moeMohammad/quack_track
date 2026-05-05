@@ -8,6 +8,7 @@ export interface EmailVerificationNotification {
   notificationType: 'email_verification';
   actor: null;
   postId: null;
+  reviewId: null;
   commentId: null;
   preview: string;
   readAt: null;
@@ -27,6 +28,7 @@ export function createEmailVerificationNotification(user: AuthUser | null | unde
     notificationType: 'email_verification',
     actor: null,
     postId: null,
+    reviewId: null,
     commentId: null,
     preview: 'Click to resend your verification email.',
     readAt: null,

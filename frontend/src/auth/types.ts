@@ -41,3 +41,13 @@ export interface UpdateProfileInput {
 export interface DeleteAccountInput {
   password: string;
 }
+
+export type AccountRestrictionStatus = 'suspended' | 'banned';
+
+export interface AccountRestriction {
+  accountStatus: AccountRestrictionStatus;
+  reason: string | null;
+  suspendedUntil: string | null;
+  banDeleteAfter: string | null;
+  message: string;
+}

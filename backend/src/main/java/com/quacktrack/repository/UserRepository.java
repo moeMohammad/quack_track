@@ -6,6 +6,7 @@ import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -27,4 +28,18 @@ public interface UserRepository extends JpaRepository<UserEntity, UUID> {
             order by lower(u.username) asc
             """)
     List<UserEntity> searchActiveUsers(@Param("query") String query, Pageable pageable);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query(value = """
+            update public.users
+            set account_status = 'active'::public.account_status,
+                suspended_until = null,
+                moderation_reason = null,
+                restriction_started_at = null,
+                restriction_actioned_by = null,
+                ban_delete_after = null,
+                updated_at = now()
+            where id = :userId
+            """, nativeQuery = true)
+    int clearAccountRestriction(@Param("userId") UUID userId);
 }

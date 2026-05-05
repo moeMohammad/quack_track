@@ -691,7 +691,12 @@ function NotificationDropdown({
               {isEmailVerificationNotification(item) ? (
                 <EmailVerificationIcon />
               ) : (
-                <Avatar name={item.actor.username} imageUrl={item.actor.avatarUrl} hue={28} size={30} />
+                <Avatar
+                  name={item.actor?.username ?? 'QuackTrack'}
+                  imageUrl={item.actor?.avatarUrl ?? null}
+                  hue={28}
+                  size={30}
+                />
               )}
               <div style={{ flex: 1, minWidth: 0 }}>
                 <span style={{ display: 'block', color: 'var(--text)', fontSize: 12.5, fontWeight: item.readAt ? 500 : 700 }}>

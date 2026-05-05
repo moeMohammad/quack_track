@@ -68,6 +68,19 @@ class FeedServiceTest {
         assertTrue(sql.contains("u.role::text as actor_role"));
     }
 
+    @Test
+    void feedMarksGeneratedPostActivityTypes() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        stubFeedQuery(jdbc);
+        FeedService service = new FeedService(jdbc);
+
+        service.feed(null, "global", 0, 20);
+
+        String sql = capturedSql(jdbc);
+        assertTrue(sql.contains("generated_post_activity.activity_type"));
+        assertTrue(sql.contains("pae.post_id = f.post_id"));
+    }
+
     @SuppressWarnings({"unchecked", "rawtypes"})
     private void stubFeedQuery(JdbcTemplate jdbc) {
         when(jdbc.query(anyString(), any(RowMapper.class), any(Object[].class))).thenReturn(List.<FeedItemResponse>of());

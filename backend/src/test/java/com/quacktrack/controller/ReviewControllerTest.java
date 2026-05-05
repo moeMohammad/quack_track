@@ -14,6 +14,7 @@ import com.quacktrack.dto.response.FeedMediaSummaryResponse;
 import com.quacktrack.dto.response.PagedResponse;
 import com.quacktrack.dto.response.ReviewResponse;
 import com.quacktrack.security.SessionPrincipal;
+import com.quacktrack.service.ModerationService;
 import com.quacktrack.service.ReviewService;
 import com.quacktrack.service.SessionService;
 import java.time.OffsetDateTime;
@@ -37,6 +38,9 @@ class ReviewControllerTest {
 
     @MockitoBean
     private ReviewService reviewService;
+
+    @MockitoBean
+    private ModerationService moderationService;
 
     @MockitoBean
     private SessionService sessionService;
@@ -95,6 +99,23 @@ class ReviewControllerTest {
     }
 
     @Test
+    void getsSharedReviewForAnonymousViewer() throws Exception {
+        UUID reviewId = UUID.randomUUID();
+        given(reviewService.getReview(null, reviewId))
+                .willReturn(review(reviewId, "episode", 1, 3, "good", null, false, 7, 1));
+
+        mockMvc.perform(get("/api/reviews/{reviewId}", reviewId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(reviewId.toString()))
+                .andExpect(jsonPath("$.media.title").value("Northwind"))
+                .andExpect(jsonPath("$.targetType").value("episode"))
+                .andExpect(jsonPath("$.seasonNumber").value(1))
+                .andExpect(jsonPath("$.episodeNumber").value(3));
+
+        verify(reviewService).getReview(null, reviewId);
+    }
+
+    @Test
     void votingRequiresAuthenticationAndSupportsVoteRemoval() throws Exception {
         UUID userId = UUID.randomUUID();
         UUID reviewId = UUID.randomUUID();
@@ -122,6 +143,52 @@ class ReviewControllerTest {
                 .andExpect(status().isNoContent());
 
         verify(reviewService).clearVote(userId, reviewId);
+    }
+
+    @Test
+    void authenticatedViewerCanDeleteReviewWithReasonAndWarning() throws Exception {
+        UUID moderatorId = UUID.randomUUID();
+        UUID reviewId = UUID.randomUUID();
+        given(sessionService.findPrincipal("raw-token")).willReturn(Optional.of(
+                new SessionPrincipal(moderatorId, "mod@example.com", "Mod Fan", "", null, null, "admin", true)
+        ));
+
+        mockMvc.perform(delete("/api/reviews/{reviewId}", reviewId)
+                        .cookie(new jakarta.servlet.http.Cookie("qt_session", "raw-token"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"Spoilers outside spoiler tags\",\"warnUser\":true}"))
+                .andExpect(status().isNoContent());
+
+        verify(moderationService).deleteReview(
+                moderatorId,
+                "admin",
+                reviewId,
+                "Spoilers outside spoiler tags",
+                true
+        );
+    }
+
+    @Test
+    void authenticatedViewerCanDeleteOwnReviewWithoutReason() throws Exception {
+        UUID userId = UUID.randomUUID();
+        UUID reviewId = UUID.randomUUID();
+        given(sessionService.findPrincipal("raw-token")).willReturn(Optional.of(
+                new SessionPrincipal(userId, "duck@example.com", "Duck Fan", "", null, null)
+        ));
+
+        mockMvc.perform(delete("/api/reviews/{reviewId}", reviewId)
+                        .cookie(new jakarta.servlet.http.Cookie("qt_session", "raw-token"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":null,\"warnUser\":false}"))
+                .andExpect(status().isNoContent());
+
+        verify(moderationService).deleteReview(
+                userId,
+                "user",
+                reviewId,
+                null,
+                false
+        );
     }
 
     private ReviewResponse review(

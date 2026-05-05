@@ -16,13 +16,6 @@ export function UserRoleTag({ role }: Props) {
         <RoleTagIcon role={role} />
       </span>
       <span className="user-role-tag-label">{label}</span>
-      {role === 'owner' && (
-        <span className="user-role-tag-trail-sparkle" aria-hidden="true">
-          <svg viewBox="0 0 12 12" fill="currentColor">
-            <path d="M6 0.6 7 4.7 11.4 6 7 7.3 6 11.4 5 7.3 0.6 6 5 4.7Z" />
-          </svg>
-        </span>
-      )}
     </span>
   );
 }
@@ -104,10 +97,6 @@ function RoleTagIcon({ role }: { role: PrivilegedUserRole }) {
         <circle className="user-role-tag-crown-gem" cx="16.4" cy="8.4" r="1.8" />
         <circle className="user-role-tag-crown-gem" cx="31.4" cy="7.4" r="1.8" />
         <circle className="user-role-tag-crown-gem user-role-tag-crown-gem-center" cx="24" cy="14.5" r="1.7" />
-      </g>
-      <g className="user-role-tag-sparkle">
-        <path d="M40 6.4 41.1 9.7 44.4 10.8 41.1 11.9 40 15.2 38.9 11.9 35.6 10.8 38.9 9.7Z" />
-        <path d="M6.6 32.6 7.4 35 9.8 35.8 7.4 36.6 6.6 39 5.8 36.6 3.4 35.8 5.8 35Z" />
       </g>
     </svg>
   );

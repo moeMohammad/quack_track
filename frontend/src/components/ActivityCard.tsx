@@ -4,7 +4,12 @@ import type { FeedItem } from '../feed/api';
 import { tmdbImageUrl } from '../catalog/utils';
 import { posterHatch } from '../utils';
 import { useMe } from '../auth/queryHooks';
-import { useLikePost, useUnlikePost } from '../posts/queryHooks';
+import { useDeletePost, useLikePost, useUnlikePost } from '../posts/queryHooks';
+import { useCreateReport } from '../moderation/queryHooks';
+import { ReasonDialog } from '../moderation/ReasonDialog';
+import { ConfirmDialog } from '../moderation/ConfirmDialog';
+import { ShareDialog } from '../moderation/ShareDialog';
+import { isPrivilegedUserRole } from '../users/roles';
 import { Avatar } from './Avatar';
 import { MarkdownContent } from './MarkdownContent';
 import { PostCommentsPanel } from './PostCommentsPanel';
@@ -44,9 +49,15 @@ export function ActivityCard({
   fullThread = false,
 }: Props) {
   const [commentsOpen, setCommentsOpen] = useState(defaultCommentsOpen);
+  const [reasonDialog, setReasonDialog] = useState<null | 'report' | 'delete'>(null);
+  const [confirmOwnDelete, setConfirmOwnDelete] = useState(false);
+  const [shareDialogOpen, setShareDialogOpen] = useState(false);
+  const [warnUser, setWarnUser] = useState(false);
   const me = useMe();
   const likePost = useLikePost();
   const unlikePost = useUnlikePost();
+  const deletePost = useDeletePost();
+  const createReport = useCreateReport();
   const navigate = useNavigate();
   const media = item.media;
   const posterUrl = media ? tmdbImageUrl(media.posterPath, 'w185') : null;
@@ -56,9 +67,16 @@ export function ActivityCard({
   const activityMediaHref = reviewHref ?? mediaHref;
   const actorHref = `/u/${encodeURIComponent(item.actor.username)}`;
   const isPost = item.feedItemType === 'post';
+  const isWrittenPost = isPost && (item.activityType == null || item.activityType === 'post_created');
   const postHref = `/posts/${item.id}`;
   const cardHref = isPost ? postHref : reviewHref;
   const likePending = likePost.isPending || unlikePost.isPending;
+  const viewer = me.data;
+  const isOwnPost = Boolean(viewer && viewer.id === item.actor.id);
+  const viewerIsStaff = isPrivilegedUserRole(viewer?.role);
+  const canDeletePost = isWrittenPost && Boolean(viewer && (isOwnPost || viewerIsStaff));
+  const canReportPost = isWrittenPost && Boolean(viewer && !isOwnPost && !viewerIsStaff);
+  const canWarnOnDelete = canDeletePost && Boolean(viewer && viewerIsStaff && !isOwnPost);
 
   const stopCardClick = (event: MouseEvent<HTMLElement>) => {
     event.stopPropagation();
@@ -81,7 +99,7 @@ export function ActivityCard({
   };
 
   const handleLike = () => {
-    if (!me.data) {
+    if (!viewer) {
       navigate('/login');
       return;
     }
@@ -90,6 +108,65 @@ export function ActivityCard({
     } else {
       likePost.mutate(item.id);
     }
+  };
+
+  const openReportDialog = () => {
+    if (!viewer) {
+      navigate('/login');
+      return;
+    }
+    createReport.reset();
+    setReasonDialog('report');
+  };
+
+  const openDeleteDialog = () => {
+    if (!viewer) {
+      navigate('/login');
+      return;
+    }
+    deletePost.reset();
+    setWarnUser(false);
+    if (isOwnPost) {
+      setConfirmOwnDelete(true);
+      return;
+    }
+    setReasonDialog('delete');
+  };
+
+  const closeOwnDeleteDialog = () => {
+    setConfirmOwnDelete(false);
+  };
+
+  const confirmOwnPostDelete = () => {
+    deletePost.mutate(
+      { postId: item.id, reason: null, warnUser: false },
+      { onSuccess: closeOwnDeleteDialog },
+    );
+  };
+
+  const closeReasonDialog = () => {
+    setReasonDialog(null);
+    setWarnUser(false);
+  };
+
+  const submitReason = (reason: string) => {
+    if (reasonDialog === 'report') {
+      createReport.mutate(
+        { targetType: 'post', targetId: item.id, reason },
+        { onSuccess: closeReasonDialog },
+      );
+      return;
+    }
+    if (reasonDialog === 'delete') {
+      deletePost.mutate(
+        { postId: item.id, reason, warnUser: canWarnOnDelete && warnUser },
+        { onSuccess: closeReasonDialog },
+      );
+    }
+  };
+
+  const handleShare = () => {
+    setShareDialogOpen(true);
   };
 
   return (
@@ -185,7 +262,45 @@ export function ActivityCard({
         </div>
 
         <div className="activity-card-side">
-          <span style={{ fontSize: 12, color: 'var(--text-mute)' }}>{timeAgo(item.createdAt)} ago</span>
+          <div className="activity-card-meta-row" onClick={stopCardClick} onKeyDown={stopCardKeyDown}>
+            {isWrittenPost && (
+              <div className="activity-card-action-strip">
+                <button
+                  type="button"
+                  className="activity-card-icon-action"
+                  onClick={handleShare}
+                  aria-label="Share post"
+                  title="Share"
+                >
+                  <ShareIcon />
+                </button>
+                {canDeletePost ? (
+                  <button
+                    type="button"
+                    className="activity-card-icon-action"
+                    onClick={openDeleteDialog}
+                    aria-label="Delete post"
+                    title="Delete"
+                  >
+                    <TrashIcon />
+                  </button>
+                ) : canReportPost ? (
+                  <button
+                    type="button"
+                    className="activity-card-icon-action"
+                    onClick={openReportDialog}
+                    aria-label="Report post"
+                    title="Report"
+                  >
+                    <FlagIcon />
+                  </button>
+                ) : null}
+              </div>
+            )}
+            <span style={{ fontSize: 12, color: 'var(--text-mute)', whiteSpace: 'nowrap' }}>
+              {timeAgo(item.createdAt)} ago
+            </span>
+          </div>
           {isPost && (
             <div
               onClick={stopCardClick}
@@ -245,6 +360,42 @@ export function ActivityCard({
           />
         </div>
       )}
+      {reasonDialog && (
+        <ReasonDialog
+          title={reasonDialog === 'report' ? 'Report post' : 'Delete post'}
+          submitLabel={reasonDialog === 'report' ? 'Submit report' : 'Delete post'}
+          pending={reasonDialog === 'report' ? createReport.isPending : deletePost.isPending}
+          error={
+            reasonDialog === 'report'
+              ? createReport.error?.message ?? null
+              : deletePost.error?.message ?? null
+          }
+          warnOption={reasonDialog === 'delete' && canWarnOnDelete}
+          warnValue={warnUser}
+          onWarnChange={setWarnUser}
+          onCancel={closeReasonDialog}
+          onSubmit={submitReason}
+        />
+      )}
+      {confirmOwnDelete && (
+        <ConfirmDialog
+          title="Delete post"
+          message="Are you sure want to delete this post"
+          confirmLabel="Delete post"
+          pending={deletePost.isPending}
+          error={deletePost.error?.message ?? null}
+          onCancel={closeOwnDeleteDialog}
+          onConfirm={confirmOwnPostDelete}
+        />
+      )}
+      {shareDialogOpen && (
+        <ShareDialog
+          title="Share post"
+          shareTitle={`Post by ${item.actor.username}`}
+          url={postHref}
+          onClose={() => setShareDialogOpen(false)}
+        />
+      )}
     </div>
   );
 }
@@ -261,6 +412,39 @@ function CommentIcon() {
   return (
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
       <path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z" />
+    </svg>
+  );
+}
+
+function ShareIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <circle cx="18" cy="5" r="3" />
+      <circle cx="6" cy="12" r="3" />
+      <circle cx="18" cy="19" r="3" />
+      <path d="m8.6 10.7 6.8-4.4" />
+      <path d="m8.6 13.3 6.8 4.4" />
+    </svg>
+  );
+}
+
+function FlagIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <path d="M5 21V4" />
+      <path d="M5 4h11l-1.5 4L16 12H5" />
+    </svg>
+  );
+}
+
+function TrashIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <path d="M3 6h18" />
+      <path d="M8 6V4h8v2" />
+      <path d="M19 6 18 20H6L5 6" />
+      <path d="M10 11v5" />
+      <path d="M14 11v5" />
     </svg>
   );
 }

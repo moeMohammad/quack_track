@@ -86,7 +86,12 @@ export function NotificationsPage() {
                   </svg>
                 </span>
               ) : (
-                <Avatar name={item.actor.username} imageUrl={item.actor.avatarUrl} hue={28} size={34} />
+                <Avatar
+                  name={item.actor?.username ?? 'QuackTrack'}
+                  imageUrl={item.actor?.avatarUrl ?? null}
+                  hue={28}
+                  size={34}
+                />
               )}
               <NotificationCopy item={item} />
             </button>

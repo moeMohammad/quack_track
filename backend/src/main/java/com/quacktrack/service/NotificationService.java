@@ -39,10 +39,10 @@ public class NotificationService {
         );
         List<NotificationResponse> items = jdbc.query("""
                 select
-                  n.id, n.notification_type, n.post_id, n.comment_id, n.preview, n.read_at, n.created_at,
+                  n.id, n.notification_type, n.post_id, n.review_id, n.comment_id, n.preview, n.read_at, n.created_at,
                   u.id as actor_id, u.username as actor_username, u.avatar_url as actor_avatar, u.role::text as actor_role
                 from public.notifications n
-                join public.users u on u.id = n.actor_id
+                left join public.users u on u.id = n.actor_id
                 where n.recipient_id = ?
                 order by n.created_at desc, n.id desc
                 limit ? offset ?
@@ -50,13 +50,9 @@ public class NotificationService {
                 (rs, idx) -> new NotificationResponse(
                         (UUID) rs.getObject("id"),
                         rs.getString("notification_type"),
-                        new ActorSummaryResponse(
-                                (UUID) rs.getObject("actor_id"),
-                                rs.getString("actor_username"),
-                                rs.getString("actor_avatar"),
-                                rs.getString("actor_role")
-                        ),
+                        mapActor(rs),
                         (UUID) rs.getObject("post_id"),
+                        (UUID) rs.getObject("review_id"),
                         (UUID) rs.getObject("comment_id"),
                         rs.getString("preview"),
                         offset(rs.getTimestamp("read_at")),
@@ -94,5 +90,18 @@ public class NotificationService {
 
     private OffsetDateTime offset(Timestamp timestamp) {
         return timestamp == null ? null : timestamp.toInstant().atOffset(ZoneOffset.UTC);
+    }
+
+    private ActorSummaryResponse mapActor(java.sql.ResultSet rs) throws java.sql.SQLException {
+        UUID actorId = (UUID) rs.getObject("actor_id");
+        if (actorId == null) {
+            return null;
+        }
+        return new ActorSummaryResponse(
+                actorId,
+                rs.getString("actor_username"),
+                rs.getString("actor_avatar"),
+                rs.getString("actor_role")
+        );
     }
 }

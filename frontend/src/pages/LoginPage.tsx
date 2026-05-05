@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { AccountRestrictionError } from '../auth/api';
 import { useLogin } from '../auth/queryHooks';
 import { PasswordInput } from '../components/PasswordInput';
 
@@ -9,7 +10,10 @@ export function LoginPage() {
   const loginMutation = useLogin();
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
+  const [restrictionOpen, setRestrictionOpen] = useState(false);
   const resetSuccess = searchParams.get('reset') === 'success';
+  const restriction =
+    loginMutation.error instanceof AccountRestrictionError ? loginMutation.error.restriction : null;
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -17,6 +21,11 @@ export function LoginPage() {
       { identifier: identifier.trim(), password },
       {
         onSuccess: () => navigate('/'),
+        onError: (error) => {
+          if (error instanceof AccountRestrictionError) {
+            setRestrictionOpen(true);
+          }
+        },
       },
     );
   };
@@ -56,7 +65,7 @@ export function LoginPage() {
           <div style={successStyle}>Password reset. You can log in with your new password.</div>
         )}
 
-        {loginMutation.isError && (
+        {loginMutation.isError && !restriction && (
           <div style={errorStyle}>{loginMutation.error.message}</div>
         )}
 
@@ -76,6 +85,33 @@ export function LoginPage() {
           </Link>
         </div>
       </form>
+      {restriction && restrictionOpen && (
+        <div className="dialog-backdrop" role="presentation" onMouseDown={() => setRestrictionOpen(false)}>
+          <div
+            className="verification-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="account-restriction-title"
+            onMouseDown={(event) => event.stopPropagation()}
+          >
+            <h2 id="account-restriction-title">
+              {restriction.accountStatus === 'banned' ? 'Account banned' : 'Account suspended'}
+            </h2>
+            <p>
+              {restriction.accountStatus === 'banned'
+                ? `Your account has been banned. You have until ${formatDateTime(restriction.banDeleteAfter)} to appeal before your account and data are fully deleted.`
+                : `Your account is suspended until ${formatDateTime(restriction.suspendedUntil)}.`}
+            </p>
+            {restriction.reason && <p>Reason: {restriction.reason}</p>}
+            <p>If you think this is a mistake, email support@quacktrack.tv.</p>
+            <div className="dialog-actions">
+              <button type="button" className="btn btn-primary" onClick={() => setRestrictionOpen(false)}>
+                Okay
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -117,3 +153,16 @@ const successStyle: React.CSSProperties = {
   fontSize: 12,
   color: 'var(--text)',
 };
+
+function formatDateTime(value: string | null) {
+  if (!value) return 'the listed date';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}

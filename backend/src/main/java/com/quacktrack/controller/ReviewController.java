@@ -1,11 +1,14 @@
 package com.quacktrack.controller;
 
 import com.quacktrack.dto.request.CreateReviewRequest;
+import com.quacktrack.dto.request.ModerationActionRequest;
 import com.quacktrack.dto.request.ReviewVoteRequest;
 import com.quacktrack.dto.response.PagedResponse;
 import com.quacktrack.dto.response.ReviewResponse;
 import com.quacktrack.security.SessionPrincipal;
+import com.quacktrack.service.ModerationService;
 import com.quacktrack.service.ReviewService;
+import jakarta.validation.Valid;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -25,9 +28,11 @@ import org.springframework.web.server.ResponseStatusException;
 public class ReviewController {
 
     private final ReviewService reviewService;
+    private final ModerationService moderationService;
 
-    public ReviewController(ReviewService reviewService) {
+    public ReviewController(ReviewService reviewService, ModerationService moderationService) {
         this.reviewService = reviewService;
+        this.moderationService = moderationService;
     }
 
     @GetMapping("/media/{mediaType}/{tmdbId}/reviews")
@@ -77,9 +82,25 @@ public class ReviewController {
         );
     }
 
+    @GetMapping("/reviews/{reviewId}")
+    public ReviewResponse getReview(@PathVariable UUID reviewId, Authentication authentication) {
+        return reviewService.getReview(viewerIdOrNull(authentication), reviewId);
+    }
+
     @DeleteMapping("/reviews/{reviewId}")
-    public ResponseEntity<Void> deleteReview(@PathVariable UUID reviewId, Authentication authentication) {
-        reviewService.deleteReview(requireViewerId(authentication), reviewId);
+    public ResponseEntity<Void> deleteReview(
+            @PathVariable UUID reviewId,
+            @Valid @RequestBody ModerationActionRequest request,
+            Authentication authentication
+    ) {
+        SessionPrincipal principal = requirePrincipal(authentication);
+        moderationService.deleteReview(
+                principal.userId(),
+                principal.role(),
+                reviewId,
+                request.reason(),
+                Boolean.TRUE.equals(request.warnUser())
+        );
         return ResponseEntity.noContent().build();
     }
 
@@ -106,10 +127,13 @@ public class ReviewController {
     }
 
     private UUID requireViewerId(Authentication authentication) {
-        UUID viewerId = viewerIdOrNull(authentication);
-        if (viewerId == null) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        return requirePrincipal(authentication).userId();
+    }
+
+    private SessionPrincipal requirePrincipal(Authentication authentication) {
+        if (authentication != null && authentication.getPrincipal() instanceof SessionPrincipal principal) {
+            return principal;
         }
-        return viewerId;
+        throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
     }
 }

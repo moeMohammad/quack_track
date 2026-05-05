@@ -37,7 +37,8 @@ public class PostEngagementService {
                   p.id as feed_item_id, 'post' as feed_item_type, p.user_id as actor_id,
                   u.username as actor_username, u.avatar_url as actor_avatar, u.role::text as actor_role,
                   m.media_type as m_type, m.tmdb_id as m_tmdb, m.title as m_title, m.poster_path as m_poster,
-                  p.body, null as activity_type, null as season_number, null as episode_number, p.created_at,
+                  p.body, generated_post_activity.activity_type as activity_type,
+                  null as season_number, null as episode_number, p.created_at,
                   (select count(*) from public.reactions r where r.post_id = p.id and r.reaction_type = 'like') as like_count,
                   (select count(*) from public.comments c where c.post_id = p.id) as comment_count,
                 """);
@@ -59,6 +60,14 @@ public class PostEngagementService {
                 from public.posts p
                 join public.users u on u.id = p.user_id
                 left join public.media m on m.id = p.media_id
+                left join lateral (
+                  select ae.activity_type
+                  from public.activity_events ae
+                  where ae.post_id = p.id
+                    and ae.activity_type <> 'post_created'::public.activity_type
+                  order by ae.created_at desc
+                  limit 1
+                ) generated_post_activity on true
                 where p.id = ? and p.deleted_at is null
                 """);
         args.add(postId);

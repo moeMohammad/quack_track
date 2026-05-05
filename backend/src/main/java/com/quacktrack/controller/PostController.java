@@ -1,11 +1,14 @@
 package com.quacktrack.controller;
 
 import com.quacktrack.dto.request.CreateCommentRequest;
+import com.quacktrack.dto.request.ModerationActionRequest;
 import com.quacktrack.dto.response.FeedItemResponse;
 import com.quacktrack.dto.response.PagedResponse;
 import com.quacktrack.dto.response.PostCommentResponse;
 import com.quacktrack.security.SessionPrincipal;
+import com.quacktrack.service.ModerationService;
 import com.quacktrack.service.PostEngagementService;
+import jakarta.validation.Valid;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -27,9 +30,11 @@ import org.springframework.web.server.ResponseStatusException;
 public class PostController {
 
     private final PostEngagementService postEngagementService;
+    private final ModerationService moderationService;
 
-    public PostController(PostEngagementService postEngagementService) {
+    public PostController(PostEngagementService postEngagementService, ModerationService moderationService) {
         this.postEngagementService = postEngagementService;
+        this.moderationService = moderationService;
     }
 
     @GetMapping("/{postId}")
@@ -45,6 +50,23 @@ public class PostController {
     @DeleteMapping("/{postId}/like")
     public FeedItemResponse unlikePost(@PathVariable UUID postId, Authentication authentication) {
         return postEngagementService.unlikePost(requireViewerId(authentication), postId);
+    }
+
+    @DeleteMapping("/{postId}")
+    public ResponseEntity<Void> deletePost(
+            @PathVariable UUID postId,
+            @Valid @RequestBody ModerationActionRequest request,
+            Authentication authentication
+    ) {
+        SessionPrincipal principal = requirePrincipal(authentication);
+        moderationService.deletePost(
+                principal.userId(),
+                principal.role(),
+                postId,
+                request.reason(),
+                Boolean.TRUE.equals(request.warnUser())
+        );
+        return ResponseEntity.noContent().build();
     }
 
     @GetMapping("/{postId}/comments")
@@ -80,10 +102,13 @@ public class PostController {
     }
 
     private UUID requireViewerId(Authentication authentication) {
-        UUID viewerId = viewerIdOrNull(authentication);
-        if (viewerId == null) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        return requirePrincipal(authentication).userId();
+    }
+
+    private SessionPrincipal requirePrincipal(Authentication authentication) {
+        if (authentication != null && authentication.getPrincipal() instanceof SessionPrincipal principal) {
+            return principal;
         }
-        return viewerId;
+        throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
     }
 }

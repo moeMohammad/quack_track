@@ -157,6 +157,21 @@ describe('catalog routes', () => {
     expect(share.compareDocumentPosition(collections)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
+  test('media route opens the shared share dialog', async () => {
+    mockApi({ authenticated: true });
+    const user = userEvent.setup();
+
+    renderAt('/media/movie/101');
+
+    await user.click(await screen.findByRole('button', { name: 'Share' }));
+
+    const dialog = screen.getByRole('dialog', { name: 'Share The Quiet Hour' });
+    expect(within(dialog).getByDisplayValue('http://localhost:3000/media/movie/101')).toBeInTheDocument();
+    expect(within(dialog).getByRole('link', { name: 'Email' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('link', { name: 'WhatsApp' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Copy link' })).toBeInTheDocument();
+  });
+
   test('movie media route can log a completed rewatch', async () => {
     mockApi({ authenticated: true });
     const user = userEvent.setup();
