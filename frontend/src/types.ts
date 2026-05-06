@@ -157,6 +157,7 @@ export type PageId =
   | 'shows'
   | 'movies'
   | 'social'
+  | 'admin'
   | 'notifications'
   | 'login'
   | 'signup'

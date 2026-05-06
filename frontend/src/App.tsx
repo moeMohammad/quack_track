@@ -24,6 +24,7 @@ import { PostPage } from './pages/PostPage';
 import { ReviewPage } from './pages/ReviewPage';
 import { NotificationsPage } from './pages/NotificationsPage';
 import { CollectionPage } from './collections/CollectionPage';
+import { AdminShell } from './admin/AdminShell';
 import { useMe } from './auth/queryHooks';
 
 const STORAGE_THEME = 'qt-theme';
@@ -46,6 +47,7 @@ function pageForPath(pathname: string): PageId {
   if (pathname.startsWith('/u/')) return 'profile';
   if (pathname === '/browse') return 'browse';
   if (pathname === '/social') return 'social';
+  if (pathname.startsWith('/admin')) return 'admin';
   if (pathname === '/notifications') return 'notifications';
   if (pathname === '/login' || pathname === '/forgot-password' || pathname === '/reset-password') return 'login';
   if (pathname === '/signup') return 'signup';
@@ -67,6 +69,8 @@ function pathForPage(page: PageId) {
       return '/profile/movies';
     case 'social':
       return '/social';
+    case 'admin':
+      return '/admin';
     case 'notifications':
       return '/notifications';
     case 'login':
@@ -101,6 +105,20 @@ function RequireAuth({ children }: { children: React.ReactElement }) {
   }
   if (!me.data) {
     return <Navigate to="/browse" replace />;
+  }
+  return children;
+}
+
+function RequireAdmin({ children }: { children: React.ReactElement }) {
+  const me = useMe();
+  if (me.isLoading) {
+    return null;
+  }
+  if (!me.data) {
+    return <Navigate to="/browse" replace />;
+  }
+  if (me.data.role !== 'admin' && me.data.role !== 'owner') {
+    return <Navigate to="/" replace />;
   }
   return children;
 }
@@ -184,6 +202,14 @@ function App() {
             <RequireAuth>
               <NotificationsPage />
             </RequireAuth>
+          }
+        />
+        <Route
+          path="/admin/*"
+          element={
+            <RequireAdmin>
+              <AdminShell />
+            </RequireAdmin>
           }
         />
         <Route path="/media/:mediaType/:tmdbId" element={<MediaPage />} />

@@ -68,6 +68,7 @@ function NavbarContent({ current, onNav, theme, onToggleTheme }: Props) {
   const emailVerificationNotification = createEmailVerificationNotification(meQuery.data);
   const serverUnreadCount = notifications.data?.unreadCount ?? 0;
   const displayUnreadCount = serverUnreadCount + (emailVerificationNotification ? 1 : 0);
+  const canAccessAdmin = meQuery.data?.role === 'admin' || meQuery.data?.role === 'owner';
   const notificationItems: DisplayNotificationItem[] = emailVerificationNotification
     ? [emailVerificationNotification, ...(notifications.data?.content ?? [])]
     : (notifications.data?.content ?? []);
@@ -330,6 +331,18 @@ function NavbarContent({ current, onNav, theme, onToggleTheme }: Props) {
                   >
                     Account settings
                   </button>
+                  {canAccessAdmin && (
+                    <button
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        navigate('/admin');
+                      }}
+                      style={menuItemStyle}
+                    >
+                      Admin dashboard
+                    </button>
+                  )}
                   <button
                     role="menuitem"
                     onClick={() => {

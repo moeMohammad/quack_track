@@ -43,6 +43,9 @@ public class LibraryEntryEntity {
     @Column(name = "is_favorite", nullable = false)
     private boolean favorite;
 
+    @Column(name = "favorited_at")
+    private OffsetDateTime favoritedAt;
+
     @Column(name = "started_at")
     private OffsetDateTime startedAt;
 
@@ -89,6 +92,8 @@ public class LibraryEntryEntity {
     public void setScore(BigDecimal score) { this.score = score; }
     public boolean isFavorite() { return favorite; }
     public void setFavorite(boolean favorite) { this.favorite = favorite; }
+    public OffsetDateTime getFavoritedAt() { return favoritedAt; }
+    public void setFavoritedAt(OffsetDateTime favoritedAt) { this.favoritedAt = favoritedAt; }
     public OffsetDateTime getStartedAt() { return startedAt; }
     public void setStartedAt(OffsetDateTime startedAt) { this.startedAt = startedAt; }
     public OffsetDateTime getCompletedAt() { return completedAt; }

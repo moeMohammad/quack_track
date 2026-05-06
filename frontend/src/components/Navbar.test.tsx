@@ -233,6 +233,25 @@ describe('Navbar', () => {
     expect(screen.queryByRole('dialog', { name: 'Navigation' })).not.toBeInTheDocument();
   });
 
+  test('shows the admin dashboard account menu item only for admins and owners', async () => {
+    const user = userEvent.setup();
+    mockSignedInNavbarApi({ role: 'admin' });
+
+    const first = renderNavbar();
+
+    await user.click(await screen.findByText('DU'));
+    expect(await screen.findByRole('menuitem', { name: 'Admin dashboard' })).toBeInTheDocument();
+    first.unmount();
+
+    fetchMock.mockReset();
+    mockSignedInNavbarApi({ role: 'moderator' });
+
+    renderNavbar();
+
+    await user.click(await screen.findByText('DU'));
+    expect(screen.queryByRole('menuitem', { name: 'Admin dashboard' })).not.toBeInTheDocument();
+  });
+
   test('closes the mobile navigation drawer with Escape', async () => {
     const user = userEvent.setup();
     mockSignedInNavbarApi();
@@ -344,7 +363,7 @@ function renderNavbar({
   );
 }
 
-function mockSignedInNavbarApi() {
+function mockSignedInNavbarApi(options: { role?: string } = {}) {
   fetchMock.mockImplementation(async (input) => {
     const requestUrl =
       typeof input === 'string'
@@ -359,6 +378,7 @@ function mockSignedInNavbarApi() {
         id: 'user-1',
         email: 'duck@example.com',
         username: 'duckfan',
+        role: options.role ?? 'user',
         bio: '',
         avatarUrl: null,
         bannerUrl: null,

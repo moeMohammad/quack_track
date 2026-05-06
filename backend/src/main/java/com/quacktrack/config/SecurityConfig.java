@@ -2,8 +2,13 @@ package com.quacktrack.config;
 
 import com.quacktrack.security.SessionAuthenticationFilter;
 import com.quacktrack.service.SessionService;
+import java.nio.charset.StandardCharsets;
+import java.time.OffsetDateTime;
+import java.util.List;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
@@ -15,8 +20,6 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
-
-import java.util.List;
 
 @Configuration
 public class SecurityConfig {
@@ -37,8 +40,16 @@ public class SecurityConfig {
                 .cors(Customizer.withDefaults())
                 .formLogin(AbstractHttpConfigurer::disable)
                 .httpBasic(AbstractHttpConfigurer::disable)
-                .exceptionHandling(exceptions -> exceptions.authenticationEntryPoint((request, response, authException) ->
-                        response.sendError(org.springframework.http.HttpStatus.UNAUTHORIZED.value())))
+                .exceptionHandling(exceptions -> exceptions.authenticationEntryPoint((request, response, authException) -> {
+                    response.setStatus(HttpStatus.UNAUTHORIZED.value());
+                    response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+                    response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+                    response.getWriter().write(
+                            "{\"status\":401,\"error\":\"Unauthorized\",\"message\":\"Authentication required\",\"timestamp\":\""
+                                    + OffsetDateTime.now()
+                                    + "\"}"
+                    );
+                }))
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .addFilterBefore(
                         new SessionAuthenticationFilter(sessionService, authProperties.cookieName()),
@@ -53,6 +64,8 @@ public class SecurityConfig {
                                 "/api/auth/verify-email"
                         ).permitAll()
                         .requestMatchers("/api/search/**", "/api/media/**", "/api/people/**").permitAll()
+                        .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/announcements/active").permitAll()
+                        .requestMatchers("/api/admin/**").authenticated()
                         .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/feed").permitAll()
                         .requestMatchers(org.springframework.http.HttpMethod.POST, "/api/feed").authenticated()
                         .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/posts/**").permitAll()

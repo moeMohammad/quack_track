@@ -536,6 +536,20 @@ describe('catalog routes', () => {
     const result = await screen.findByRole('link', { name: 'Duck Fan' });
     expect(result).toHaveAttribute('href', '/u/Duck%20Fan');
   });
+
+  test('admin route renders the admin overview for admin users', async () => {
+    mockApi({ authenticated: true, role: 'admin' });
+
+    renderAt('/admin');
+
+    expect(await screen.findByRole('heading', { name: 'Admin dashboard' })).toBeInTheDocument();
+    expect(await screen.findByText('Open reports')).toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([input]) => {
+      const requestUrl = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const url = new URL(requestUrl, 'http://localhost');
+      return url.pathname === '/api/admin/stats' && url.searchParams.get('period') === 'lifetime';
+    })).toBe(true);
+  });
 });
 
 function renderAt(route: string) {
@@ -558,6 +572,7 @@ function renderAt(route: string) {
 
 function mockApi(options: {
   authenticated?: boolean;
+  role?: string;
   completedSeason?: boolean;
   manySeasons?: boolean;
   unairedEpisode?: boolean;
@@ -675,6 +690,7 @@ function mockApi(options: {
           id: 'user-1',
           email: 'duck@example.com',
           username: 'Duck Fan',
+          role: options.role ?? 'user',
           bio: null,
           avatarUrl: null,
           bannerUrl: null,
@@ -682,6 +698,49 @@ function mockApi(options: {
         });
       }
       return jsonResponse({}, 401);
+    }
+
+    if (url.pathname === '/api/admin/stats') {
+      return jsonResponse({
+        period: url.searchParams.get('period') ?? 'lifetime',
+        counts: {
+          users: 12,
+          activeUsers: 10,
+          suspendedUsers: 1,
+          bannedUsers: 1,
+          verifiedUsers: 8,
+          posts: 20,
+          reviews: 14,
+          comments: 6,
+          reports: 3,
+          libraryEntries: 22,
+          favorites: 7,
+          collections: 4,
+          activeSessions: 5,
+          announcements: 1,
+        },
+        mostReviewedShows: [],
+        mostReviewedMovies: [],
+        mostFavoritedShows: [],
+        mostFavoritedMovies: [],
+        mostPostedMedia: [],
+        mostActiveUsers: [],
+        highestReportTargets: [],
+        moderation: {
+          openReports: 2,
+          actionedReports: 1,
+          dismissedReports: 0,
+          warnings: 1,
+          suspensions: 1,
+          bans: 1,
+          unbans: 0,
+          bannedAccountsPastAppeal: 0,
+        },
+      });
+    }
+
+    if (url.pathname === '/api/announcements/active') {
+      return jsonResponse([]);
     }
 
     if (url.pathname === '/api/feed' && url.searchParams.get('scope') === 'global') {
@@ -693,6 +752,25 @@ function mockApi(options: {
         totalPages: 0,
         last: true,
       });
+    }
+
+    if (url.pathname === '/api/feed' && url.searchParams.get('scope') === 'following') {
+      return jsonResponse({
+        content: [],
+        page: 0,
+        size: 0,
+        totalElements: 0,
+        totalPages: 0,
+        last: true,
+      });
+    }
+
+    if (url.pathname === '/api/library/airing-soon') {
+      return jsonResponse([]);
+    }
+
+    if (url.pathname === '/api/users/Duck%20Fan/library' || url.pathname === '/api/users/Duck Fan/library') {
+      return jsonResponse([]);
     }
 
     if (url.pathname === '/api/users' && url.searchParams.get('q') === 'duck') {

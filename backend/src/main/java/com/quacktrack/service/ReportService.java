@@ -27,6 +27,7 @@ public class ReportService {
         switch (targetType) {
             case "post" -> reportPost(reporterId, targetId, reason);
             case "review" -> reportReview(reporterId, targetId, reason);
+            case "comment" -> reportComment(reporterId, targetId, reason);
             case "user" -> reportUser(reporterId, targetId, reason);
             default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported report target");
         }
@@ -104,6 +105,22 @@ public class ReportService {
                 """, reporterId, reportedUserId, reason);
     }
 
+    private void reportComment(UUID reporterId, UUID commentId, String reason) {
+        UUID authorId = queryRequiredUserId("""
+                select author_id
+                from public.comments
+                where id = ? and deleted_at is null
+                """, commentId, "Comment not found");
+        if (reporterId.equals(authorId)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "You cannot report your own comment");
+        }
+        jdbc.update("""
+                insert into private.reports (reporter_id, target_type, comment_id, reason)
+                values (?, 'comment', ?, ?)
+                on conflict do nothing
+                """, reporterId, commentId, reason);
+    }
+
     private UUID queryRequiredUserId(String sql, UUID id, String notFoundMessage) {
         try {
             return jdbc.queryForObject(sql, UUID.class, id);
@@ -114,7 +131,7 @@ public class ReportService {
 
     private String normalizeTargetType(String rawTargetType) {
         String targetType = rawTargetType == null ? "" : rawTargetType.strip().toLowerCase(Locale.ROOT);
-        if (!List.of("post", "review", "user").contains(targetType)) {
+        if (!List.of("post", "review", "comment", "user").contains(targetType)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported report target");
         }
         return targetType;

@@ -34,6 +34,31 @@ describe('SocialPage', () => {
     expect(screen.queryByText('Type a username to find people.')).not.toBeInTheDocument();
   });
 
+  test('renders active social announcements before posts', async () => {
+    mockSocialApi({
+      socialAnnouncements: [
+        {
+          id: 'announcement-1',
+          title: 'Community update',
+          body: 'New spoiler rules are live.',
+          placements: ['social'],
+          status: 'published',
+          startsAt: '2026-05-06T10:00:00Z',
+          expiresAt: null,
+          publishedAt: '2026-05-06T10:00:00Z',
+        },
+      ],
+    });
+
+    renderSocialPage();
+
+    const announcement = await screen.findByText('Community update');
+    const postsHeading = await screen.findByRole('heading', { name: 'Posts' });
+
+    expect(announcement.compareDocumentPosition(postsHeading)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(screen.getByText('New spoiler rules are live.')).toBeInTheDocument();
+  });
+
   test('searches people and opens the selected profile', async () => {
     const user = userEvent.setup();
     mockSocialApi();
@@ -73,7 +98,7 @@ function ProfileStub() {
   return <div>Profile {username}</div>;
 }
 
-function mockSocialApi() {
+function mockSocialApi(options: { socialAnnouncements?: unknown[] } = {}) {
   fetchMock.mockImplementation(async (input) => {
     const requestUrl =
       typeof input === 'string'
@@ -92,6 +117,10 @@ function mockSocialApi() {
         avatarUrl: null,
         bannerUrl: null,
       });
+    }
+
+    if (url.pathname === '/api/announcements/active' && url.searchParams.get('placement') === 'social') {
+      return jsonResponse(options.socialAnnouncements ?? []);
     }
 
     if (url.pathname === '/api/feed' && url.searchParams.get('scope') === 'global') {

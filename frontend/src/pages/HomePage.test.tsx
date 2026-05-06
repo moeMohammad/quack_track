@@ -77,6 +77,31 @@ describe('HomePage status composer', () => {
     expect(screen.getAllByAltText('duckfan')).toHaveLength(2);
   });
 
+  test('renders active home announcements above Airing soon', async () => {
+    mockHomeApi({
+      homeAnnouncements: [
+        {
+          id: 'announcement-1',
+          title: 'Maintenance window',
+          body: 'QuackTrack will be read-only tonight.',
+          placements: ['home'],
+          status: 'published',
+          startsAt: '2026-05-06T10:00:00Z',
+          expiresAt: null,
+          publishedAt: '2026-05-06T10:00:00Z',
+        },
+      ],
+    });
+
+    renderHomePage();
+
+    const announcement = await screen.findByText('Maintenance window');
+    const airingSoon = await screen.findByRole('heading', { name: 'Airing soon' });
+
+    expect(announcement.compareDocumentPosition(airingSoon)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(screen.getByText('QuackTrack will be read-only tonight.')).toBeInTheDocument();
+  });
+
   test('shows active rewatch passes in progress', async () => {
     const user = userEvent.setup();
     mockHomeApi({
@@ -419,6 +444,7 @@ function mockHomeApi(options: {
   library?: unknown[];
   completedRewatchEpisode?: number;
   nextEpisode?: { seasonNumber: number; episodeNumber: number } | null;
+  homeAnnouncements?: unknown[];
 } = {}) {
   let feedItems: Array<{
     id: string;
@@ -453,6 +479,10 @@ function mockHomeApi(options: {
         avatarUrl: options.avatarUrl ?? null,
         bannerUrl: null,
       });
+    }
+
+    if (url.pathname === '/api/announcements/active' && url.searchParams.get('placement') === 'home') {
+      return jsonResponse(options.homeAnnouncements ?? []);
     }
 
     if (url.pathname === '/api/feed' && url.searchParams.get('scope') === 'following') {

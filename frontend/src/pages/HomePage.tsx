@@ -5,6 +5,7 @@ import { Avatar } from '../components/Avatar';
 import { MarkdownContent } from '../components/MarkdownContent';
 import { MarkdownToolbar } from '../components/MarkdownToolbar';
 import { ActivityCard } from '../components/ActivityCard';
+import { AnnouncementBanner } from '../announcements/AnnouncementBanner';
 import { useMe } from '../auth/queryHooks';
 import { useCreatePost, useFeed } from '../feed/queryHooks';
 import {
@@ -98,6 +99,7 @@ export function HomePage({ onNav }: Props) {
         </div>
 
         <aside className="home-sidebar">
+          <AnnouncementBanner placement="home" />
           <AiringSoonSection username={username} />
           <InProgressSection username={username} onNav={onNav} />
         </aside>

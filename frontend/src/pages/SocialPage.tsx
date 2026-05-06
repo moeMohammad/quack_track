@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import type { NavFn } from '../types';
 import { ActivityCard } from '../components/ActivityCard';
+import { AnnouncementBanner } from '../announcements/AnnouncementBanner';
 import { useMe } from '../auth/queryHooks';
 import { useFeed } from '../feed/queryHooks';
 import { useUserSearch } from '../users/queryHooks';
@@ -27,6 +28,8 @@ export function SocialPage({ onNav }: Props) {
       <div style={{ marginBottom: 22 }}>
         <h1 style={{ margin: 0, fontSize: 22, fontWeight: 600, letterSpacing: '-0.02em' }}>Social</h1>
       </div>
+
+      <AnnouncementBanner placement="social" />
 
       <section style={{ marginBottom: 28 }}>
         <div className="section-head">

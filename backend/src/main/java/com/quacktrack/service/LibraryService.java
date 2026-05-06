@@ -321,8 +321,11 @@ public class LibraryService {
                             userId, media, saved, null, LibraryStatus.planning);
                     return saved;
                 });
-        entry.setFavorite(!entry.isFavorite());
-        entry.setLastInteractedAt(OffsetDateTime.now());
+        boolean favorite = !entry.isFavorite();
+        OffsetDateTime now = OffsetDateTime.now();
+        entry.setFavorite(favorite);
+        entry.setFavoritedAt(favorite ? now : null);
+        entry.setLastInteractedAt(now);
         LibraryEntryEntity saved = libraryEntryRepository.save(entry);
         return new FavoriteResponse(mediaType, tmdbId, saved.isFavorite());
     }

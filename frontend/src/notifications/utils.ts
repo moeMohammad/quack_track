@@ -4,7 +4,11 @@ export function notificationHref(item: DisplayNotificationItem) {
   if (isEmailVerificationNotification(item)) {
     return '/notifications';
   }
-  if (item.notificationType === 'post_deleted' || item.notificationType === 'review_deleted') {
+  if (
+    item.notificationType === 'post_deleted' ||
+    item.notificationType === 'review_deleted' ||
+    item.notificationType.startsWith('account_')
+  ) {
     return '/notifications';
   }
   return `/posts/${item.postId}${item.commentId ? `#comment-${item.commentId}` : ''}`;
@@ -26,6 +30,14 @@ export function notificationLabel(item: DisplayNotificationItem) {
       return 'Your post was deleted';
     case 'review_deleted':
       return 'Your review was deleted';
+    case 'account_warning':
+      return 'Account warning issued';
+    case 'account_suspended':
+      return 'Your account was suspended';
+    case 'account_banned':
+      return 'Your account was banned';
+    case 'account_reinstated':
+      return 'Your account was reinstated';
   }
 }
 

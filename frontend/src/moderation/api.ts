@@ -1,6 +1,6 @@
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 
-export type ReportTargetType = 'post' | 'review' | 'user';
+export type ReportTargetType = 'post' | 'review' | 'comment' | 'user';
 
 export interface ReportInput {
   targetType: ReportTargetType;

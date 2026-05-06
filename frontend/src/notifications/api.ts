@@ -4,7 +4,16 @@ const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, ''
 
 export interface NotificationItem {
   id: string;
-  notificationType: 'post_liked' | 'post_commented' | 'comment_replied' | 'post_deleted' | 'review_deleted';
+  notificationType:
+    | 'post_liked'
+    | 'post_commented'
+    | 'comment_replied'
+    | 'post_deleted'
+    | 'review_deleted'
+    | 'account_warning'
+    | 'account_suspended'
+    | 'account_banned'
+    | 'account_reinstated';
   actor: FeedActor | null;
   postId: string | null;
   reviewId: string | null;

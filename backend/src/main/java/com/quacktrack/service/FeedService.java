@@ -55,7 +55,7 @@ public class FeedService {
                   end as episode_number,
                   f.created_at,
                   (select count(*) from public.reactions r where r.post_id = f.post_id and r.reaction_type = 'like') as like_count,
-                  (select count(*) from public.comments c where c.post_id = f.post_id) as comment_count,
+                  (select count(*) from public.comments c where c.post_id = f.post_id and c.deleted_at is null) as comment_count,
                 """);
         if (viewerId == null) {
             sql.append(" false as liked_by_viewer");

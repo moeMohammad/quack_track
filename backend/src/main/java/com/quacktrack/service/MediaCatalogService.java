@@ -65,7 +65,7 @@ public class MediaCatalogService {
         }
         media.setGenres(genreNames(root.path("genres")));
         media.setRuntimeMinutes(runtimeMinutes(root, mediaType));
-        return mediaRepository.save(media);
+        return mediaRepository.saveAndFlush(media);
     }
 
     private static Integer runtimeMinutes(JsonNode root, MediaKind mediaType) {
