@@ -52,7 +52,7 @@ describe('SocialPage', () => {
 
     renderSocialPage();
 
-    const announcement = await screen.findByText('Community update');
+    const announcement = await screen.findByText('Announcment: Community update');
     const postsHeading = await screen.findByRole('heading', { name: 'Posts' });
 
     expect(announcement.compareDocumentPosition(postsHeading)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);

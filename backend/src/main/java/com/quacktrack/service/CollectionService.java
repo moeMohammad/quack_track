@@ -343,8 +343,12 @@ public class CollectionService {
     }
 
     private UserEntity requireUser(String username) {
-        return userRepository.findByUsernameIgnoreCase(username)
+        UserEntity user = userRepository.findByUsernameIgnoreCase(username)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+        if (!user.isActive()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found");
+        }
+        return user;
     }
 
     private MediaKind parseMediaKind(String raw) {

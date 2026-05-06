@@ -40,10 +40,17 @@ public class PostEngagementService {
                   p.body, generated_post_activity.activity_type as activity_type,
                   null as season_number, null as episode_number, p.created_at,
                   (select count(*) from public.reactions r where r.post_id = p.id and r.reaction_type = 'like') as like_count,
-                  (select count(*) from public.comments c where c.post_id = p.id and c.deleted_at is null) as comment_count,
+                  (
+                    select count(*)
+                    from public.comments c
+                    join public.users ca on ca.id = c.author_id
+                    where c.post_id = p.id
+                      and c.deleted_at is null
+                      and ca.is_active = true
+                  ) as comment_count,
                 """);
         if (viewerId == null) {
-            sql.append(" false as liked_by_viewer");
+            sql.append(" false as liked_by_viewer\n");
         } else {
             sql.append("""
                     exists (
@@ -68,7 +75,9 @@ public class PostEngagementService {
                   order by ae.created_at desc
                   limit 1
                 ) generated_post_activity on true
-                where p.id = ? and p.deleted_at is null
+                where p.id = ?
+                  and p.deleted_at is null
+                  and u.is_active = true
                 """);
         args.add(postId);
 
@@ -113,7 +122,14 @@ public class PostEngagementService {
         String direction = "recent".equalsIgnoreCase(sort) ? "desc" : "asc";
 
         long total = jdbc.queryForObject(
-                "select count(*) from public.comments where post_id = ? and deleted_at is null",
+                """
+                select count(*)
+                from public.comments c
+                join public.users a on a.id = c.author_id
+                where c.post_id = ?
+                  and c.deleted_at is null
+                  and a.is_active = true
+                """,
                 Long.class,
                 postId
         );
@@ -127,6 +143,7 @@ public class PostEngagementService {
                 left join public.users r on r.id = c.reply_to_user_id
                 where c.post_id = ?
                   and c.deleted_at is null
+                  and a.is_active = true
                 order by c.created_at %s, c.id %s
                 limit ? offset ?
                 """.formatted(direction, direction);
@@ -200,9 +217,12 @@ public class PostEngagementService {
     private PostTarget requirePostTarget(UUID postId) {
         try {
             return jdbc.queryForObject("""
-                    select id, user_id, body
-                    from public.posts
-                    where id = ? and deleted_at is null
+                    select p.id, p.user_id, p.body
+                    from public.posts p
+                    join public.users u on u.id = p.user_id
+                    where p.id = ?
+                      and p.deleted_at is null
+                      and u.is_active = true
                     """,
                     (rs, idx) -> new PostTarget(
                             (UUID) rs.getObject("id"),
@@ -222,7 +242,10 @@ public class PostEngagementService {
                     select u.id, u.username, u.avatar_url, u.role::text as role
                     from public.comments c
                     join public.users u on u.id = c.author_id
-                    where c.id = ? and c.post_id = ? and c.deleted_at is null
+                    where c.id = ?
+                      and c.post_id = ?
+                      and c.deleted_at is null
+                      and u.is_active = true
                     """,
                     (rs, idx) -> new ActorSummaryResponse(
                             (UUID) rs.getObject("id"),

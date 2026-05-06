@@ -108,6 +108,7 @@ class JdbcRecommendationStore implements RecommendationStore {
                 join public.users u on u.id = le.user_id
                 join public.media m on m.id = le.media_id
                 where f.follower_id = ?
+                  and u.is_active = true
                   and (
                     le.status = 'completed'::public.library_status
                     or le.is_favorite = true

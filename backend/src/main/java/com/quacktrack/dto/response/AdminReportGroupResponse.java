@@ -12,6 +12,7 @@ public record AdminReportGroupResponse(
         OffsetDateTime firstReportedAt,
         OffsetDateTime latestReportedAt,
         String targetPreview,
+        AdminReportTargetResponse target,
         ActorSummaryResponse targetOwner,
         List<AdminReportEntryResponse> reports
 ) {

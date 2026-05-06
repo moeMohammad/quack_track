@@ -7,12 +7,16 @@ import com.quacktrack.dto.response.AdminMetricCountsResponse;
 import com.quacktrack.dto.response.AdminModerationSummaryResponse;
 import com.quacktrack.dto.response.AdminReportEntryResponse;
 import com.quacktrack.dto.response.AdminReportGroupResponse;
+import com.quacktrack.dto.response.AdminReportTargetResponse;
 import com.quacktrack.dto.response.AdminStatsResponse;
 import com.quacktrack.dto.response.AdminTopMediaResponse;
 import com.quacktrack.dto.response.AdminTopReportTargetResponse;
 import com.quacktrack.dto.response.AdminTopUserResponse;
 import com.quacktrack.dto.response.AdminUserDetailResponse;
+import com.quacktrack.dto.response.FeedMediaSummaryResponse;
 import com.quacktrack.dto.response.PagedResponse;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
@@ -224,9 +228,9 @@ public class AdminService {
         }
         int updated = jdbc.update("""
                 update public.users
-                set username = concat('deleted-', left(replace(id::text, '-', ''), 12)),
+                set username = concat('deleted_', left(replace(id::text, '-', ''), 12)),
                     email = concat('deleted-', id::text, '@quacktrack.local'),
-                    bio = null,
+                    bio = '',
                     avatar_url = null,
                     banner_url = null,
                     is_active = false,
@@ -296,17 +300,21 @@ public class AdminService {
                 (rs, rowNum) -> mapReportGroup(rs),
                 filter.argsWith(safeSize, offset)
         ).stream()
-                .map(group -> new AdminReportGroupResponse(
-                        group.targetType(),
-                        group.targetId(),
-                        group.status(),
-                        group.reportCount(),
-                        group.firstReportedAt(),
-                        group.latestReportedAt(),
-                        group.targetPreview(),
-                        resolveTargetOwner(group.targetType(), group.targetId()),
-                        reportEntries(group.targetType(), group.targetId())
-                ))
+                .map(group -> {
+                    AdminReportTargetResponse target = resolveReportTarget(group.targetType(), group.targetId());
+                    return new AdminReportGroupResponse(
+                            group.targetType(),
+                            group.targetId(),
+                            group.status(),
+                            group.reportCount(),
+                            group.firstReportedAt(),
+                            group.latestReportedAt(),
+                            group.targetPreview(),
+                            target,
+                            target == null ? resolveTargetOwner(group.targetType(), group.targetId()) : target.author(),
+                            reportEntries(group.targetType(), group.targetId())
+                    );
+                })
                 .toList();
         int totalPages = safeSize == 0 ? 0 : (int) Math.ceil(total / (double) safeSize);
         return new PagedResponse<>(groups, safePage, safeSize, total, totalPages, safePage + 1 >= totalPages);
@@ -359,21 +367,24 @@ public class AdminService {
         SqlFilter filter = auditLogFilter(cleanFilter(actionType), cleanFilter(targetType));
         long total = jdbc.queryForObject("""
                 select count(*)
-                from private.admin_audit_log
+                from private.admin_audit_log a
                 """ + filter.whereSql() + """
                 """, Long.class, filter.argsArray());
         boolean owner = "owner".equals(normalizeRole(actorRole));
         List<AdminAuditLogResponse> rows = jdbc.query("""
-                select id, actor_id, actor_role, action_type, target_type, target_id,
-                  reason, metadata::text as metadata, ip_address, user_agent, created_at
-                from private.admin_audit_log
+                select a.id, a.actor_id, actor.username as actor_username, a.actor_role,
+                  a.action_type, a.target_type, a.target_id,
+                  a.reason, a.metadata::text as metadata, a.ip_address, a.user_agent, a.created_at
+                from private.admin_audit_log a
+                left join public.users actor on actor.id = a.actor_id
                 """ + filter.whereSql() + """
-                order by created_at desc, id desc
+                order by a.created_at desc, a.id desc
                 limit ? offset ?
                 """,
                 (rs, rowNum) -> new AdminAuditLogResponse(
                         (UUID) rs.getObject("id"),
                         (UUID) rs.getObject("actor_id"),
+                        rs.getString("actor_username"),
                         rs.getString("actor_role"),
                         rs.getString("action_type"),
                         rs.getString("target_type"),
@@ -608,11 +619,11 @@ public class AdminService {
         StringBuilder where = new StringBuilder("where 1 = 1");
         List<Object> args = new ArrayList<>();
         if (actionType != null) {
-            where.append(" and action_type = ?");
+            where.append(" and a.action_type = ?");
             args.add(actionType);
         }
         if (targetType != null) {
-            where.append(" and target_type = ?");
+            where.append(" and a.target_type = ?");
             args.add(targetType);
         }
         return new SqlFilter(where.toString(), args);
@@ -645,8 +656,163 @@ public class AdminService {
                 offset(rs.getTimestamp("latest_reported_at")),
                 rs.getString("target_preview"),
                 null,
+                null,
                 List.of()
         );
+    }
+
+    private AdminReportTargetResponse resolveReportTarget(String targetType, UUID targetId) {
+        return switch (targetType) {
+            case "post" -> resolvePostReportTarget(targetId);
+            case "review" -> resolveReviewReportTarget(targetId);
+            case "comment" -> resolveCommentReportTarget(targetId);
+            case "user" -> resolveUserReportTarget(targetId);
+            default -> null;
+        };
+    }
+
+    private AdminReportTargetResponse resolvePostReportTarget(UUID targetId) {
+        return first(jdbc.query("""
+                select
+                  p.id, p.body, p.created_at, p.deleted_at,
+                  u.id as author_id, u.username as author_username, u.avatar_url as author_avatar, u.role::text as author_role,
+                  m.media_type::text as media_type, m.tmdb_id, m.title as media_title, m.poster_path
+                from public.posts p
+                join public.users u on u.id = p.user_id
+                left join public.media m on m.id = p.media_id
+                where p.id = ?
+                """,
+                (rs, rowNum) -> {
+                    OffsetDateTime deletedAt = offset(rs.getTimestamp("deleted_at"));
+                    String mediaTitle = rs.getString("media_title");
+                    return new AdminReportTargetResponse(
+                            "post",
+                            (UUID) rs.getObject("id"),
+                            mediaTitle == null ? "Post by " + rs.getString("author_username") : "Post about " + mediaTitle,
+                            rs.getString("body"),
+                            deletedAt == null ? "active" : "deleted",
+                            "/posts/" + rs.getObject("id"),
+                            mapAuthor(rs),
+                            mapReportMedia(rs),
+                            null,
+                            null,
+                            null,
+                            offset(rs.getTimestamp("created_at")),
+                            deletedAt
+                    );
+                },
+                targetId
+        ));
+    }
+
+    private AdminReportTargetResponse resolveReviewReportTarget(UUID targetId) {
+        return first(jdbc.query("""
+                select
+                  r.id, r.body, r.target_type as review_target_type, r.season_number, r.episode_number,
+                  r.created_at, r.deleted_at,
+                  u.id as author_id, u.username as author_username, u.avatar_url as author_avatar, u.role::text as author_role,
+                  m.media_type::text as media_type, m.tmdb_id, m.title as media_title, m.poster_path
+                from public.reviews r
+                join public.users u on u.id = r.user_id
+                join public.media m on m.id = r.media_id
+                where r.id = ?
+                """,
+                (rs, rowNum) -> {
+                    OffsetDateTime deletedAt = offset(rs.getTimestamp("deleted_at"));
+                    return new AdminReportTargetResponse(
+                            "review",
+                            (UUID) rs.getObject("id"),
+                            reviewTitle(rs),
+                            rs.getString("body"),
+                            deletedAt == null ? "active" : "deleted",
+                            "/reviews/" + rs.getObject("id"),
+                            mapAuthor(rs),
+                            mapReportMedia(rs),
+                            rs.getString("review_target_type"),
+                            (Integer) rs.getObject("season_number"),
+                            (Integer) rs.getObject("episode_number"),
+                            offset(rs.getTimestamp("created_at")),
+                            deletedAt
+                    );
+                },
+                targetId
+        ));
+    }
+
+    private AdminReportTargetResponse resolveCommentReportTarget(UUID targetId) {
+        return first(jdbc.query("""
+                select
+                  c.id, c.body, c.target_type::text as comment_target_type, c.post_id, c.review_id,
+                  c.created_at, c.deleted_at,
+                  u.id as author_id, u.username as author_username, u.avatar_url as author_avatar, u.role::text as author_role,
+                  coalesce(pm.media_type::text, rm.media_type::text) as media_type,
+                  coalesce(pm.tmdb_id, rm.tmdb_id) as tmdb_id,
+                  coalesce(pm.title, rm.title) as media_title,
+                  coalesce(pm.poster_path, rm.poster_path) as poster_path
+                from public.comments c
+                join public.users u on u.id = c.author_id
+                left join public.posts p on p.id = c.post_id
+                left join public.media pm on pm.id = p.media_id
+                left join public.reviews rv on rv.id = c.review_id
+                left join public.media rm on rm.id = rv.media_id
+                where c.id = ?
+                """,
+                (rs, rowNum) -> {
+                    OffsetDateTime deletedAt = offset(rs.getTimestamp("deleted_at"));
+                    String commentTargetType = rs.getString("comment_target_type");
+                    UUID postId = (UUID) rs.getObject("post_id");
+                    UUID reviewId = (UUID) rs.getObject("review_id");
+                    return new AdminReportTargetResponse(
+                            "comment",
+                            (UUID) rs.getObject("id"),
+                            commentTitle(commentTargetType, rs.getString("media_title")),
+                            rs.getString("body"),
+                            deletedAt == null ? "active" : "deleted",
+                            commentUrl(commentTargetType, postId, reviewId, (UUID) rs.getObject("id")),
+                            mapAuthor(rs),
+                            mapReportMedia(rs),
+                            null,
+                            null,
+                            null,
+                            offset(rs.getTimestamp("created_at")),
+                            deletedAt
+                    );
+                },
+                targetId
+        ));
+    }
+
+    private AdminReportTargetResponse resolveUserReportTarget(UUID targetId) {
+        return first(jdbc.query("""
+                select id, username, avatar_url, role::text as role, account_status::text as account_status, created_at
+                from public.users
+                where id = ?
+                """,
+                (rs, rowNum) -> {
+                    String username = rs.getString("username");
+                    return new AdminReportTargetResponse(
+                            "user",
+                            (UUID) rs.getObject("id"),
+                            "User @" + username,
+                            null,
+                            rs.getString("account_status"),
+                            "/u/" + encodePathSegment(username),
+                            new ActorSummaryResponse(
+                                    (UUID) rs.getObject("id"),
+                                    username,
+                                    rs.getString("avatar_url"),
+                                    rs.getString("role")
+                            ),
+                            null,
+                            null,
+                            null,
+                            null,
+                            offset(rs.getTimestamp("created_at")),
+                            null
+                    );
+                },
+                targetId
+        ));
     }
 
     private List<AdminReportEntryResponse> reportEntries(String targetType, UUID targetId) {
@@ -675,6 +841,65 @@ public class AdminService {
                 targetType,
                 targetId
         );
+    }
+
+    private <T> T first(List<T> rows) {
+        return rows.isEmpty() ? null : rows.getFirst();
+    }
+
+    private ActorSummaryResponse mapAuthor(ResultSet rs) throws SQLException {
+        return new ActorSummaryResponse(
+                (UUID) rs.getObject("author_id"),
+                rs.getString("author_username"),
+                rs.getString("author_avatar"),
+                rs.getString("author_role")
+        );
+    }
+
+    private FeedMediaSummaryResponse mapReportMedia(ResultSet rs) throws SQLException {
+        String mediaType = rs.getString("media_type");
+        if (mediaType == null) {
+            return null;
+        }
+        return new FeedMediaSummaryResponse(
+                mediaType,
+                rs.getLong("tmdb_id"),
+                rs.getString("media_title"),
+                rs.getString("poster_path")
+        );
+    }
+
+    private String reviewTitle(ResultSet rs) throws SQLException {
+        String mediaTitle = rs.getString("media_title");
+        String reviewTargetType = rs.getString("review_target_type");
+        Integer seasonNumber = (Integer) rs.getObject("season_number");
+        Integer episodeNumber = (Integer) rs.getObject("episode_number");
+        if ("episode".equals(reviewTargetType) && seasonNumber != null && episodeNumber != null) {
+            return "Episode review of " + mediaTitle + " S" + seasonNumber + "E" + episodeNumber;
+        }
+        if ("season".equals(reviewTargetType) && seasonNumber != null) {
+            return "Season review of " + mediaTitle + " S" + seasonNumber;
+        }
+        return "Review of " + mediaTitle;
+    }
+
+    private String commentTitle(String commentTargetType, String mediaTitle) {
+        String targetLabel = "review".equals(commentTargetType) ? "review" : "post";
+        return mediaTitle == null ? "Comment on " + targetLabel : "Comment on " + targetLabel + " about " + mediaTitle;
+    }
+
+    private String commentUrl(String commentTargetType, UUID postId, UUID reviewId, UUID commentId) {
+        if ("review".equals(commentTargetType) && reviewId != null) {
+            return "/reviews/" + reviewId + "#comment-" + commentId;
+        }
+        if (postId != null) {
+            return "/posts/" + postId + "#comment-" + commentId;
+        }
+        return null;
+    }
+
+    private String encodePathSegment(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20");
     }
 
     private ActorSummaryResponse resolveTargetOwner(String targetType, UUID targetId) {

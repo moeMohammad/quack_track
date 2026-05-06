@@ -1,6 +1,7 @@
 package com.quacktrack.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -45,5 +46,51 @@ class PostEngagementServiceTest {
         String sql = sqlCaptor.getValue();
         assertTrue(sql.contains("generated_post_activity.activity_type as activity_type"));
         assertTrue(sql.contains("ae.post_id = p.id"));
+    }
+
+    @Test
+    void anonymousGetPostSeparatesLikedByViewerColumnFromFromClause() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        FeedItemResponse response = mock(FeedItemResponse.class);
+        when(jdbc.queryForObject(anyString(), any(RowMapper.class), any(Object[].class))).thenReturn(response);
+        PostEngagementService service = new PostEngagementService(jdbc);
+
+        service.getPost(null, UUID.randomUUID());
+
+        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
+        verify(jdbc).queryForObject(sqlCaptor.capture(), any(RowMapper.class), any(Object[].class));
+        String sql = sqlCaptor.getValue();
+        assertTrue(sql.contains("false as liked_by_viewer\n"));
+        assertFalse(sql.contains("liked_by_viewerfrom"));
+    }
+
+    @Test
+    void getPostExcludesInactiveAuthors() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        FeedItemResponse response = mock(FeedItemResponse.class);
+        when(jdbc.queryForObject(anyString(), any(RowMapper.class), any(Object[].class))).thenReturn(response);
+        PostEngagementService service = new PostEngagementService(jdbc);
+
+        service.getPost(null, UUID.randomUUID());
+
+        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
+        verify(jdbc).queryForObject(sqlCaptor.capture(), any(RowMapper.class), any(Object[].class));
+        assertTrue(sqlCaptor.getValue().contains("u.is_active = true"));
+    }
+
+    @Test
+    void getPostCommentCountsExcludeInactiveAuthors() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        FeedItemResponse response = mock(FeedItemResponse.class);
+        when(jdbc.queryForObject(anyString(), any(RowMapper.class), any(Object[].class))).thenReturn(response);
+        PostEngagementService service = new PostEngagementService(jdbc);
+
+        service.getPost(null, UUID.randomUUID());
+
+        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
+        verify(jdbc).queryForObject(sqlCaptor.capture(), any(RowMapper.class), any(Object[].class));
+        String sql = sqlCaptor.getValue();
+        assertTrue(sql.contains("join public.users ca on ca.id = c.author_id"));
+        assertTrue(sql.contains("ca.is_active = true"));
     }
 }

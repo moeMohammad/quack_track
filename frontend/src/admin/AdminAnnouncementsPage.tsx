@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
+import { formatAnnouncementTitle } from '../announcements/format';
 import { MarkdownContent } from '../components/MarkdownContent';
 import {
   useAdminAnnouncements,
@@ -42,12 +43,18 @@ export function AdminAnnouncementsPage() {
         <form className="admin-announcement-form" onSubmit={submit}>
           <input
             value={form.title}
-            onChange={(event) => setForm((current) => ({ ...current, title: event.currentTarget.value }))}
+            onChange={(event) => {
+              const value = event.currentTarget.value;
+              setForm((current) => ({ ...current, title: value }));
+            }}
             placeholder="Title"
           />
           <textarea
             value={form.body}
-            onChange={(event) => setForm((current) => ({ ...current, body: event.currentTarget.value }))}
+            onChange={(event) => {
+              const value = event.currentTarget.value;
+              setForm((current) => ({ ...current, body: value }));
+            }}
             placeholder="Announcement body"
             rows={5}
           />
@@ -76,7 +83,10 @@ export function AdminAnnouncementsPage() {
               <span>Status</span>
               <select
                 value={form.status}
-                onChange={(event) => setForm((current) => ({ ...current, status: event.currentTarget.value as AdminAnnouncementInput['status'] }))}
+                onChange={(event) => {
+                  const value = event.currentTarget.value as AdminAnnouncementInput['status'];
+                  setForm((current) => ({ ...current, status: value }));
+                }}
               >
                 <option value="draft">Draft</option>
                 <option value="scheduled">Scheduled</option>
@@ -88,7 +98,10 @@ export function AdminAnnouncementsPage() {
               <input
                 type="datetime-local"
                 value={toLocalInput(form.startsAt)}
-                onChange={(event) => setForm((current) => ({ ...current, startsAt: fromLocalInput(event.currentTarget.value) }))}
+                onChange={(event) => {
+                  const value = fromLocalInput(event.currentTarget.value);
+                  setForm((current) => ({ ...current, startsAt: value }));
+                }}
               />
             </label>
             <label>
@@ -96,7 +109,10 @@ export function AdminAnnouncementsPage() {
               <input
                 type="datetime-local"
                 value={toLocalInput(form.expiresAt)}
-                onChange={(event) => setForm((current) => ({ ...current, expiresAt: fromLocalInput(event.currentTarget.value) }))}
+                onChange={(event) => {
+                  const value = fromLocalInput(event.currentTarget.value);
+                  setForm((current) => ({ ...current, expiresAt: value }));
+                }}
               />
             </label>
           </div>
@@ -137,7 +153,7 @@ function AnnouncementRow({ announcement }: { announcement: Announcement }) {
     <article className="admin-panel admin-announcement-row">
       <div className="admin-report-head">
         <div>
-          <h2>{announcement.title}</h2>
+          <h2>{formatAnnouncementTitle(announcement.title)}</h2>
           <p>{announcement.placements.join(', ')} · {announcement.status}</p>
         </div>
         <div className="admin-row-actions">

@@ -5,6 +5,7 @@ import com.quacktrack.dto.response.FeedMediaSummaryResponse;
 import com.quacktrack.dto.response.PagedResponse;
 import com.quacktrack.dto.response.ReviewResponse;
 import com.quacktrack.entity.MediaEntity;
+import com.quacktrack.entity.UserEntity;
 import com.quacktrack.entity.enums.MediaKind;
 import com.quacktrack.repository.MediaRepository;
 import com.quacktrack.repository.UserRepository;
@@ -73,9 +74,12 @@ public class ReviewService {
     }
 
     public PagedResponse<ReviewResponse> listUserReviews(UUID viewerId, String username, int page, int size) {
-        UUID userId = userRepository.findByUsernameIgnoreCase(username)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"))
-                .getId();
+        UserEntity user = userRepository.findByUsernameIgnoreCase(username)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+        if (!user.isActive()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found");
+        }
+        UUID userId = user.getId();
         List<ReviewResponse> reviews = jdbc.query("""
                 select
                   r.id, r.target_type, r.season_number, r.episode_number, r.sentiment, r.body,
@@ -99,6 +103,7 @@ public class ReviewService {
                   and ur.reaction_type::text in ('upvote', 'downvote')
                 where r.user_id = ?
                   and r.deleted_at is null
+                  and u.is_active = true
                 group by r.id, u.id, m.id
                 order by r.updated_at desc, r.created_at desc
                 """,
@@ -232,6 +237,7 @@ public class ReviewService {
                       and ur.reaction_type::text in ('upvote', 'downvote')
                     where r.id = ?
                       and r.deleted_at is null
+                      and u.is_active = true
                     group by r.id, u.id, m.id
                     """,
                     (rs, rowNum) -> mapReview(rs, viewerId),
@@ -283,6 +289,7 @@ public class ReviewService {
                   and coalesce(r.season_number, 0) = ?
                   and coalesce(r.episode_number, 0) = ?
                   and r.deleted_at is null
+                  and u.is_active = true
                 group by r.id, u.id, m.id
                 """,
                 (rs, rowNum) -> mapReview(rs, viewerId),
@@ -374,10 +381,12 @@ public class ReviewService {
     private ReviewOwner requireReviewOwner(UUID reviewId) {
         try {
             return jdbc.queryForObject("""
-                    select user_id
-                    from public.reviews
-                    where id = ?
-                      and deleted_at is null
+                    select r.user_id
+                    from public.reviews r
+                    join public.users u on u.id = r.user_id
+                    where r.id = ?
+                      and r.deleted_at is null
+                      and u.is_active = true
                     """,
                     (rs, rowNum) -> new ReviewOwner((UUID) rs.getObject("user_id")),
                     reviewId

@@ -55,10 +55,17 @@ public class FeedService {
                   end as episode_number,
                   f.created_at,
                   (select count(*) from public.reactions r where r.post_id = f.post_id and r.reaction_type = 'like') as like_count,
-                  (select count(*) from public.comments c where c.post_id = f.post_id and c.deleted_at is null) as comment_count,
+                  (
+                    select count(*)
+                    from public.comments c
+                    join public.users ca on ca.id = c.author_id
+                    where c.post_id = f.post_id
+                      and c.deleted_at is null
+                      and ca.is_active = true
+                  ) as comment_count,
                 """);
         if (viewerId == null) {
-            sql.append(" false as liked_by_viewer");
+            sql.append(" false as liked_by_viewer\n");
         } else {
             sql.append("""
                     exists (
@@ -87,6 +94,7 @@ public class FeedService {
                 ) generated_post_activity on true
                 left join public.reviews rv on rv.id = ae.review_id
                 where (f.feed_item_type = 'post' or f.post_id is null)
+                  and u.is_active = true
                   and (
                     f.activity_type::text is distinct from 'review_published'
                     or (rv.id is not null and rv.deleted_at is null)

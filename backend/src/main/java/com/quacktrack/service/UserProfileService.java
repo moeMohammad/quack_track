@@ -37,8 +37,7 @@ public class UserProfileService {
     }
 
     public UserProfileResponse getProfile(String username, UUID viewerId) {
-        UserEntity user = userRepository.findByUsernameIgnoreCase(username)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+        UserEntity user = findProfileUser(username);
         return toResponse(user, viewerId);
     }
 
@@ -94,8 +93,12 @@ public class UserProfileService {
     }
 
     private UserEntity findProfileUser(String username) {
-        return userRepository.findByUsernameIgnoreCase(username)
+        UserEntity user = userRepository.findByUsernameIgnoreCase(username)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+        if (!user.isActive()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found");
+        }
+        return user;
     }
 
     private Pageable summaryPage() {

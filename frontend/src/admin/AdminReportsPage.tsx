@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { useActionReportGroup, useAdminReportGroups } from './queryHooks';
 import type { AdminReportAction, AdminReportGroup, AdminReportTargetType } from './types';
 
@@ -97,7 +98,7 @@ function ReportGroupCard({ group }: { group: AdminReportGroup }) {
         <span className="admin-status-pill">{group.status}</span>
       </div>
 
-      <p className="admin-report-preview">{group.targetPreview ?? group.targetId}</p>
+      <ReportTargetPreview group={group} />
 
       {group.reports.length > 0 && (
         <details className="admin-report-details">
@@ -138,6 +139,42 @@ function ReportGroupCard({ group }: { group: AdminReportGroup }) {
       </form>
       {mutation.isError && <div className="admin-error-text">{mutation.error.message}</div>}
     </section>
+  );
+}
+
+function ReportTargetPreview({ group }: { group: AdminReportGroup }) {
+  const target = group.target;
+  if (!target) {
+    return <p className="admin-report-preview">{group.targetPreview ?? group.targetId}</p>;
+  }
+
+  const targetLabel = target.targetType === 'user' ? 'user' : target.targetType;
+  const meta = [
+    target.author?.username ? `@${target.author.username}` : null,
+    target.media?.title ?? null,
+    target.status,
+    target.createdAt ? formatDate(target.createdAt) : null,
+  ].filter(Boolean);
+
+  return (
+    <div className="admin-report-target">
+      <div className="admin-report-target-head">
+        <div>
+          <h3>{target.title}</h3>
+          {meta.length > 0 && <p>{meta.join(' · ')}</p>}
+        </div>
+        {target.url && (
+          <Link className="btn btn-ghost admin-target-link" to={target.url}>
+            Open {targetLabel}
+          </Link>
+        )}
+      </div>
+      {target.body ? (
+        <p className="admin-report-target-body">{target.body}</p>
+      ) : (
+        <p className="admin-report-target-body admin-report-target-muted">No text body for this target.</p>
+      )}
+    </div>
   );
 }
 

@@ -99,15 +99,20 @@ class UserRepositoryTest {
         UserEntity duck = socialUser("following-duck@example.com", "Following Duck");
         UserEntity older = socialUser("older-followee@example.com", "Older Followee");
         UserEntity newer = socialUser("newer-followee@example.com", "Newer Followee");
+        UserEntity inactive = socialUser("inactive-followee@example.com", "Inactive Followee");
 
         followRepository.save(new FollowEntity(duck.getId(), older.getId()));
         followRepository.save(new FollowEntity(duck.getId(), newer.getId()));
+        followRepository.save(new FollowEntity(duck.getId(), inactive.getId()));
         setFollowCreatedAt(duck.getId(), older.getId(), OffsetDateTime.parse("2026-04-22T12:00:00Z"));
         setFollowCreatedAt(duck.getId(), newer.getId(), OffsetDateTime.parse("2026-04-23T12:00:00Z"));
+        setFollowCreatedAt(duck.getId(), inactive.getId(), OffsetDateTime.parse("2026-04-24T12:00:00Z"));
+        deactivate(inactive.getId());
 
         List<UserEntity> following = followRepository.findFollowingUsers(duck.getId(), PageRequest.of(0, 12));
 
         assertEquals(List.of(newer.getId(), older.getId()), following.stream().map(UserEntity::getId).toList());
+        assertEquals(2, followRepository.countByIdFollowerId(duck.getId()));
     }
 
     @Test
@@ -115,15 +120,20 @@ class UserRepositoryTest {
         UserEntity target = socialUser("target-duck@example.com", "Target Duck");
         UserEntity older = socialUser("older-follower@example.com", "Older Follower");
         UserEntity newer = socialUser("newer-follower@example.com", "Newer Follower");
+        UserEntity inactive = socialUser("inactive-follower@example.com", "Inactive Follower");
 
         followRepository.save(new FollowEntity(older.getId(), target.getId()));
         followRepository.save(new FollowEntity(newer.getId(), target.getId()));
+        followRepository.save(new FollowEntity(inactive.getId(), target.getId()));
         setFollowCreatedAt(older.getId(), target.getId(), OffsetDateTime.parse("2026-04-22T12:00:00Z"));
         setFollowCreatedAt(newer.getId(), target.getId(), OffsetDateTime.parse("2026-04-23T12:00:00Z"));
+        setFollowCreatedAt(inactive.getId(), target.getId(), OffsetDateTime.parse("2026-04-24T12:00:00Z"));
+        deactivate(inactive.getId());
 
         List<UserEntity> followers = followRepository.findFollowerUsers(target.getId(), PageRequest.of(0, 12));
 
         assertEquals(List.of(newer.getId(), older.getId()), followers.stream().map(UserEntity::getId).toList());
+        assertEquals(2, followRepository.countByIdFolloweeId(target.getId()));
     }
 
     private UserEntity socialUser(String email, String username) {
@@ -137,5 +147,9 @@ class UserRepositoryTest {
                 followerId,
                 followeeId
         );
+    }
+
+    private void deactivate(UUID userId) {
+        jdbc.update("update public.users set is_active = false where id = ?", userId);
     }
 }

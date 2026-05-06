@@ -48,7 +48,7 @@ export function AdminAuditPage() {
               {audit.data.content.map((entry) => (
                 <tr key={entry.id}>
                   <td>{new Date(entry.createdAt).toLocaleString()}</td>
-                  <td>{entry.actorRole}</td>
+                  <td>{entry.actorUsername ?? entry.actorRole}</td>
                   <td>{entry.actionType}</td>
                   <td>{entry.targetType}{entry.targetId ? `:${entry.targetId.slice(0, 8)}` : ''}</td>
                   <td>{entry.reason ?? 'None'}</td>

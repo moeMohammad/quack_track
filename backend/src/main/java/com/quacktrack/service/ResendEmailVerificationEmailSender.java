@@ -38,11 +38,12 @@ public class ResendEmailVerificationEmailSender implements EmailVerificationEmai
     }
 
     private String htmlBody(String verificationUrl) {
-        return """
-                <p>Welcome to QuackTrack.</p>
-                <p><a href="%s">Verify your email address</a></p>
-                <p>If you did not create this account, you can ignore this email.</p>
-                """.formatted(verificationUrl);
+        String body = EmailTemplates.paragraph("Welcome to QuackTrack! We're excited to have you join the flock.")
+                + EmailTemplates.paragraph("Click the button below to verify your email address and activate your account.")
+                + EmailTemplates.button(verificationUrl, "Verify Email Address")
+                + EmailTemplates.mutedParagraph(
+                        "This link expires in 60&nbsp;minutes. If you didn't create a QuackTrack account, you can safely ignore this email.");
+        return EmailTemplates.wrap(EmailTemplates.ICON_VERIFY, "Verify Your Email Address", body);
     }
 
     private String textBody(String verificationUrl) {

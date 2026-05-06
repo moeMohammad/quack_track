@@ -19,25 +19,26 @@ public class ResendModerationEmailSender implements ModerationEmailSender {
 
     @Override
     public void sendWarningEmail(String to, String username, String reason, int warningCount) {
-        send(
-                to,
-                "QuackTrack warning notice",
-                """
-                        <p>Hi %s,</p>
-                        <p>Your account has received a warning.</p>
-                        <p><strong>Reason:</strong> %s</p>
-                        <p>You currently have %d warning%s. Three warnings lead to a one week suspension. Five warnings lead to a ban.</p>
-                        """.formatted(escape(username), escape(reason), warningCount, warningCount == 1 ? "" : "s"),
-                """
-                        Hi %s,
-
-                        Your account has received a warning.
-
-                        Reason: %s
-
-                        You currently have %d warning%s. Three warnings lead to a one week suspension. Five warnings lead to a ban.
-                        """.formatted(username, reason, warningCount, warningCount == 1 ? "" : "s")
+        String htmlBody = EmailTemplates.wrap(
+                EmailTemplates.ICON_WARNING,
+                "Account Warning",
+                EmailTemplates.paragraph("Hi <strong style=\"color:#f5b342;\">" + escape(username) + "</strong>,")
+                + EmailTemplates.paragraph("Your account has received an official warning from our moderation team.")
+                + EmailTemplates.infoBox("Reason", escape(reason))
+                + EmailTemplates.warningDots(warningCount)
+                + EmailTemplates.mutedParagraph(
+                        "3 warnings result in a one-week suspension. 5 warnings result in a permanent ban.")
         );
+        String textBody = """
+                Hi %s,
+
+                Your account has received a warning.
+
+                Reason: %s
+
+                You currently have %d warning%s. Three warnings lead to a one week suspension. Five warnings lead to a ban.
+                """.formatted(username, reason, warningCount, warningCount == 1 ? "" : "s");
+        send(to, "QuackTrack warning notice", htmlBody, textBody);
     }
 
     @Override
@@ -49,58 +50,59 @@ public class ResendModerationEmailSender implements ModerationEmailSender {
             String supportEmail
     ) {
         String until = formatDateTime(suspendedUntil);
-        send(
-                to,
-                "Your QuackTrack account has been suspended",
-                """
-                        <p>Hi %s,</p>
-                        <p>Your account has been suspended until %s.</p>
-                        <p><strong>Reason:</strong> %s</p>
-                        <p>If you think this is a mistake, email <a href="mailto:%s">%s</a>.</p>
-                        """.formatted(escape(username), escape(until), escape(reason), escape(supportEmail), escape(supportEmail)),
-                """
-                        Hi %s,
-
-                        Your account has been suspended until %s.
-
-                        Reason: %s
-
-                        If you think this is a mistake, email %s.
-                        """.formatted(username, until, reason, supportEmail)
+        String htmlBody = EmailTemplates.wrap(
+                EmailTemplates.ICON_SUSPENSION,
+                "Account Suspended",
+                EmailTemplates.paragraph("Hi <strong style=\"color:#f5b342;\">" + escape(username) + "</strong>,")
+                + EmailTemplates.paragraph("Your QuackTrack account has been temporarily suspended.")
+                + EmailTemplates.infoBox("Reason", escape(reason))
+                + EmailTemplates.infoBox("Suspended Until", escape(until))
+                + EmailTemplates.mutedParagraph(
+                        "If you believe this action was taken in error, contact"
+                        + " <a href=\"mailto:" + escape(supportEmail) + "\" style=\"color:#f5b342;\">"
+                        + escape(supportEmail) + "</a> to appeal.")
         );
+        String textBody = """
+                Hi %s,
+
+                Your account has been suspended until %s.
+
+                Reason: %s
+
+                If you think this is a mistake, email %s.
+                """.formatted(username, until, reason, supportEmail);
+        send(to, "Your QuackTrack account has been suspended", htmlBody, textBody);
     }
 
     @Override
     public void sendBanEmail(String to, String username, String reason, OffsetDateTime deletionAfter, String supportEmail) {
         String deletionDate = formatDateTime(deletionAfter);
-        send(
-                to,
-                "Your QuackTrack account has been banned",
-                """
-                        <p>Hi %s,</p>
-                        <p>Your account has been banned.</p>
-                        <p><strong>Reason:</strong> %s</p>
-                        <p>You have until %s to appeal before your account and data are fully deleted.</p>
-                        <p>To appeal, email <a href="mailto:%s">%s</a>.</p>
-                        """.formatted(
-                        escape(username),
-                        escape(reason),
-                        escape(deletionDate),
-                        escape(supportEmail),
-                        escape(supportEmail)
-                ),
-                """
-                        Hi %s,
-
-                        Your account has been banned.
-
-                        Reason: %s
-
-                        You have until %s to appeal before your account and data are fully deleted.
-
-                        To appeal, email %s.
-                        """.formatted(username, reason, deletionDate, supportEmail)
+        String htmlBody = EmailTemplates.wrap(
+                EmailTemplates.ICON_BAN,
+                "Account Banned",
+                EmailTemplates.paragraph("Hi <strong style=\"color:#f5b342;\">" + escape(username) + "</strong>,")
+                + EmailTemplates.paragraph("Your QuackTrack account has been permanently banned.")
+                + EmailTemplates.infoBox("Reason", escape(reason))
+                + EmailTemplates.infoBox("Data Deletion Deadline", escape(deletionDate))
+                + EmailTemplates.paragraph(
+                        "You have until the deadline above to appeal before your account and all associated data are permanently deleted.")
+                + EmailTemplates.mutedParagraph(
+                        "To submit an appeal, contact"
+                        + " <a href=\"mailto:" + escape(supportEmail) + "\" style=\"color:#f5b342;\">"
+                        + escape(supportEmail) + "</a>.")
         );
+        String textBody = """
+                Hi %s,
+
+                Your account has been banned.
+
+                Reason: %s
+
+                You have until %s to appeal before your account and data are fully deleted.
+
+                To appeal, email %s.
+                """.formatted(username, reason, deletionDate, supportEmail);
+        send(to, "Your QuackTrack account has been banned", htmlBody, textBody);
     }
 
     private void send(String to, String subject, String htmlBody, String textBody) {

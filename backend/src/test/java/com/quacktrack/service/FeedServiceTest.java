@@ -81,6 +81,44 @@ class FeedServiceTest {
         assertTrue(sql.contains("pae.post_id = f.post_id"));
     }
 
+    @Test
+    void anonymousFeedSeparatesLikedByViewerColumnFromFromClause() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        stubFeedQuery(jdbc);
+        FeedService service = new FeedService(jdbc);
+
+        service.feed(null, "global", 0, 20);
+
+        String sql = capturedSql(jdbc);
+        assertTrue(sql.contains("false as liked_by_viewer\n"));
+        assertFalse(sql.contains("liked_by_viewerfrom"));
+    }
+
+    @Test
+    void feedExcludesInactiveActors() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        stubFeedQuery(jdbc);
+        FeedService service = new FeedService(jdbc);
+
+        service.feed(null, "global", 0, 20);
+
+        String sql = capturedSql(jdbc);
+        assertTrue(sql.contains("u.is_active = true"));
+    }
+
+    @Test
+    void feedCommentCountsExcludeInactiveAuthors() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        stubFeedQuery(jdbc);
+        FeedService service = new FeedService(jdbc);
+
+        service.feed(null, "global", 0, 20);
+
+        String sql = capturedSql(jdbc);
+        assertTrue(sql.contains("join public.users ca on ca.id = c.author_id"));
+        assertTrue(sql.contains("ca.is_active = true"));
+    }
+
     @SuppressWarnings({"unchecked", "rawtypes"})
     private void stubFeedQuery(JdbcTemplate jdbc) {
         when(jdbc.query(anyString(), any(RowMapper.class), any(Object[].class))).thenReturn(List.<FeedItemResponse>of());

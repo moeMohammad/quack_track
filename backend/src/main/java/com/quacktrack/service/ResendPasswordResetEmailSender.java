@@ -38,11 +38,12 @@ public class ResendPasswordResetEmailSender implements PasswordResetEmailSender 
     }
 
     private String htmlBody(String resetUrl) {
-        return """
-                <p>We received a request to reset your QuackTrack password.</p>
-                <p><a href="%s">Reset your password</a></p>
-                <p>This link expires soon. If you did not request it, you can ignore this email.</p>
-                """.formatted(resetUrl);
+        String body = EmailTemplates.paragraph("We received a request to reset the password for your QuackTrack account.")
+                + EmailTemplates.paragraph("Click the button below to choose a new password.")
+                + EmailTemplates.button(resetUrl, "Reset Password")
+                + EmailTemplates.mutedParagraph(
+                        "This link expires soon. If you didn't request a password reset, your account is safe — you can ignore this email.");
+        return EmailTemplates.wrap(EmailTemplates.ICON_RESET, "Reset Your Password", body);
     }
 
     private String textBody(String resetUrl) {

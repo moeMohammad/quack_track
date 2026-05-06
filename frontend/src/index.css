@@ -1708,6 +1708,52 @@ img {
   line-height: 1.5;
 }
 
+.admin-report-target {
+  margin: 14px 0;
+  padding: 14px 0;
+  border-top: 1px solid var(--border-soft);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.admin-report-target-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.admin-report-target h3 {
+  margin: 0;
+  color: var(--text);
+  font-size: 15px;
+  line-height: 1.3;
+}
+
+.admin-report-target-head p {
+  margin: 4px 0 0;
+  color: var(--text-mute);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.admin-report-target-body {
+  margin: 12px 0 0;
+  color: var(--text-dim);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.admin-report-target-muted {
+  color: var(--text-mute);
+}
+
+.admin-target-link {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
 .admin-report-details {
   margin: 12px 0;
   color: var(--text-dim);

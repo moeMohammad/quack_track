@@ -12,9 +12,23 @@ import org.springframework.data.repository.query.Param;
 
 public interface FollowRepository extends JpaRepository<FollowEntity, FollowId> {
 
-    long countByIdFolloweeId(UUID followeeId);
+    @Query("""
+            select count(u)
+            from UserEntity u
+            join FollowEntity f on f.id.followerId = u.id
+            where f.id.followeeId = :followeeId
+              and u.active = true
+            """)
+    long countByIdFolloweeId(@Param("followeeId") UUID followeeId);
 
-    long countByIdFollowerId(UUID followerId);
+    @Query("""
+            select count(u)
+            from UserEntity u
+            join FollowEntity f on f.id.followeeId = u.id
+            where f.id.followerId = :followerId
+              and u.active = true
+            """)
+    long countByIdFollowerId(@Param("followerId") UUID followerId);
 
     boolean existsByIdFollowerIdAndIdFolloweeId(UUID followerId, UUID followeeId);
 
@@ -25,6 +39,7 @@ public interface FollowRepository extends JpaRepository<FollowEntity, FollowId> 
             from UserEntity u
             join FollowEntity f on f.id.followeeId = u.id
             where f.id.followerId = :userId
+              and u.active = true
             order by f.createdAt desc
             """)
     List<UserEntity> findFollowingUsers(@Param("userId") UUID userId, Pageable pageable);
@@ -34,6 +49,7 @@ public interface FollowRepository extends JpaRepository<FollowEntity, FollowId> 
             from UserEntity u
             join FollowEntity f on f.id.followerId = u.id
             where f.id.followeeId = :userId
+              and u.active = true
             order by f.createdAt desc
             """)
     List<UserEntity> findFollowerUsers(@Param("userId") UUID userId, Pageable pageable);

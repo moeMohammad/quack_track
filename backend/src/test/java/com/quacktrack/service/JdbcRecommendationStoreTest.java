@@ -32,4 +32,19 @@ class JdbcRecommendationStoreTest {
         assertTrue(sql.getValue().contains("le.is_favorite = true"));
         assertTrue(sql.getValue().contains("le.score >= 7"));
     }
+
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void socialCandidatesExcludeInactiveFollowees() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        when(jdbc.query(anyString(), any(RowMapper.class), any(Object[].class))).thenReturn(List.of());
+        JdbcRecommendationStore store = new JdbcRecommendationStore(jdbc);
+
+        store.loadSocialCandidates(UUID.randomUUID());
+
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(jdbc).query(sql.capture(), any(RowMapper.class), any(Object[].class));
+
+        assertTrue(sql.getValue().contains("u.is_active = true"));
+    }
 }

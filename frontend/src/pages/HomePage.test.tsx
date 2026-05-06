@@ -95,7 +95,7 @@ describe('HomePage status composer', () => {
 
     renderHomePage();
 
-    const announcement = await screen.findByText('Maintenance window');
+    const announcement = await screen.findByText('Announcment: Maintenance window');
     const airingSoon = await screen.findByRole('heading', { name: 'Airing soon' });
 
     expect(announcement.compareDocumentPosition(airingSoon)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);

@@ -7,6 +7,7 @@ import java.util.UUID;
 public record AdminAuditLogResponse(
         UUID id,
         UUID actorId,
+        String actorUsername,
         String actorRole,
         String actionType,
         String targetType,

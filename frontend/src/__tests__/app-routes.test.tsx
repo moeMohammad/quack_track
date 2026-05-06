@@ -550,6 +550,40 @@ describe('catalog routes', () => {
       return url.pathname === '/api/admin/stats' && url.searchParams.get('period') === 'lifetime';
     })).toBe(true);
   });
+
+  test('admin reports show reported target details and an open link', async () => {
+    mockApi({ authenticated: true, role: 'admin' });
+
+    renderAt('/admin/reports');
+
+    expect(await screen.findByText('Reported post body')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /open post/i })).toHaveAttribute('href', '/posts/post-1');
+    expect(screen.getByText('Post about Northwind')).toBeInTheDocument();
+  });
+
+  test('admin announcements form stays mounted while typing title and body', async () => {
+    mockApi({ authenticated: true, role: 'admin', adminAnnouncements: true });
+    const user = userEvent.setup();
+
+    renderAt('/admin/announcements');
+
+    await screen.findByText('Announcment: Existing announcement');
+    await user.type(screen.getByPlaceholderText('Title'), 'Service update');
+    await user.type(screen.getByPlaceholderText('Announcement body'), 'Maintenance tonight');
+
+    expect(screen.getByPlaceholderText('Title')).toHaveValue('Service update');
+    expect(screen.getByPlaceholderText('Announcement body')).toHaveValue('Maintenance tonight');
+    expect(screen.getByRole('button', { name: 'Create' })).toBeEnabled();
+  });
+
+  test('admin audit log shows actor username', async () => {
+    mockApi({ authenticated: true, role: 'admin' });
+
+    renderAt('/admin/audit');
+
+    expect(await screen.findByText('mohammad')).toBeInTheDocument();
+    expect(screen.getByText('suspend_user')).toBeInTheDocument();
+  });
 });
 
 function renderAt(route: string) {
@@ -578,6 +612,7 @@ function mockApi(options: {
   unairedEpisode?: boolean;
   pendingRecommendations?: boolean;
   recommendations?: boolean;
+  adminAnnouncements?: boolean;
 } = {}) {
   let collections = [
     {
@@ -736,6 +771,103 @@ function mockApi(options: {
           unbans: 0,
           bannedAccountsPastAppeal: 0,
         },
+      });
+    }
+
+    if (url.pathname === '/api/admin/report-groups') {
+      return jsonResponse({
+        content: [
+          {
+            targetType: 'post',
+            targetId: 'post-1',
+            status: 'open',
+            reportCount: 1,
+            firstReportedAt: '2026-05-01T10:00:00Z',
+            latestReportedAt: '2026-05-01T10:00:00Z',
+            targetPreview: 'Reporter reason',
+            target: {
+              targetType: 'post',
+              targetId: 'post-1',
+              title: 'Post about Northwind',
+              body: 'Reported post body',
+              status: 'active',
+              url: '/posts/post-1',
+              author: {
+                id: 'user-1',
+                username: 'Duck Fan',
+                role: 'user',
+                avatarUrl: null,
+              },
+              media: {
+                mediaType: 'tv',
+                tmdbId: 202,
+                title: 'Northwind',
+                posterPath: '/northwind.jpg',
+              },
+              reviewTargetType: null,
+              seasonNumber: null,
+              episodeNumber: null,
+              createdAt: '2026-04-30T12:00:00Z',
+              deletedAt: null,
+            },
+            targetOwner: {
+              id: 'user-1',
+              username: 'Duck Fan',
+              role: 'user',
+              avatarUrl: null,
+            },
+            reports: [],
+          },
+        ],
+        page: 0,
+        size: 20,
+        totalElements: 1,
+        totalPages: 1,
+        last: true,
+      });
+    }
+
+    if (url.pathname === '/api/admin/announcements') {
+      return jsonResponse(options.adminAnnouncements ? [
+        {
+          id: 'announcement-1',
+          title: 'Existing announcement',
+          body: 'Pinned copy',
+          placements: ['home', 'social'],
+          status: 'draft',
+          startsAt: null,
+          expiresAt: null,
+          publishedAt: null,
+          unpublishedAt: null,
+          createdAt: '2026-05-01T00:00:00Z',
+          updatedAt: '2026-05-01T00:00:00Z',
+        },
+      ] : []);
+    }
+
+    if (url.pathname === '/api/admin/audit-log') {
+      return jsonResponse({
+        content: [
+          {
+            id: 'audit-1',
+            actorId: 'user-1',
+            actorUsername: 'mohammad',
+            actorRole: 'owner',
+            actionType: 'suspend_user',
+            targetType: 'user',
+            targetId: 'target-1',
+            reason: 'spam',
+            metadata: {},
+            ipAddress: null,
+            userAgent: null,
+            createdAt: '2026-05-07T00:29:32Z',
+          },
+        ],
+        page: 0,
+        size: 25,
+        totalElements: 1,
+        totalPages: 1,
+        last: true,
       });
     }
 

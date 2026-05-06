@@ -100,6 +100,29 @@ export interface AdminReportEntry {
   createdAt: string;
 }
 
+export interface AdminReportMedia {
+  mediaType: 'movie' | 'tv';
+  tmdbId: number;
+  title: string;
+  posterPath: string | null;
+}
+
+export interface AdminReportTarget {
+  targetType: AdminReportTargetType;
+  targetId: string;
+  title: string;
+  body: string | null;
+  status: string;
+  url: string | null;
+  author: AdminActor | null;
+  media: AdminReportMedia | null;
+  reviewTargetType: string | null;
+  seasonNumber: number | null;
+  episodeNumber: number | null;
+  createdAt: string | null;
+  deletedAt: string | null;
+}
+
 export interface AdminReportGroup {
   targetType: AdminReportTargetType;
   targetId: string;
@@ -108,6 +131,7 @@ export interface AdminReportGroup {
   firstReportedAt: string;
   latestReportedAt: string;
   targetPreview: string | null;
+  target: AdminReportTarget | null;
   targetOwner: AdminActor | null;
   reports: AdminReportEntry[];
 }
@@ -115,6 +139,7 @@ export interface AdminReportGroup {
 export interface AdminAuditLog {
   id: string;
   actorId: string | null;
+  actorUsername: string | null;
   actorRole: UserRole;
   actionType: string;
   targetType: string;

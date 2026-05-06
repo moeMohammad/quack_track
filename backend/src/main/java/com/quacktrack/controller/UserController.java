@@ -118,6 +118,9 @@ public class UserController {
     ) {
         UserEntity user = userRepository.findByUsernameIgnoreCase(username)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+        if (!user.isActive()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found");
+        }
         MediaKind kind = parseMediaKind(mediaType);
         LibraryStatus libraryStatus = parseLibraryStatus(status);
         return libraryService.listForUser(user.getId(), kind, libraryStatus);

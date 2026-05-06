@@ -59,8 +59,10 @@ public class ReportService {
                           and ae.activity_type <> 'post_created'::public.activity_type
                       ) as generated
                     from public.posts p
+                    join public.users u on u.id = p.user_id
                     where p.id = ?
                       and p.deleted_at is null
+                      and u.is_active = true
                     """,
                     (rs, rowNum) -> new PostReportTarget(
                             (UUID) rs.getObject("user_id"),
@@ -75,9 +77,12 @@ public class ReportService {
 
     private void reportReview(UUID reporterId, UUID reviewId, String reason) {
         UUID authorId = queryRequiredUserId("""
-                select user_id
-                from public.reviews
-                where id = ? and deleted_at is null
+                select r.user_id
+                from public.reviews r
+                join public.users u on u.id = r.user_id
+                where r.id = ?
+                  and r.deleted_at is null
+                  and u.is_active = true
                 """, reviewId, "Review not found");
         if (reporterId.equals(authorId)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "You cannot report your own review");
@@ -107,9 +112,12 @@ public class ReportService {
 
     private void reportComment(UUID reporterId, UUID commentId, String reason) {
         UUID authorId = queryRequiredUserId("""
-                select author_id
-                from public.comments
-                where id = ? and deleted_at is null
+                select c.author_id
+                from public.comments c
+                join public.users u on u.id = c.author_id
+                where c.id = ?
+                  and c.deleted_at is null
+                  and u.is_active = true
                 """, commentId, "Comment not found");
         if (reporterId.equals(authorId)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "You cannot report your own comment");

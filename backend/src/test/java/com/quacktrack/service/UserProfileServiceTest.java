@@ -1,8 +1,11 @@
 package com.quacktrack.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -20,7 +23,9 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.data.domain.Pageable;
+import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.server.ResponseStatusException;
 
 class UserProfileServiceTest {
 
@@ -132,6 +137,46 @@ class UserProfileServiceTest {
         var response = service.getProfile("Duck Fan", null);
 
         assertTrue(response.emailVerified());
+    }
+
+    @Test
+    void getProfileTreatsInactiveUsersAsNotFound() {
+        UserRepository userRepository = mock(UserRepository.class);
+        FollowRepository followRepository = mock(FollowRepository.class);
+        ProfileStatsRepository statsRepository = mock(ProfileStatsRepository.class);
+        UserProfileService service = new UserProfileService(userRepository, followRepository, statsRepository);
+
+        UserEntity deleted = user("deleted-1", "deleted@example.com", "deleted_f35529fbf641", null);
+        ReflectionTestUtils.setField(deleted, "active", false);
+        when(userRepository.findByUsernameIgnoreCase("deleted_f35529fbf641")).thenReturn(Optional.of(deleted));
+
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class,
+                () -> service.getProfile("deleted_f35529fbf641", null)
+        );
+
+        assertEquals(HttpStatus.NOT_FOUND, exception.getStatusCode());
+        verifyNoInteractions(statsRepository);
+    }
+
+    @Test
+    void followTreatsInactiveUsersAsNotFound() {
+        UserRepository userRepository = mock(UserRepository.class);
+        FollowRepository followRepository = mock(FollowRepository.class);
+        ProfileStatsRepository statsRepository = mock(ProfileStatsRepository.class);
+        UserProfileService service = new UserProfileService(userRepository, followRepository, statsRepository);
+
+        UserEntity deleted = user("deleted-1", "deleted@example.com", "deleted_f35529fbf641", null);
+        ReflectionTestUtils.setField(deleted, "active", false);
+        when(userRepository.findByUsernameIgnoreCase("deleted_f35529fbf641")).thenReturn(Optional.of(deleted));
+
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class,
+                () -> service.follow("deleted_f35529fbf641", UUID.randomUUID())
+        );
+
+        assertEquals(HttpStatus.NOT_FOUND, exception.getStatusCode());
+        verify(followRepository, never()).save(any());
     }
 
     private UserEntity user(String seed, String email, String username, String avatarUrl) {
