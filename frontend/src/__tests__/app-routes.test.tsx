@@ -104,6 +104,26 @@ describe('catalog routes', () => {
     expect(await screen.findByText('Pilot')).toBeInTheDocument();
   });
 
+  test('canonical tv slug route renders detail by parsing the TMDB id prefix', async () => {
+    mockApi();
+
+    renderAt('/tv/202-northwind');
+
+    expect(await screen.findByRole('heading', { name: 'Northwind' })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.some(([input]) => requestPath(input) === '/api/media/tv/202')).toBe(true);
+    });
+  });
+
+  test('canonical movie links include descriptive slugs', async () => {
+    mockApi();
+
+    renderAt('/browse');
+
+    const quietHourLinks = await screen.findAllByRole('link', { name: /The Quiet Hour/i });
+    expect(quietHourLinks.some((link) => link.getAttribute('href') === '/movie/101-the-quiet-hour')).toBe(true);
+  });
+
   test('tv media route keeps season tabs on one scrollable row for long-running shows', async () => {
     mockApi({ manySeasons: true });
 
@@ -166,7 +186,7 @@ describe('catalog routes', () => {
     await user.click(await screen.findByRole('button', { name: 'Share' }));
 
     const dialog = screen.getByRole('dialog', { name: 'Share The Quiet Hour' });
-    expect(within(dialog).getByDisplayValue('http://localhost:3000/media/movie/101')).toBeInTheDocument();
+    expect(within(dialog).getByDisplayValue('http://localhost:3000/movie/101-the-quiet-hour')).toBeInTheDocument();
     expect(within(dialog).getByRole('link', { name: 'Email' })).toBeInTheDocument();
     expect(within(dialog).getByRole('link', { name: 'WhatsApp' })).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: 'Copy link' })).toBeInTheDocument();
@@ -315,7 +335,7 @@ describe('catalog routes', () => {
     expect(await screen.findByRole('heading', { name: 'Duck Fan' })).toBeInTheDocument();
     expect((await screen.findByText('Northwind')).closest('a')).toHaveAttribute(
       'href',
-      '/media/tv/202/seasons/1/episodes/1#review-review-1',
+      '/tv/202-northwind/season/1/episode/1-episode-1#review-review-1',
     );
     expect(await screen.findByText('Season 1, Episode 1')).toBeInTheDocument();
     const mehBadge = await screen.findByTitle('Meh');
@@ -339,7 +359,7 @@ describe('catalog routes', () => {
     expect(await screen.findByRole('heading', { name: 'Halloween' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Back to collections' })).toHaveAttribute(
       'href',
-      '/u/Duck%20Fan/collections',
+      '/user/Duck%20Fan/collections',
     );
     expect(screen.getByText('October watches.')).toBeInTheDocument();
     expect(screen.getByText('The Quiet Hour')).toBeInTheDocument();
@@ -534,7 +554,7 @@ describe('catalog routes', () => {
     await user.type(await screen.findByPlaceholderText('Search people by username…'), 'duck');
 
     const result = await screen.findByRole('link', { name: 'Duck Fan' });
-    expect(result).toHaveAttribute('href', '/u/Duck%20Fan');
+    expect(result).toHaveAttribute('href', '/user/Duck%20Fan');
   });
 
   test('admin route renders the admin overview for admin users', async () => {
@@ -643,6 +663,7 @@ function mockApi(options: {
       updatedAt: '2026-05-01T00:00:00Z',
       ownedByViewer: options.authenticated ?? false,
       containsRequestedMedia: false,
+      visibility: 'public',
     },
   ];
 
@@ -939,7 +960,9 @@ function mockApi(options: {
           planningCount: 0,
           pausedCount: 0,
           droppedCount: 0,
+          reviewsWritten: 0,
         },
+        visibility: 'public',
       });
     }
 
@@ -993,6 +1016,7 @@ function mockApi(options: {
         createdAt: '2026-05-01T00:00:00Z',
         updatedAt: '2026-05-01T00:00:00Z',
         ownedByViewer: options.authenticated ?? false,
+        visibility: 'public',
       });
     }
 
@@ -1013,6 +1037,7 @@ function mockApi(options: {
         updatedAt: '2026-05-02T00:00:00Z',
         ownedByViewer: true,
         containsRequestedMedia: false,
+        visibility: 'public',
       };
       collections = [...collections, created];
       return jsonResponse(created, 201);

@@ -13,6 +13,10 @@ public record CollectionSummaryResponse(
         String createdAt,
         String updatedAt,
         boolean ownedByViewer,
-        boolean containsRequestedMedia
+        boolean containsRequestedMedia,
+        String visibility
 ) {
+    public CollectionSummaryResponse {
+        visibility = visibility == null || visibility.isBlank() ? "public" : visibility;
+    }
 }

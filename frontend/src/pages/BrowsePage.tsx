@@ -1,10 +1,13 @@
-import { useState } from 'react';
+import { useDeferredValue, useMemo, useState } from 'react';
 import { CatalogPosterCard } from '../components/CatalogPosterCard';
 import { useDiscoveredCatalog, useTrendingCatalog } from '../catalog/queryHooks';
 import type { MediaSummary } from '../types';
 import { useBrowseRecommendations } from '../recommendations/queryHooks';
+import { Seo } from '../seo/Seo';
 
 type BrowseMediaItem = MediaSummary & { reason?: string };
+const EMPTY_BROWSE_ITEMS: BrowseMediaItem[] = [];
+const EMPTY_MEDIA_ITEMS: MediaSummary[] = [];
 
 export function BrowsePage() {
   const recommendationsQuery = useBrowseRecommendations();
@@ -16,16 +19,34 @@ export function BrowsePage() {
   const [genreValue, setGenreValue] = useState('all');
   const [yearValue, setYearValue] = useState('all');
   const [formatValue, setFormatValue] = useState<'all' | 'movie' | 'tv'>('all');
+  const deferredSearchValue = useDeferredValue(searchValue);
+  const deferredGenreValue = useDeferredValue(genreValue);
+  const deferredYearValue = useDeferredValue(yearValue);
+  const deferredFormatValue = useDeferredValue(formatValue);
+  const filtersPending =
+    searchValue !== deferredSearchValue ||
+    genreValue !== deferredGenreValue ||
+    yearValue !== deferredYearValue ||
+    formatValue !== deferredFormatValue;
+  const deferredFilters = useMemo(
+    () => ({
+      searchValue: deferredSearchValue,
+      genreValue: deferredGenreValue,
+      yearValue: deferredYearValue,
+      formatValue: deferredFormatValue,
+    }),
+    [deferredFormatValue, deferredGenreValue, deferredSearchValue, deferredYearValue],
+  );
 
-  const recommendedForYou = recommendationsQuery.data?.recommendedForYou ?? [];
-  const peopleYouFollowWatched = recommendationsQuery.data?.peopleYouFollowWatched ?? [];
+  const recommendedForYou = recommendationsQuery.data?.recommendedForYou ?? EMPTY_BROWSE_ITEMS;
+  const peopleYouFollowWatched = recommendationsQuery.data?.peopleYouFollowWatched ?? EMPTY_BROWSE_ITEMS;
   const showRecommendedForYou =
     recommendationsQuery.isLoading || recommendationsQuery.isError || recommendedForYou.length > 0;
-  const trending = trendingQuery.data?.content ?? [];
-  const topRated = uniqueMedia(topRatedQuery.data?.content ?? [], trending);
-  const recentlyAdded = uniqueMedia(recentlyAddedQuery.data?.content ?? [], [...trending, ...topRated]);
+  const trending = trendingQuery.data?.content ?? EMPTY_MEDIA_ITEMS;
+  const topRated = uniqueMedia(topRatedQuery.data?.content ?? EMPTY_MEDIA_ITEMS, trending);
+  const recentlyAdded = uniqueMedia(recentlyAddedQuery.data?.content ?? EMPTY_MEDIA_ITEMS, [...trending, ...topRated]);
   const seasonal = uniqueMedia(
-    (seasonalQuery.data?.content ?? []).filter((item) => item.mediaType === 'tv'),
+    (seasonalQuery.data?.content ?? EMPTY_MEDIA_ITEMS).filter((item) => item.mediaType === 'tv'),
     [...trending, ...topRated, ...recentlyAdded],
   );
   const allSections = [...recommendedForYou, ...peopleYouFollowWatched, ...trending, ...topRated, ...recentlyAdded, ...seasonal];
@@ -33,9 +54,30 @@ export function BrowsePage() {
   const yearOptions = uniqueYears(allSections);
   const hasActiveFilters =
     searchValue.trim().length > 0 || genreValue !== 'all' || yearValue !== 'all' || formatValue !== 'all';
+  const filteredRecommendedForYou = useMemo(
+    () => filterBrowseItems(recommendedForYou, deferredFilters),
+    [deferredFilters, recommendedForYou],
+  );
+  const filteredPeopleYouFollowWatched = useMemo(
+    () => filterBrowseItems(peopleYouFollowWatched, deferredFilters),
+    [deferredFilters, peopleYouFollowWatched],
+  );
+  const filteredTrending = useMemo(() => filterBrowseItems(trending, deferredFilters), [deferredFilters, trending]);
+  const filteredTopRated = useMemo(() => filterBrowseItems(topRated, deferredFilters), [deferredFilters, topRated]);
+  const filteredRecentlyAdded = useMemo(
+    () => filterBrowseItems(recentlyAdded, deferredFilters),
+    [deferredFilters, recentlyAdded],
+  );
+  const filteredSeasonal = useMemo(() => filterBrowseItems(seasonal, deferredFilters), [deferredFilters, seasonal]);
 
   return (
-    <div className="container page-shell">
+    <main className="container page-shell" aria-busy={filtersPending}>
+      <Seo
+        title="QuackTrack | Track Movies, TV Shows & Discover What to Watch"
+        description="Track movies and TV shows, discover what to watch next, and follow community reviews on QuackTrack."
+        canonicalPath="/browse"
+        type="website"
+      />
       <BrowseToolbar
         searchValue={searchValue}
         genreValue={genreValue}
@@ -60,7 +102,7 @@ export function BrowsePage() {
         <CatalogSection
           title="Recommended for you"
           moreLabel="Based on your library"
-          items={filterBrowseItems(recommendedForYou, { searchValue, genreValue, yearValue, formatValue })}
+          items={filteredRecommendedForYou}
           isLoading={recommendationsQuery.isLoading}
           isError={recommendationsQuery.isError}
           loadingLabel="Loading personalized recommendations..."
@@ -73,7 +115,7 @@ export function BrowsePage() {
         <CatalogSection
           title="People you follow watched"
           moreLabel="Social picks"
-          items={filterBrowseItems(peopleYouFollowWatched, { searchValue, genreValue, yearValue, formatValue })}
+          items={filteredPeopleYouFollowWatched}
           isLoading={recommendationsQuery.isLoading}
           isError={recommendationsQuery.isError}
           emptyLabel="No followed-user titles match the current filters."
@@ -83,7 +125,7 @@ export function BrowsePage() {
       <CatalogSection
         title="Trending now"
         moreLabel="Live from TMDB"
-        items={filterBrowseItems(trending, { searchValue, genreValue, yearValue, formatValue })}
+        items={filteredTrending}
         isLoading={trendingQuery.isLoading}
         isError={trendingQuery.isError}
         emptyLabel="No trending titles match the current filters."
@@ -93,7 +135,7 @@ export function BrowsePage() {
       <CatalogSection
         title="Top rated"
         moreLabel="Fan favorites"
-        items={filterBrowseItems(topRated, { searchValue, genreValue, yearValue, formatValue })}
+        items={filteredTopRated}
         isLoading={topRatedQuery.isLoading}
         isError={topRatedQuery.isError}
         emptyLabel="No top-rated titles match the current filters."
@@ -102,7 +144,7 @@ export function BrowsePage() {
       <CatalogSection
         title="Recently added"
         moreLabel="Latest releases"
-        items={filterBrowseItems(recentlyAdded, { searchValue, genreValue, yearValue, formatValue })}
+        items={filteredRecentlyAdded}
         isLoading={recentlyAddedQuery.isLoading}
         isError={recentlyAddedQuery.isError}
         emptyLabel="No recent releases match the current filters."
@@ -111,12 +153,12 @@ export function BrowsePage() {
       <CatalogSection
         title="Popular this season"
         moreLabel="TV spotlight"
-        items={filterBrowseItems(seasonal, { searchValue, genreValue, yearValue, formatValue })}
+        items={filteredSeasonal}
         isLoading={seasonalQuery.isLoading}
         isError={seasonalQuery.isError}
         emptyLabel="No seasonal titles match the current filters."
       />
-    </div>
+    </main>
   );
 }
 

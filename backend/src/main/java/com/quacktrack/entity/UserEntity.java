@@ -41,6 +41,9 @@ public class UserEntity {
     @Column(name = "account_status", insertable = false, updatable = false)
     private String accountStatus = "active";
 
+    @Column(name = "profile_visibility", insertable = false, updatable = false)
+    private String profileVisibility = "public";
+
     @Column(name = "suspended_until", insertable = false, updatable = false)
     private OffsetDateTime suspendedUntil;
 
@@ -142,6 +145,10 @@ public class UserEntity {
         return accountStatus == null || accountStatus.isBlank() ? "active" : accountStatus;
     }
 
+    public String getProfileVisibility() {
+        return profileVisibility == null || profileVisibility.isBlank() ? "public" : profileVisibility;
+    }
+
     public OffsetDateTime getSuspendedUntil() {
         return suspendedUntil;
     }
@@ -215,5 +222,9 @@ public class UserEntity {
 
     public OffsetDateTime getCreatedAt() {
         return createdAt;
+    }
+
+    public OffsetDateTime getUpdatedAt() {
+        return updatedAt;
     }
 }

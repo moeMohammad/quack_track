@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { HelmetProvider } from 'react-helmet-async';
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import type { PageId, Theme } from './types';
 import { Navbar } from './components/Navbar';
@@ -26,6 +27,7 @@ import { NotificationsPage } from './pages/NotificationsPage';
 import { CollectionPage } from './collections/CollectionPage';
 import { AdminShell } from './admin/AdminShell';
 import { useMe } from './auth/queryHooks';
+import { buildCollectionHref, buildUserHref, buildUserTabHref } from './routing/seoUrls';
 
 const STORAGE_THEME = 'qt-theme';
 const ACCENT_HUE = 60;
@@ -44,7 +46,7 @@ function pageForPath(pathname: string): PageId {
   if (pathname.startsWith('/profile/shows')) return 'shows';
   if (pathname.startsWith('/profile/movies')) return 'movies';
   if (pathname === '/profile' || pathname.startsWith('/profile/')) return 'profile';
-  if (pathname.startsWith('/u/')) return 'profile';
+  if (pathname.startsWith('/u/') || pathname.startsWith('/user/')) return 'profile';
   if (pathname === '/browse') return 'browse';
   if (pathname === '/social') return 'social';
   if (pathname.startsWith('/admin')) return 'admin';
@@ -53,7 +55,12 @@ function pageForPath(pathname: string): PageId {
   if (pathname === '/signup') return 'signup';
   if (pathname.startsWith('/posts/')) return 'social';
   if (pathname.startsWith('/reviews/')) return 'social';
-  if (pathname.startsWith('/media/') || pathname.startsWith('/people/')) return 'browse';
+  if (
+    pathname.startsWith('/media/') ||
+    pathname.startsWith('/movie/') ||
+    pathname.startsWith('/tv/') ||
+    pathname.startsWith('/people/')
+  ) return 'browse';
   return 'home';
 }
 
@@ -96,6 +103,22 @@ function ProfileTabRoute({ onNav, requireAuth }: { onNav: (page: PageId) => void
 function UserProfileRoute({ onNav }: { onNav: (page: PageId) => void }) {
   const { username, tab } = useParams<{ username: string; tab?: string }>();
   return <ProfilePage onNav={onNav} username={username} tab={tab as ProfileTab | undefined} />;
+}
+
+function LegacyUserProfileRoute() {
+  const { username, tab } = useParams<{ username: string; tab?: string }>();
+  if (!username) {
+    return <Navigate to="/browse" replace />;
+  }
+  return <Navigate to={tab ? buildUserTabHref(username, tab) : buildUserHref(username)} replace />;
+}
+
+function LegacyCollectionRoute() {
+  const { username, collectionSlug } = useParams<{ username: string; collectionSlug: string }>();
+  if (!username || !collectionSlug) {
+    return <Navigate to="/browse" replace />;
+  }
+  return <Navigate to={buildCollectionHref(username, collectionSlug)} replace />;
 }
 
 function RequireAuth({ children }: { children: React.ReactElement }) {
@@ -166,6 +189,7 @@ function App() {
   const currentPage = pageForPath(location.pathname);
 
   return (
+    <HelmetProvider>
     <div>
       <Navbar current={currentPage} onNav={nav} theme={theme} onToggleTheme={toggleTheme} />
       <EmailVerificationStatusBanner status={emailVerificationStatus} />
@@ -187,9 +211,12 @@ function App() {
           }
         />
         <Route path="/profile/:tab" element={<ProfileTabRoute onNav={nav} requireAuth />} />
-        <Route path="/u/:username" element={<UserProfileRoute onNav={nav} />} />
-        <Route path="/u/:username/collections/:collectionSlug" element={<CollectionPage />} />
-        <Route path="/u/:username/:tab" element={<UserProfileRoute onNav={nav} />} />
+        <Route path="/user/:username" element={<UserProfileRoute onNav={nav} />} />
+        <Route path="/user/:username/collection/:collectionSlug" element={<CollectionPage />} />
+        <Route path="/user/:username/:tab" element={<UserProfileRoute onNav={nav} />} />
+        <Route path="/u/:username" element={<LegacyUserProfileRoute />} />
+        <Route path="/u/:username/collections/:collectionSlug" element={<LegacyCollectionRoute />} />
+        <Route path="/u/:username/:tab" element={<LegacyUserProfileRoute />} />
         <Route path="/shows" element={<Navigate to="/profile/shows" replace />} />
         <Route path="/movies" element={<Navigate to="/profile/movies" replace />} />
         <Route path="/browse" element={<BrowsePage />} />
@@ -212,6 +239,12 @@ function App() {
             </RequireAdmin>
           }
         />
+        <Route
+          path="/tv/:mediaSlug/season/:seasonNumber/episode/:episodeSlug"
+          element={<EpisodePage mediaTypeOverride="tv" />}
+        />
+        <Route path="/movie/:mediaSlug" element={<MediaPage mediaTypeOverride="movie" />} />
+        <Route path="/tv/:mediaSlug" element={<MediaPage mediaTypeOverride="tv" />} />
         <Route path="/media/:mediaType/:tmdbId" element={<MediaPage />} />
         <Route
           path="/media/:mediaType/:tmdbId/seasons/:seasonNumber/episodes/:episodeNumber"
@@ -262,6 +295,7 @@ function App() {
         </div>
       </footer>
     </div>
+    </HelmetProvider>
   );
 }
 

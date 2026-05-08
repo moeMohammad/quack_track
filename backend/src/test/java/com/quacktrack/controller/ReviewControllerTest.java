@@ -217,7 +217,8 @@ class ReviewControllerTest {
                 downvotes,
                 0.72,
                 viewerVote,
-                ownedByViewer
+                ownedByViewer,
+                "public"
         );
     }
 }

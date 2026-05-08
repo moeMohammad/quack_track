@@ -1,19 +1,29 @@
-import { Link, useParams } from 'react-router-dom';
+import { useEffect } from 'react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useMe } from '../auth/queryHooks';
 import { useEpisodeDetail, useMediaDetail } from '../catalog/queryHooks';
-import { formatRating10, isMediaType, tmdbImageUrl } from '../catalog/utils';
+import { formatRating10, isMediaType, mediaImageAlt, tmdbImageDimensions, tmdbImageUrl } from '../catalog/utils';
 import { isEpisodeUnaired } from '../library/airDates';
 import { useEpisodeProgress, useSetEpisodeWatched } from '../library/queryHooks';
 import { ReviewSection } from '../reviews/ReviewSection';
 import type { MediaType } from '../types';
 import { posterHatch } from '../utils';
+import { buildMediaHrefFromTmdb, buildTvEpisodeHref, parseIdSlug } from '../routing/seoUrls';
 
-export function EpisodePage() {
+interface EpisodePageProps {
+  mediaTypeOverride?: MediaType;
+}
+
+export function EpisodePage({ mediaTypeOverride }: EpisodePageProps = {}) {
   const params = useParams();
-  const mediaType = isMediaType(params.mediaType) ? params.mediaType : null;
-  const tmdbId = params.tmdbId ? Number(params.tmdbId) : null;
+  const location = useLocation();
+  const navigate = useNavigate();
+  const mediaType = mediaTypeOverride ?? (isMediaType(params.mediaType) ? params.mediaType : null);
+  const parsedMediaSlug = parseIdSlug(params.mediaSlug ?? params.tmdbId);
+  const tmdbId = parsedMediaSlug?.id ?? null;
   const seasonNumber = params.seasonNumber ? Number(params.seasonNumber) : null;
-  const episodeNumber = params.episodeNumber ? Number(params.episodeNumber) : null;
+  const parsedEpisodeSlug = parseIdSlug(params.episodeSlug ?? params.episodeNumber);
+  const episodeNumber = parsedEpisodeSlug?.id ?? null;
 
   const mediaQuery = useMediaDetail(mediaType, tmdbId);
   const episodeQuery = useEpisodeDetail(mediaType, tmdbId, seasonNumber, episodeNumber);
@@ -23,6 +33,19 @@ export function EpisodePage() {
   const detail = mediaQuery.data;
   const episode = episodeQuery.data;
   const stillUrl = tmdbImageUrl(episode?.stillPath, 'w780');
+  const stillDimensions = tmdbImageDimensions('w780', 'backdrop');
+
+  useEffect(() => {
+    if (!detail || !episode || mediaType !== 'tv' || !tmdbId || !seasonNumber || !episodeNumber) {
+      return;
+    }
+    const canonicalPath = buildTvEpisodeHref(tmdbId, detail.title, seasonNumber, episodeNumber, episode.title);
+    const current = `${location.pathname}${location.search}${location.hash}`;
+    const canonical = `${canonicalPath}${location.hash}`;
+    if (current !== canonical) {
+      navigate(canonical, { replace: true });
+    }
+  }, [detail, episode, episodeNumber, location.hash, location.pathname, location.search, mediaType, navigate, seasonNumber, tmdbId]);
 
   if (mediaType !== 'tv' || !tmdbId || !seasonNumber || !episodeNumber) {
     return <EpisodeState title="That episode page does not exist." />;
@@ -44,9 +67,12 @@ export function EpisodePage() {
   const progressDisabled = !loggedIn || unaired || progressQuery.isLoading || setEpisodeWatched.isPending;
 
   return (
-    <div className="container page-shell" style={{ maxWidth: 980 }}>
+    <main className="container page-shell" style={{ maxWidth: 980 }}>
       <div style={{ marginBottom: 18, fontSize: 12, color: 'var(--text-mute)' }}>
-        <Link to={`/media/tv/${tmdbId}`} style={{ color: 'var(--accent)', textDecoration: 'none', fontWeight: 700 }}>
+        <Link
+          to={buildMediaHrefFromTmdb('tv', tmdbId, detail.title)}
+          style={{ color: 'var(--accent)', textDecoration: 'none', fontWeight: 700 }}
+        >
           {detail.title}
         </Link>
         <span> / Season {seasonNumber} / Episode {episodeNumber}</span>
@@ -65,14 +91,16 @@ export function EpisodePage() {
             {stillUrl && (
               <img
                 src={stillUrl}
-                alt={episode.title}
+                alt={mediaImageAlt(episode.title, 'tv', 'still')}
+                width={stillDimensions.width}
+                height={stillDimensions.height}
                 style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
               />
             )}
           </div>
         </div>
 
-        <main style={{ minWidth: 0 }}>
+        <div style={{ minWidth: 0 }}>
           <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
             <span className="pill">S{seasonNumber}</span>
             <span className="pill">E{episodeNumber}</span>
@@ -140,7 +168,7 @@ export function EpisodePage() {
               </Link>
             )}
           </div>
-        </main>
+        </div>
       </div>
 
       {!unaired && (
@@ -155,16 +183,16 @@ export function EpisodePage() {
           />
         </div>
       )}
-    </div>
+    </main>
   );
 }
 
 function EpisodeState({ title }: { title: string }) {
   return (
-    <div className="container page-shell">
+    <main className="container page-shell">
       <div className="card" style={{ padding: 28, maxWidth: 640, margin: '0 auto', textAlign: 'center' }}>
         <h1 style={{ margin: 0, fontSize: 28, letterSpacing: '-0.02em' }}>{title}</h1>
       </div>
-    </div>
+    </main>
   );
 }

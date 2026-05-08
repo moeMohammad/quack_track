@@ -35,6 +35,12 @@ describe('ReviewCard moderation actions', () => {
     ).toBeTruthy();
   });
 
+  test('renders a review as a semantic article', () => {
+    renderReviewCard(review());
+
+    expect(screen.getByRole('article', { name: "viewer's review of Northwind" })).toBeInTheDocument();
+  });
+
   test('confirms own review deletion without asking for a reason', async () => {
     const user = userEvent.setup();
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));

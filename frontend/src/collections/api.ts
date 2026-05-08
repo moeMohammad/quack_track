@@ -1,4 +1,5 @@
 import type { MediaType } from '../types';
+import type { ContentVisibility } from '../seo/robots';
 import type { UserSummary } from '../users/api';
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
@@ -29,6 +30,7 @@ export interface CollectionSummary {
   updatedAt: string;
   ownedByViewer: boolean;
   containsRequestedMedia: boolean | null;
+  visibility: ContentVisibility;
 }
 
 export interface CollectionDetail {
@@ -42,6 +44,7 @@ export interface CollectionDetail {
   createdAt: string;
   updatedAt: string;
   ownedByViewer: boolean;
+  visibility: ContentVisibility;
 }
 
 export interface CreateCollectionInput {

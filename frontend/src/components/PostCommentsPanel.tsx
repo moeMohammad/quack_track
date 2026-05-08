@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { buildUserHref } from '../routing/seoUrls';
 import { useMe } from '../auth/queryHooks';
 import { useCreatePostComment, usePostComments } from '../posts/queryHooks';
 import type { PostComment } from '../posts/api';
@@ -152,7 +153,7 @@ export function PostCommentsPanel({
                 {replyTarget && (
                   <>
                     <Link
-                      to={`/u/${encodeURIComponent(replyTarget.author.username)}`}
+                      to={buildUserHref(replyTarget.author.username)}
                       className="comment-reply-mention"
                       style={{ color: 'var(--accent)', fontWeight: 700, textDecoration: 'none' }}
                     >
@@ -227,13 +228,13 @@ function CommentRow({
         scrollMarginTop: 86,
       }}
     >
-      <Link to={`/u/${encodeURIComponent(comment.author.username)}`} style={{ flexShrink: 0 }}>
+      <Link to={buildUserHref(comment.author.username)} style={{ flexShrink: 0 }}>
         <Avatar name={comment.author.username} imageUrl={comment.author.avatarUrl} hue={28} size={28} />
       </Link>
       <div style={{ minWidth: 0, flex: 1 }}>
         <div style={{ display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' }}>
           <Link
-            to={`/u/${encodeURIComponent(comment.author.username)}`}
+            to={buildUserHref(comment.author.username)}
             style={{ color: 'var(--accent)', fontSize: 12.5, fontWeight: 700, textDecoration: 'none' }}
           >
             {comment.author.username}
@@ -247,7 +248,7 @@ function CommentRow({
           {comment.replyToUser && (
             <>
               <Link
-                to={`/u/${encodeURIComponent(comment.replyToUser.username)}`}
+                to={buildUserHref(comment.replyToUser.username)}
                 className="comment-reply-mention"
                 style={{ color: 'var(--accent)', fontWeight: 700, textDecoration: 'none' }}
               >

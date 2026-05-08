@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { buildMediaHrefFromTmdb, buildTvEpisodeHref, buildUserHref } from '../routing/seoUrls';
 import type {
   MediaReview,
   MediaType,
@@ -369,7 +370,7 @@ export function ReviewCard({
     }
   };
 
-  const handleCardKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+  const handleCardKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (!navigatesToReview || (event.key !== 'Enter' && event.key !== ' ')) return;
     event.preventDefault();
     openReview();
@@ -439,10 +440,11 @@ export function ReviewCard({
   };
 
   return (
-    <div
+    <article
       id={reviewAnchorId(review.id)}
       className="card review-card"
       role={navigatesToReview ? 'link' : undefined}
+      aria-label={`${review.author.username}'s review of ${review.media.title}`}
       tabIndex={navigatesToReview ? 0 : undefined}
       onClick={navigatesToReview ? openReview : undefined}
       onKeyDown={navigatesToReview ? handleCardKeyDown : undefined}
@@ -450,7 +452,7 @@ export function ReviewCard({
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
         <Link
-          to={`/u/${encodeURIComponent(review.author.username)}`}
+          to={buildUserHref(review.author.username)}
           onClick={stopCardNavigation}
           onKeyDown={stopCardNavigation}
           style={{ display: 'inline-flex' }}
@@ -465,7 +467,7 @@ export function ReviewCard({
         <div style={{ flex: 1, minWidth: 0 }}>
           <div className="review-card-author-line">
             <Link
-              to={`/u/${encodeURIComponent(review.author.username)}`}
+              to={buildUserHref(review.author.username)}
               onClick={stopCardNavigation}
               onKeyDown={stopCardNavigation}
               style={{ color: 'var(--text)', textDecoration: 'none', fontSize: 13, fontWeight: 700 }}
@@ -596,7 +598,7 @@ export function ReviewCard({
           onClose={() => setShareDialogOpen(false)}
         />
       )}
-    </div>
+    </article>
   );
 }
 
@@ -737,13 +739,18 @@ function reviewTargetLabel(review: Pick<MediaReview, 'targetType' | 'seasonNumbe
 function reviewHref(review: Pick<MediaReview, 'media' | 'targetType' | 'seasonNumber' | 'episodeNumber'>) {
   if (review.targetType === 'episode') {
     if (review.seasonNumber != null && review.episodeNumber != null) {
-      return `/media/${review.media.mediaType}/${review.media.tmdbId}/seasons/${review.seasonNumber}/episodes/${review.episodeNumber}`;
+      return buildTvEpisodeHref(
+        review.media.tmdbId,
+        review.media.title,
+        review.seasonNumber,
+        review.episodeNumber,
+      );
     }
   }
   if (review.targetType === 'season' && review.seasonNumber != null) {
-    return `/media/${review.media.mediaType}/${review.media.tmdbId}?season=${review.seasonNumber}`;
+    return `${buildMediaHrefFromTmdb(review.media.mediaType, review.media.tmdbId, review.media.title)}?season=${review.seasonNumber}`;
   }
-  return `/media/${review.media.mediaType}/${review.media.tmdbId}`;
+  return buildMediaHrefFromTmdb(review.media.mediaType, review.media.tmdbId, review.media.title);
 }
 
 function reviewDetailHref(

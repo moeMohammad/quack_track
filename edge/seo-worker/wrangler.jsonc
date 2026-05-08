@@ -1,0 +1,17 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "quacktrack-seo-worker",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-05-08",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 0.1
+  },
+  "vars": {
+    "API_BASE_URL": "http://localhost:8080",
+    "ORIGIN_BASE_URL": "http://localhost:5173",
+    "SEO_CACHE_SECONDS": "300"
+  }
+}

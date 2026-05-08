@@ -1,7 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useCatalogSearch } from '../catalog/queryHooks';
-import { tmdbImageUrl } from '../catalog/utils';
+import { mediaImageAlt, tmdbImageDimensions, tmdbImageUrl } from '../catalog/utils';
+import { buildCollectionHref, buildMediaHrefFromTmdb, buildUserHref } from '../routing/seoUrls';
+import { Seo } from '../seo/Seo';
+import { visibilityRobots } from '../seo/robots';
+import { plainTextSummary } from '../seo/utils';
 import { posterHatch } from '../utils';
 import type { MediaSearchResult, SearchResult } from '../types';
 import type { CollectionItem } from './api';
@@ -70,6 +74,13 @@ function CollectionDetailView({ username, collectionSlug }: { username: string; 
     return <CenteredState title="Collection not found." />;
   }
 
+  const description = plainTextSummary(
+    detail.description,
+    `${detail.name} is a ${detail.owner.username} collection with ${detail.itemCount} titles on QuackTrack.`,
+  );
+  const firstPosterPath = detail.items[0]?.posterPath ?? null;
+  const imageUrl = tmdbImageUrl(firstPosterPath, 'w500') ?? detail.owner.avatarUrl;
+
   const handleSearchBlur = (event: React.FocusEvent<HTMLInputElement>) => {
     const nextFocus = event.relatedTarget;
     if (isCollectionResultActionTarget(nextFocus)) {
@@ -79,11 +90,18 @@ function CollectionDetailView({ username, collectionSlug }: { username: string; 
   };
 
   return (
-    <div className="container page-shell">
+    <main className="container page-shell">
+      <Seo
+        title={`${detail.name} by ${detail.owner.username} | QuackTrack`}
+        description={description}
+        canonicalPath={buildCollectionHref(detail.owner.username, detail.slug)}
+        imageUrl={imageUrl}
+        robots={visibilityRobots(detail.visibility)}
+      />
       <div className="collection-page-head">
         <div style={{ minWidth: 0 }}>
           <Link
-            to={`/u/${encodeURIComponent(username)}/collections`}
+            to={`${buildUserHref(username)}/collections`}
             className="btn btn-ghost"
             style={{
               width: 'fit-content',
@@ -115,7 +133,7 @@ function CollectionDetailView({ username, collectionSlug }: { username: string; 
           <div style={{ marginTop: 12, color: 'var(--text-mute)', fontSize: 12 }}>
             {detail.itemCount.toLocaleString()} {detail.itemCount === 1 ? 'title' : 'titles'} by{' '}
             <Link
-              to={`/u/${encodeURIComponent(detail.owner.username)}`}
+              to={buildUserHref(detail.owner.username)}
               style={{ color: 'inherit', textDecoration: 'none' }}
             >
               {detail.owner.username}
@@ -127,7 +145,7 @@ function CollectionDetailView({ username, collectionSlug }: { username: string; 
           <OwnerActions
             editing={editing}
             onEdit={() => setEditing(true)}
-            onDelete={() => navigate(`/u/${encodeURIComponent(username)}/collections`)}
+            onDelete={() => navigate(`${buildUserHref(username)}/collections`)}
             collectionId={detail.id}
           />
         )}
@@ -143,7 +161,7 @@ function CollectionDetailView({ username, collectionSlug }: { username: string; 
           onSaved={(slug) => {
             setEditing(false);
             if (slug !== collectionSlug) {
-              navigate(`/u/${encodeURIComponent(username)}/collections/${encodeURIComponent(slug)}`);
+              navigate(buildCollectionHref(username, slug));
             }
           }}
         />
@@ -216,7 +234,7 @@ function CollectionDetailView({ username, collectionSlug }: { username: string; 
           ))}
         </div>
       )}
-    </div>
+    </main>
   );
 }
 
@@ -342,6 +360,7 @@ function SearchResultRow({
 }) {
   const add = useAddCollectionItem();
   const imageUrl = tmdbImageUrl(result.posterPath, 'w92');
+  const imageDimensions = tmdbImageDimensions('w92', 'poster');
   const disabled = added || add.isPending;
 
   return (
@@ -364,7 +383,15 @@ function SearchResultRow({
           ...(imageUrl ? {} : posterHatch(result.mediaType === 'movie' ? 24 : 210)),
         }}
       >
-        {imageUrl && <img src={imageUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />}
+        {imageUrl && (
+          <img
+            src={imageUrl}
+            alt={mediaImageAlt(result.title, result.mediaType)}
+            width={imageDimensions.width}
+            height={imageDimensions.height}
+            style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+          />
+        )}
       </div>
       <div style={{ minWidth: 0 }}>
         <div style={{ fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis' }}>
@@ -410,6 +437,7 @@ function CollectionPosterCard({
   canEdit: boolean;
 }) {
   const imageUrl = tmdbImageUrl(item.posterPath, 'w342');
+  const imageDimensions = tmdbImageDimensions('w342', 'poster');
   const remove = useRemoveCollectionItem(collectionId);
   const reorder = useReorderCollectionItems(collectionId);
   const leftDisabled = index === 0 || reorder.isPending;
@@ -428,7 +456,10 @@ function CollectionPosterCard({
 
   return (
     <article style={{ minWidth: 0 }}>
-      <Link to={`/media/${item.mediaType}/${item.tmdbId}`} style={{ display: 'block', color: 'inherit', textDecoration: 'none' }}>
+      <Link
+        to={buildMediaHrefFromTmdb(item.mediaType, item.tmdbId, item.title)}
+        style={{ display: 'block', color: 'inherit', textDecoration: 'none' }}
+      >
         <div
           style={{
             aspectRatio: '2 / 3',
@@ -442,7 +473,9 @@ function CollectionPosterCard({
           {imageUrl && (
             <img
               src={imageUrl}
-              alt={item.title}
+              alt={mediaImageAlt(item.title, item.mediaType)}
+              width={imageDimensions.width}
+              height={imageDimensions.height}
               style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
             />
           )}

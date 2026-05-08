@@ -1,4 +1,5 @@
 import type { UserRole } from './users/roles';
+import type { ContentVisibility } from './seo/robots';
 
 export type MediaType = 'movie' | 'tv';
 
@@ -123,6 +124,7 @@ export interface MediaReview {
   rankingScore: number;
   viewerVote?: ReviewVote | null;
   ownedByViewer: boolean;
+  visibility?: ContentVisibility;
 }
 
 export type PersonCredit = MediaSummary;

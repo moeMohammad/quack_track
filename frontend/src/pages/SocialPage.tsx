@@ -1,6 +1,7 @@
 import { useDeferredValue, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
+import { buildUserHref } from '../routing/seoUrls';
 import type { NavFn } from '../types';
 import { ActivityCard } from '../components/ActivityCard';
 import { AnnouncementBanner } from '../announcements/AnnouncementBanner';
@@ -24,7 +25,7 @@ export function SocialPage({ onNav }: Props) {
   const posts = feed.data?.content ?? [];
 
   return (
-    <div className="container page-shell" style={{ maxWidth: 860 }}>
+    <main className="container page-shell" style={{ maxWidth: 860 }}>
       <div style={{ marginBottom: 22 }}>
         <h1 style={{ margin: 0, fontSize: 22, fontWeight: 600, letterSpacing: '-0.02em' }}>Social</h1>
       </div>
@@ -110,7 +111,7 @@ export function SocialPage({ onNav }: Props) {
           </div>
         )}
       </section>
-    </div>
+    </main>
   );
 }
 
@@ -146,7 +147,7 @@ function PeopleSearchResults({
       {people.map((person) => (
         <Link
           key={person.id}
-          to={`/u/${encodeURIComponent(person.username)}`}
+          to={buildUserHref(person.username)}
           aria-label={person.username}
           style={{
             display: 'inline-flex',
@@ -195,7 +196,13 @@ function UserThumb({ user, size }: { user: UserSummary; size: number }) {
       }}
     >
       {user.avatarUrl ? (
-        <img src={user.avatarUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+        <img
+          src={user.avatarUrl}
+          alt={`${user.username} Avatar`}
+          width={size}
+          height={size}
+          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+        />
       ) : (
         initials
       )}

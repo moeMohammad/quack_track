@@ -41,7 +41,7 @@ describe('ReviewPage', () => {
     expect(await screen.findByText('Shared review body')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Northwind/i })).toHaveAttribute(
       'href',
-      '/media/tv/202/seasons/1/episodes/3#review-review-page-1',
+      '/tv/202-northwind/season/1/episode/3-episode-3#review-review-page-1',
     );
     expect(fetchMock).toHaveBeenCalledWith(
       expect.stringContaining('/api/reviews/review-page-1'),

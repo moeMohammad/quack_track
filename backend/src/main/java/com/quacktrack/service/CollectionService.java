@@ -257,7 +257,8 @@ public class CollectionService {
                 collection.getCreatedAt() == null ? null : collection.getCreatedAt().toString(),
                 collection.getUpdatedAt() == null ? null : collection.getUpdatedAt().toString(),
                 viewerId != null && viewerId.equals(collection.getUserId()),
-                containsRequested
+                containsRequested,
+                collection.getVisibility()
         );
     }
 
@@ -281,7 +282,8 @@ public class CollectionService {
                         .toList(),
                 collection.getCreatedAt() == null ? null : collection.getCreatedAt().toString(),
                 collection.getUpdatedAt() == null ? null : collection.getUpdatedAt().toString(),
-                viewerId != null && viewerId.equals(collection.getUserId())
+                viewerId != null && viewerId.equals(collection.getUserId()),
+                collection.getVisibility()
         );
     }
 

@@ -10,9 +10,10 @@ public record ProfileStatsResponse(
         long completedCount,
         long planningCount,
         long pausedCount,
-        long droppedCount
+        long droppedCount,
+        long reviewsWritten
 ) {
     public static ProfileStatsResponse empty() {
-        return new ProfileStatsResponse(0, 0, 0, null, 0.0, 0, 0, 0, 0, 0);
+        return new ProfileStatsResponse(0, 0, 0, null, 0.0, 0, 0, 0, 0, 0, 0);
     }
 }

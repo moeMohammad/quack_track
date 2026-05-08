@@ -99,7 +99,7 @@ describe('ActivityCard', () => {
 
     renderCard(item);
 
-    expect(screen.getByRole('link', { name: 'Open rev2 profile' })).toHaveAttribute('href', '/u/rev2');
+    expect(screen.getByRole('link', { name: 'Open rev2 profile' })).toHaveAttribute('href', '/user/rev2');
   });
 
   test('renders moderator role tag beside privileged post actors', () => {
@@ -465,7 +465,7 @@ describe('ActivityCard', () => {
     await user.click(screen.getByRole('button', { name: 'Show comments' }));
 
     const mentionLink = await screen.findByRole('link', { name: '@reviewer' });
-    expect(mentionLink).toHaveAttribute('href', '/u/reviewer');
+    expect(mentionLink).toHaveAttribute('href', '/user/reviewer');
     expect(mentionLink).toHaveStyle({ color: 'var(--accent)' });
 
     await waitFor(() => {
@@ -528,7 +528,7 @@ describe('ActivityCard', () => {
       likedByViewer: false,
     });
 
-    await user.click(screen.getByAltText('Northwind'));
+    await user.click(screen.getByAltText('Northwind TV Poster'));
 
     expect(await screen.findByText('Media detail route')).toBeInTheDocument();
     expect(screen.queryByText('Post detail route')).not.toBeInTheDocument();
@@ -618,7 +618,7 @@ describe('ActivityCard', () => {
     expect(screen.getByText(/reviewed Season 1 Episode 3 of/i)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Northwind' })).toHaveAttribute(
       'href',
-      '/media/tv/202/seasons/1/episodes/3#review-review-1',
+      '/tv/202-northwind/season/1/episode/3-episode-3#review-review-1',
     );
   });
 
@@ -647,7 +647,7 @@ describe('ActivityCard', () => {
     expect(screen.getByText(/reviewed Season 2 of/i)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Northwind' })).toHaveAttribute(
       'href',
-      '/media/tv/202?season=2#review-review-2',
+      '/tv/202-northwind?season=2#review-review-2',
     );
   });
 
@@ -742,7 +742,7 @@ describe('ActivityCard', () => {
 
     const renderedDraft = await screen.findByLabelText('Rendered reply draft');
     expect(renderedDraft).toHaveTextContent(/@reviewer\s+Hello/);
-    expect(within(renderedDraft).getByRole('link', { name: '@reviewer' })).toHaveAttribute('href', '/u/reviewer');
+    expect(within(renderedDraft).getByRole('link', { name: '@reviewer' })).toHaveAttribute('href', '/user/reviewer');
     expect(within(renderedDraft).getByText('Hello', { selector: 'strong' })).toBeInTheDocument();
   });
 });
@@ -778,8 +778,9 @@ function renderCardWithRoutes(item: FeedItem) {
         <Routes>
           <Route path="/" element={<ActivityCard item={item} />} />
           <Route path="/posts/:postId" element={<div>Post detail route</div>} />
-          <Route path="/media/:mediaType/:tmdbId" element={<div>Media detail route</div>} />
-          <Route path="/media/:mediaType/:tmdbId/seasons/:seasonNumber/episodes/:episodeNumber" element={<EpisodeReviewRoute />} />
+          <Route path="/movie/:mediaSlug" element={<div>Media detail route</div>} />
+          <Route path="/tv/:mediaSlug" element={<div>Media detail route</div>} />
+          <Route path="/tv/:mediaSlug/season/:seasonNumber/episode/:episodeSlug" element={<EpisodeReviewRoute />} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,

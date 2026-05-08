@@ -84,6 +84,7 @@ public class ReviewService {
                 select
                   r.id, r.target_type, r.season_number, r.episode_number, r.sentiment, r.body,
                   r.created_at, r.updated_at,
+                  coalesce(r.visibility::text, 'public') as visibility,
                   u.id as author_id, u.username as author_username, u.avatar_url as author_avatar, u.role::text as author_role,
                   m.media_type as media_type, m.tmdb_id, m.title, m.poster_path,
                   count(ur.id) filter (where ur.reaction_type::text = 'upvote') as upvote_count,
@@ -218,6 +219,7 @@ public class ReviewService {
                     select
                       r.id, r.target_type, r.season_number, r.episode_number, r.sentiment, r.body,
                       r.created_at, r.updated_at,
+                      coalesce(r.visibility::text, 'public') as visibility,
                       u.id as author_id, u.username as author_username, u.avatar_url as author_avatar, u.role::text as author_role,
                       m.media_type as media_type, m.tmdb_id, m.title, m.poster_path,
                       count(ur.id) filter (where ur.reaction_type::text = 'upvote') as upvote_count,
@@ -267,6 +269,7 @@ public class ReviewService {
                 select
                   r.id, r.target_type, r.season_number, r.episode_number, r.sentiment, r.body,
                   r.created_at, r.updated_at,
+                  coalesce(r.visibility::text, 'public') as visibility,
                   u.id as author_id, u.username as author_username, u.avatar_url as author_avatar, u.role::text as author_role,
                   m.media_type as media_type, m.tmdb_id, m.title, m.poster_path,
                   count(ur.id) filter (where ur.reaction_type::text = 'upvote') as upvote_count,
@@ -330,7 +333,8 @@ public class ReviewService {
                 downvotes,
                 wilsonLowerBound(upvotes, downvotes),
                 rs.getString("viewer_vote"),
-                viewerId != null && viewerId.equals(authorId)
+                viewerId != null && viewerId.equals(authorId),
+                rs.getString("visibility")
         );
     }
 

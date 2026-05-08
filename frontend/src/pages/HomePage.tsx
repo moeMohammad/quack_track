@@ -18,7 +18,9 @@ import {
 } from '../library/queryHooks';
 import type { AiringSoonItem, LibraryEntryDetail } from '../library/api';
 import { timeUntilAir } from '../library/airDates';
-import { tmdbImageUrl } from '../catalog/utils';
+import { mediaImageAlt, tmdbImageDimensions, tmdbImageUrl } from '../catalog/utils';
+import { buildMediaHrefFromTmdb } from '../routing/seoUrls';
+import { Seo } from '../seo/Seo';
 import { posterHatch } from '../utils';
 
 interface Props {
@@ -44,7 +46,13 @@ export function HomePage({ onNav }: Props) {
   const [feedTab, setFeedTab] = useState<FeedTab>('following');
 
   return (
-    <div className="container page-shell">
+    <main className="container page-shell">
+      <Seo
+        title="QuackTrack | Track Movies, TV Shows & Discover What to Watch"
+        description="Track movies and TV shows, discover what to watch next, and follow community reviews on QuackTrack."
+        canonicalPath="/browse"
+        type="website"
+      />
       <div className="home-layout">
         <div>
           <div
@@ -104,7 +112,7 @@ export function HomePage({ onNav }: Props) {
           <InProgressSection username={username} onNav={onNav} />
         </aside>
       </div>
-    </div>
+    </main>
   );
 }
 
@@ -296,10 +304,11 @@ function AiringSoonSection({ username }: { username: string }) {
 
 function AiringCard({ item }: { item: AiringSoonItem }) {
   const posterUrl = tmdbImageUrl(item.posterPath, 'w342');
+  const posterDimensions = tmdbImageDimensions('w342', 'poster');
   const hue = 210;
   return (
     <Link
-      to={`/media/${item.mediaType}/${item.tmdbId}`}
+      to={buildMediaHrefFromTmdb(item.mediaType, item.tmdbId, item.title)}
       style={{ textDecoration: 'none', color: 'inherit', display: 'block' }}
       title={item.title}
     >
@@ -316,7 +325,9 @@ function AiringCard({ item }: { item: AiringSoonItem }) {
         {posterUrl && (
           <img
             src={posterUrl}
-            alt={item.title}
+            alt={mediaImageAlt(item.title, item.mediaType)}
+            width={posterDimensions.width}
+            height={posterDimensions.height}
             style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
           />
         )}
@@ -511,6 +522,7 @@ function InProgressCard({
   const [hovered, setHovered] = useState(false);
   const touchControlsVisible = useMediaQuery('(max-width: 640px), (hover: none), (pointer: coarse)');
   const posterUrl = tmdbImageUrl(entry.posterPath, 'w342');
+  const posterDimensions = tmdbImageDimensions('w342', 'poster');
   const hue = entry.mediaType === 'movie' ? 24 : 210;
   const activeRewatch = mode === 'rewatch' ? entry.activeRewatch : null;
   const markNext = useMarkNextEpisode(entry.mediaType, entry.tmdbId);
@@ -603,7 +615,7 @@ function InProgressCard({
 
   return (
     <Link
-      to={`/media/${entry.mediaType}/${entry.tmdbId}`}
+      to={buildMediaHrefFromTmdb(entry.mediaType, entry.tmdbId, entry.title)}
       style={{ textDecoration: 'none', color: 'inherit', display: 'block' }}
       title={entry.title}
       onMouseEnter={() => setHovered(true)}
@@ -622,7 +634,9 @@ function InProgressCard({
         {posterUrl && (
           <img
             src={posterUrl}
-            alt={entry.title}
+            alt={mediaImageAlt(entry.title, entry.mediaType)}
+            width={posterDimensions.width}
+            height={posterDimensions.height}
             style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
           />
         )}

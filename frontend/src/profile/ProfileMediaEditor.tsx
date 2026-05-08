@@ -185,7 +185,9 @@ export function ProfileMediaEditor({ slot, sourceUrl, saving, error, onCancel, o
           >
             <img
               src={sourceUrl}
-              alt=""
+              alt={`Selected profile ${slot} preview`}
+              width={config.previewWidth}
+              height={config.previewHeight}
               onLoad={(event) =>
                 setNaturalSize({
                   width: event.currentTarget.naturalWidth,

@@ -1,0 +1,347 @@
+import { render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { HelmetProvider } from 'react-helmet-async';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { afterEach, describe, expect, test, vi } from 'vitest';
+import { CollectionPage } from '../collections/CollectionPage';
+import { BrowsePage } from '../pages/BrowsePage';
+import { MediaPage } from '../pages/MediaPage';
+import { ProfilePage } from '../pages/ProfilePage';
+import { ReviewPage } from '../pages/ReviewPage';
+
+const fetchMock = vi.fn<typeof fetch>();
+
+describe('route metadata', () => {
+  afterEach(() => {
+    fetchMock.mockReset();
+    vi.unstubAllGlobals();
+  });
+
+  test('browse page sets homepage title and social metadata', async () => {
+    mockApi();
+    renderAt('/browse', <Route path="/browse" element={<BrowsePage />} />);
+
+    expect(await screen.findByText('The Quiet Hour')).toBeInTheDocument();
+    expect(screen.getByRole('main')).toHaveAttribute('aria-busy', 'false');
+    expect(document.title).toBe('QuackTrack | Track Movies, TV Shows & Discover What to Watch');
+    expect(meta('description')).toBe('Track movies and TV shows, discover what to watch next, and follow community reviews on QuackTrack.');
+    expect(meta('robots')).toBe('index,follow');
+    expect(property('og:title')).toBe('QuackTrack | Track Movies, TV Shows & Discover What to Watch');
+    expect(meta('twitter:card')).toBe('summary');
+  });
+
+  test('media detail page sets title, description, image, and twitter metadata', async () => {
+    mockApi();
+    renderAt('/movie/101-the-quiet-hour', <Route path="/movie/:mediaSlug" element={<MediaPage mediaTypeOverride="movie" />} />);
+
+    expect(await screen.findByRole('heading', { name: 'The Quiet Hour' })).toBeInTheDocument();
+    expect(document.title).toBe('The Quiet Hour (2024) - Cast, Reviews & Watchlist | QuackTrack');
+    expect(meta('description')).toBe('A precise mystery.');
+    expect(property('og:image')).toBe('https://image.tmdb.org/t/p/w500/quiet.jpg');
+    expect(meta('twitter:image')).toBe('https://image.tmdb.org/t/p/w500/quiet.jpg');
+    const schemas = jsonLdScripts();
+    expect(schemas.some((schema) => schema['@type'] === 'Movie' && schema.aggregateRating?.ratingValue === 8.6)).toBe(true);
+    expect(schemas.some((schema) => schema['@type'] === 'BreadcrumbList')).toBe(true);
+  });
+
+  test('profile page sets profile title and avatar image metadata', async () => {
+    mockApi();
+    renderAt('/user/Duck%20Fan', <Route path="/user/:username" element={<ProfilePage onNav={() => {}} username="Duck Fan" />} />);
+
+    expect(await screen.findByRole('heading', { name: 'Duck Fan' })).toBeInTheDocument();
+    expect(document.title).toBe("Duck Fan's Movie & TV Profile | QuackTrack");
+    expect(property('og:image')).toBe('https://cdn.quacktrack.test/duck.webp');
+  });
+
+  test('thin profile page sets noindex robots metadata', async () => {
+    mockApi();
+    renderAt('/user/Thin%20Fan', <Route path="/user/:username" element={<ProfilePage onNav={() => {}} username="Thin Fan" />} />);
+
+    expect(await screen.findByRole('heading', { name: 'Thin Fan' })).toBeInTheDocument();
+    expect(meta('robots')).toBe('noindex,follow');
+  });
+
+  test('review tab pagination beyond page five sets noindex robots metadata', async () => {
+    mockApi();
+    renderAt(
+      '/user/Duck%20Fan/reviews?page=6',
+      <Route path="/user/:username/:tab" element={<ProfilePage onNav={() => {}} username="Duck Fan" tab="reviews" />} />,
+    );
+
+    expect(await screen.findByRole('heading', { name: 'Duck Fan' })).toBeInTheDocument();
+    expect(meta('robots')).toBe('noindex,follow');
+    expect(canonical()).toMatch(/\/user\/Duck%20Fan\/reviews$/);
+  });
+
+  test('restricted collection page sets noindex robots metadata', async () => {
+    mockApi();
+    renderAt(
+      '/user/Duck%20Fan/collection/private-list',
+      <Route path="/user/:username/collection/:collectionSlug" element={<CollectionPage />} />,
+    );
+
+    expect(await screen.findByRole('heading', { name: 'Private List' })).toBeInTheDocument();
+    expect(meta('robots')).toBe('noindex,follow');
+  });
+
+  test('review page sets review title and media image metadata', async () => {
+    mockApi();
+    renderAt('/reviews/review-1', <Route path="/reviews/:reviewId" element={<ReviewPage />} />);
+
+    expect(await screen.findByText('Shared review body')).toBeInTheDocument();
+    expect(document.title).toBe("Duck Fan's Review of The Quiet Hour | QuackTrack");
+    expect(meta('description')).toBe('Shared review body');
+    expect(property('og:image')).toBe('https://image.tmdb.org/t/p/w500/quiet.jpg');
+    const schemas = jsonLdScripts();
+    expect(schemas.some((schema) => schema['@type'] === 'Movie' && schema.review?.['@type'] === 'Review')).toBe(true);
+  });
+
+  test('restricted review page sets noindex robots metadata', async () => {
+    mockApi();
+    renderAt('/reviews/private-review', <Route path="/reviews/:reviewId" element={<ReviewPage />} />);
+
+    expect(await screen.findByText('Private review body')).toBeInTheDocument();
+    expect(meta('robots')).toBe('noindex,follow');
+  });
+});
+
+function renderAt(route: string, childRoute: React.ReactElement) {
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
+    },
+  });
+
+  return render(
+    <HelmetProvider>
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={[route]}>
+          <Routes>{childRoute}</Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    </HelmetProvider>,
+  );
+}
+
+function meta(name: string) {
+  return document.head.querySelector(`meta[name="${name}"]`)?.getAttribute('content') ?? null;
+}
+
+function property(name: string) {
+  return document.head.querySelector(`meta[property="${name}"]`)?.getAttribute('content') ?? null;
+}
+
+function canonical() {
+  return document.head.querySelector('link[rel="canonical"]')?.getAttribute('href') ?? null;
+}
+
+function jsonLdScripts() {
+  return Array.from(document.head.querySelectorAll('script[type="application/ld+json"]')).map((script) =>
+    JSON.parse(script.textContent || '{}'),
+  );
+}
+
+function mockApi() {
+  vi.stubGlobal('fetch', fetchMock);
+  fetchMock.mockImplementation(async (input) => {
+    const url = new URL(String(input), 'http://localhost:3000');
+    if (url.pathname === '/api/recommendations/browse') {
+      return json({ recommendedForYou: [], peopleYouFollowWatched: [] });
+    }
+    if (url.pathname === '/api/media/trending' || url.pathname === '/api/media/discover') {
+      return json({
+        content: [
+          {
+            id: 101,
+            mediaType: 'movie',
+            title: 'The Quiet Hour',
+            releaseYear: 2024,
+            posterPath: '/quiet.jpg',
+            backdropPath: '/quiet-bg.jpg',
+            genreNames: ['Mystery'],
+          },
+        ],
+        page: 1,
+        size: 20,
+        totalElements: 1,
+        totalPages: 1,
+        last: true,
+      });
+    }
+    if (url.pathname === '/api/media/movie/101') {
+      return json({
+        id: 101,
+        mediaType: 'movie',
+        title: 'The Quiet Hour',
+        releaseYear: 2024,
+        originalTitle: 'The Quiet Hour',
+        overview: 'A precise mystery.',
+        status: 'Released',
+        genres: ['Mystery'],
+        runtime: 102,
+        seasonCount: null,
+        episodeCount: null,
+        networkOrStudio: 'QuackTrack Studios',
+        country: 'US',
+        certification: 'PG-13',
+        posterPath: '/quiet.jpg',
+        backdropPath: '/quiet-bg.jpg',
+        rating10: 7.7,
+        communityScore100: 77,
+        voteCount: 400,
+        communityRating10: 8.6,
+        communityRatingCount: 9,
+        cast: [],
+        tags: [],
+        seasons: [],
+      });
+    }
+    if (url.pathname === '/api/library/movie/101') {
+      return new Response('', { status: 404 });
+    }
+    if (url.pathname === '/api/media/movie/101/reviews') {
+      return json({ content: [], page: 0, size: 20, totalElements: 0, totalPages: 0, last: true });
+    }
+    if (url.pathname === '/api/users/Duck%20Fan' || url.pathname === '/api/users/Duck Fan') {
+      return json({
+        id: 'user-1',
+        username: 'Duck Fan',
+        role: 'user',
+        bio: 'Keeps a careful watchlist.',
+        avatarUrl: 'https://cdn.quacktrack.test/duck.webp',
+        bannerUrl: null,
+        verified: true,
+        joinedAt: '2026-01-01T00:00:00Z',
+        followersCount: 12,
+        followingCount: 5,
+        followedByViewer: false,
+        isSelf: false,
+        stats: {
+          totalMovies: 2,
+          totalShows: 4,
+          episodesWatched: 31,
+          averageRating: 8.2,
+          hoursWatched: 2.5,
+          rewatches: 1,
+          favoriteCount: 5,
+          reviewsWritten: 2,
+          followers: 12,
+          following: 5,
+        },
+        visibility: 'public',
+      });
+    }
+    if (url.pathname === '/api/users/Thin%20Fan' || url.pathname === '/api/users/Thin Fan') {
+      return json({
+        id: 'user-2',
+        username: 'Thin Fan',
+        role: 'user',
+        bio: null,
+        avatarUrl: null,
+        bannerUrl: null,
+        verified: false,
+        joinedAt: '2026-01-01T00:00:00Z',
+        createdAt: '2026-01-01T00:00:00Z',
+        followersCount: 0,
+        followingCount: 0,
+        followedByViewer: false,
+        isSelf: false,
+        stats: {
+          totalMovies: 2,
+          totalShows: 2,
+          episodesWatched: 0,
+          meanScore: null,
+          daysWatched: 0,
+          watchingCount: 0,
+          completedCount: 0,
+          planningCount: 4,
+          pausedCount: 0,
+          droppedCount: 0,
+          reviewsWritten: 1,
+        },
+        visibility: 'public',
+      });
+    }
+    if (url.pathname === '/api/users/Duck%20Fan/reviews' || url.pathname === '/api/users/Duck Fan/reviews') {
+      return json({ content: [], page: 0, size: 20, totalElements: 0, totalPages: 0, last: true });
+    }
+    if (
+      url.pathname === '/api/users/Duck%20Fan/collections/private-list' ||
+      url.pathname === '/api/users/Duck Fan/collections/private-list'
+    ) {
+      return json({
+        id: 'collection-1',
+        owner: { id: 'user-1', username: 'Duck Fan', avatarUrl: 'https://cdn.quacktrack.test/duck.webp', role: 'user' },
+        name: 'Private List',
+        slug: 'private-list',
+        description: 'Friends only picks.',
+        itemCount: 1,
+        items: [
+          {
+            id: 'collection-item-1',
+            mediaType: 'movie',
+            tmdbId: 101,
+            title: 'The Quiet Hour',
+            releaseYear: 2024,
+            posterPath: '/quiet.jpg',
+            backdropPath: null,
+            position: 0,
+            addedAt: '2026-02-01T00:00:00Z',
+          },
+        ],
+        createdAt: '2026-02-01T00:00:00Z',
+        updatedAt: '2026-02-02T00:00:00Z',
+        ownedByViewer: false,
+        visibility: 'friends_only',
+      });
+    }
+    if (url.pathname === '/api/reviews/review-1') {
+      return json({
+        id: 'review-1',
+        author: { id: 'user-1', username: 'Duck Fan', avatarUrl: null, role: 'user' },
+        media: { mediaType: 'movie', tmdbId: 101, title: 'The Quiet Hour', posterPath: '/quiet.jpg' },
+        targetType: 'media',
+        seasonNumber: null,
+        episodeNumber: null,
+        sentiment: 'good',
+        body: 'Shared review body',
+        createdAt: '2026-02-01T00:00:00Z',
+        updatedAt: '2026-02-02T00:00:00Z',
+        upvoteCount: 8,
+        downvoteCount: 1,
+        rankingScore: 0.72,
+        viewerVote: null,
+        ownedByViewer: false,
+        visibility: 'public',
+      });
+    }
+    if (url.pathname === '/api/reviews/private-review') {
+      return json({
+        id: 'private-review',
+        author: { id: 'user-1', username: 'Duck Fan', avatarUrl: null, role: 'user' },
+        media: { mediaType: 'movie', tmdbId: 101, title: 'The Quiet Hour', posterPath: '/quiet.jpg' },
+        targetType: 'media',
+        seasonNumber: null,
+        episodeNumber: null,
+        sentiment: 'good',
+        body: 'Private review body',
+        createdAt: '2026-02-01T00:00:00Z',
+        updatedAt: '2026-02-02T00:00:00Z',
+        upvoteCount: 0,
+        downvoteCount: 0,
+        rankingScore: 0,
+        viewerVote: null,
+        ownedByViewer: false,
+        visibility: 'private',
+      });
+    }
+    if (url.pathname === '/api/auth/me') {
+      return new Response('', { status: 401 });
+    }
+    return new Response('Not found', { status: 404 });
+  });
+}
+
+function json(body: unknown) {
+  return Response.json(body);
+}

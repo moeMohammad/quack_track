@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import type { NavFn } from '../types';
 import type { PagedResponse, MediaReview } from '../types';
 import { MarkdownContent } from '../components/MarkdownContent';
@@ -26,7 +26,8 @@ import {
   useUserLibrary,
 } from '../library/queryHooks';
 import type { LibraryEntryDetail, LibrarySeasonSummary, LibraryStatus } from '../library/api';
-import { tmdbImageUrl } from '../catalog/utils';
+import { mediaImageAlt, tmdbImageDimensions, tmdbImageUrl } from '../catalog/utils';
+import { buildMediaHrefFromTmdb, buildUserHref } from '../routing/seoUrls';
 import { ReviewCard } from '../reviews/ReviewSection';
 import { useUserReviews } from '../reviews/queryHooks';
 import { posterHatch } from '../utils';
@@ -39,6 +40,9 @@ import {
 } from '../profile/api';
 import { ProfileMediaEditor } from '../profile/ProfileMediaEditor';
 import { CollectionsTab } from '../collections/CollectionsTab';
+import { Seo } from '../seo/Seo';
+import { profileRobots, reviewPageRobots } from '../seo/robots';
+import { plainTextSummary, profileSeoTitle } from '../seo/utils';
 
 const BIO_MAX_LENGTH = 280;
 const ACCEPTED_PROFILE_MEDIA_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
@@ -79,10 +83,11 @@ interface Props {
 
 export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const tab: ProfileTab = tabProp && PROFILE_TABS.includes(tabProp) ? tabProp : 'overview';
   const setTab = (next: ProfileTab) => {
-    const base = username ? `/u/${encodeURIComponent(username)}` : '/profile';
+    const base = username ? buildUserHref(username) : '/profile';
     navigate(next === 'overview' ? base : `${base}/${next}`);
   };
   const me = useMe();
@@ -241,7 +246,9 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
         <img
           className="profile-avatar-media"
           src={user.avatarUrl}
-          alt={displayName}
+          alt={`${displayName} Avatar`}
+          width={132}
+          height={132}
         />
       ) : (
         <div
@@ -254,9 +261,31 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
     </>
   );
 
+  const profileTitle = tab === 'reviews' ? `${displayName}'s Reviews | QuackTrack` : profileSeoTitle(displayName);
+  const loggedTitles = profile ? profile.stats.totalMovies + profile.stats.totalShows : 0;
+  const profileDescription = plainTextSummary(
+    user?.bio,
+    tab === 'reviews' && profile
+      ? `${displayName} has written ${profile.stats.reviewsWritten} movie and TV reviews on QuackTrack.`
+      : `${displayName} tracks ${loggedTitles} movies and TV shows on QuackTrack.`,
+  );
+  const reviewPageParam = Number.parseInt(searchParams.get('page') ?? '1', 10);
+  const reviewPageNumber = Number.isFinite(reviewPageParam) ? Math.max(1, reviewPageParam) : 1;
+  const robots = profile ? reviewPageRobots(tab === 'reviews' ? reviewPageNumber : 1, profileRobots(profile)) : undefined;
+  const profileBasePath = username && user ? buildUserHref(user.username) : '/profile';
+  const canonicalPath = username && tab !== 'overview' ? `${profileBasePath}/${tab}` : profileBasePath;
 
   return (
-    <div>
+    <main>
+      {user && (
+        <Seo
+          title={profileTitle}
+          description={profileDescription}
+          canonicalPath={canonicalPath}
+          imageUrl={user.avatarUrl}
+          robots={robots}
+        />
+      )}
       <div
         style={{
           height: 220,
@@ -279,7 +308,9 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
         {user?.bannerUrl && (
           <img
             src={user.bannerUrl}
-            alt=""
+            alt={`${displayName} Banner`}
+            width={1600}
+            height={450}
             style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }}
           />
         )}
@@ -421,7 +452,7 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
           onSave={saveProfileMedia}
         />
       )}
-    </div>
+    </main>
   );
 }
 
@@ -885,17 +916,27 @@ export function ShowListTab({
 }) {
   const [filter, setFilter] = useState<ShowListFilter>('all');
   const [view, setView] = useState<ShowListView>('grid');
+  const [filterPending, startFilterTransition] = useTransition();
+  const deferredFilter = useDeferredValue(filter);
   const phoneGridOnly = useMediaQuery('(max-width: 640px)');
   const effectiveView = phoneGridOnly ? 'grid' : view;
   const query = useUserLibrary(username, { mediaType: moviesOnly ? 'movie' : 'tv' });
   const entries = query.data ?? EMPTY_LIBRARY_ENTRIES;
-  const filtered = filter === 'all' ? entries : entries.filter((e) => e.status === filter);
+  const filtered = useMemo(
+    () => (deferredFilter === 'all' ? entries : entries.filter((e) => e.status === deferredFilter)),
+    [deferredFilter, entries],
+  );
 
   const counts = useMemo(() => {
     const map = new Map<ShowListFilter, number>();
     map.set('all', entries.length);
     for (const status of GROUP_ORDER) {
-      map.set(status, entries.filter((e) => e.status === status).length);
+      map.set(status, 0);
+    }
+    for (const entry of entries) {
+      if (entry.status) {
+        map.set(entry.status, (map.get(entry.status) ?? 0) + 1);
+      }
     }
     return map;
   }, [entries]);
@@ -910,6 +951,9 @@ export function ShowListTab({
     }
     return byStatus;
   }, [filtered]);
+  const changeFilter = (next: ShowListFilter) => {
+    startFilterTransition(() => setFilter(next));
+  };
 
   if (query.isLoading) {
     return (
@@ -928,8 +972,8 @@ export function ShowListTab({
 
   return (
     <div className="profile-split-layout">
-      <aside>
-        <div className="profile-side-nav">
+      <aside aria-label={moviesOnly ? 'Movie list filters' : 'Show list filters'}>
+        <nav className="profile-side-nav" aria-label={moviesOnly ? 'Movie list filters' : 'Show list filters'}>
           <div>
             <div
               style={{
@@ -949,7 +993,8 @@ export function ShowListTab({
                 <button
                   key={s.id}
                   type="button"
-                  onClick={() => setFilter(s.id)}
+                  onClick={() => changeFilter(s.id)}
+                  aria-pressed={filter === s.id}
                   style={{
                     display: 'flex',
                     justifyContent: 'space-between',
@@ -983,10 +1028,10 @@ export function ShowListTab({
               ))}
             </div>
           </div>
-        </div>
+        </nav>
       </aside>
 
-      <div>
+      <div aria-busy={filterPending || filter !== deferredFilter}>
         <div
           style={{
             display: 'flex',
@@ -1222,7 +1267,7 @@ function LibraryListRow({
         <td style={{ padding: '10px 14px', display: 'flex', alignItems: 'center', gap: 10 }}>
           <PosterThumb entry={entry} />
           <Link
-            to={`/media/${entry.mediaType}/${entry.tmdbId}`}
+            to={buildMediaHrefFromTmdb(entry.mediaType, entry.tmdbId, entry.title)}
             style={{ fontWeight: 500, color: 'inherit', textDecoration: 'none' }}
             onClick={(e) => e.stopPropagation()}
           >
@@ -1490,6 +1535,7 @@ function SeasonBreakdown({ seasons }: { seasons: LibrarySeasonSummary[] }) {
 
 function PosterThumb({ entry }: { entry: LibraryEntryDetail }) {
   const posterUrl = tmdbImageUrl(entry.posterPath, 'w92');
+  const posterDimensions = tmdbImageDimensions('w92', 'poster');
   const hue = entry.mediaType === 'movie' ? 24 : 210;
   return (
     <div
@@ -1506,7 +1552,9 @@ function PosterThumb({ entry }: { entry: LibraryEntryDetail }) {
       {posterUrl && (
         <img
           src={posterUrl}
-          alt={entry.title}
+          alt={mediaImageAlt(entry.title, entry.mediaType)}
+          width={posterDimensions.width}
+          height={posterDimensions.height}
           style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
         />
       )}
@@ -1542,6 +1590,7 @@ function LibraryPoster({
   canMarkNext?: boolean;
 }) {
   const posterUrl = tmdbImageUrl(entry.posterPath, 'w342');
+  const posterDimensions = tmdbImageDimensions('w342', 'poster');
   const hue = entry.mediaType === 'movie' ? 24 : 210;
   const [hovered, setHovered] = useState(false);
   const touchControlsVisible = useMediaQuery('(max-width: 640px), (hover: none), (pointer: coarse)');
@@ -1588,7 +1637,7 @@ function LibraryPoster({
 
   return (
     <Link
-      to={`/media/${entry.mediaType}/${entry.tmdbId}`}
+      to={buildMediaHrefFromTmdb(entry.mediaType, entry.tmdbId, entry.title)}
       style={{ textDecoration: 'none', color: 'inherit', display: 'block' }}
       title={entry.title}
       onMouseEnter={() => setHovered(true)}
@@ -1607,7 +1656,9 @@ function LibraryPoster({
         {posterUrl && (
           <img
             src={posterUrl}
-            alt={entry.title}
+            alt={mediaImageAlt(entry.title, entry.mediaType)}
+            width={posterDimensions.width}
+            height={posterDimensions.height}
             style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
           />
         )}
@@ -2038,7 +2089,7 @@ function ProfileSocialTile({ user }: { user: UserSummary }) {
 
   return (
     <Link
-      to={`/u/${encodeURIComponent(user.username)}`}
+      to={buildUserHref(user.username)}
       title={user.username}
       aria-label={user.username}
       onMouseEnter={() => setHovered(true)}
@@ -2061,7 +2112,13 @@ function ProfileSocialTile({ user }: { user: UserSummary }) {
       }}
     >
       {user.avatarUrl ? (
-        <img src={user.avatarUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+        <img
+          src={user.avatarUrl}
+          alt={`${user.username} Avatar`}
+          width={100}
+          height={100}
+          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+        />
       ) : (
         initials
       )}

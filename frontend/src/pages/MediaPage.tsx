@@ -1,10 +1,12 @@
-import { useMemo, useState } from 'react';
-import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMediaDetail, useSeasonEpisodes } from '../catalog/queryHooks';
 import {
   formatRating10,
   getPersonHref,
   isMediaType,
+  mediaImageAlt,
+  tmdbImageDimensions,
   tmdbImageUrl,
 } from '../catalog/utils';
 import { Avatar } from '../components/Avatar';
@@ -30,6 +32,11 @@ import type { LibraryStatus } from '../library/api';
 import type { MediaType } from '../types';
 import { CollectionPickerDialog } from '../collections/CollectionPickerDialog';
 import { ShareDialog } from '../moderation/ShareDialog';
+import { buildMediaHrefFromTmdb, buildTvEpisodeHref, parseIdSlug } from '../routing/seoUrls';
+import { JsonLd } from '../seo/JsonLd';
+import { buildBreadcrumbJsonLd, buildMediaJsonLd } from '../seo/jsonLd';
+import { Seo } from '../seo/Seo';
+import { mediaSeoTitle, plainTextSummary } from '../seo/utils';
 
 const STATUS_OPTIONS: Array<{ value: LibraryStatus; label: string }> = [
   { value: 'watching', label: 'Watching' },
@@ -55,12 +62,18 @@ function formatStartedDate(value: string | null | undefined): string {
   });
 }
 
-export function MediaPage() {
+interface MediaPageProps {
+  mediaTypeOverride?: MediaType;
+}
+
+export function MediaPage({ mediaTypeOverride }: MediaPageProps = {}) {
   const params = useParams();
   const location = useLocation();
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const mediaType = isMediaType(params.mediaType) ? params.mediaType : null;
-  const tmdbId = params.tmdbId ? Number(params.tmdbId) : null;
+  const mediaType = mediaTypeOverride ?? (isMediaType(params.mediaType) ? params.mediaType : null);
+  const parsedMediaSlug = parseIdSlug(params.mediaSlug ?? params.tmdbId);
+  const tmdbId = parsedMediaSlug?.id ?? null;
   const seasonParam = searchParams.get('season');
 
   const me = useMe();
@@ -120,6 +133,18 @@ export function MediaPage() {
     selectedSeason ?? 0,
   );
 
+  useEffect(() => {
+    if (!detail || !mediaType || !tmdbId) {
+      return;
+    }
+    const canonicalPath = buildMediaHrefFromTmdb(mediaType, tmdbId, detail.title);
+    const current = `${location.pathname}${location.search}${location.hash}`;
+    const canonical = `${canonicalPath}${location.search}${location.hash}`;
+    if (current !== canonical) {
+      navigate(canonical, { replace: true });
+    }
+  }, [detail, location.hash, location.pathname, location.search, mediaType, navigate, tmdbId]);
+
   const watchedSet = useMemo(() => {
     const out = new Set<number>();
     (progressQuery.data?.episodes || []).forEach((e) => {
@@ -138,6 +163,9 @@ export function MediaPage() {
 
   const backdropUrl = tmdbImageUrl(detail?.backdropPath, 'w780');
   const posterUrl = tmdbImageUrl(detail?.posterPath, 'w500');
+  const backdropDimensions = tmdbImageDimensions('w780', 'backdrop');
+  const posterDimensions = tmdbImageDimensions('w500', 'poster');
+  const episodeStillDimensions = tmdbImageDimensions('w342', 'backdrop');
 
   if (!mediaType || !tmdbId) {
     return <InvalidState title="That media page doesn't exist." />;
@@ -259,9 +287,30 @@ export function MediaPage() {
   const handleShare = () => {
     setShareDialogOpen(true);
   };
+  const seoTitle = mediaSeoTitle(detail.title, detail.releaseYear);
+  const seoDescription = plainTextSummary(
+    detail.overview,
+    `Track ${detail.title} on QuackTrack. View cast, ratings, community reviews, and watchlist details.`,
+  );
+  const seoImageUrl = posterUrl ?? backdropUrl;
+  const canonicalPath = buildMediaHrefFromTmdb(mediaType, tmdbId, detail.title);
+  const mediaJsonLd = buildMediaJsonLd(detail, { canonicalPath, imageUrl: seoImageUrl });
+  const breadcrumbJsonLd = buildBreadcrumbJsonLd([
+    { name: 'Home', path: '/browse' },
+    { name: isTv ? 'TV Shows' : 'Movies', path: `/browse?format=${mediaType}` },
+    ...(detail.genres[0] ? [{ name: detail.genres[0], path: `/browse?genre=${encodeURIComponent(detail.genres[0])}` }] : []),
+    { name: detail.title, path: canonicalPath },
+  ]);
 
   return (
-    <div>
+    <main>
+      <Seo
+        title={seoTitle}
+        description={seoDescription}
+        canonicalPath={canonicalPath}
+        imageUrl={seoImageUrl}
+      />
+      <JsonLd items={[mediaJsonLd, breadcrumbJsonLd]} />
       <div
         style={{
           position: 'relative',
@@ -274,7 +323,9 @@ export function MediaPage() {
         {backdropUrl ? (
           <img
             src={backdropUrl}
-            alt={detail.title}
+            alt={mediaImageAlt(detail.title, mediaType, 'backdrop')}
+            width={backdropDimensions.width}
+            height={backdropDimensions.height}
             style={{
               position: 'absolute',
               inset: 0,
@@ -320,7 +371,9 @@ export function MediaPage() {
                 {posterUrl ? (
                   <img
                     src={posterUrl}
-                    alt={detail.title}
+                    alt={mediaImageAlt(detail.title, mediaType)}
+                    width={posterDimensions.width}
+                    height={posterDimensions.height}
                     style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
                   />
                 ) : (
@@ -468,7 +521,7 @@ export function MediaPage() {
             </div>
           </aside>
 
-          <main style={{ minWidth: 0 }}>
+          <div style={{ minWidth: 0 }}>
             <div style={{ marginTop: 32, marginBottom: 28 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10, flexWrap: 'wrap' }}>
                 <span className="pill pill-accent">{detail.mediaType.toUpperCase()}</span>
@@ -918,7 +971,13 @@ export function MediaPage() {
                           {String(episode.episodeNumber).padStart(2, '0')}
                         </div>
                         <Link
-                          to={`/media/tv/${tmdbId}/seasons/${selectedSeason}/episodes/${episode.episodeNumber}`}
+                          to={buildTvEpisodeHref(
+                            tmdbId,
+                            detail.title,
+                            selectedSeason as number,
+                            episode.episodeNumber,
+                            episode.title,
+                          )}
                           style={{
                             width: 92,
                             height: 52,
@@ -934,14 +993,22 @@ export function MediaPage() {
                           {episode.stillPath ? (
                             <img
                               src={tmdbImageUrl(episode.stillPath, 'w342') || undefined}
-                              alt={episode.title}
+                              alt={mediaImageAlt(episode.title, 'tv', 'still')}
+                              width={episodeStillDimensions.width}
+                              height={episodeStillDimensions.height}
                               style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
                             />
                           ) : null}
                         </Link>
                         <div style={{ flex: 1, minWidth: 0 }}>
                           <Link
-                            to={`/media/tv/${tmdbId}/seasons/${selectedSeason}/episodes/${episode.episodeNumber}`}
+                            to={buildTvEpisodeHref(
+                              tmdbId,
+                              detail.title,
+                              selectedSeason as number,
+                              episode.episodeNumber,
+                              episode.title,
+                            )}
                             style={{
                               fontSize: 14,
                               fontWeight: 600,
@@ -1035,7 +1102,7 @@ export function MediaPage() {
               targetType="media"
               title={isTv ? 'Show reviews' : 'Movie reviews'}
             />
-          </main>
+          </div>
         </div>
       </div>
       {loggedIn && (
@@ -1055,7 +1122,7 @@ export function MediaPage() {
           onClose={() => setShareDialogOpen(false)}
         />
       )}
-    </div>
+    </main>
   );
 }
 
@@ -1112,20 +1179,16 @@ function MetricCard({ label, value, accent = false }: { label: string; value: st
 }
 
 function InvalidState({ title }: { title: string }) {
-  return (
-    <div className="container page-shell">
-      <CenteredState title={title} description="Try browsing the catalog again from the navigation bar." />
-    </div>
-  );
+  return <CenteredState title={title} description="Try browsing the catalog again from the navigation bar." />;
 }
 
 function CenteredState({ title, description }: { title: string; description: string }) {
   return (
-    <div className="container page-shell">
+    <main className="container page-shell">
       <div className="card" style={{ padding: 28, maxWidth: 640, margin: '0 auto', textAlign: 'center' }}>
         <h1 style={{ margin: 0, fontSize: 28, letterSpacing: '-0.02em' }}>{title}</h1>
         <p style={{ margin: '10px 0 0', color: 'var(--text-dim)', lineHeight: 1.6 }}>{description}</p>
       </div>
-    </div>
+    </main>
   );
 }

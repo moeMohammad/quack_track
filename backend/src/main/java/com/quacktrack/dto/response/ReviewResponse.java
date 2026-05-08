@@ -20,6 +20,10 @@ public record ReviewResponse(
         long downvoteCount,
         double rankingScore,
         String viewerVote,
-        boolean ownedByViewer
+        boolean ownedByViewer,
+        String visibility
 ) {
+    public ReviewResponse {
+        visibility = visibility == null || visibility.isBlank() ? "public" : visibility;
+    }
 }

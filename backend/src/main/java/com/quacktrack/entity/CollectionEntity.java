@@ -32,6 +32,9 @@ public class CollectionEntity {
     @Column
     private String description;
 
+    @Column(name = "visibility", insertable = false, updatable = false)
+    private String visibility = "public";
+
     @Column(name = "created_at", nullable = false)
     private OffsetDateTime createdAt;
 
@@ -75,6 +78,7 @@ public class CollectionEntity {
     public String getName() { return name; }
     public String getSlug() { return slug; }
     public String getDescription() { return description; }
+    public String getVisibility() { return visibility == null || visibility.isBlank() ? "public" : visibility; }
     public OffsetDateTime getCreatedAt() { return createdAt; }
     public OffsetDateTime getUpdatedAt() { return updatedAt; }
 }

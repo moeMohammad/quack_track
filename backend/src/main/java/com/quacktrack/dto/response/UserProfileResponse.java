@@ -16,9 +16,11 @@ public record UserProfileResponse(
         long followingCount,
         boolean isFollowing,
         boolean isSelf,
-        ProfileStatsResponse stats
+        ProfileStatsResponse stats,
+        String visibility
 ) {
     public UserProfileResponse {
         role = role == null || role.isBlank() ? "user" : role;
+        visibility = visibility == null || visibility.isBlank() ? "public" : visibility;
     }
 }

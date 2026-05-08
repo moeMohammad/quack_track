@@ -4,10 +4,12 @@ import type { MediaSearchResult, NavFn, PageId, Theme } from '../types';
 import { useCatalogSearch } from '../catalog/queryHooks';
 import {
   formatRating10,
+  mediaImageAlt,
   searchResultHref,
   searchResultLabel,
   searchResultMeta,
   searchResultPosterStyle,
+  tmdbImageDimensions,
   tmdbImageUrl,
 } from '../catalog/utils';
 import { useLogout, useMe } from '../auth/queryHooks';
@@ -525,6 +527,7 @@ function NavbarSearch({
 
           {results.map((result) => {
             const imageUrl = tmdbImageUrl(result.posterPath, 'w185');
+            const imageDimensions = tmdbImageDimensions('w185', 'poster');
 
             return (
               <button
@@ -554,7 +557,9 @@ function NavbarSearch({
                   {imageUrl ? (
                     <img
                       src={imageUrl}
-                      alt={searchResultLabel(result)}
+                      alt={mediaImageAlt(searchResultLabel(result), result.mediaType)}
+                      width={imageDimensions.width}
+                      height={imageDimensions.height}
                       style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
                     />
                   ) : null}

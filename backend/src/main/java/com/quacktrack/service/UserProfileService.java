@@ -129,7 +129,8 @@ public class UserProfileService {
                 following,
                 isFollowing,
                 isSelf,
-                stats
+                stats,
+                user.getProfileVisibility()
         );
     }
 }

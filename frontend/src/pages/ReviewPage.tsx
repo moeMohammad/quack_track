@@ -1,13 +1,49 @@
 import { useParams } from 'react-router-dom';
+import { tmdbImageUrl } from '../catalog/utils';
+import { buildMediaHrefFromTmdb } from '../routing/seoUrls';
 import { ReviewCard } from '../reviews/ReviewSection';
 import { useReview } from '../reviews/queryHooks';
+import { JsonLd } from '../seo/JsonLd';
+import { buildBreadcrumbJsonLd, buildReviewedMediaJsonLd, buildReviewJsonLd } from '../seo/jsonLd';
+import { visibilityRobots } from '../seo/robots';
+import { Seo } from '../seo/Seo';
+import { plainTextSummary, reviewSeoTitle } from '../seo/utils';
 
 export function ReviewPage() {
   const { reviewId } = useParams<{ reviewId: string }>();
   const review = useReview(reviewId);
+  const reviewData = review.data;
+  const reviewMediaPath = reviewData
+    ? buildMediaHrefFromTmdb(reviewData.media.mediaType, reviewData.media.tmdbId, reviewData.media.title)
+    : null;
+  const reviewSchema = reviewData ? buildReviewJsonLd(reviewData) : null;
 
   return (
     <main className="container page-shell" style={{ maxWidth: 820 }}>
+      {reviewData && reviewMediaPath && reviewSchema && (
+        <>
+          <Seo
+            title={reviewSeoTitle(reviewData.author.username, reviewData.media.title)}
+            description={plainTextSummary(
+              reviewData.body,
+              `${reviewData.author.username} reviewed ${reviewData.media.title} on QuackTrack.`,
+            )}
+            canonicalPath={`/reviews/${reviewData.id}`}
+            imageUrl={tmdbImageUrl(reviewData.media.posterPath, 'w500')}
+            robots={visibilityRobots(reviewData.visibility)}
+          />
+          <JsonLd
+            items={[
+              buildReviewedMediaJsonLd(reviewData, reviewSchema),
+              buildBreadcrumbJsonLd([
+                { name: 'Home', path: '/browse' },
+                { name: reviewData.media.title, path: reviewMediaPath },
+                { name: `${reviewData.author.username}'s Review`, path: `/reviews/${reviewData.id}` },
+              ]),
+            ]}
+          />
+        </>
+      )}
       {review.isLoading ? (
         <div className="card" style={{ padding: 18, color: 'var(--text-dim)' }}>
           Loading review...

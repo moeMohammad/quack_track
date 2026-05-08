@@ -31,6 +31,8 @@ export function Avatar({ name, hue = 28, size = 32, imageUrl, onClick }: Props) 
         <img
           src={imageUrl}
           alt={name}
+          width={size}
+          height={size}
           style={{
             width: '100%',
             height: '100%',

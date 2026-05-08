@@ -137,7 +137,7 @@ describe('HomePage status composer', () => {
 
     renderHomePage();
 
-    const poster = await screen.findByAltText('Northwind');
+    const poster = await screen.findByAltText('Northwind TV Poster');
     expect(poster).toBeInTheDocument();
     expect(screen.getByText('0/1')).toBeInTheDocument();
 
@@ -199,7 +199,7 @@ describe('HomePage status composer', () => {
 
     renderHomePage();
 
-    const posters = await screen.findAllByAltText('Northwind');
+    const posters = await screen.findAllByAltText('Northwind TV Poster');
     expect(posters).toHaveLength(2);
 
     await user.hover(posters[0]);
@@ -242,7 +242,7 @@ describe('HomePage status composer', () => {
 
     renderHomePage();
 
-    expect(await screen.findByAltText('Northwind')).toBeInTheDocument();
+    expect(await screen.findByAltText('Northwind TV Poster')).toBeInTheDocument();
     const markNextButton = await screen.findByRole('button', { name: 'Mark next episode' });
     await waitFor(() => expect(markNextButton).not.toBeDisabled());
     await user.click(markNextButton);
@@ -320,7 +320,7 @@ describe('HomePage status composer', () => {
 
     renderHomePage();
 
-    const poster = await screen.findByAltText('Northwind');
+    const poster = await screen.findByAltText('Northwind TV Poster');
     await user.hover(poster);
     fireEvent.click(await screen.findByRole('button', { name: 'Mark next rewatch episode' }));
 
@@ -405,7 +405,7 @@ describe('HomePage status composer', () => {
 
     renderHomePage();
 
-    const posters = await screen.findAllByAltText('Northwind');
+    const posters = await screen.findAllByAltText('Northwind TV Poster');
     expect(posters).toHaveLength(2);
 
     await user.hover(posters[1]);

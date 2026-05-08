@@ -123,7 +123,7 @@ describe('ProfilePage media editing', () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByAltText('duckfan')).toHaveAttribute(
+      expect(screen.getByAltText('duckfan Avatar')).toHaveAttribute(
         'src',
         'https://cdn.quacktrack.test/users/user-1/profile/avatar/new-avatar.webp',
       );
@@ -136,7 +136,7 @@ describe('ProfilePage media editing', () => {
     renderProfilePage({ tab: 'social' });
 
     const followingTile = await screen.findByTitle('Goose Fan');
-    expect(followingTile).toHaveAttribute('href', '/u/Goose%20Fan');
+    expect(followingTile).toHaveAttribute('href', '/user/Goose%20Fan');
 
     await user.hover(followingTile);
     expect(await screen.findByText('Goose Fan')).toBeInTheDocument();
@@ -144,7 +144,7 @@ describe('ProfilePage media editing', () => {
     await user.click(screen.getByRole('button', { name: 'followers' }));
 
     const followerTile = await screen.findByTitle('Heron Fan');
-    expect(followerTile).toHaveAttribute('href', '/u/Heron%20Fan');
+    expect(followerTile).toHaveAttribute('href', '/user/Heron%20Fan');
   });
 
   test('shows owner role tag beside the profile name', async () => {
@@ -214,7 +214,7 @@ describe('ProfilePage media editing', () => {
 
     const folder = await screen.findByRole('link', { name: /Halloween/i });
 
-    expect(folder).toHaveAttribute('href', '/u/duckfan/collections/halloween');
+    expect(folder).toHaveAttribute('href', '/user/duckfan/collection/halloween');
     expect(screen.getByText('3 titles')).toBeInTheDocument();
   });
 
@@ -724,7 +724,9 @@ function mockProfileApi(options: {
           planningCount: 0,
           pausedCount: 0,
           droppedCount: 0,
+          reviewsWritten: 0,
         },
+        visibility: 'public',
       });
     }
 
@@ -753,7 +755,9 @@ function mockProfileApi(options: {
           planningCount: 0,
           pausedCount: 0,
           droppedCount: 0,
+          reviewsWritten: 0,
         },
+        visibility: 'public',
       });
     }
 
@@ -791,6 +795,7 @@ function mockProfileApi(options: {
           updatedAt: '2026-05-01T00:00:00Z',
           ownedByViewer: true,
           containsRequestedMedia: null,
+          visibility: 'public',
         },
       ]);
     }

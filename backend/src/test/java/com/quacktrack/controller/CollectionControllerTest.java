@@ -146,7 +146,8 @@ class CollectionControllerTest {
                 "2026-05-02T12:00Z",
                 "2026-05-02T12:00Z",
                 ownedByViewer,
-                false
+                false,
+                "public"
         );
     }
 
@@ -175,7 +176,8 @@ class CollectionControllerTest {
                 )),
                 "2026-05-02T12:00Z",
                 "2026-05-02T12:00Z",
-                ownedByViewer
+                ownedByViewer,
+                "public"
         );
     }
 

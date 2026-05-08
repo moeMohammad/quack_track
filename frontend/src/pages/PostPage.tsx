@@ -11,7 +11,7 @@ export function PostPage() {
     : null;
 
   return (
-    <div className="container page-shell" style={{ maxWidth: 820 }}>
+    <main className="container page-shell" style={{ maxWidth: 820 }}>
       {post.isLoading ? (
         <div className="card" style={{ padding: 24, color: 'var(--text-dim)', textAlign: 'center', fontSize: 13 }}>
           Loading post…
@@ -30,6 +30,6 @@ export function PostPage() {
           fullThread
         />
       ) : null}
-    </div>
+    </main>
   );
 }

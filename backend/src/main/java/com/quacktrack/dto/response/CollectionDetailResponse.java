@@ -13,6 +13,10 @@ public record CollectionDetailResponse(
         List<CollectionItemResponse> items,
         String createdAt,
         String updatedAt,
-        boolean ownedByViewer
+        boolean ownedByViewer,
+        String visibility
 ) {
+    public CollectionDetailResponse {
+        visibility = visibility == null || visibility.isBlank() ? "public" : visibility;
+    }
 }

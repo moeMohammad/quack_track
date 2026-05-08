@@ -1,7 +1,7 @@
 import { Link, useParams } from 'react-router-dom';
 import { CatalogPosterCard } from '../components/CatalogPosterCard';
 import { usePersonDetail } from '../catalog/queryHooks';
-import { tmdbImageUrl } from '../catalog/utils';
+import { personProfileImageAlt, tmdbImageDimensions, tmdbImageUrl } from '../catalog/utils';
 import { posterHatch } from '../utils';
 
 export function PersonPage() {
@@ -10,6 +10,7 @@ export function PersonPage() {
   const personQuery = usePersonDetail(personId);
   const person = personQuery.data;
   const profileUrl = tmdbImageUrl(person?.profilePath, 'w500');
+  const profileDimensions = tmdbImageDimensions('w500', 'profile');
 
   if (!personId) {
     return <PersonState title="That person page doesn't exist." description="Try the search bar to jump to a real TMDB person result." />;
@@ -29,7 +30,7 @@ export function PersonPage() {
   }
 
   return (
-    <div className="container page-shell">
+    <main className="container page-shell">
       <section className="card" style={{ padding: 24, marginBottom: 28 }}>
         <div className="person-layout">
           <div
@@ -44,7 +45,9 @@ export function PersonPage() {
             {profileUrl ? (
               <img
                 src={profileUrl}
-                alt={person.name}
+                alt={personProfileImageAlt(person.name)}
+                width={profileDimensions.width}
+                height={profileDimensions.height}
                 style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
               />
             ) : null}
@@ -84,7 +87,7 @@ export function PersonPage() {
           </div>
         )}
       </section>
-    </div>
+    </main>
   );
 }
 

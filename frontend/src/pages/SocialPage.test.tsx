@@ -86,7 +86,7 @@ function renderSocialPage() {
       <MemoryRouter initialEntries={['/social']}>
         <Routes>
           <Route path="/social" element={<SocialPage onNav={() => {}} />} />
-          <Route path="/u/:username" element={<ProfileStub />} />
+          <Route path="/user/:username" element={<ProfileStub />} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,

@@ -1,4 +1,5 @@
 import type { UserRole } from './roles';
+import type { ContentVisibility } from '../seo/robots';
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 
@@ -13,6 +14,7 @@ export interface ProfileStats {
   planningCount: number;
   pausedCount: number;
   droppedCount: number;
+  reviewsWritten: number;
 }
 
 export interface UserProfile {
@@ -29,6 +31,7 @@ export interface UserProfile {
   isFollowing: boolean;
   isSelf: boolean;
   stats: ProfileStats;
+  visibility: ContentVisibility;
 }
 
 export interface UserSummary {

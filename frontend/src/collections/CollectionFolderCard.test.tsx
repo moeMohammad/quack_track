@@ -16,9 +16,9 @@ describe('CollectionFolderCard', () => {
     const posters = within(preview).getAllByRole('img');
 
     expect(posters).toHaveLength(3);
-    expect(posters[0]).toHaveAccessibleName('The Quiet Hour poster');
-    expect(posters[1]).toHaveAccessibleName('Northwind poster');
-    expect(posters[2]).toHaveAccessibleName('Lantern Road poster');
+    expect(posters[0]).toHaveAccessibleName('The Quiet Hour Movie Poster');
+    expect(posters[1]).toHaveAccessibleName('Northwind TV Poster');
+    expect(posters[2]).toHaveAccessibleName('Lantern Road Movie Poster');
     expect(within(preview).queryByTestId('folder-shell')).not.toBeInTheDocument();
   });
 });
@@ -60,5 +60,6 @@ function collection(): CollectionSummary {
     updatedAt: '2026-05-01T00:00:00Z',
     ownedByViewer: true,
     containsRequestedMedia: null,
+    visibility: 'public',
   };
 }

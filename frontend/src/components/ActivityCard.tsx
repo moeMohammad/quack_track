@@ -1,7 +1,8 @@
 import { useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import type { FeedItem } from '../feed/api';
-import { tmdbImageUrl } from '../catalog/utils';
+import { mediaImageAlt, tmdbImageDimensions, tmdbImageUrl } from '../catalog/utils';
+import { buildMediaHrefFromTmdb, buildTvEpisodeHref, buildUserHref } from '../routing/seoUrls';
 import { posterHatch } from '../utils';
 import { useMe } from '../auth/queryHooks';
 import { useDeletePost, useLikePost, useUnlikePost } from '../posts/queryHooks';
@@ -61,11 +62,12 @@ export function ActivityCard({
   const navigate = useNavigate();
   const media = item.media;
   const posterUrl = media ? tmdbImageUrl(media.posterPath, 'w185') : null;
+  const posterDimensions = tmdbImageDimensions('w185', 'poster');
   const hue = media?.mediaType === 'movie' ? 24 : 210;
-  const mediaHref = media ? `/media/${media.mediaType}/${media.tmdbId}` : null;
+  const mediaHref = media ? buildMediaHrefFromTmdb(media.mediaType, media.tmdbId, media.title) : null;
   const reviewHref = reviewActivityHref(item);
   const activityMediaHref = reviewHref ?? mediaHref;
-  const actorHref = `/u/${encodeURIComponent(item.actor.username)}`;
+  const actorHref = buildUserHref(item.actor.username);
   const isPost = item.feedItemType === 'post';
   const isWrittenPost = isPost && (item.activityType == null || item.activityType === 'post_created');
   const postHref = `/posts/${item.id}`;
@@ -170,7 +172,7 @@ export function ActivityCard({
   };
 
   return (
-    <div
+    <article
       className="card"
       style={{
         padding: 0,
@@ -205,7 +207,9 @@ export function ActivityCard({
             {posterUrl && (
               <img
                 src={posterUrl}
-                alt={media.title}
+                alt={mediaImageAlt(media.title, media.mediaType)}
+                width={posterDimensions.width}
+                height={posterDimensions.height}
                 style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
               />
             )}
@@ -396,7 +400,7 @@ export function ActivityCard({
           onClose={() => setShareDialogOpen(false)}
         />
       )}
-    </div>
+    </article>
   );
 }
 
@@ -482,10 +486,15 @@ function reviewActivityHref(item: FeedItem): string | null {
   }
   const anchor = `#review-${item.reviewId}`;
   if (item.media.mediaType === 'tv' && item.seasonNumber != null && item.episodeNumber != null) {
-    return `/media/tv/${item.media.tmdbId}/seasons/${item.seasonNumber}/episodes/${item.episodeNumber}${anchor}`;
+    return `${buildTvEpisodeHref(
+      item.media.tmdbId,
+      item.media.title,
+      item.seasonNumber,
+      item.episodeNumber,
+    )}${anchor}`;
   }
   if (item.media.mediaType === 'tv' && item.seasonNumber != null) {
-    return `/media/tv/${item.media.tmdbId}?season=${item.seasonNumber}${anchor}`;
+    return `${buildMediaHrefFromTmdb(item.media.mediaType, item.media.tmdbId, item.media.title)}?season=${item.seasonNumber}${anchor}`;
   }
-  return `/media/${item.media.mediaType}/${item.media.tmdbId}${anchor}`;
+  return `${buildMediaHrefFromTmdb(item.media.mediaType, item.media.tmdbId, item.media.title)}${anchor}`;
 }

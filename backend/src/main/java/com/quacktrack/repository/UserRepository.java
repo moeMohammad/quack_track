@@ -20,6 +20,51 @@ public interface UserRepository extends JpaRepository<UserEntity, UUID> {
 
     boolean existsByUsernameIgnoreCase(String username);
 
+    long countByActiveTrue();
+
+    List<UserEntity> findByActiveTrueOrderByUpdatedAtDesc(Pageable pageable);
+
+    @Query(value = """
+            select count(*)
+            from public.users u
+            where u.is_active = true
+              and coalesce(u.profile_visibility::text, 'public') = 'public'
+              and (
+                select count(*)
+                from public.library_entries le
+                where le.user_id = u.id
+              ) >= 5
+              and exists (
+                select 1
+                from public.reviews r
+                where r.user_id = u.id
+                  and r.deleted_at is null
+                  and char_length(btrim(r.body)) > 0
+              )
+            """, nativeQuery = true)
+    long countIndexableProfiles();
+
+    @Query(value = """
+            select u.*
+            from public.users u
+            where u.is_active = true
+              and coalesce(u.profile_visibility::text, 'public') = 'public'
+              and (
+                select count(*)
+                from public.library_entries le
+                where le.user_id = u.id
+              ) >= 5
+              and exists (
+                select 1
+                from public.reviews r
+                where r.user_id = u.id
+                  and r.deleted_at is null
+                  and char_length(btrim(r.body)) > 0
+              )
+            order by u.updated_at desc
+            """, nativeQuery = true)
+    List<UserEntity> findIndexableProfilesOrderByUpdatedAtDesc(Pageable pageable);
+
     @Query("""
             select u
             from UserEntity u

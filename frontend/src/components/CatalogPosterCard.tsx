@@ -1,6 +1,12 @@
 import { Link } from 'react-router-dom';
 import type { MediaSummary } from '../types';
-import { formatReleaseYear, getMediaHref, tmdbArtworkUrl } from '../catalog/utils';
+import {
+  formatReleaseYear,
+  getMediaHref,
+  mediaImageAlt,
+  tmdbArtworkUrl,
+  tmdbImageDimensions,
+} from '../catalog/utils';
 import { posterHatch } from '../utils';
 
 interface Props {
@@ -12,6 +18,7 @@ interface Props {
 export function CatalogPosterCard({ media, rank, reason }: Props) {
   const artUrl = tmdbArtworkUrl(media.posterPath, media.backdropPath, 'w342', 'w780');
   const isBackdropFallback = !media.posterPath && Boolean(media.backdropPath);
+  const imageDimensions = tmdbImageDimensions(isBackdropFallback ? 'w780' : 'w342', isBackdropFallback ? 'backdrop' : 'poster');
 
   return (
     <Link
@@ -48,7 +55,9 @@ export function CatalogPosterCard({ media, rank, reason }: Props) {
           {artUrl ? (
             <img
               src={artUrl}
-              alt={media.title}
+              alt={mediaImageAlt(media.title, media.mediaType, isBackdropFallback ? 'backdrop' : 'poster')}
+              width={imageDimensions.width}
+              height={imageDimensions.height}
               style={{
                 width: '100%',
                 height: '100%',

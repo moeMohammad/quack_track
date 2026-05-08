@@ -1,8 +1,33 @@
 import type { MediaSummary, MediaType, PersonSearchResult, SearchResult } from '../types';
 import { posterHatch } from '../utils';
+import { buildMediaHref } from '../routing/seoUrls';
 
 const TMDB_IMAGE_BASE = 'https://image.tmdb.org/t/p';
-type TmdbImageSize = 'w92' | 'w185' | 'w342' | 'w500' | 'w780';
+export type TmdbImageSize = 'w92' | 'w185' | 'w342' | 'w500' | 'w780';
+export type TmdbImageShape = 'poster' | 'backdrop' | 'profile';
+
+interface ImageDimensions {
+  width: number;
+  height: number;
+}
+
+const POSTER_DIMENSIONS: Record<TmdbImageSize, ImageDimensions> = {
+  w92: { width: 92, height: 138 },
+  w185: { width: 185, height: 278 },
+  w342: { width: 342, height: 513 },
+  w500: { width: 500, height: 750 },
+  w780: { width: 780, height: 1170 },
+};
+
+const BACKDROP_DIMENSIONS: Record<TmdbImageSize, ImageDimensions> = {
+  w92: { width: 92, height: 52 },
+  w185: { width: 185, height: 104 },
+  w342: { width: 342, height: 192 },
+  w500: { width: 500, height: 281 },
+  w780: { width: 780, height: 439 },
+};
+
+const PROFILE_DIMENSIONS: Record<TmdbImageSize, ImageDimensions> = POSTER_DIMENSIONS;
 
 export function tmdbImageUrl(path: string | null | undefined, size: TmdbImageSize = 'w500') {
   return path ? `${TMDB_IMAGE_BASE}/${size}${path}` : null;
@@ -17,6 +42,34 @@ export function tmdbArtworkUrl(
   return tmdbImageUrl(posterPath, posterSize) ?? tmdbImageUrl(backdropPath, backdropSize);
 }
 
+export function tmdbImageDimensions(size: TmdbImageSize, shape: TmdbImageShape = 'poster') {
+  if (shape === 'backdrop') {
+    return BACKDROP_DIMENSIONS[size];
+  }
+  if (shape === 'profile') {
+    return PROFILE_DIMENSIONS[size];
+  }
+  return POSTER_DIMENSIONS[size];
+}
+
+export function mediaImageAlt(
+  title: string,
+  mediaType: MediaType,
+  shape: 'poster' | 'backdrop' | 'still' = 'poster',
+) {
+  if (shape === 'backdrop') {
+    return `${title} ${mediaType === 'movie' ? 'Movie' : 'TV'} Backdrop`;
+  }
+  if (shape === 'still') {
+    return `${title} Episode Still`;
+  }
+  return `${title} ${mediaType === 'movie' ? 'Movie' : 'TV'} Poster`;
+}
+
+export function personProfileImageAlt(name: string) {
+  return `${name} Profile Photo`;
+}
+
 export function formatRating10(score: number | null | undefined) {
   return typeof score === 'number' ? score.toFixed(1) : '—';
 }
@@ -29,8 +82,8 @@ export function formatReleaseYear(year: number | null | undefined) {
   return year ?? 'TBA';
 }
 
-export function getMediaHref(media: Pick<MediaSummary, 'id' | 'mediaType'>) {
-  return `/media/${media.mediaType}/${media.id}`;
+export function getMediaHref(media: Pick<MediaSummary, 'id' | 'mediaType'> & { title?: string | null }) {
+  return buildMediaHref(media);
 }
 
 export function getPersonHref(personId: number) {

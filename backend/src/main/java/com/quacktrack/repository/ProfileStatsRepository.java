@@ -53,7 +53,8 @@ public class ProfileStatsRepository {
                     rs.getLong("completed_count"),
                     rs.getLong("planning_count"),
                     rs.getLong("paused_count"),
-                    rs.getLong("dropped_count")
+                    rs.getLong("dropped_count"),
+                    0
             );
         }, userId);
 
@@ -93,6 +94,17 @@ public class ProfileStatsRepository {
         );
         long totalMinutes = (tvMinutes == null ? 0 : tvMinutes) + (movieMinutes == null ? 0 : movieMinutes);
         double daysWatched = totalMinutes / 1440.0;
+        Long reviewsWritten = jdbc.queryForObject(
+                """
+                select count(*)
+                from public.reviews
+                where user_id = ?
+                  and deleted_at is null
+                  and char_length(btrim(body)) > 0
+                """,
+                Long.class,
+                userId
+        );
 
         return new ProfileStatsResponse(
                 partial.totalShows(),
@@ -104,7 +116,8 @@ public class ProfileStatsRepository {
                 partial.completedCount(),
                 partial.planningCount(),
                 partial.pausedCount(),
-                partial.droppedCount()
+                partial.droppedCount(),
+                reviewsWritten == null ? 0L : reviewsWritten
         );
     }
 }

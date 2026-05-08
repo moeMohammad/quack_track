@@ -60,6 +60,18 @@ class ProfileStatsRepositoryTest {
                 now,
                 now
         );
+        jdbc.update(
+                """
+                insert into public.reviews
+                  (id, user_id, media_id, body, deleted_at, created_at, updated_at)
+                values (?, ?, ?, 'Thoughtful review.', null, ?, ?)
+                """,
+                UUID.randomUUID(),
+                userId,
+                mediaId,
+                now,
+                now
+        );
 
         var stats = profileStatsRepository.statsFor(userId);
 
@@ -68,6 +80,7 @@ class ProfileStatsRepositoryTest {
         assertEquals(0, stats.episodesWatched());
         assertEquals(8.0, stats.meanScore());
         assertEquals(1, stats.watchingCount());
+        assertEquals(1, stats.reviewsWritten());
     }
 
     private JdbcTemplate testJdbc() {
@@ -123,6 +136,17 @@ class ProfileStatsRepositoryTest {
                   season_number integer not null,
                   episode_number integer not null,
                   watched boolean not null
+                )
+                """);
+        jdbc.execute("""
+                create table public.reviews (
+                  id uuid primary key,
+                  user_id uuid not null,
+                  media_id uuid not null,
+                  body text not null,
+                  deleted_at timestamp,
+                  created_at timestamp not null,
+                  updated_at timestamp not null
                 )
                 """);
     }
