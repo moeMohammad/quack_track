@@ -370,8 +370,6 @@ img {
   display: flex;
   flex-direction: column;
   gap: 28px;
-  position: sticky;
-  top: 76px;
 }
 
 .side-card-grid {

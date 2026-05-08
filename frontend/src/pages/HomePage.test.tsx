@@ -1,10 +1,14 @@
+/// <reference types="node" />
+
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { readFileSync } from 'node:fs';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { HomePage } from './HomePage';
 
+const indexCss = readFileSync('src/index.css', 'utf8');
 const fetchMock = vi.fn<typeof fetch>();
 
 describe('HomePage status composer', () => {
@@ -100,6 +104,22 @@ describe('HomePage status composer', () => {
 
     expect(announcement.compareDocumentPosition(airingSoon)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(screen.getByText('QuackTrack will be read-only tonight.')).toBeInTheDocument();
+  });
+
+  test('lets the home page scroll as one document instead of pinning either column', async () => {
+    mockHomeApi();
+
+    renderHomePage();
+
+    await screen.findByText('No activity from people you follow');
+
+    expect(document.querySelector('.home-sidebar')).toBeInTheDocument();
+
+    const homeSidebarRule = indexCss.match(/\.home-sidebar\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
+    expect(homeSidebarRule).not.toMatch(/position:\s*sticky;/);
+    expect(homeSidebarRule).not.toMatch(/top:\s*76px;/);
+    expect(indexCss).not.toMatch(/\.home-feed-scroll\s*\{[\s\S]*overflow-y:\s*auto;/);
+    expect(indexCss).not.toMatch(/\.home-sidebar-scroll\s*\{[\s\S]*overflow-y:\s*auto;/);
   });
 
   test('shows active rewatch passes in progress', async () => {
