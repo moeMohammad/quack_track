@@ -33,7 +33,7 @@ import type { MediaType } from '../types';
 import { CollectionPickerDialog } from '../collections/CollectionPickerDialog';
 import { ShareDialog } from '../moderation/ShareDialog';
 import { buildMediaHrefFromTmdb, buildTvEpisodeHref, parseIdSlug } from '../routing/seoUrls';
-import { JsonLd } from '../seo/JsonLd';
+import { JsonLd } from '../seo/JsonLdScript';
 import { buildBreadcrumbJsonLd, buildMediaJsonLd } from '../seo/jsonLd';
 import { Seo } from '../seo/Seo';
 import { mediaSeoTitle, plainTextSummary } from '../seo/utils';

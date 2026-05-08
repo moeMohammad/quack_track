@@ -3,7 +3,7 @@ import { tmdbImageUrl } from '../catalog/utils';
 import { buildMediaHrefFromTmdb } from '../routing/seoUrls';
 import { ReviewCard } from '../reviews/ReviewSection';
 import { useReview } from '../reviews/queryHooks';
-import { JsonLd } from '../seo/JsonLd';
+import { JsonLd } from '../seo/JsonLdScript';
 import { buildBreadcrumbJsonLd, buildReviewedMediaJsonLd, buildReviewJsonLd } from '../seo/jsonLd';
 import { visibilityRobots } from '../seo/robots';
 import { Seo } from '../seo/Seo';
