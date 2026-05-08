@@ -372,11 +372,25 @@ img {
   gap: 28px;
 }
 
-.side-card-grid {
+.side-card-grid,
+.card.side-card-grid {
   padding: 10px;
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
   gap: 10px;
+  max-height: 520px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+}
+
+.side-card-grid::-webkit-scrollbar {
+  width: 6px;
+}
+
+.side-card-grid::-webkit-scrollbar-thumb {
+  background: var(--border-soft);
+  border-radius: 3px;
 }
 
 .airing-card-grid {

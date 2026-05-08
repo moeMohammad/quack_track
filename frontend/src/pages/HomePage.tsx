@@ -180,8 +180,7 @@ function InProgressSection({ username, onNav }: { username: string; onNav: NavFn
         out.push({ key: `${key}-rewatch`, entry, mode: 'rewatch' });
       }
       return out;
-    })
-    .slice(0, 4);
+    });
 
   const setContinuationPrompt = (entry: LibraryEntryDetail, seasonNumber: number) => {
     setContinuationPrompts((prev) => ({
@@ -293,7 +292,7 @@ function AiringSoonSection({ username }: { username: string }) {
         </div>
       ) : (
         <div className="card side-card-grid airing-card-grid">
-          {items.slice(0, 4).map((item) => (
+          {items.map((item) => (
             <AiringCard key={`${item.mediaType}-${item.tmdbId}-${item.seasonNumber}-${item.episodeNumber}`} item={item} />
           ))}
         </div>
