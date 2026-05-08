@@ -184,7 +184,7 @@ describe('ProfilePage media editing', () => {
     expect(indexCss).toMatch(/\.profile-avatar\s*\{[\s\S]*position:\s*relative;/);
     expect(indexCss).toMatch(/\.profile-avatar\s*\{[\s\S]*overflow:\s*visible;/);
     expect(indexCss).toMatch(
-      /\.profile-avatar-media,\n\.profile-avatar-initials\s*\{[\s\S]*border-radius:\s*50%;[\s\S]*overflow:\s*hidden;/,
+      /\.profile-avatar-media,\r?\n\.profile-avatar-initials\s*\{[\s\S]*border-radius:\s*50%;[\s\S]*overflow:\s*hidden;/,
     );
     expect(indexCss).toMatch(/\.profile-avatar-editable\s*\{[\s\S]*cursor:\s*pointer;/);
     expect(indexCss).toMatch(/\.profile-avatar-editable:hover\s*\{[\s\S]*filter:\s*brightness\(1\.08\);/);
@@ -607,6 +607,18 @@ describe('ProfilePage media editing', () => {
     expect(screen.getByRole('button', { name: 'Planning' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'All1' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Planning1' })).not.toBeInTheDocument();
+  });
+
+  test('lets shows, movies, and title pages scroll as one document without pinned sidebars', () => {
+    const profileSideNavRule = indexCss.match(/\.profile-side-nav\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
+    const mediaSidebarRule = indexCss.match(/\.media-sidebar\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
+
+    expect(profileSideNavRule).not.toMatch(/position:\s*sticky;/);
+    expect(profileSideNavRule).not.toMatch(/top:\s*76px;/);
+    expect(mediaSidebarRule).not.toMatch(/position:\s*sticky;/);
+    expect(mediaSidebarRule).not.toMatch(/top:\s*76px;/);
+    expect(indexCss).not.toMatch(/\.profile-side-nav-scroll\s*\{[\s\S]*overflow-y:\s*auto;/);
+    expect(indexCss).not.toMatch(/\.media-sidebar-scroll\s*\{[\s\S]*overflow-y:\s*auto;/);
   });
 
   test('overview score distribution counts whole-title ratings and shows hover count', async () => {
