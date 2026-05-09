@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
-import type { MediaType } from '../types';
+import type { MediaType, MediaVariant } from '../types';
 import { useMe } from '../auth/queryHooks';
 import type {
   EpisodeProgressChange,
@@ -36,16 +36,16 @@ import {
 } from './api';
 import type { AiringSoonItem, NextEpisodeInfo } from './api';
 
-function libraryKey(mediaType: MediaType, tmdbId: number) {
-  return ['library', mediaType, tmdbId] as const;
+function libraryKey(mediaType: MediaType, tmdbId: number, mediaVariant: MediaVariant = 'main') {
+  return ['library', mediaType, tmdbId, mediaVariant] as const;
 }
 
-function episodeProgressKey(mediaType: MediaType, tmdbId: number, season: number) {
-  return ['library-episodes', mediaType, tmdbId, season] as const;
+function episodeProgressKey(mediaType: MediaType, tmdbId: number, season: number, mediaVariant: MediaVariant = 'main') {
+  return ['library-episodes', mediaType, tmdbId, season, mediaVariant] as const;
 }
 
-function seasonRewatchKey(mediaType: MediaType, tmdbId: number, season: number) {
-  return ['library-season-rewatch', mediaType, tmdbId, season] as const;
+function seasonRewatchKey(mediaType: MediaType, tmdbId: number, season: number, mediaVariant: MediaVariant = 'main') {
+  return ['library-season-rewatch', mediaType, tmdbId, season, mediaVariant] as const;
 }
 
 function userLibraryKey(username: string, options: ListUserLibraryOptions) {
@@ -65,8 +65,8 @@ function invalidateUserDerived(qc: QueryClient, username: string | null | undefi
   }
 }
 
-function nextEpisodeKey(mediaType: MediaType, tmdbId: number) {
-  return ['library-next-episode', mediaType, tmdbId] as const;
+function nextEpisodeKey(mediaType: MediaType, tmdbId: number, mediaVariant: MediaVariant = 'main') {
+  return ['library-next-episode', mediaType, tmdbId, mediaVariant] as const;
 }
 
 const EPISODE_BATCH_DELAY_MS = 600;
@@ -94,28 +94,29 @@ export function useNextAiredEpisode(
   mediaType: MediaType,
   tmdbId: number,
   enabled: boolean,
+  mediaVariant: MediaVariant = 'main',
 ) {
   return useQuery<NextEpisodeInfo>({
-    queryKey: nextEpisodeKey(mediaType, tmdbId),
-    queryFn: ({ signal }) => peekNextEpisode(mediaType, tmdbId, { signal }),
+    queryKey: nextEpisodeKey(mediaType, tmdbId, mediaVariant),
+    queryFn: ({ signal }) => peekNextEpisode(mediaType, tmdbId, { signal }, mediaVariant),
     enabled,
     staleTime: 60_000,
   });
 }
 
-export function useMarkNextEpisode(mediaType: MediaType, tmdbId: number) {
+export function useMarkNextEpisode(mediaType: MediaType, tmdbId: number, mediaVariant: MediaVariant = 'main') {
   const qc = useQueryClient();
   const me = useMe();
   return useMutation({
-    mutationFn: () => markNextEpisode(mediaType, tmdbId),
+    mutationFn: () => markNextEpisode(mediaType, tmdbId, mediaVariant),
     onSuccess: (data) => {
       if (data) {
         qc.invalidateQueries({
-          queryKey: episodeProgressKey(mediaType, tmdbId, data.seasonNumber),
+          queryKey: episodeProgressKey(mediaType, tmdbId, data.seasonNumber, mediaVariant),
         });
       }
-      qc.invalidateQueries({ queryKey: libraryKey(mediaType, tmdbId) });
-      qc.invalidateQueries({ queryKey: nextEpisodeKey(mediaType, tmdbId) });
+      qc.invalidateQueries({ queryKey: libraryKey(mediaType, tmdbId, mediaVariant) });
+      qc.invalidateQueries({ queryKey: nextEpisodeKey(mediaType, tmdbId, mediaVariant) });
       invalidateUserDerived(qc, me.data?.username ?? null);
     },
   });
@@ -144,11 +145,11 @@ export function useUserLibrary(
   });
 }
 
-export function useLibraryItem(mediaType: MediaType | null, tmdbId: number | null) {
+export function useLibraryItem(mediaType: MediaType | null, tmdbId: number | null, mediaVariant: MediaVariant = 'main') {
   const me = useMe();
   return useQuery<LibraryItem>({
-    queryKey: ['library', mediaType, tmdbId],
-    queryFn: ({ signal }) => getLibraryItem(mediaType as MediaType, tmdbId as number, { signal }),
+    queryKey: ['library', mediaType, tmdbId, mediaVariant],
+    queryFn: ({ signal }) => getLibraryItem(mediaType as MediaType, tmdbId as number, { signal }, mediaVariant),
     enabled: Boolean(me.data) && mediaType !== null && tmdbId !== null && Number.isFinite(tmdbId),
     staleTime: 30_000,
   });
@@ -158,12 +159,13 @@ export function useEpisodeProgress(
   mediaType: MediaType | null,
   tmdbId: number | null,
   season: number | null,
+  mediaVariant: MediaVariant = 'main',
 ) {
   const me = useMe();
   return useQuery<EpisodeProgress>({
-    queryKey: ['library-episodes', mediaType, tmdbId, season],
+    queryKey: ['library-episodes', mediaType, tmdbId, season, mediaVariant],
     queryFn: ({ signal }) =>
-      getEpisodeProgress(mediaType as MediaType, tmdbId as number, season as number, { signal }),
+      getEpisodeProgress(mediaType as MediaType, tmdbId as number, season as number, { signal }, mediaVariant),
     enabled:
       Boolean(me.data) &&
       mediaType !== null &&
@@ -174,17 +176,18 @@ export function useEpisodeProgress(
   });
 }
 
-export function useUpsertLibraryItem(mediaType: MediaType, tmdbId: number) {
+export function useUpsertLibraryItem(mediaType: MediaType, tmdbId: number, mediaVariant: MediaVariant = 'main') {
   const qc = useQueryClient();
   const me = useMe();
-  const key = libraryKey(mediaType, tmdbId);
+  const key = libraryKey(mediaType, tmdbId, mediaVariant);
   return useMutation({
-    mutationFn: (input: LibraryItemInput) => upsertLibraryItem(mediaType, tmdbId, input),
+    mutationFn: (input: LibraryItemInput) => upsertLibraryItem(mediaType, tmdbId, input, mediaVariant),
     onMutate: async (input) => {
       await qc.cancelQueries({ queryKey: key });
       const previous = qc.getQueryData<LibraryItem>(key);
       const next: LibraryItem = {
         mediaType,
+        mediaVariant,
         tmdbId,
         status: input.status ?? previous?.status ?? null,
         favorite: previous?.favorite ?? false,
@@ -212,17 +215,18 @@ export function useUpsertLibraryItem(mediaType: MediaType, tmdbId: number) {
   });
 }
 
-export function useRemoveLibraryItem(mediaType: MediaType, tmdbId: number) {
+export function useRemoveLibraryItem(mediaType: MediaType, tmdbId: number, mediaVariant: MediaVariant = 'main') {
   const qc = useQueryClient();
   const me = useMe();
-  const key = libraryKey(mediaType, tmdbId);
+  const key = libraryKey(mediaType, tmdbId, mediaVariant);
   return useMutation({
-    mutationFn: () => removeLibraryItem(mediaType, tmdbId),
+    mutationFn: () => removeLibraryItem(mediaType, tmdbId, mediaVariant),
     onSuccess: () => {
       const previous = qc.getQueryData<LibraryItem>(key);
       if (previous) {
         qc.setQueryData<LibraryItem>(key, {
           mediaType,
+          mediaVariant,
           tmdbId,
           status: null,
           favorite: false,
@@ -238,12 +242,12 @@ export function useRemoveLibraryItem(mediaType: MediaType, tmdbId: number) {
   });
 }
 
-export function useToggleFavorite(mediaType: MediaType, tmdbId: number) {
+export function useToggleFavorite(mediaType: MediaType, tmdbId: number, mediaVariant: MediaVariant = 'main') {
   const qc = useQueryClient();
   const me = useMe();
-  const key = libraryKey(mediaType, tmdbId);
+  const key = libraryKey(mediaType, tmdbId, mediaVariant);
   return useMutation({
-    mutationFn: () => toggleFavorite(mediaType, tmdbId),
+    mutationFn: () => toggleFavorite(mediaType, tmdbId, mediaVariant),
     onMutate: async () => {
       await qc.cancelQueries({ queryKey: key });
       const previous = qc.getQueryData<LibraryItem>(key);
@@ -287,12 +291,13 @@ export function useSeasonEntry(
   mediaType: MediaType | null,
   tmdbId: number | null,
   seasonNumber: number | null,
+  mediaVariant: MediaVariant = 'main',
 ) {
   const me = useMe();
   return useQuery<SeasonEntry>({
-    queryKey: ['library-season', mediaType, tmdbId, seasonNumber],
+    queryKey: ['library-season', mediaType, tmdbId, seasonNumber, mediaVariant],
     queryFn: ({ signal }) =>
-      getSeasonEntry(mediaType as MediaType, tmdbId as number, seasonNumber as number, { signal }),
+      getSeasonEntry(mediaType as MediaType, tmdbId as number, seasonNumber as number, { signal }, mediaVariant),
     enabled:
       Boolean(me.data) &&
       mediaType === 'tv' &&
@@ -308,15 +313,16 @@ export function useSeasonRewatch(
   mediaType: MediaType | null,
   tmdbId: number | null,
   seasonNumber: number | null,
+  mediaVariant: MediaVariant = 'main',
 ) {
   const me = useMe();
   return useQuery<RewatchProgress>({
     queryKey:
       mediaType !== null && tmdbId !== null && seasonNumber !== null
-        ? seasonRewatchKey(mediaType, tmdbId, seasonNumber)
-        : ['library-season-rewatch', mediaType, tmdbId, seasonNumber],
+        ? seasonRewatchKey(mediaType, tmdbId, seasonNumber, mediaVariant)
+        : ['library-season-rewatch', mediaType, tmdbId, seasonNumber, mediaVariant],
     queryFn: ({ signal }) =>
-      getSeasonRewatch(mediaType as MediaType, tmdbId as number, seasonNumber as number, { signal }),
+      getSeasonRewatch(mediaType as MediaType, tmdbId as number, seasonNumber as number, { signal }, mediaVariant),
     enabled:
       Boolean(me.data) &&
       mediaType === 'tv' &&
@@ -328,24 +334,24 @@ export function useSeasonRewatch(
   });
 }
 
-export function useStartSeasonRewatch(mediaType: MediaType, tmdbId: number, seasonNumber: number) {
+export function useStartSeasonRewatch(mediaType: MediaType, tmdbId: number, seasonNumber: number, mediaVariant: MediaVariant = 'main') {
   const qc = useQueryClient();
   const me = useMe();
-  const key = seasonRewatchKey(mediaType, tmdbId, seasonNumber);
+  const key = seasonRewatchKey(mediaType, tmdbId, seasonNumber, mediaVariant);
   return useMutation({
-    mutationFn: () => startSeasonRewatch(mediaType, tmdbId, seasonNumber),
+    mutationFn: () => startSeasonRewatch(mediaType, tmdbId, seasonNumber, mediaVariant),
     onSuccess: (data) => {
       qc.setQueryData(key, data);
-      qc.invalidateQueries({ queryKey: libraryKey(mediaType, tmdbId) });
+      qc.invalidateQueries({ queryKey: libraryKey(mediaType, tmdbId, mediaVariant) });
       invalidateUserDerived(qc, me.data?.username ?? null);
     },
   });
 }
 
-export function useSetRewatchEpisodeWatched(mediaType: MediaType, tmdbId: number, season: number) {
+export function useSetRewatchEpisodeWatched(mediaType: MediaType, tmdbId: number, season: number, mediaVariant: MediaVariant = 'main') {
   const qc = useQueryClient();
   const me = useMe();
-  const key = seasonRewatchKey(mediaType, tmdbId, season);
+  const key = seasonRewatchKey(mediaType, tmdbId, season, mediaVariant);
   const pendingRef = useRef<Map<number, boolean>>(new Map());
   const previousRef = useRef<RewatchProgress | undefined>(undefined);
   const callbackRef = useRef<BatchMutationOptions<RewatchEpisodeProgressBatchResult>[]>([]);
@@ -353,7 +359,7 @@ export function useSetRewatchEpisodeWatched(mediaType: MediaType, tmdbId: number
   const [queuedCount, setQueuedCount] = useState(0);
   const mutation = useMutation({
     mutationFn: (changes: EpisodeProgressChange[]) =>
-      setRewatchEpisodeWatchedBatch(mediaType, tmdbId, season, changes),
+      setRewatchEpisodeWatchedBatch(mediaType, tmdbId, season, changes, mediaVariant),
     onError: (error) => {
       if (previousRef.current) {
         qc.setQueryData(key, previousRef.current);
@@ -376,8 +382,8 @@ export function useSetRewatchEpisodeWatched(mediaType: MediaType, tmdbId: number
       callbackRef.current.forEach((options) => options.onSuccess?.(data));
       callbackRef.current = [];
       previousRef.current = undefined;
-      qc.invalidateQueries({ queryKey: libraryKey(mediaType, tmdbId) });
-      qc.invalidateQueries({ queryKey: ['library-season', mediaType, tmdbId, season] });
+      qc.invalidateQueries({ queryKey: libraryKey(mediaType, tmdbId, mediaVariant) });
+      qc.invalidateQueries({ queryKey: ['library-season', mediaType, tmdbId, season, mediaVariant] });
       invalidateUserDerived(qc, me.data?.username ?? null);
     },
   });
@@ -437,18 +443,19 @@ export function useSetRewatchEpisodeWatched(mediaType: MediaType, tmdbId: number
   return { ...mutation, mutate, isPending: mutation.isPending || queuedCount > 0 };
 }
 
-export function useUpsertSeasonEntry(mediaType: MediaType, tmdbId: number, seasonNumber: number) {
+export function useUpsertSeasonEntry(mediaType: MediaType, tmdbId: number, seasonNumber: number, mediaVariant: MediaVariant = 'main') {
   const qc = useQueryClient();
   const me = useMe();
-  const key = ['library-season', mediaType, tmdbId, seasonNumber] as const;
+  const key = ['library-season', mediaType, tmdbId, seasonNumber, mediaVariant] as const;
   return useMutation({
     mutationFn: (input: SeasonEntryInput) =>
-      upsertSeasonEntry(mediaType, tmdbId, seasonNumber, input),
+      upsertSeasonEntry(mediaType, tmdbId, seasonNumber, input, mediaVariant),
     onMutate: async (input) => {
       await qc.cancelQueries({ queryKey: key });
       const previous = qc.getQueryData<SeasonEntry>(key);
       const next: SeasonEntry = {
         mediaType,
+        mediaVariant,
         tmdbId,
         seasonNumber,
         status: input.status ?? previous?.status ?? null,
@@ -464,7 +471,7 @@ export function useUpsertSeasonEntry(mediaType: MediaType, tmdbId: number, seaso
       // known episode to watched so the checklist updates instantly. The
       // server does the authoritative backfill; we revalidate below.
       if (input.status === 'completed') {
-        const episodeKey = episodeProgressKey(mediaType, tmdbId, seasonNumber);
+        const episodeKey = episodeProgressKey(mediaType, tmdbId, seasonNumber, mediaVariant);
         const currentProgress = qc.getQueryData<EpisodeProgress>(episodeKey);
         if (currentProgress) {
           qc.setQueryData<EpisodeProgress>(episodeKey, {
@@ -482,18 +489,18 @@ export function useUpsertSeasonEntry(mediaType: MediaType, tmdbId: number, seaso
     },
     onSuccess: (data) => {
       qc.setQueryData(key, data);
-      qc.invalidateQueries({ queryKey: episodeProgressKey(mediaType, tmdbId, seasonNumber) });
-      qc.invalidateQueries({ queryKey: libraryKey(mediaType, tmdbId) });
+      qc.invalidateQueries({ queryKey: episodeProgressKey(mediaType, tmdbId, seasonNumber, mediaVariant) });
+      qc.invalidateQueries({ queryKey: libraryKey(mediaType, tmdbId, mediaVariant) });
       qc.invalidateQueries({ queryKey: ['catalog', 'detail', mediaType, tmdbId] });
       invalidateUserDerived(qc, me.data?.username ?? null);
     },
   });
 }
 
-export function useSetEpisodeWatched(mediaType: MediaType, tmdbId: number, season: number) {
+export function useSetEpisodeWatched(mediaType: MediaType, tmdbId: number, season: number, mediaVariant: MediaVariant = 'main') {
   const qc = useQueryClient();
   const me = useMe();
-  const key = episodeProgressKey(mediaType, tmdbId, season);
+  const key = episodeProgressKey(mediaType, tmdbId, season, mediaVariant);
   const pendingRef = useRef<Map<number, boolean>>(new Map());
   const previousRef = useRef<EpisodeProgress | undefined>(undefined);
   const callbackRef = useRef<BatchMutationOptions<EpisodeProgressBatchResult>[]>([]);
@@ -501,7 +508,7 @@ export function useSetEpisodeWatched(mediaType: MediaType, tmdbId: number, seaso
   const [queuedCount, setQueuedCount] = useState(0);
   const mutation = useMutation({
     mutationFn: (changes: EpisodeProgressChange[]) =>
-      setEpisodeWatchedBatch(mediaType, tmdbId, season, changes),
+      setEpisodeWatchedBatch(mediaType, tmdbId, season, changes, mediaVariant),
     onError: (error) => {
       if (previousRef.current) {
         qc.setQueryData(key, previousRef.current);
@@ -513,6 +520,7 @@ export function useSetEpisodeWatched(mediaType: MediaType, tmdbId: number, seaso
     onSuccess: (data) => {
       qc.setQueryData<EpisodeProgress>(key, {
         mediaType,
+        mediaVariant,
         tmdbId,
         seasonNumber: season,
         episodes: mergeEpisodeItems(
@@ -523,9 +531,9 @@ export function useSetEpisodeWatched(mediaType: MediaType, tmdbId: number, seaso
       callbackRef.current.forEach((options) => options.onSuccess?.(data));
       callbackRef.current = [];
       previousRef.current = undefined;
-      qc.invalidateQueries({ queryKey: libraryKey(mediaType, tmdbId) });
-      qc.invalidateQueries({ queryKey: ['library-season', mediaType, tmdbId, season] });
-      qc.invalidateQueries({ queryKey: nextEpisodeKey(mediaType, tmdbId) });
+      qc.invalidateQueries({ queryKey: libraryKey(mediaType, tmdbId, mediaVariant) });
+      qc.invalidateQueries({ queryKey: ['library-season', mediaType, tmdbId, season, mediaVariant] });
+      qc.invalidateQueries({ queryKey: nextEpisodeKey(mediaType, tmdbId, mediaVariant) });
       invalidateUserDerived(qc, me.data?.username ?? null);
     },
   });
@@ -563,6 +571,7 @@ export function useSetEpisodeWatched(mediaType: MediaType, tmdbId: number, seaso
     const current = qc.getQueryData<EpisodeProgress>(key);
     qc.setQueryData<EpisodeProgress>(key, {
       mediaType,
+      mediaVariant,
       tmdbId,
       seasonNumber: season,
       episodes: mergeEpisodeItems(current?.episodes ?? [], [{ episodeNumber, watched }]),

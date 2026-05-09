@@ -64,7 +64,7 @@ export function ActivityCard({
   const posterUrl = media ? tmdbImageUrl(media.posterPath, 'w185') : null;
   const posterDimensions = tmdbImageDimensions('w185', 'poster');
   const hue = media?.mediaType === 'movie' ? 24 : 210;
-  const mediaHref = media ? buildMediaHrefFromTmdb(media.mediaType, media.tmdbId, media.title) : null;
+  const mediaHref = media ? buildMediaHrefFromTmdb(media.mediaType, media.tmdbId, media.parentTitle ?? media.title, media.mediaVariant) : null;
   const reviewHref = reviewActivityHref(item);
   const activityMediaHref = reviewHref ?? mediaHref;
   const actorHref = buildUserHref(item.actor.username);
@@ -490,13 +490,23 @@ function reviewActivityHref(item: FeedItem): string | null {
   if (item.media.mediaType === 'tv' && item.seasonNumber != null && item.episodeNumber != null) {
     return `${buildTvEpisodeHref(
       item.media.tmdbId,
-      item.media.title,
+      item.media.parentTitle ?? item.media.title,
       item.seasonNumber,
       item.episodeNumber,
     )}${anchor}`;
   }
   if (item.media.mediaType === 'tv' && item.seasonNumber != null) {
-    return `${buildMediaHrefFromTmdb(item.media.mediaType, item.media.tmdbId, item.media.title)}?season=${item.seasonNumber}${anchor}`;
+    return `${buildMediaHrefFromTmdb(
+      item.media.mediaType,
+      item.media.tmdbId,
+      item.media.parentTitle ?? item.media.title,
+      item.media.mediaVariant,
+    )}?season=${item.seasonNumber}${anchor}`;
   }
-  return `${buildMediaHrefFromTmdb(item.media.mediaType, item.media.tmdbId, item.media.title)}${anchor}`;
+  return `${buildMediaHrefFromTmdb(
+    item.media.mediaType,
+    item.media.tmdbId,
+    item.media.parentTitle ?? item.media.title,
+    item.media.mediaVariant,
+  )}${anchor}`;
 }

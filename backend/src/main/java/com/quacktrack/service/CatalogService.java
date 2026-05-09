@@ -19,6 +19,8 @@ public interface CatalogService {
 
     MediaDetailResponse getMediaDetail(String mediaType, int tmdbId);
 
+    MediaDetailResponse getSpecialsDetail(int tmdbId);
+
     List<SeasonEpisodeResponse> getSeasonEpisodes(String mediaType, int tmdbId, int seasonNumber);
 
     EpisodeDetailResponse getSeasonEpisode(String mediaType, int tmdbId, int seasonNumber, int episodeNumber);

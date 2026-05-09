@@ -8,6 +8,7 @@ import static org.mockito.Mockito.when;
 import com.quacktrack.dto.response.ActorSummaryResponse;
 import com.quacktrack.dto.response.CollectionDetailResponse;
 import com.quacktrack.dto.response.CollectionItemResponse;
+import com.quacktrack.dto.response.EpisodeDetailResponse;
 import com.quacktrack.dto.response.FeedMediaSummaryResponse;
 import com.quacktrack.dto.response.MediaCastResponse;
 import com.quacktrack.dto.response.MediaDetailResponse;
@@ -145,6 +146,108 @@ class SeoServiceTest {
 
         assertEquals("/movie/101-the-quiet-hour", response.canonicalPath());
         assertEquals("/movie/101-the-quiet-hour", response.redirectPath());
+    }
+
+    @Test
+    void specialsPayloadUsesTvSeasonStructuredData() {
+        CatalogService catalogService = mock(CatalogService.class);
+        when(catalogService.getSpecialsDetail(202)).thenReturn(new MediaDetailResponse(
+                202,
+                "tv",
+                "Northwind: Specials",
+                "Northwind: Specials",
+                "Behind the scenes and one-off stories.",
+                "Returning Series",
+                List.of("Mystery"),
+                52,
+                1,
+                2,
+                "Lumen+",
+                "US",
+                "TV-MA",
+                "/specials.jpg",
+                "/northwind-bg.jpg",
+                8.4,
+                84,
+                1200,
+                9.1,
+                3L,
+                List.of(),
+                List.of(),
+                List.of(new MediaSeasonResponse(0, "Specials", 2, "/specials.jpg", 8.4, null, null)),
+                "specials",
+                "Northwind",
+                null
+        ));
+        SeoService service = new SeoService(
+                catalogService,
+                mock(UserProfileService.class),
+                mock(ReviewService.class),
+                mock(CollectionService.class),
+                mock(MediaRepository.class)
+        );
+
+        SeoRenderResponse response = service.renderForPath("/tv/202-northwind/specials");
+
+        assertEquals("Northwind: Specials - Reviews & Watchlist | QuackTrack", response.title());
+        assertEquals("/tv/202-northwind/specials", response.canonicalPath());
+        assertEquals("TVSeason", response.structuredData().getFirst().get("@type"));
+        assertEquals(0, response.structuredData().getFirst().get("seasonNumber"));
+    }
+
+    @Test
+    void seasonZeroEpisodeRedirectsToSpecialEpisodeCanonicalPath() {
+        CatalogService catalogService = mock(CatalogService.class);
+        when(catalogService.getMediaDetail("tv", 202)).thenReturn(new MediaDetailResponse(
+                202,
+                "tv",
+                "Northwind",
+                "Northwind",
+                "Cold open mystery.",
+                "Returning Series",
+                List.of("Mystery"),
+                52,
+                1,
+                8,
+                "Lumen+",
+                "US",
+                "TV-MA",
+                "/northwind.jpg",
+                "/northwind-bg.jpg",
+                8.4,
+                84,
+                1200,
+                9.1,
+                3L,
+                List.of(),
+                List.of(),
+                List.of(new MediaSeasonResponse(1, "Season 1", 8, "/s1.jpg", 8.2, null, null))
+        ));
+        when(catalogService.getSeasonEpisode("tv", 202, 0, 1)).thenReturn(new EpisodeDetailResponse(
+                5001,
+                0,
+                1,
+                "Atom Eve",
+                "A special chapter.",
+                "2025-12-01",
+                44,
+                8.8,
+                "/atom-eve.jpg",
+                "special"
+        ));
+        SeoService service = new SeoService(
+                catalogService,
+                mock(UserProfileService.class),
+                mock(ReviewService.class),
+                mock(CollectionService.class),
+                mock(MediaRepository.class)
+        );
+
+        SeoRenderResponse response = service.renderForPath("/tv/202-northwind/season/0/episode/1-atom-eve");
+
+        assertEquals("/tv/202-northwind/specials/episode/1-atom-eve", response.canonicalPath());
+        assertEquals("/tv/202-northwind/specials/episode/1-atom-eve", response.redirectPath());
+        assertEquals("TVEpisode", response.structuredData().getFirst().get("@type"));
     }
 
     @Test

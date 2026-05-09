@@ -111,6 +111,11 @@ describe('catalog routes', () => {
     renderAt('/media/tv/202');
 
     expect(await screen.findByRole('heading', { name: 'Northwind' })).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: /Northwind: Specials/i })).toHaveAttribute(
+      'href',
+      '/tv/202-northwind/specials',
+    );
+    expect(screen.queryByRole('button', { name: 'Specials' })).not.toBeInTheDocument();
     await waitFor(() => {
       expect(
         fetchMock.mock.calls.some(([input]) => {
@@ -123,13 +128,38 @@ describe('catalog routes', () => {
     expect(screen.queryByText('Atom Eve')).not.toBeInTheDocument();
   });
 
-  test('canonical special episode route renders season zero episodes', async () => {
+  test('specials route renders special episodes from the dedicated endpoint', async () => {
+    mockApi({ includeSpecials: true });
+
+    renderAt('/tv/202-northwind/specials');
+
+    expect(await screen.findByRole('heading', { name: 'Northwind: Specials' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Special episodes' })).toBeInTheDocument();
+    expect(await screen.findByText('Atom Eve')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.some(([input]) => requestPath(input) === '/api/media/tv/202/specials')).toBe(true);
+      expect(
+        fetchMock.mock.calls.some(([input]) => {
+          const url = requestUrl(input);
+          return url.pathname === '/api/media/tv/202/episodes' && url.searchParams.get('season') === '0';
+        }),
+      ).toBe(true);
+    });
+  });
+
+  test('legacy special episode route canonicalizes to the specials episode route', async () => {
     mockApi({ includeSpecials: true });
 
     renderAt('/tv/202-northwind/season/0/episode/1-atom-eve');
 
     expect(await screen.findByRole('heading', { name: 'Atom Eve' })).toBeInTheDocument();
     expect(screen.getByText('S0')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByRole('link', { name: 'Northwind' })).toHaveAttribute(
+        'href',
+        '/tv/202-northwind/specials',
+      );
+    });
   });
 
   test('canonical tv slug route renders detail by parsing the TMDB id prefix', async () => {
@@ -1219,15 +1249,6 @@ function mockApi(options: {
         : options.includeSpecials
           ? [
               {
-                seasonNumber: 0,
-                name: 'Specials',
-                episodeCount: 1,
-                posterPath: '/specials.jpg',
-                rating10: 8.6,
-                communityRating10: null,
-                communityRatingCount: 0,
-              },
-              {
                 seasonNumber: 1,
                 name: 'Season 1',
                 episodeCount: 8,
@@ -1273,6 +1294,56 @@ function mockApi(options: {
         cast: [{ id: 1, name: 'Jude Okafor', character: 'Samuel Reyes', profilePath: '/jude.jpg' }],
         tags: ['ice storm'],
         seasons,
+        specials: options.includeSpecials
+          ? {
+              seasonNumber: 0,
+              name: 'Specials',
+              episodeCount: 1,
+              posterPath: '/specials.jpg',
+              rating10: 8.6,
+            }
+          : null,
+      });
+    }
+
+    if (url.pathname === '/api/media/tv/202/specials') {
+      return jsonResponse({
+        id: 202,
+        mediaType: 'tv',
+        title: 'Northwind: Specials',
+        originalTitle: 'Northwind: Specials',
+        overview: 'Special origin stories.',
+        status: 'Returning Series',
+        genres: ['Mystery'],
+        runtime: 52,
+        seasonCount: 1,
+        episodeCount: 1,
+        networkOrStudio: 'Lumen+',
+        country: 'US',
+        certification: 'TV-MA',
+        posterPath: '/specials.jpg',
+        backdropPath: '/northwind-bg.jpg',
+        rating10: 8.6,
+        communityScore100: 86,
+        voteCount: 1200,
+        communityRating10: null,
+        communityRatingCount: 0,
+        cast: [{ id: 1, name: 'Jude Okafor', character: 'Samuel Reyes', profilePath: '/jude.jpg' }],
+        tags: ['ice storm'],
+        seasons: [
+          {
+            seasonNumber: 0,
+            name: 'Specials',
+            episodeCount: 1,
+            posterPath: '/specials.jpg',
+            rating10: 8.6,
+            communityRating10: null,
+            communityRatingCount: 0,
+          },
+        ],
+        mediaVariant: 'specials',
+        parentTitle: 'Northwind',
+        specials: null,
       });
     }
 
@@ -1438,11 +1509,42 @@ function mockApi(options: {
       });
     }
 
+    if (url.pathname === '/api/library/tv/202/seasons/0') {
+      return jsonResponse({
+        mediaType: 'tv',
+        tmdbId: 202,
+        mediaVariant: 'specials',
+        seasonNumber: 0,
+        status: 'watching',
+        score: 8,
+        watchedEpisodeCount: 1,
+        totalEpisodeCount: 1,
+        isCompleted: false,
+        startedAt: '2026-02-01T12:00:00Z',
+        rewatches: 0,
+      });
+    }
+
     if (url.pathname === '/api/library/tv/202/seasons/1/rewatch') {
       return jsonResponse({
         mediaType: 'tv',
         tmdbId: 202,
         seasonNumber: 1,
+        status: null,
+        startedAt: null,
+        completedAt: null,
+        seasonRewatches: 0,
+        showRewatches: 0,
+        episodes: [],
+      });
+    }
+
+    if (url.pathname === '/api/library/tv/202/seasons/0/rewatch') {
+      return jsonResponse({
+        mediaType: 'tv',
+        tmdbId: 202,
+        mediaVariant: 'specials',
+        seasonNumber: 0,
         status: null,
         startedAt: null,
         completedAt: null,

@@ -318,7 +318,7 @@ function AiringCard({ item }: { item: AiringSoonItem }) {
   const hue = 210;
   return (
     <Link
-      to={buildMediaHrefFromTmdb(item.mediaType, item.tmdbId, item.title)}
+      to={buildMediaHrefFromTmdb(item.mediaType, item.tmdbId, item.parentTitle ?? item.title, item.mediaVariant)}
       style={{ textDecoration: 'none', color: 'inherit', display: 'block' }}
       title={item.title}
     >
@@ -627,7 +627,7 @@ function InProgressCard({
 
   return (
     <Link
-      to={buildMediaHrefFromTmdb(entry.mediaType, entry.tmdbId, entry.title)}
+      to={buildMediaHrefFromTmdb(entry.mediaType, entry.tmdbId, entry.parentTitle ?? entry.title, entry.mediaVariant)}
       style={{ textDecoration: 'none', color: 'inherit', display: 'block' }}
       title={entry.title}
       onMouseEnter={() => setHovered(true)}

@@ -20,6 +20,7 @@ function targetKey(target: ReviewTargetParams, sort: 'top' | 'recent') {
     target.targetType,
     target.seasonNumber ?? null,
     target.episodeNumber ?? null,
+    target.mediaVariant ?? 'main',
     sort,
   ] as const;
 }

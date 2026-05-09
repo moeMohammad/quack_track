@@ -38,6 +38,7 @@ public class FeedService {
                   f.feed_item_id, f.feed_item_type, f.actor_id,
                   u.username as actor_username, u.avatar_url as actor_avatar, u.role::text as actor_role,
                   m.media_type as m_type, m.tmdb_id as m_tmdb, m.title as m_title, m.poster_path as m_poster,
+                  m.media_variant::text as m_variant,
                   f.post_id, f.body,
                   coalesce(f.activity_type, generated_post_activity.activity_type) as activity_type,
                   ae.review_id as review_id,
@@ -135,7 +136,9 @@ public class FeedService {
                     mediaType,
                     rs.getLong("m_tmdb"),
                     rs.getString("m_title"),
-                    rs.getString("m_poster")
+                    rs.getString("m_poster"),
+                    mediaVariant(rs),
+                    parentTitle(rs)
             );
         }
         String body = rs.getString("body");
@@ -165,5 +168,22 @@ public class FeedService {
                 commentCount,
                 likedByViewer
         );
+    }
+
+    private String mediaVariant(java.sql.ResultSet rs) throws java.sql.SQLException {
+        String raw = rs.getString("m_variant");
+        return raw == null || raw.isBlank() ? "main" : raw;
+    }
+
+    private String parentTitle(java.sql.ResultSet rs) throws java.sql.SQLException {
+        if (!"specials".equals(mediaVariant(rs))) {
+            return null;
+        }
+        String title = rs.getString("m_title");
+        if (title == null) {
+            return null;
+        }
+        String suffix = ": Specials";
+        return title.endsWith(suffix) ? title.substring(0, title.length() - suffix.length()) : null;
     }
 }

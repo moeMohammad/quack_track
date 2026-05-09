@@ -4,6 +4,7 @@ import com.quacktrack.config.SeoProperties;
 import com.quacktrack.entity.MediaEntity;
 import com.quacktrack.entity.UserEntity;
 import com.quacktrack.entity.enums.MediaKind;
+import com.quacktrack.entity.enums.MediaVariant;
 import com.quacktrack.repository.MediaRepository;
 import com.quacktrack.repository.UserRepository;
 import java.io.StringWriter;
@@ -85,7 +86,7 @@ public class SeoSitemapService {
         );
 
         for (MediaEntity item : media) {
-            String path = "/" + kind.name() + "/" + item.getTmdbId() + "-" + slugify(item.getTitle());
+            String path = mediaPath(kind, item);
             appendUrl(root, path, item.getUpdatedAt(), "weekly", "0.8");
         }
 
@@ -172,6 +173,26 @@ public class SeoSitemapService {
 
     private String absoluteUrl(String path) {
         return seoProperties.siteUrl() + (path.startsWith("/") ? path : "/" + path);
+    }
+
+    private String mediaPath(MediaKind kind, MediaEntity item) {
+        String title = item.getTitle();
+        String pathTitle = title;
+        if (kind == MediaKind.tv && item.getMediaVariant() == MediaVariant.specials) {
+            pathTitle = parentTitle(title);
+        }
+        String path = "/" + kind.name() + "/" + item.getTmdbId() + "-" + slugify(pathTitle);
+        return kind == MediaKind.tv && item.getMediaVariant() == MediaVariant.specials
+                ? path + "/specials"
+                : path;
+    }
+
+    private String parentTitle(String title) {
+        if (title == null) {
+            return "";
+        }
+        String suffix = ": Specials";
+        return title.endsWith(suffix) ? title.substring(0, title.length() - suffix.length()) : title;
     }
 
     private String encodePathSegment(String value) {

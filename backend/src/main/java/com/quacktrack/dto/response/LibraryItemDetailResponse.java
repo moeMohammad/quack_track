@@ -20,8 +20,54 @@ public record LibraryItemDetailResponse(
         int watchedEpisodeCount,
         int rewatches,
         ActiveRewatchSummary activeRewatch,
-        List<String> genres
+        List<String> genres,
+        String mediaVariant,
+        String parentTitle
 ) {
+    public LibraryItemDetailResponse(
+            String mediaType,
+            long tmdbId,
+            String title,
+            Integer releaseYear,
+            String posterPath,
+            String backdropPath,
+            Double rating10,
+            String status,
+            boolean favorite,
+            Double score,
+            String startedAt,
+            String completedAt,
+            String lastInteractedAt,
+            List<SeasonSummary> seasons,
+            int watchedEpisodeCount,
+            int rewatches,
+            ActiveRewatchSummary activeRewatch,
+            List<String> genres
+    ) {
+        this(
+                mediaType,
+                tmdbId,
+                title,
+                releaseYear,
+                posterPath,
+                backdropPath,
+                rating10,
+                status,
+                favorite,
+                score,
+                startedAt,
+                completedAt,
+                lastInteractedAt,
+                seasons,
+                watchedEpisodeCount,
+                rewatches,
+                activeRewatch,
+                genres,
+                "main",
+                null
+        );
+    }
+
     public record SeasonSummary(
             int seasonNumber,
             String status,

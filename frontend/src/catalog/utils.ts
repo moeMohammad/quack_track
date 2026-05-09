@@ -82,7 +82,7 @@ export function formatReleaseYear(year: number | null | undefined) {
   return year ?? 'TBA';
 }
 
-export function getMediaHref(media: Pick<MediaSummary, 'id' | 'mediaType'> & { title?: string | null }) {
+export function getMediaHref(media: Pick<MediaSummary, 'id' | 'mediaType'> & { title?: string | null; mediaVariant?: MediaSummary['mediaVariant'] }) {
   return buildMediaHref(media);
 }
 

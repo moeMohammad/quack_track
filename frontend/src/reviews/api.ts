@@ -1,6 +1,7 @@
 import type {
   MediaReview,
   MediaType,
+  MediaVariant,
   PagedResponse,
   ReviewSentiment,
   ReviewTargetType,
@@ -11,6 +12,7 @@ const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, ''
 
 export interface ReviewTargetParams {
   mediaType: MediaType;
+  mediaVariant?: MediaVariant;
   tmdbId: number;
   targetType: ReviewTargetType;
   seasonNumber?: number | null;
@@ -76,6 +78,7 @@ function targetQuery(target: ReviewTargetParams, extra: Record<string, string | 
     target: target.targetType,
     season: target.seasonNumber ?? undefined,
     episode: target.episodeNumber ?? undefined,
+    variant: target.mediaVariant === 'specials' ? 'specials' : undefined,
     ...extra,
   });
 }

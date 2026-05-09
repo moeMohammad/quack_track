@@ -62,6 +62,11 @@ public class CatalogController {
         return catalogService.getMediaDetail(mediaType, tmdbId);
     }
 
+    @GetMapping("/media/tv/{tmdbId}/specials")
+    public MediaDetailResponse getSpecialsDetail(@PathVariable int tmdbId) {
+        return catalogService.getSpecialsDetail(tmdbId);
+    }
+
     @GetMapping("/media/{mediaType}/{tmdbId}/episodes")
     public List<SeasonEpisodeResponse> getSeasonEpisodes(
             @PathVariable String mediaType,

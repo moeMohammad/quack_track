@@ -4,6 +4,7 @@ import { buildMediaHrefFromTmdb, buildTvEpisodeHref, buildUserHref } from '../ro
 import type {
   MediaReview,
   MediaType,
+  MediaVariant,
   ReviewSentiment,
   ReviewTargetType,
   ReviewVote,
@@ -37,6 +38,7 @@ const SENTIMENTS: Array<{ value: ReviewSentiment; label: string }> = [
 
 interface Props {
   mediaType: MediaType;
+  mediaVariant?: MediaVariant;
   tmdbId: number;
   targetType: ReviewTargetType;
   seasonNumber?: number | null;
@@ -47,6 +49,7 @@ interface Props {
 
 export function ReviewSection({
   mediaType,
+  mediaVariant = 'main',
   tmdbId,
   targetType,
   seasonNumber = null,
@@ -56,8 +59,8 @@ export function ReviewSection({
 }: Props) {
   const [sort, setSort] = useState<'top' | 'recent'>('top');
   const target = useMemo<ReviewTargetParams>(
-    () => ({ mediaType, tmdbId, targetType, seasonNumber, episodeNumber }),
-    [mediaType, tmdbId, targetType, seasonNumber, episodeNumber],
+    () => ({ mediaType, mediaVariant, tmdbId, targetType, seasonNumber, episodeNumber }),
+    [mediaType, mediaVariant, tmdbId, targetType, seasonNumber, episodeNumber],
   );
   const reviewsQuery = useReviews(target, sort);
   const reviews = reviewsQuery.data?.content ?? [];
@@ -65,6 +68,7 @@ export function ReviewSection({
   const ownReview = reviews.find((review) => review.ownedByViewer) ?? null;
   const composerKey = [
     mediaType,
+    mediaVariant,
     tmdbId,
     targetType,
     seasonNumber ?? 'all',
@@ -733,7 +737,7 @@ function reviewTargetLabel(review: Pick<MediaReview, 'targetType' | 'seasonNumbe
   if (review.targetType === 'season') {
     return `Season ${review.seasonNumber}`;
   }
-  return 'Show review';
+  return 'Review';
 }
 
 function reviewHref(review: Pick<MediaReview, 'media' | 'targetType' | 'seasonNumber' | 'episodeNumber'>) {
@@ -741,16 +745,26 @@ function reviewHref(review: Pick<MediaReview, 'media' | 'targetType' | 'seasonNu
     if (review.seasonNumber != null && review.episodeNumber != null) {
       return buildTvEpisodeHref(
         review.media.tmdbId,
-        review.media.title,
+        review.media.parentTitle ?? review.media.title,
         review.seasonNumber,
         review.episodeNumber,
       );
     }
   }
   if (review.targetType === 'season' && review.seasonNumber != null) {
-    return `${buildMediaHrefFromTmdb(review.media.mediaType, review.media.tmdbId, review.media.title)}?season=${review.seasonNumber}`;
+    return `${buildMediaHrefFromTmdb(
+      review.media.mediaType,
+      review.media.tmdbId,
+      review.media.parentTitle ?? review.media.title,
+      review.media.mediaVariant,
+    )}?season=${review.seasonNumber}`;
   }
-  return buildMediaHrefFromTmdb(review.media.mediaType, review.media.tmdbId, review.media.title);
+  return buildMediaHrefFromTmdb(
+    review.media.mediaType,
+    review.media.tmdbId,
+    review.media.parentTitle ?? review.media.title,
+    review.media.mediaVariant,
+  );
 }
 
 function reviewDetailHref(

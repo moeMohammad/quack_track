@@ -1,4 +1,4 @@
-import type { MediaType } from '../types';
+import type { MediaType, MediaVariant } from '../types';
 import type { ContentVisibility } from '../seo/robots';
 import type { UserSummary } from '../users/api';
 
@@ -6,6 +6,8 @@ const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, ''
 
 export interface CollectionMedia {
   mediaType: MediaType;
+  mediaVariant?: MediaVariant;
+  parentTitle?: string | null;
   tmdbId: number;
   title: string;
   releaseYear: number | null;
@@ -60,6 +62,7 @@ export interface UpdateCollectionInput {
 export interface AddCollectionItemInput {
   mediaType: MediaType;
   tmdbId: number;
+  mediaVariant?: MediaVariant;
 }
 
 async function parseError(response: Response): Promise<string> {
@@ -116,9 +119,9 @@ export function getUserCollection(username: string, slug: string) {
   );
 }
 
-export function listMyCollections(mediaType?: MediaType | null, tmdbId?: number | null) {
+export function listMyCollections(mediaType?: MediaType | null, tmdbId?: number | null, mediaVariant: MediaVariant = 'main') {
   return apiFetch<CollectionSummary[]>(
-    `/api/collections${buildQuery({ mediaType, tmdbId })}`,
+    `/api/collections${buildQuery({ mediaType, tmdbId, mediaVariant: mediaVariant === 'specials' ? mediaVariant : undefined })}`,
   );
 }
 

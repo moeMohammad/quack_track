@@ -2,6 +2,7 @@ package com.quacktrack.service;
 
 import com.quacktrack.entity.MediaEntity;
 import com.quacktrack.entity.enums.MediaKind;
+import com.quacktrack.entity.enums.MediaVariant;
 import com.quacktrack.repository.MediaRepository;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -30,6 +31,15 @@ public class MediaCatalogService {
     public MediaEntity resolveOrCreate(MediaKind mediaType, long tmdbId) {
         return mediaRepository.findByMediaTypeAndTmdbId(mediaType, tmdbId)
                 .orElseGet(() -> fetchAndStore(mediaType, tmdbId));
+    }
+
+    @Transactional
+    public MediaEntity resolveOrCreate(MediaKind mediaType, long tmdbId, MediaVariant variant) {
+        MediaVariant effectiveVariant = variant == null ? MediaVariant.main : variant;
+        return mediaRepository.findByMediaTypeAndTmdbIdAndMediaVariant(mediaType, tmdbId, effectiveVariant)
+                .orElseGet(() -> effectiveVariant == MediaVariant.specials
+                        ? fetchAndStoreSpecials(mediaType, tmdbId)
+                        : fetchAndStore(mediaType, tmdbId));
     }
 
     private MediaEntity fetchAndStore(MediaKind mediaType, long tmdbId) {
@@ -65,6 +75,57 @@ public class MediaCatalogService {
         }
         media.setGenres(genreNames(root.path("genres")));
         media.setRuntimeMinutes(runtimeMinutes(root, mediaType));
+        return mediaRepository.saveAndFlush(media);
+    }
+
+    private MediaEntity fetchAndStoreSpecials(MediaKind mediaType, long tmdbId) {
+        if (mediaType != MediaKind.tv) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Specials are only available for TV media");
+        }
+        MediaEntity parent = resolveOrCreate(MediaKind.tv, tmdbId, MediaVariant.main);
+        JsonNode root;
+        try {
+            root = tmdbGateway.getMediaDetail("tv", (int) tmdbId);
+        } catch (Exception ex) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_GATEWAY,
+                    "Could not fetch title from TMDB",
+                    ex
+            );
+        }
+        JsonNode specials = null;
+        for (JsonNode season : root.path("seasons")) {
+            if (season.path("season_number").asInt(-1) == 0) {
+                specials = season;
+                break;
+            }
+        }
+        if (specials == null || specials.isMissingNode() || specials.isNull()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Specials not found");
+        }
+        String parentTitle = text(root, "name");
+        if (parentTitle == null || parentTitle.isBlank()) {
+            parentTitle = parent.getTitle();
+        }
+        MediaEntity media = new MediaEntity(MediaKind.tv, tmdbId, parentTitle + ": Specials", MediaVariant.specials);
+        media.setParentMediaId(parent.getId());
+        media.setVariantSeasonNumber(0);
+        media.setOriginalTitle((text(root, "original_name") == null ? parentTitle : text(root, "original_name")) + ": Specials");
+        media.setOverview(text(root, "overview"));
+        media.setReleaseYear(parent.getReleaseYear());
+        String specialPoster = text(specials, "poster_path");
+        media.setPosterPath(specialPoster == null || specialPoster.isBlank() ? parent.getPosterPath() : specialPoster);
+        media.setBackdropPath(parent.getBackdropPath());
+        JsonNode rating = specials.path("vote_average");
+        if (!rating.isNumber() || rating.doubleValue() <= 0) {
+            rating = root.path("vote_average");
+        }
+        if (rating.isNumber()) {
+            media.setRating10(BigDecimal.valueOf(rating.doubleValue()).setScale(1, RoundingMode.HALF_UP));
+        }
+        media.setVoteCount(parent.getVoteCount());
+        media.setGenres(parent.getGenres());
+        media.setRuntimeMinutes(parent.getRuntimeMinutes());
         return mediaRepository.saveAndFlush(media);
     }
 

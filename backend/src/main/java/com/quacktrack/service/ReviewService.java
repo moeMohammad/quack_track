@@ -7,6 +7,7 @@ import com.quacktrack.dto.response.ReviewResponse;
 import com.quacktrack.entity.MediaEntity;
 import com.quacktrack.entity.UserEntity;
 import com.quacktrack.entity.enums.MediaKind;
+import com.quacktrack.entity.enums.MediaVariant;
 import com.quacktrack.repository.MediaRepository;
 import com.quacktrack.repository.UserRepository;
 import java.sql.ResultSet;
@@ -62,9 +63,26 @@ public class ReviewService {
             int page,
             int size
     ) {
+        return listReviews(viewerId, mediaType, tmdbId, target, seasonNumber, episodeNumber, sort, page, size, MediaVariant.main.name());
+    }
+
+    public PagedResponse<ReviewResponse> listReviews(
+            UUID viewerId,
+            String mediaType,
+            long tmdbId,
+            String target,
+            Integer seasonNumber,
+            Integer episodeNumber,
+            String sort,
+            int page,
+            int size,
+            String rawVariant
+    ) {
         MediaKind kind = parseMediaKind(mediaType);
+        MediaVariant variant = parseMediaVariant(rawVariant);
+        seasonNumber = normalizeSeasonForVariant(variant, seasonNumber);
         ReviewTarget reviewTarget = parseTarget(kind, target, seasonNumber, episodeNumber);
-        Optional<MediaEntity> media = mediaRepository.findByMediaTypeAndTmdbId(kind, tmdbId);
+        Optional<MediaEntity> media = findMedia(kind, tmdbId, variant);
         if (media.isEmpty()) {
             return emptyPage(page, size);
         }
@@ -86,7 +104,7 @@ public class ReviewService {
                   r.created_at, r.updated_at,
                   coalesce(r.visibility::text, 'public') as visibility,
                   u.id as author_id, u.username as author_username, u.avatar_url as author_avatar, u.role::text as author_role,
-                  m.media_type as media_type, m.tmdb_id, m.title, m.poster_path,
+                  m.media_type as media_type, m.tmdb_id, m.title, m.poster_path, m.media_variant::text as media_variant,
                   count(ur.id) filter (where ur.reaction_type::text = 'upvote') as upvote_count,
                   count(ur.id) filter (where ur.reaction_type::text = 'downvote') as downvote_count,
                   (
@@ -126,12 +144,29 @@ public class ReviewService {
             String rawBody,
             String rawSentiment
     ) {
+        return upsertReview(viewerId, mediaType, tmdbId, target, seasonNumber, episodeNumber, rawBody, rawSentiment, MediaVariant.main.name());
+    }
+
+    @Transactional
+    public ReviewResponse upsertReview(
+            UUID viewerId,
+            String mediaType,
+            long tmdbId,
+            String target,
+            Integer seasonNumber,
+            Integer episodeNumber,
+            String rawBody,
+            String rawSentiment,
+            String rawVariant
+    ) {
         MediaKind kind = parseMediaKind(mediaType);
+        MediaVariant variant = parseMediaVariant(rawVariant);
+        seasonNumber = normalizeSeasonForVariant(variant, seasonNumber);
         ReviewTarget reviewTarget = parseTarget(kind, target, seasonNumber, episodeNumber);
-        validateTargetExists(mediaType, (int) tmdbId, reviewTarget);
+        validateTargetExists(mediaType, (int) tmdbId, reviewTarget, variant);
         String body = normalizeBody(rawBody);
         String sentiment = normalizeSentiment(rawSentiment);
-        MediaEntity media = mediaCatalogService.resolveOrCreate(kind, tmdbId);
+        MediaEntity media = resolveOrCreate(kind, tmdbId, variant);
 
         Optional<UUID> existing = findExistingReview(viewerId, media.getId(), reviewTarget);
         UUID reviewId;
@@ -221,7 +256,7 @@ public class ReviewService {
                       r.created_at, r.updated_at,
                       coalesce(r.visibility::text, 'public') as visibility,
                       u.id as author_id, u.username as author_username, u.avatar_url as author_avatar, u.role::text as author_role,
-                      m.media_type as media_type, m.tmdb_id, m.title, m.poster_path,
+                      m.media_type as media_type, m.tmdb_id, m.title, m.poster_path, m.media_variant::text as media_variant,
                       count(ur.id) filter (where ur.reaction_type::text = 'upvote') as upvote_count,
                       count(ur.id) filter (where ur.reaction_type::text = 'downvote') as downvote_count,
                       (
@@ -271,7 +306,7 @@ public class ReviewService {
                   r.created_at, r.updated_at,
                   coalesce(r.visibility::text, 'public') as visibility,
                   u.id as author_id, u.username as author_username, u.avatar_url as author_avatar, u.role::text as author_role,
-                  m.media_type as media_type, m.tmdb_id, m.title, m.poster_path,
+                  m.media_type as media_type, m.tmdb_id, m.title, m.poster_path, m.media_variant::text as media_variant,
                   count(ur.id) filter (where ur.reaction_type::text = 'upvote') as upvote_count,
                   count(ur.id) filter (where ur.reaction_type::text = 'downvote') as downvote_count,
                   (
@@ -320,7 +355,9 @@ public class ReviewService {
                         rs.getString("media_type"),
                         rs.getLong("tmdb_id"),
                         rs.getString("title"),
-                        rs.getString("poster_path")
+                        rs.getString("poster_path"),
+                        mediaVariant(rs),
+                        parentTitle(rs)
                 ),
                 rs.getString("target_type"),
                 (Integer) rs.getObject("season_number"),
@@ -401,10 +438,24 @@ public class ReviewService {
     }
 
     private void validateTargetExists(String mediaType, int tmdbId, ReviewTarget target) {
+        validateTargetExists(mediaType, tmdbId, target, MediaVariant.main);
+    }
+
+    private void validateTargetExists(String mediaType, int tmdbId, ReviewTarget target, MediaVariant variant) {
         if ("media".equals(target.targetType())) {
+            if (variant == MediaVariant.specials) {
+                catalogService.getSpecialsDetail(tmdbId);
+            }
             return;
         }
         if ("season".equals(target.targetType())) {
+            if (variant == MediaVariant.specials) {
+                if (target.seasonNumber() != 0) {
+                    throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Season not found");
+                }
+                catalogService.getSpecialsDetail(tmdbId);
+                return;
+            }
             boolean exists = catalogService.getMediaDetail(mediaType, tmdbId)
                     .seasons()
                     .stream()
@@ -415,6 +466,52 @@ public class ReviewService {
             return;
         }
         catalogService.getSeasonEpisode(mediaType, tmdbId, target.seasonNumber(), target.episodeNumber());
+    }
+
+    private MediaVariant parseMediaVariant(String raw) {
+        try {
+            return MediaVariant.fromString(raw);
+        } catch (IllegalArgumentException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported media variant");
+        }
+    }
+
+    private Optional<MediaEntity> findMedia(MediaKind kind, long tmdbId, MediaVariant variant) {
+        if (variant == MediaVariant.main) {
+            return mediaRepository.findByMediaTypeAndTmdbId(kind, tmdbId);
+        }
+        return mediaRepository.findByMediaTypeAndTmdbIdAndMediaVariant(kind, tmdbId, variant);
+    }
+
+    private MediaEntity resolveOrCreate(MediaKind kind, long tmdbId, MediaVariant variant) {
+        if (variant == MediaVariant.main) {
+            return mediaCatalogService.resolveOrCreate(kind, tmdbId);
+        }
+        return mediaCatalogService.resolveOrCreate(kind, tmdbId, variant);
+    }
+
+    private Integer normalizeSeasonForVariant(MediaVariant variant, Integer seasonNumber) {
+        if (variant == MediaVariant.specials && seasonNumber != null) {
+            return 0;
+        }
+        return seasonNumber;
+    }
+
+    private String mediaVariant(ResultSet rs) throws SQLException {
+        String raw = rs.getString("media_variant");
+        return raw == null || raw.isBlank() ? "main" : raw;
+    }
+
+    private String parentTitle(ResultSet rs) throws SQLException {
+        if (!MediaVariant.specials.name().equals(mediaVariant(rs))) {
+            return null;
+        }
+        String title = rs.getString("title");
+        if (title == null) {
+            return null;
+        }
+        String suffix = ": Specials";
+        return title.endsWith(suffix) ? title.substring(0, title.length() - suffix.length()) : null;
     }
 
     private ReviewTarget parseTarget(MediaKind kind, String rawTarget, Integer seasonNumber, Integer episodeNumber) {

@@ -457,7 +457,7 @@ function CollectionPosterCard({
   return (
     <article style={{ minWidth: 0 }}>
       <Link
-        to={buildMediaHrefFromTmdb(item.mediaType, item.tmdbId, item.title)}
+        to={buildMediaHrefFromTmdb(item.mediaType, item.tmdbId, item.parentTitle ?? item.title, item.mediaVariant)}
         style={{ display: 'block', color: 'inherit', textDecoration: 'none' }}
       >
         <div

@@ -1,4 +1,4 @@
-import type { MediaType, PagedResponse } from '../types';
+import type { MediaType, MediaVariant, PagedResponse } from '../types';
 import type { UserRole } from '../users/roles';
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
@@ -14,6 +14,8 @@ export interface FeedActor {
 
 export interface FeedMedia {
   mediaType: MediaType;
+  mediaVariant?: MediaVariant;
+  parentTitle?: string | null;
   tmdbId: number;
   title: string;
   posterPath: string | null;

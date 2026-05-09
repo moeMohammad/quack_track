@@ -243,10 +243,15 @@ function App() {
           }
         />
         <Route
+          path="/tv/:mediaSlug/specials/episode/:episodeSlug"
+          element={<EpisodePage mediaTypeOverride="tv" mediaVariantOverride="specials" />}
+        />
+        <Route
           path="/tv/:mediaSlug/season/:seasonNumber/episode/:episodeSlug"
           element={<EpisodePage mediaTypeOverride="tv" />}
         />
         <Route path="/movie/:mediaSlug" element={<MediaPage mediaTypeOverride="movie" />} />
+        <Route path="/tv/:mediaSlug/specials" element={<MediaPage mediaTypeOverride="tv" mediaVariantOverride="specials" />} />
         <Route path="/tv/:mediaSlug" element={<MediaPage mediaTypeOverride="tv" />} />
         <Route path="/media/:mediaType/:tmdbId" element={<MediaPage />} />
         <Route

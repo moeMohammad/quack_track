@@ -5,6 +5,7 @@ import {
   getMediaDetail,
   getPersonDetail,
   getSeasonEpisodes,
+  getSpecialsDetail,
   getTrendingMedia,
   searchMulti,
 } from './api';
@@ -57,6 +58,15 @@ export function useMediaDetail(mediaType: MediaType | null, tmdbId: number | nul
     queryKey: ['catalog', 'detail', mediaType, tmdbId],
     queryFn: ({ signal }) => getMediaDetail(mediaType as MediaType, tmdbId as number, { signal }),
     enabled: mediaType !== null && tmdbId !== null && Number.isFinite(tmdbId),
+    staleTime: 5 * 60_000,
+  });
+}
+
+export function useSpecialsDetail(tmdbId: number | null) {
+  return useQuery({
+    queryKey: ['catalog', 'detail', 'tv', tmdbId, 'specials'],
+    queryFn: ({ signal }) => getSpecialsDetail(tmdbId as number, { signal }),
+    enabled: tmdbId !== null && Number.isFinite(tmdbId),
     staleTime: 5 * 60_000,
   });
 }
