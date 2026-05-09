@@ -183,8 +183,12 @@ public class LibraryService {
         } else if (entry.getStartedAt() == null && newStatus == LibraryStatus.watching) {
             entry.setStartedAt(OffsetDateTime.now());
         }
-        if (newStatus == LibraryStatus.completed && entry.getCompletedAt() == null) {
-            entry.setCompletedAt(OffsetDateTime.now());
+        if (newStatus == LibraryStatus.completed) {
+            if (entry.getCompletedAt() == null) {
+                entry.setCompletedAt(OffsetDateTime.now());
+            }
+        } else if (entry.getCompletedAt() != null) {
+            entry.setCompletedAt(null);
         }
         entry.setLastInteractedAt(OffsetDateTime.now());
 

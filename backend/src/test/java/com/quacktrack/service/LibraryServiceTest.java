@@ -3,6 +3,7 @@ package com.quacktrack.service;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
@@ -128,6 +129,68 @@ class LibraryServiceTest {
         assertEquals("tv", response.mediaType());
         assertEquals("watching", response.status());
         assertEquals(7.0, response.score());
+    }
+
+    @Test
+    void movingCompletedTvShowBackToWatchingClearsCompletionDateBeforeCompletingAgain() {
+        MediaCatalogService mediaCatalogService = mock(MediaCatalogService.class);
+        MediaRepository mediaRepository = mock(MediaRepository.class);
+        LibraryEntryRepository libraryEntryRepository = mock(LibraryEntryRepository.class);
+        EpisodeProgressRepository episodeProgressRepository = mock(EpisodeProgressRepository.class);
+        SeasonProgressRepository seasonProgressRepository = mock(SeasonProgressRepository.class);
+        ActivityPostService activityPostService = mock(ActivityPostService.class);
+        CatalogService catalogService = mock(CatalogService.class);
+        TmdbGateway tmdbGateway = mock(TmdbGateway.class);
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+
+        LibraryService service = new LibraryService(
+                mediaCatalogService,
+                mediaRepository,
+                libraryEntryRepository,
+                episodeProgressRepository,
+                seasonProgressRepository,
+                activityPostService,
+                catalogService,
+                tmdbGateway,
+                jdbcTemplate
+        );
+
+        UUID userId = UUID.randomUUID();
+        UUID mediaId = UUID.randomUUID();
+        MediaEntity media = new MediaEntity(MediaKind.tv, 202, "Northwind");
+        ReflectionTestUtils.setField(media, "id", mediaId);
+        LibraryEntryEntity entry = new LibraryEntryEntity(userId, mediaId, LibraryStatus.completed);
+        entry.setCompletedAt(OffsetDateTime.parse("2026-01-18T22:05:00Z"));
+
+        when(mediaCatalogService.resolveOrCreate(MediaKind.tv, 202)).thenReturn(media);
+        when(libraryEntryRepository.findByUserIdAndMediaId(userId, mediaId)).thenReturn(Optional.of(entry));
+        when(libraryEntryRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(catalogService.getMediaDetail("tv", 202)).thenReturn(new com.quacktrack.dto.response.MediaDetailResponse(
+                202, "tv", "Northwind", null, "", "Ended", List.of(), 45, 0, 0,
+                null, null, null, null, null, null, null, null, null, null, List.of(), List.of(), List.of()
+        ));
+
+        var watching = service.upsertLibraryItem(
+                userId,
+                "tv",
+                202,
+                new LibraryItemRequest("watching", null, null, null)
+        );
+
+        assertEquals("watching", watching.status());
+        assertNull(watching.completedAt());
+        assertNull(entry.getCompletedAt());
+
+        var completed = service.upsertLibraryItem(
+                userId,
+                "tv",
+                202,
+                new LibraryItemRequest("completed", null, null, null)
+        );
+
+        assertEquals("completed", completed.status());
+        assertNotNull(completed.completedAt());
+        assertEquals(LibraryStatus.completed, entry.getStatus());
     }
 
     @Test

@@ -164,7 +164,10 @@ export function useUpsertLibraryItem(mediaType: MediaType, tmdbId: number) {
         favorite: previous?.favorite ?? false,
         score: input.score ?? previous?.score ?? null,
         startedAt: input.startedAt ?? previous?.startedAt ?? null,
-        completedAt: previous?.completedAt ?? null,
+        completedAt:
+          input.status && input.status !== 'completed'
+            ? null
+            : previous?.completedAt ?? null,
         rewatches: input.rewatches ?? previous?.rewatches ?? 0,
       };
       qc.setQueryData(key, next);
