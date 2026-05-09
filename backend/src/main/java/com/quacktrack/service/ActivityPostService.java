@@ -9,9 +9,17 @@ import com.quacktrack.entity.enums.LibraryStatus;
 import com.quacktrack.entity.enums.MediaKind;
 import com.quacktrack.repository.ActivityEventRepository;
 import com.quacktrack.repository.PostRepository;
+import java.time.Duration;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 /**
  * Emits auto-generated posts and activity events when a user's library
@@ -21,6 +29,9 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 public class ActivityPostService {
+
+    private static final Duration EPISODE_ACTIVITY_MERGE_WINDOW = Duration.ofMinutes(2);
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     private final PostRepository postRepository;
     private final ActivityEventRepository activityEventRepository;
@@ -92,17 +103,28 @@ public class ActivityPostService {
             int seasonNumber,
             int episodeNumber
     ) {
-        String body = String.format(
-                "Watched Season %d Episode %d of %s",
-                seasonNumber, episodeNumber, media.getTitle());
-        PostEntity post = postRepository.save(new PostEntity(userId, media.getId(), body));
-        ActivityEventEntity event = new ActivityEventEntity(userId, ActivityType.episode_watched);
-        event.setMediaId(media.getId());
-        event.setLibraryEntryId(entry.getId());
-        event.setPostId(post.getId());
-        event.setSeasonNumber(seasonNumber);
-        event.setEpisodeNumber(episodeNumber);
-        activityEventRepository.save(event);
+        postEpisodesWatched(userId, media, entry, seasonNumber, List.of(episodeNumber));
+    }
+
+    @Transactional
+    public String postEpisodesWatched(
+            UUID userId,
+            MediaEntity media,
+            LibraryEntryEntity entry,
+            int seasonNumber,
+            List<Integer> episodeNumbers
+    ) {
+        List<Integer> normalized = normalizeEpisodeNumbers(episodeNumbers);
+        if (normalized.isEmpty()) return null;
+        return postEpisodeRangeActivity(
+                userId,
+                media,
+                entry,
+                ActivityType.episode_watched,
+                "Watched",
+                seasonNumber,
+                normalized
+        );
     }
 
     @Transactional
@@ -124,17 +146,63 @@ public class ActivityPostService {
             int seasonNumber,
             int episodeNumber
     ) {
-        String body = String.format(
-                "Rewatched Season %d Episode %d of %s",
-                seasonNumber, episodeNumber, media.getTitle());
+        postEpisodesRewatched(userId, media, entry, seasonNumber, List.of(episodeNumber));
+    }
+
+    @Transactional
+    public String postEpisodesRewatched(
+            UUID userId,
+            MediaEntity media,
+            LibraryEntryEntity entry,
+            int seasonNumber,
+            List<Integer> episodeNumbers
+    ) {
+        List<Integer> normalized = normalizeEpisodeNumbers(episodeNumbers);
+        if (normalized.isEmpty()) return null;
+        return postEpisodeRangeActivity(
+                userId,
+                media,
+                entry,
+                ActivityType.episode_rewatched,
+                "Rewatched",
+                seasonNumber,
+                normalized
+        );
+    }
+
+    private String postEpisodeRangeActivity(
+            UUID userId,
+            MediaEntity media,
+            LibraryEntryEntity entry,
+            ActivityType activityType,
+            String action,
+            int seasonNumber,
+            List<Integer> episodeNumbers
+    ) {
+        Optional<String> merged = mergeIntoRecentEpisodeActivity(
+                userId,
+                media,
+                entry,
+                activityType,
+                action,
+                seasonNumber,
+                episodeNumbers
+        );
+        if (merged.isPresent()) {
+            return merged.get();
+        }
+
+        String body = episodeRangeBody(action, media, seasonNumber, episodeNumbers);
         PostEntity post = postRepository.save(new PostEntity(userId, media.getId(), body));
-        ActivityEventEntity event = new ActivityEventEntity(userId, ActivityType.episode_rewatched);
+        ActivityEventEntity event = new ActivityEventEntity(userId, activityType);
         event.setMediaId(media.getId());
         event.setLibraryEntryId(entry.getId());
         event.setPostId(post.getId());
         event.setSeasonNumber(seasonNumber);
-        event.setEpisodeNumber(episodeNumber);
+        event.setEpisodeNumber(episodeNumbers.getFirst());
+        event.setMetadata(episodeRangeMetadata(seasonNumber, episodeNumbers));
         activityEventRepository.save(event);
+        return body;
     }
 
     @Transactional
@@ -195,5 +263,136 @@ public class ActivityPostService {
             case paused -> String.format("paused Season %d of %s", seasonNumber, title);
             case dropped -> String.format("dropped Season %d of %s", seasonNumber, title);
         };
+    }
+
+    private List<Integer> normalizeEpisodeNumbers(List<Integer> episodeNumbers) {
+        if (episodeNumbers == null || episodeNumbers.isEmpty()) {
+            return List.of();
+        }
+        return episodeNumbers.stream()
+                .filter(number -> number != null && number > 0)
+                .distinct()
+                .sorted()
+                .toList();
+    }
+
+    private Optional<String> mergeIntoRecentEpisodeActivity(
+            UUID userId,
+            MediaEntity media,
+            LibraryEntryEntity entry,
+            ActivityType activityType,
+            String action,
+            int seasonNumber,
+            List<Integer> episodeNumbers
+    ) {
+        return activityEventRepository
+                .findFirstByActorIdAndActivityTypeAndMediaIdAndLibraryEntryIdAndSeasonNumberAndCreatedAtAfterOrderByCreatedAtDesc(
+                        userId,
+                        activityType,
+                        media.getId(),
+                        entry.getId(),
+                        seasonNumber,
+                        OffsetDateTime.now().minus(EPISODE_ACTIVITY_MERGE_WINDOW)
+                )
+                .flatMap(event -> mergeEpisodeEventPost(event, media, action, seasonNumber, episodeNumbers));
+    }
+
+    private Optional<String> mergeEpisodeEventPost(
+            ActivityEventEntity event,
+            MediaEntity media,
+            String action,
+            int seasonNumber,
+            List<Integer> episodeNumbers
+    ) {
+        if (event.getPostId() == null) {
+            return Optional.empty();
+        }
+        return postRepository.findById(event.getPostId())
+                .filter(post -> post.getDeletedAt() == null)
+                .map(post -> {
+                    List<Integer> mergedEpisodes = mergedEpisodeNumbers(event, episodeNumbers);
+                    String body = episodeRangeBody(action, media, seasonNumber, mergedEpisodes);
+                    post.setBody(body);
+                    postRepository.save(post);
+                    event.setEpisodeNumber(mergedEpisodes.getFirst());
+                    event.setMetadata(episodeRangeMetadata(seasonNumber, mergedEpisodes));
+                    activityEventRepository.save(event);
+                    return body;
+                });
+    }
+
+    private List<Integer> mergedEpisodeNumbers(ActivityEventEntity event, List<Integer> episodeNumbers) {
+        LinkedHashSet<Integer> numbers = new LinkedHashSet<>(eventEpisodeNumbers(event));
+        numbers.addAll(episodeNumbers);
+        return normalizeEpisodeNumbers(new ArrayList<>(numbers));
+    }
+
+    private List<Integer> eventEpisodeNumbers(ActivityEventEntity event) {
+        LinkedHashSet<Integer> numbers = new LinkedHashSet<>();
+        String metadata = event.getMetadata();
+        if (metadata != null && !metadata.isBlank()) {
+            try {
+                JsonNode episodeNumbers = JSON.readTree(metadata).path("episodeNumbers");
+                if (episodeNumbers.isArray()) {
+                    episodeNumbers.forEach(number -> {
+                        if (number.canConvertToInt()) {
+                            numbers.add(number.asInt());
+                        }
+                    });
+                }
+            } catch (RuntimeException ignored) {
+                // Fall back to the typed episode column for legacy/malformed metadata.
+            }
+        }
+        if (numbers.isEmpty() && event.getEpisodeNumber() != null) {
+            numbers.add(event.getEpisodeNumber());
+        }
+        return new ArrayList<>(numbers);
+    }
+
+    private String episodeRangeBody(
+            String action,
+            MediaEntity media,
+            int seasonNumber,
+            List<Integer> episodeNumbers
+    ) {
+        String episodeLabel = episodeNumbers.size() == 1
+                ? "Episode " + episodeNumbers.getFirst()
+                : "Episodes " + episodeRangeLabel(episodeNumbers);
+        return String.format("%s Season %d %s of %s", action, seasonNumber, episodeLabel, media.getTitle());
+    }
+
+    private String episodeRangeLabel(List<Integer> episodeNumbers) {
+        List<String> ranges = new ArrayList<>();
+        int start = episodeNumbers.getFirst();
+        int previous = start;
+        for (int i = 1; i < episodeNumbers.size(); i++) {
+            int current = episodeNumbers.get(i);
+            if (current == previous + 1) {
+                previous = current;
+                continue;
+            }
+            ranges.add(formatRange(start, previous));
+            start = current;
+            previous = current;
+        }
+        ranges.add(formatRange(start, previous));
+        return String.join(", ", ranges);
+    }
+
+    private String formatRange(int start, int finish) {
+        return start == finish ? String.valueOf(start) : start + "-" + finish;
+    }
+
+    private String episodeRangeMetadata(int seasonNumber, List<Integer> episodeNumbers) {
+        String numbers = episodeNumbers.stream()
+                .map(String::valueOf)
+                .reduce((left, right) -> left + "," + right)
+                .orElse("");
+        return String.format(
+                "{\"scope\":\"episode_range\",\"seasonNumber\":%d,\"episodeNumbers\":[%s]}",
+                seasonNumber,
+                numbers
+        );
     }
 }

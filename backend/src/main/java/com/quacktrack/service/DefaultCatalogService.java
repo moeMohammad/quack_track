@@ -22,6 +22,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -43,6 +44,7 @@ public class DefaultCatalogService implements CatalogService {
     }
 
     @Override
+    @Cacheable(value = "catalogSearch", key = "(#query == null ? '' : #query.trim().toLowerCase()) + ':' + #page")
     public PagedResponse<SearchResultResponse> searchMulti(String query, int page) {
         JsonNode root = tmdbGateway.searchMulti(query, page);
         List<SearchResultResponse> content = new ArrayList<>();
@@ -85,6 +87,7 @@ public class DefaultCatalogService implements CatalogService {
     }
 
     @Override
+    @Cacheable(value = "catalogTrending", key = "#mediaType + ':' + #window + ':' + #page")
     public PagedResponse<MediaSummaryResponse> getTrending(String mediaType, String window, int page) {
         validateMediaType(mediaType);
         JsonNode root = tmdbGateway.getTrending(mediaType, window, page);
@@ -94,6 +97,7 @@ public class DefaultCatalogService implements CatalogService {
     }
 
     @Override
+    @Cacheable(value = "catalogDiscover", key = "#mediaType + ':' + (#sort == null ? '' : #sort) + ':' + (#genre == null ? '' : #genre) + ':' + (#year == null ? '' : #year) + ':' + #page")
     public PagedResponse<MediaSummaryResponse> discover(String mediaType, String sort, Integer genre, Integer year, int page) {
         validateMediaType(mediaType);
         JsonNode root = tmdbGateway.discover(mediaType, sort, genre, year, page);
@@ -103,6 +107,7 @@ public class DefaultCatalogService implements CatalogService {
     }
 
     @Override
+    @Cacheable(value = "catalogMediaDetail", key = "#mediaType + ':' + #tmdbId")
     public MediaDetailResponse getMediaDetail(String mediaType, int tmdbId) {
         validateMediaType(mediaType);
         JsonNode root = tmdbGateway.getMediaDetail(mediaType, tmdbId);
@@ -141,6 +146,7 @@ public class DefaultCatalogService implements CatalogService {
     }
 
     @Override
+    @Cacheable(value = "catalogSeasonEpisodes", key = "#mediaType + ':' + #tmdbId + ':' + #seasonNumber")
     public List<SeasonEpisodeResponse> getSeasonEpisodes(String mediaType, int tmdbId, int seasonNumber) {
         if (!"tv".equals(mediaType)) {
             throw new IllegalArgumentException("Episodes are only available for TV media");
@@ -163,6 +169,7 @@ public class DefaultCatalogService implements CatalogService {
     }
 
     @Override
+    @Cacheable(value = "catalogSeasonEpisode", key = "#mediaType + ':' + #tmdbId + ':' + #seasonNumber + ':' + #episodeNumber")
     public EpisodeDetailResponse getSeasonEpisode(String mediaType, int tmdbId, int seasonNumber, int episodeNumber) {
         if (!"tv".equals(mediaType)) {
             throw new IllegalArgumentException("Episodes are only available for TV media");
@@ -191,6 +198,7 @@ public class DefaultCatalogService implements CatalogService {
     }
 
     @Override
+    @Cacheable(value = "catalogPersonDetail", key = "#personId")
     public PersonDetailResponse getPersonDetail(int personId) {
         JsonNode root = tmdbGateway.getPersonDetail(personId);
         List<PersonCreditResponse> credits = new ArrayList<>();

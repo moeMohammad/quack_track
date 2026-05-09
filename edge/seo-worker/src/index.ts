@@ -75,7 +75,7 @@ export async function handleRequest(request: Request, env: Env, ctx: ExecutionCo
     const response = new Response(transformed.body, transformed);
     response.headers.delete('set-cookie');
     response.headers.set('x-quacktrack-seo', 'edge-rendered');
-    response.headers.set('cache-control', `public, max-age=0, s-maxage=${cacheSeconds(env)}`);
+    response.headers.set('cache-control', seoCacheControl(env));
 
     ctx.waitUntil(caches.default.put(cacheKey, response.clone()));
     return response;
@@ -160,10 +160,15 @@ function redirectToCanonical(request: Request, env: Env, redirectPath: string): 
     status: 301,
     headers: {
       location: target.toString(),
-      'cache-control': `public, max-age=0, s-maxage=${cacheSeconds(env)}`,
+      'cache-control': seoCacheControl(env),
       'x-quacktrack-seo': 'canonical-redirect',
     },
   });
+}
+
+function seoCacheControl(env: Env): string {
+  const seconds = cacheSeconds(env);
+  return `public, max-age=0, s-maxage=${seconds}, stale-while-revalidate=${seconds}`;
 }
 
 function cacheSeconds(env: Env): number {

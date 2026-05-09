@@ -307,12 +307,18 @@ describe('catalog routes', () => {
     expect(await screen.findByText('Rewatching')).toBeInTheDocument();
     await user.click(await screen.findByLabelText('Mark episode 1 rewatched'));
 
-    expect(
-      fetchMock.mock.calls.some(([input, init]) => {
-        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-        return url.includes('/api/library/tv/202/seasons/1/rewatch/episodes/1') && init?.method === 'PUT';
-      }),
-    ).toBe(true);
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(([input, init]) => {
+          const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+          return (
+            url.includes('/api/library/tv/202/seasons/1/rewatch/episodes') &&
+            init?.method === 'PUT' &&
+            String(init.body).includes('"episodeNumber":1')
+          );
+        }),
+      ).toBe(true);
+    });
   });
 
   test('tv media route allows rewatching a fully watched season before the show is completed', async () => {
@@ -1460,16 +1466,26 @@ function mockApi(options: {
       });
     }
 
-    if (url.pathname === '/api/library/tv/202/seasons/1/rewatch/episodes/1' && init?.method === 'PUT') {
+    if (url.pathname === '/api/library/tv/202/seasons/1/rewatch/episodes' && init?.method === 'PUT') {
       return jsonResponse({
         mediaType: 'tv',
         tmdbId: 202,
         seasonNumber: 1,
-        episodeNumber: 1,
-        watched: true,
+        accepted: [{
+          mediaType: 'tv',
+          tmdbId: 202,
+          seasonNumber: 1,
+          episodeNumber: 1,
+          watched: true,
+          passCompleted: true,
+          seasonRewatches: 1,
+          showRewatches: 1,
+        }],
+        rejectedEpisodeNumbers: [],
         passCompleted: true,
         seasonRewatches: 1,
         showRewatches: 1,
+        activitySummary: null,
       });
     }
 

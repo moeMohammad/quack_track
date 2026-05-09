@@ -404,6 +404,12 @@ img {
   align-items: start;
 }
 
+.catalog-grid > *,
+.poster-grid > * {
+  content-visibility: auto;
+  contain-intrinsic-size: 260px 430px;
+}
+
 .browse-filters {
   display: flex;
   flex-wrap: wrap;
@@ -687,6 +693,8 @@ img {
   display: flex;
   align-items: center;
   gap: 14px;
+  content-visibility: auto;
+  contain-intrinsic-size: 76px;
 }
 
 .person-layout {
@@ -933,6 +941,8 @@ img {
   cursor: default;
   outline: none;
   position: relative;
+  content-visibility: auto;
+  contain-intrinsic-size: 112px;
 }
 
 .activity-card-poster {
@@ -989,6 +999,8 @@ img {
 
 .review-card {
   position: relative;
+  content-visibility: auto;
+  contain-intrinsic-size: 180px;
 }
 
 .review-card-header-actions {

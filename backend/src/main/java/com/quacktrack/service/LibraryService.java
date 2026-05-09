@@ -1,8 +1,10 @@
 package com.quacktrack.service;
 
+import com.quacktrack.dto.request.EpisodeProgressBatchRequest;
 import com.quacktrack.dto.request.EpisodeProgressRequest;
 import com.quacktrack.dto.request.LibraryItemRequest;
 import com.quacktrack.dto.request.SeasonEntryRequest;
+import com.quacktrack.dto.response.EpisodeProgressBatchResponse;
 import com.quacktrack.dto.response.EpisodeProgressEntry;
 import com.quacktrack.dto.response.EpisodeProgressItem;
 import com.quacktrack.dto.response.EpisodeProgressResponse;
@@ -10,10 +12,12 @@ import com.quacktrack.dto.response.FavoriteResponse;
 import com.quacktrack.dto.response.LibraryItemDetailResponse;
 import com.quacktrack.dto.response.LibraryItemResponse;
 import com.quacktrack.dto.response.MediaSeasonResponse;
+import com.quacktrack.dto.response.RewatchEpisodeProgressBatchResponse;
 import com.quacktrack.dto.response.RewatchEpisodeProgressEntry;
 import com.quacktrack.dto.response.RewatchPassResponse;
 import com.quacktrack.dto.response.RewatchProgressResponse;
 import com.quacktrack.dto.response.SeasonEntryResponse;
+import com.quacktrack.dto.response.SeasonEpisodeResponse;
 import com.quacktrack.entity.EpisodeProgressEntity;
 import com.quacktrack.entity.LibraryEntryEntity;
 import com.quacktrack.entity.MediaEntity;
@@ -37,9 +41,11 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -474,6 +480,97 @@ public class LibraryService {
         );
     }
 
+    @Transactional
+    public RewatchEpisodeProgressBatchResponse setRewatchEpisodeWatchedBatch(
+            UUID userId,
+            String mediaType,
+            long tmdbId,
+            int seasonNumber,
+            EpisodeProgressBatchRequest request
+    ) {
+        MediaKind kind = parseMediaKind(mediaType);
+        requireTv(kind);
+        MediaEntity media = mediaCatalogService.resolveOrCreate(kind, tmdbId);
+        LibraryEntryEntity entry = libraryEntryRepository.findByUserIdAndMediaId(userId, media.getId())
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Start a season rewatch before marking rewatched episodes"
+                ));
+        RewatchPassEntity pass = findActiveSeasonRewatch(entry.getId(), seasonNumber)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Start a season rewatch before marking rewatched episodes"
+                ));
+
+        List<SeasonEpisodeResponse> seasonEpisodes = seasonEpisodesOrEmpty((int) tmdbId, seasonNumber);
+        Map<Integer, Boolean> requestedChanges = normalizedChanges(request);
+        Map<Integer, Boolean> accepted = new LinkedHashMap<>();
+        List<Integer> rejected = new ArrayList<>();
+        List<Integer> newlyWatched = new ArrayList<>();
+        OffsetDateTime now = OffsetDateTime.now();
+
+        for (var change : requestedChanges.entrySet()) {
+            int episodeNumber = change.getKey();
+            boolean watched = change.getValue();
+            if (episodeNumber <= 0 || (watched && isKnownUnairedEpisode(seasonEpisodes, episodeNumber))) {
+                rejected.add(episodeNumber);
+                continue;
+            }
+            RewatchEpisodeProgressEntity row = rewatchEpisodeProgressRepository
+                    .findByRewatchPassIdAndSeasonNumberAndEpisodeNumber(
+                            pass.getId(), seasonNumber, episodeNumber)
+                    .orElseGet(() -> new RewatchEpisodeProgressEntity(
+                            pass.getId(), seasonNumber, episodeNumber));
+            boolean wasWatched = row.isWatched();
+            if (watched) {
+                row.markWatched(now);
+            } else {
+                row.markUnwatched();
+            }
+            rewatchEpisodeProgressRepository.save(row);
+            accepted.put(episodeNumber, watched);
+            if (!wasWatched && watched) {
+                newlyWatched.add(episodeNumber);
+            }
+        }
+
+        entry.setLastInteractedAt(now);
+        libraryEntryRepository.save(entry);
+
+        String activitySummary = null;
+        if (!newlyWatched.isEmpty()) {
+            activitySummary = activityPostService.postEpisodesRewatched(
+                    userId, media, entry, seasonNumber, newlyWatched);
+        }
+        boolean passCompleted = !newlyWatched.isEmpty()
+                && maybeCompleteSeasonRewatch(userId, media, entry, pass, (int) tmdbId, seasonNumber);
+        int seasonRewatches = seasonRewatchCount(entry.getId(), seasonNumber);
+        int showRewatches = showRewatchCount(entry.getId(), (int) tmdbId);
+        List<RewatchEpisodeProgressEntry> acceptedEntries = accepted.entrySet().stream()
+                .map(change -> new RewatchEpisodeProgressEntry(
+                        mediaType,
+                        tmdbId,
+                        seasonNumber,
+                        change.getKey(),
+                        change.getValue(),
+                        passCompleted,
+                        seasonRewatches,
+                        showRewatches
+                ))
+                .toList();
+        return new RewatchEpisodeProgressBatchResponse(
+                mediaType,
+                tmdbId,
+                seasonNumber,
+                acceptedEntries,
+                rejected,
+                passCompleted,
+                seasonRewatches,
+                showRewatches,
+                activitySummary
+        );
+    }
+
     @Transactional(readOnly = true)
     public EpisodeProgressResponse getEpisodeProgress(
             UUID userId, String mediaType, long tmdbId, int seasonNumber) {
@@ -553,6 +650,87 @@ public class LibraryService {
         }
 
         return new EpisodeProgressEntry(mediaType, tmdbId, seasonNumber, episodeNumber, request.watched());
+    }
+
+    @Transactional
+    public EpisodeProgressBatchResponse setEpisodeWatchedBatch(
+            UUID userId,
+            String mediaType,
+            long tmdbId,
+            int seasonNumber,
+            EpisodeProgressBatchRequest request
+    ) {
+        MediaKind kind = parseMediaKind(mediaType);
+        requireTv(kind);
+        List<SeasonEpisodeResponse> seasonEpisodes = seasonEpisodesOrEmpty((int) tmdbId, seasonNumber);
+        MediaEntity media = mediaCatalogService.resolveOrCreate(kind, tmdbId);
+        LibraryEntryEntity entry = libraryEntryRepository.findByUserIdAndMediaId(userId, media.getId())
+                .orElseGet(() -> {
+                    OffsetDateTime now = OffsetDateTime.now();
+                    LibraryEntryEntity e = new LibraryEntryEntity(userId, media.getId(), LibraryStatus.watching);
+                    e.setStartedAt(now);
+                    e.setLastInteractedAt(now);
+                    LibraryEntryEntity saved = libraryEntryRepository.save(e);
+                    activityPostService.postLibraryStatusChange(
+                            userId, media, saved, null, LibraryStatus.watching);
+                    return saved;
+                });
+
+        Map<Integer, Boolean> requestedChanges = normalizedChanges(request);
+        List<EpisodeProgressEntry> accepted = new ArrayList<>();
+        List<Integer> rejected = new ArrayList<>();
+        List<Integer> newlyWatched = new ArrayList<>();
+        OffsetDateTime now = OffsetDateTime.now();
+
+        for (var change : requestedChanges.entrySet()) {
+            int episodeNumber = change.getKey();
+            boolean watched = change.getValue();
+            if (episodeNumber <= 0 || (watched && isKnownUnairedEpisode(seasonEpisodes, episodeNumber))) {
+                rejected.add(episodeNumber);
+                continue;
+            }
+
+            EpisodeProgressEntity ep = episodeProgressRepository
+                    .findByLibraryEntryIdAndSeasonNumberAndEpisodeNumber(
+                            entry.getId(), seasonNumber, episodeNumber)
+                    .orElseGet(() -> new EpisodeProgressEntity(entry.getId(), seasonNumber, episodeNumber));
+            boolean wasWatched = ep.isWatched();
+            ep.setWatched(watched);
+            if (watched) {
+                if (ep.getFirstWatchedAt() == null) ep.setFirstWatchedAt(now);
+                ep.setLastWatchedAt(now);
+                ep.setWatchCount(ep.getWatchCount() + (wasWatched ? 0 : 1));
+            }
+            episodeProgressRepository.save(ep);
+            accepted.add(new EpisodeProgressEntry(mediaType, tmdbId, seasonNumber, episodeNumber, watched));
+            if (!wasWatched && watched) {
+                newlyWatched.add(episodeNumber);
+            }
+        }
+
+        if (!newlyWatched.isEmpty()) {
+            promoteShowToWatching(entry, now);
+            promoteSeasonToWatching(entry.getId(), seasonNumber);
+        }
+        entry.setLastInteractedAt(now);
+        libraryEntryRepository.save(entry);
+
+        String activitySummary = null;
+        if (!newlyWatched.isEmpty()) {
+            activitySummary = activityPostService.postEpisodesWatched(
+                    userId, media, entry, seasonNumber, newlyWatched);
+        }
+        boolean seasonCompleted = !newlyWatched.isEmpty()
+                && maybeCompleteSeason(userId, media, entry, (int) tmdbId, seasonNumber, seasonEpisodes);
+        return new EpisodeProgressBatchResponse(
+                mediaType,
+                tmdbId,
+                seasonNumber,
+                accepted,
+                rejected,
+                seasonCompleted,
+                activitySummary
+        );
     }
 
     @Transactional(readOnly = true)
@@ -689,18 +867,30 @@ public class LibraryService {
             int tmdbId,
             int seasonNumber
     ) {
+        return maybeCompleteSeason(
+                userId,
+                media,
+                entry,
+                tmdbId,
+                seasonNumber,
+                seasonEpisodesOrEmpty(tmdbId, seasonNumber)
+        );
+    }
+
+    private boolean maybeCompleteSeason(
+            UUID userId,
+            MediaEntity media,
+            LibraryEntryEntity entry,
+            int tmdbId,
+            int seasonNumber,
+            List<SeasonEpisodeResponse> episodes
+    ) {
         var spOpt = seasonProgressRepository.findByLibraryEntryIdAndSeasonNumber(
                 entry.getId(), seasonNumber);
         if (spOpt.isEmpty()) return false;
         var season = spOpt.get();
         if (season.getStatus() == LibraryStatus.completed) return false;
 
-        List<com.quacktrack.dto.response.SeasonEpisodeResponse> episodes;
-        try {
-            episodes = catalogService.getSeasonEpisodes("tv", tmdbId, seasonNumber);
-        } catch (RuntimeException ex) {
-            return false;
-        }
         if (episodes.isEmpty()) return false;
 
         java.time.LocalDate today = java.time.LocalDate.now();
@@ -727,6 +917,48 @@ public class LibraryService {
                 userId, media, entry, seasonNumber, previous, LibraryStatus.completed);
         maybeCompleteShow(userId, media, entry, tmdbId);
         return true;
+    }
+
+    private Map<Integer, Boolean> normalizedChanges(EpisodeProgressBatchRequest request) {
+        Map<Integer, Boolean> changes = new LinkedHashMap<>();
+        if (request == null) {
+            return changes;
+        }
+        for (EpisodeProgressBatchRequest.Change change : request.changes()) {
+            if (change == null) {
+                continue;
+            }
+            changes.put(change.episodeNumber(), change.watched());
+        }
+        return changes;
+    }
+
+    private List<SeasonEpisodeResponse> seasonEpisodesOrEmpty(int tmdbId, int seasonNumber) {
+        try {
+            return catalogService.getSeasonEpisodes("tv", tmdbId, seasonNumber);
+        } catch (RuntimeException ex) {
+            return List.of();
+        }
+    }
+
+    private boolean isKnownUnairedEpisode(List<SeasonEpisodeResponse> episodes, int episodeNumber) {
+        return episodes.stream()
+                .filter(episode -> episode.episodeNumber() == episodeNumber)
+                .findFirst()
+                .map(this::isUnairedEpisode)
+                .orElse(false);
+    }
+
+    private boolean isUnairedEpisode(SeasonEpisodeResponse episode) {
+        String airDate = episode.airDate();
+        if (airDate == null || airDate.isBlank()) {
+            return true;
+        }
+        try {
+            return java.time.LocalDate.parse(airDate).isAfter(java.time.LocalDate.now());
+        } catch (java.time.format.DateTimeParseException ex) {
+            return false;
+        }
     }
 
     /**

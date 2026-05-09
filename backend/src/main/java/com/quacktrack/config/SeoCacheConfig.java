@@ -20,8 +20,21 @@ public class SeoCacheConfig {
             "seoUserSitemaps"
     );
 
+    public static final List<String> CATALOG_CACHE_NAMES = List.of(
+            "catalogSearch",
+            "catalogTrending",
+            "catalogDiscover",
+            "catalogMediaDetail",
+            "catalogSeasonEpisodes",
+            "catalogSeasonEpisode",
+            "catalogPersonDetail"
+    );
+
     @Bean
     CacheManager cacheManager() {
-        return new ConcurrentMapCacheManager(SEO_CACHE_NAMES.toArray(String[]::new));
+        return new ConcurrentMapCacheManager(
+                java.util.stream.Stream.concat(SEO_CACHE_NAMES.stream(), CATALOG_CACHE_NAMES.stream())
+                        .toArray(String[]::new)
+        );
     }
 }

@@ -6,7 +6,7 @@ import type { NavFn } from '../types';
 import { ActivityCard } from '../components/ActivityCard';
 import { AnnouncementBanner } from '../announcements/AnnouncementBanner';
 import { useMe } from '../auth/queryHooks';
-import { useFeed } from '../feed/queryHooks';
+import { useInfiniteFeed } from '../feed/queryHooks';
 import { useUserSearch } from '../users/queryHooks';
 import type { UserSummary } from '../users/api';
 
@@ -20,9 +20,9 @@ export function SocialPage({ onNav }: Props) {
   const [peopleQuery, setPeopleQuery] = useState('');
   const deferredPeopleQuery = useDeferredValue(peopleQuery.trim());
   const userSearch = useUserSearch(deferredPeopleQuery);
-  const feed = useFeed('global');
+  const feed = useInfiniteFeed('global');
   const people = userSearch.data ?? [];
-  const posts = feed.data?.content ?? [];
+  const posts = feed.data?.pages.flatMap((page) => page.content) ?? [];
 
   return (
     <main className="container page-shell" style={{ maxWidth: 860 }}>
@@ -108,6 +108,17 @@ export function SocialPage({ onNav }: Props) {
             {posts.map((item) => (
               <ActivityCard key={item.id} item={item} />
             ))}
+            {feed.hasNextPage && (
+              <button
+                type="button"
+                className="btn"
+                onClick={() => void feed.fetchNextPage()}
+                disabled={feed.isFetchingNextPage}
+                style={{ alignSelf: 'center', marginTop: 8 }}
+              >
+                {feed.isFetchingNextPage ? 'Loading…' : 'Load more'}
+              </button>
+            )}
           </div>
         )}
       </section>
@@ -201,6 +212,8 @@ function UserThumb({ user, size }: { user: UserSummary; size: number }) {
           alt={`${user.username} Avatar`}
           width={size}
           height={size}
+          loading="lazy"
+          decoding="async"
           style={{ width: '100%', height: '100%', objectFit: 'cover' }}
         />
       ) : (

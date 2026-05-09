@@ -1,14 +1,17 @@
 package com.quacktrack.controller;
 
 import com.quacktrack.dto.request.EpisodeProgressRequest;
+import com.quacktrack.dto.request.EpisodeProgressBatchRequest;
 import com.quacktrack.dto.request.LibraryItemRequest;
 import com.quacktrack.dto.request.SeasonEntryRequest;
 import com.quacktrack.dto.response.AiringSoonResponse;
+import com.quacktrack.dto.response.EpisodeProgressBatchResponse;
 import com.quacktrack.dto.response.EpisodeProgressEntry;
 import com.quacktrack.dto.response.EpisodeProgressResponse;
 import com.quacktrack.dto.response.FavoriteResponse;
 import com.quacktrack.dto.response.LibraryItemResponse;
 import com.quacktrack.dto.response.NextEpisodeInfoResponse;
+import com.quacktrack.dto.response.RewatchEpisodeProgressBatchResponse;
 import com.quacktrack.dto.response.RewatchEpisodeProgressEntry;
 import com.quacktrack.dto.response.RewatchPassResponse;
 import com.quacktrack.dto.response.RewatchProgressResponse;
@@ -137,6 +140,18 @@ public class LibraryController {
                 requireUserId(authentication), mediaType, tmdbId, seasonNumber, episodeNumber, request);
     }
 
+    @PutMapping("/{mediaType}/{tmdbId}/episodes/{seasonNumber}")
+    public EpisodeProgressBatchResponse setEpisodeWatchedBatch(
+            @PathVariable String mediaType,
+            @PathVariable long tmdbId,
+            @PathVariable int seasonNumber,
+            @RequestBody EpisodeProgressBatchRequest request,
+            Authentication authentication
+    ) {
+        return libraryService.setEpisodeWatchedBatch(
+                requireUserId(authentication), mediaType, tmdbId, seasonNumber, request);
+    }
+
     @GetMapping("/{mediaType}/{tmdbId}/seasons/{seasonNumber}")
     public SeasonEntryResponse getSeasonEntry(
             @PathVariable String mediaType,
@@ -193,6 +208,18 @@ public class LibraryController {
     ) {
         return libraryService.setRewatchEpisodeWatched(
                 requireUserId(authentication), mediaType, tmdbId, seasonNumber, episodeNumber, request);
+    }
+
+    @PutMapping("/{mediaType}/{tmdbId}/seasons/{seasonNumber}/rewatch/episodes")
+    public RewatchEpisodeProgressBatchResponse setRewatchEpisodeWatchedBatch(
+            @PathVariable String mediaType,
+            @PathVariable long tmdbId,
+            @PathVariable int seasonNumber,
+            @RequestBody EpisodeProgressBatchRequest request,
+            Authentication authentication
+    ) {
+        return libraryService.setRewatchEpisodeWatchedBatch(
+                requireUserId(authentication), mediaType, tmdbId, seasonNumber, request);
     }
 
     private UUID requireUserId(Authentication authentication) {

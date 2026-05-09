@@ -7,7 +7,7 @@ import { MarkdownToolbar } from '../components/MarkdownToolbar';
 import { ActivityCard } from '../components/ActivityCard';
 import { AnnouncementBanner } from '../announcements/AnnouncementBanner';
 import { useMe } from '../auth/queryHooks';
-import { useCreatePost, useFeed } from '../feed/queryHooks';
+import { useCreatePost, useInfiniteFeed } from '../feed/queryHooks';
 import {
   useAiringSoon,
   useMarkNextEpisode,
@@ -117,8 +117,8 @@ export function HomePage({ onNav }: Props) {
 }
 
 function FeedList({ tab, onNav }: { tab: FeedTab; onNav: NavFn }) {
-  const feed = useFeed(tab);
-  const items = feed.data?.content ?? [];
+  const feed = useInfiniteFeed(tab);
+  const items = feed.data?.pages.flatMap((page) => page.content) ?? [];
 
   if (feed.isLoading) {
     return (
@@ -162,6 +162,17 @@ function FeedList({ tab, onNav }: { tab: FeedTab; onNav: NavFn }) {
       {items.map((item) => (
         <ActivityCard key={item.id} item={item} />
       ))}
+      {feed.hasNextPage && (
+        <button
+          type="button"
+          className="btn"
+          onClick={() => void feed.fetchNextPage()}
+          disabled={feed.isFetchingNextPage}
+          style={{ alignSelf: 'center', marginTop: 8 }}
+        >
+          {feed.isFetchingNextPage ? 'Loading…' : 'Load more'}
+        </button>
+      )}
     </div>
   );
 }
@@ -327,6 +338,8 @@ function AiringCard({ item }: { item: AiringSoonItem }) {
             alt={mediaImageAlt(item.title, item.mediaType)}
             width={posterDimensions.width}
             height={posterDimensions.height}
+            loading="lazy"
+            decoding="async"
             style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
           />
         )}

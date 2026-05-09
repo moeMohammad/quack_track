@@ -330,6 +330,9 @@ export function MediaPage({ mediaTypeOverride }: MediaPageProps = {}) {
             alt={mediaImageAlt(detail.title, mediaType, 'backdrop')}
             width={backdropDimensions.width}
             height={backdropDimensions.height}
+            loading="eager"
+            fetchPriority="high"
+            decoding="async"
             style={{
               position: 'absolute',
               inset: 0,
@@ -378,6 +381,9 @@ export function MediaPage({ mediaTypeOverride }: MediaPageProps = {}) {
                     alt={mediaImageAlt(detail.title, mediaType)}
                     width={posterDimensions.width}
                     height={posterDimensions.height}
+                    loading="eager"
+                    fetchPriority="high"
+                    decoding="async"
                     style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
                   />
                 ) : (
@@ -1000,6 +1006,8 @@ export function MediaPage({ mediaTypeOverride }: MediaPageProps = {}) {
                               alt={mediaImageAlt(episode.title, 'tv', 'still')}
                               width={episodeStillDimensions.width}
                               height={episodeStillDimensions.height}
+                              loading="lazy"
+                              decoding="async"
                               style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
                             />
                           ) : null}

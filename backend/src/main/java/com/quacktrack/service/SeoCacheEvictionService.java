@@ -27,4 +27,17 @@ public class SeoCacheEvictionService {
             }
         });
     }
+
+    @Scheduled(
+            fixedDelayString = "${app.catalog.cache-seconds:900}000",
+            initialDelayString = "${app.catalog.cache-seconds:900}000"
+    )
+    public void clearCatalogCaches() {
+        SeoCacheConfig.CATALOG_CACHE_NAMES.forEach(name -> {
+            Cache cache = cacheManager.getCache(name);
+            if (cache != null) {
+                cache.clear();
+            }
+        });
+    }
 }
