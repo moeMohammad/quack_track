@@ -2,13 +2,18 @@ package com.quacktrack.service;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.quacktrack.dto.request.EpisodeProgressBatchRequest;
 import com.quacktrack.dto.request.EpisodeProgressRequest;
 import com.quacktrack.dto.request.LibraryItemRequest;
 import com.quacktrack.dto.response.AiringSoonResponse;
@@ -128,6 +133,68 @@ class LibraryServiceTest {
         assertEquals("tv", response.mediaType());
         assertEquals("watching", response.status());
         assertEquals(7.0, response.score());
+    }
+
+    @Test
+    void movingCompletedTvShowBackToWatchingClearsCompletionDateBeforeCompletingAgain() {
+        MediaCatalogService mediaCatalogService = mock(MediaCatalogService.class);
+        MediaRepository mediaRepository = mock(MediaRepository.class);
+        LibraryEntryRepository libraryEntryRepository = mock(LibraryEntryRepository.class);
+        EpisodeProgressRepository episodeProgressRepository = mock(EpisodeProgressRepository.class);
+        SeasonProgressRepository seasonProgressRepository = mock(SeasonProgressRepository.class);
+        ActivityPostService activityPostService = mock(ActivityPostService.class);
+        CatalogService catalogService = mock(CatalogService.class);
+        TmdbGateway tmdbGateway = mock(TmdbGateway.class);
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+
+        LibraryService service = new LibraryService(
+                mediaCatalogService,
+                mediaRepository,
+                libraryEntryRepository,
+                episodeProgressRepository,
+                seasonProgressRepository,
+                activityPostService,
+                catalogService,
+                tmdbGateway,
+                jdbcTemplate
+        );
+
+        UUID userId = UUID.randomUUID();
+        UUID mediaId = UUID.randomUUID();
+        MediaEntity media = new MediaEntity(MediaKind.tv, 202, "Northwind");
+        ReflectionTestUtils.setField(media, "id", mediaId);
+        LibraryEntryEntity entry = new LibraryEntryEntity(userId, mediaId, LibraryStatus.completed);
+        entry.setCompletedAt(OffsetDateTime.parse("2026-01-18T22:05:00Z"));
+
+        when(mediaCatalogService.resolveOrCreate(MediaKind.tv, 202)).thenReturn(media);
+        when(libraryEntryRepository.findByUserIdAndMediaId(userId, mediaId)).thenReturn(Optional.of(entry));
+        when(libraryEntryRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(catalogService.getMediaDetail("tv", 202)).thenReturn(new com.quacktrack.dto.response.MediaDetailResponse(
+                202, "tv", "Northwind", null, "", "Ended", List.of(), 45, 0, 0,
+                null, null, null, null, null, null, null, null, null, null, List.of(), List.of(), List.of()
+        ));
+
+        var watching = service.upsertLibraryItem(
+                userId,
+                "tv",
+                202,
+                new LibraryItemRequest("watching", null, null, null)
+        );
+
+        assertEquals("watching", watching.status());
+        assertNull(watching.completedAt());
+        assertNull(entry.getCompletedAt());
+
+        var completed = service.upsertLibraryItem(
+                userId,
+                "tv",
+                202,
+                new LibraryItemRequest("completed", null, null, null)
+        );
+
+        assertEquals("completed", completed.status());
+        assertNotNull(completed.completedAt());
+        assertEquals(LibraryStatus.completed, entry.getStatus());
     }
 
     @Test
@@ -437,6 +504,79 @@ class LibraryServiceTest {
         assertTrue(response.watched());
         assertEquals(LibraryStatus.watching, entry.getStatus());
         verify(jdbcTemplate).update(any(String.class), any(), any(), any());
+    }
+
+    @Test
+    void batchEpisodeChangesValidatesSeasonOnceAndEmitsSingleGroupedActivity() {
+        MediaCatalogService mediaCatalogService = mock(MediaCatalogService.class);
+        MediaRepository mediaRepository = mock(MediaRepository.class);
+        LibraryEntryRepository libraryEntryRepository = mock(LibraryEntryRepository.class);
+        EpisodeProgressRepository episodeProgressRepository = mock(EpisodeProgressRepository.class);
+        SeasonProgressRepository seasonProgressRepository = mock(SeasonProgressRepository.class);
+        ActivityPostService activityPostService = mock(ActivityPostService.class);
+        CatalogService catalogService = mock(CatalogService.class);
+        TmdbGateway tmdbGateway = mock(TmdbGateway.class);
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+
+        LibraryService service = new LibraryService(
+                mediaCatalogService,
+                mediaRepository,
+                libraryEntryRepository,
+                episodeProgressRepository,
+                seasonProgressRepository,
+                activityPostService,
+                catalogService,
+                tmdbGateway,
+                jdbcTemplate
+        );
+
+        UUID userId = UUID.randomUUID();
+        UUID mediaId = UUID.randomUUID();
+        UUID entryId = UUID.randomUUID();
+        MediaEntity media = new MediaEntity(MediaKind.tv, 202, "Northwind");
+        ReflectionTestUtils.setField(media, "id", mediaId);
+        LibraryEntryEntity entry = new LibraryEntryEntity(userId, mediaId, LibraryStatus.watching);
+        ReflectionTestUtils.setField(entry, "id", entryId);
+
+        when(mediaCatalogService.resolveOrCreate(MediaKind.tv, 202)).thenReturn(media);
+        when(libraryEntryRepository.findByUserIdAndMediaId(userId, mediaId)).thenReturn(Optional.of(entry));
+        when(episodeProgressRepository.findByLibraryEntryIdAndSeasonNumberAndEpisodeNumber(
+                eq(entryId), eq(1), anyInt()
+        )).thenReturn(Optional.empty());
+        when(episodeProgressRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(seasonProgressRepository.findByLibraryEntryIdAndSeasonNumber(entryId, 1))
+                .thenReturn(Optional.empty());
+        when(episodeProgressRepository.countByLibraryEntryIdAndSeasonNumberAndWatchedTrue(entryId, 1))
+                .thenReturn(2L);
+        when(catalogService.getSeasonEpisodes("tv", 202, 1)).thenReturn(List.of(
+                new SeasonEpisodeResponse(101, 1, "Pilot", LocalDate.now().minusDays(5).toString(), 52, 7.4, null),
+                new SeasonEpisodeResponse(102, 2, "A Turn", LocalDate.now().minusDays(4).toString(), 50, 7.5, null),
+                new SeasonEpisodeResponse(103, 3, "The Wind", LocalDate.now().minusDays(3).toString(), 48, 7.6, null),
+                new SeasonEpisodeResponse(104, 4, "The Follow-Up", LocalDate.now().minusDays(2).toString(), 50, 7.5, null),
+                new SeasonEpisodeResponse(105, 5, "Tomorrow", LocalDate.now().plusDays(2).toString(), 51, 0.0, null)
+        ));
+        when(activityPostService.postEpisodesWatched(userId, media, entry, 1, List.of(3, 4)))
+                .thenReturn("Watched Season 1 Episodes 3-4 of Northwind");
+
+        var response = service.setEpisodeWatchedBatch(
+                userId,
+                "tv",
+                202,
+                1,
+                new EpisodeProgressBatchRequest(List.of(
+                        new EpisodeProgressBatchRequest.Change(2, false),
+                        new EpisodeProgressBatchRequest.Change(3, true),
+                        new EpisodeProgressBatchRequest.Change(4, true),
+                        new EpisodeProgressBatchRequest.Change(5, true)
+                ))
+        );
+
+        assertEquals(3, response.accepted().size());
+        assertEquals(List.of(5), response.rejectedEpisodeNumbers());
+        assertFalse(response.seasonCompleted());
+        assertEquals("Watched Season 1 Episodes 3-4 of Northwind", response.activitySummary());
+        verify(catalogService).getSeasonEpisodes("tv", 202, 1);
+        verify(activityPostService).postEpisodesWatched(userId, media, entry, 1, List.of(3, 4));
     }
 
     @Test

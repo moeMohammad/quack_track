@@ -15,7 +15,7 @@ export function useCatalogSearch(query: string) {
 
   return useQuery({
     queryKey: ['catalog', 'search', trimmed],
-    queryFn: () => searchMulti(trimmed),
+    queryFn: ({ signal }) => searchMulti(trimmed, 1, { signal }),
     enabled: trimmed.length >= 2,
     staleTime: 30_000,
   });
@@ -24,8 +24,8 @@ export function useCatalogSearch(query: string) {
 export function useTrendingCatalog(type: MediaType | 'all' = 'all', window: 'day' | 'week' = 'week', page = 1) {
   return useQuery({
     queryKey: ['catalog', 'trending', type, window, page],
-    queryFn: () => getTrendingMedia({ type, window, page }),
-    staleTime: 60_000,
+    queryFn: ({ signal }) => getTrendingMedia({ type, window, page }, { signal }),
+    staleTime: 5 * 60_000,
   });
 }
 
@@ -40,33 +40,34 @@ export function useDiscoveredCatalog(
 ) {
   return useQuery({
     queryKey: ['catalog', 'discover', type, sort, options?.genre, options?.year, page],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       discoverMedia({
         type,
         sort,
         genre: options?.genre,
         year: options?.year,
         page,
-      }),
-    staleTime: 60_000,
+      }, { signal }),
+    staleTime: 5 * 60_000,
   });
 }
 
 export function useMediaDetail(mediaType: MediaType | null, tmdbId: number | null) {
   return useQuery({
     queryKey: ['catalog', 'detail', mediaType, tmdbId],
-    queryFn: () => getMediaDetail(mediaType as MediaType, tmdbId as number),
+    queryFn: ({ signal }) => getMediaDetail(mediaType as MediaType, tmdbId as number, { signal }),
     enabled: mediaType !== null && tmdbId !== null && Number.isFinite(tmdbId),
-    staleTime: 60_000,
+    staleTime: 5 * 60_000,
   });
 }
 
 export function useSeasonEpisodes(mediaType: MediaType | null, tmdbId: number | null, season: number | null) {
   return useQuery({
     queryKey: ['catalog', 'episodes', mediaType, tmdbId, season],
-    queryFn: () => getSeasonEpisodes(mediaType as MediaType, tmdbId as number, season as number),
+    queryFn: ({ signal }) =>
+      getSeasonEpisodes(mediaType as MediaType, tmdbId as number, season as number, { signal }),
     enabled: mediaType === 'tv' && tmdbId !== null && season !== null && Number.isFinite(tmdbId),
-    staleTime: 60_000,
+    staleTime: 5 * 60_000,
   });
 }
 
@@ -78,23 +79,23 @@ export function useEpisodeDetail(
 ) {
   return useQuery({
     queryKey: ['catalog', 'episode', mediaType, tmdbId, season, episode],
-    queryFn: () =>
-      getEpisodeDetail(mediaType as MediaType, tmdbId as number, season as number, episode as number),
+    queryFn: ({ signal }) =>
+      getEpisodeDetail(mediaType as MediaType, tmdbId as number, season as number, episode as number, { signal }),
     enabled:
       mediaType === 'tv' &&
       tmdbId !== null &&
       season !== null &&
       episode !== null &&
       Number.isFinite(tmdbId),
-    staleTime: 60_000,
+    staleTime: 5 * 60_000,
   });
 }
 
 export function usePersonDetail(personId: number | null) {
   return useQuery({
     queryKey: ['catalog', 'person', personId],
-    queryFn: () => getPersonDetail(personId as number),
+    queryFn: ({ signal }) => getPersonDetail(personId as number, { signal }),
     enabled: personId !== null && Number.isFinite(personId),
-    staleTime: 60_000,
+    staleTime: 5 * 60_000,
   });
 }

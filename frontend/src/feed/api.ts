@@ -47,11 +47,11 @@ async function parseError(response: Response): Promise<string> {
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     credentials: 'include',
+    ...init,
     headers: {
       Accept: 'application/json',
       ...(init?.headers ?? {}),
     },
-    ...init,
   });
   if (!response.ok) {
     throw new Error(await parseError(response));
@@ -62,8 +62,8 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
-export function listFeed(scope: FeedScope, page = 0, size = 20) {
-  return apiFetch<PagedResponse<FeedItem>>(`/api/feed?scope=${scope}&page=${page}&size=${size}`);
+export function listFeed(scope: FeedScope, page = 0, size = 20, init?: RequestInit) {
+  return apiFetch<PagedResponse<FeedItem>>(`/api/feed?scope=${scope}&page=${page}&size=${size}`, init);
 }
 
 export function createPost(body: string) {

@@ -1,33 +1,35 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { HelmetProvider } from 'react-helmet-async';
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import type { PageId, Theme } from './types';
 import { Navbar } from './components/Navbar';
 import { DuckMark } from './components/DuckMark';
-import { HomePage } from './pages/HomePage';
-import { ProfilePage, type ProfileTab } from './pages/ProfilePage';
-import { BrowsePage } from './pages/BrowsePage';
-import { MediaPage } from './pages/MediaPage';
-import { EpisodePage } from './pages/EpisodePage';
-import { PersonPage } from './pages/PersonPage';
-import { LoginPage } from './pages/LoginPage';
-import { SignupPage } from './pages/SignupPage';
-import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
-import { ResetPasswordPage } from './pages/ResetPasswordPage';
-import { AboutPage } from './pages/AboutPage';
-import { ContactPage } from './pages/ContactPage';
-import { PrivacyPage } from './pages/PrivacyPage';
-import { TermsPage } from './pages/TermsPage';
-import { AccountSettingsPage } from './pages/AccountSettingsPage';
-import { SocialPage } from './pages/SocialPage';
-import { PostPage } from './pages/PostPage';
-import { ReviewPage } from './pages/ReviewPage';
-import { NotificationsPage } from './pages/NotificationsPage';
-import { CollectionPage } from './collections/CollectionPage';
-import { AdminShell } from './admin/AdminShell';
+import type { ProfileTab } from './pages/ProfilePage';
 import { useMe } from './auth/queryHooks';
 import { buildCollectionHref, buildUserHref, buildUserTabHref } from './routing/seoUrls';
+
+const HomePage = lazy(() => import('./pages/HomePage').then(({ HomePage }) => ({ default: HomePage })));
+const ProfilePage = lazy(() => import('./pages/ProfilePage').then(({ ProfilePage }) => ({ default: ProfilePage })));
+const BrowsePage = lazy(() => import('./pages/BrowsePage').then(({ BrowsePage }) => ({ default: BrowsePage })));
+const MediaPage = lazy(() => import('./pages/MediaPage').then(({ MediaPage }) => ({ default: MediaPage })));
+const EpisodePage = lazy(() => import('./pages/EpisodePage').then(({ EpisodePage }) => ({ default: EpisodePage })));
+const PersonPage = lazy(() => import('./pages/PersonPage').then(({ PersonPage }) => ({ default: PersonPage })));
+const LoginPage = lazy(() => import('./pages/LoginPage').then(({ LoginPage }) => ({ default: LoginPage })));
+const SignupPage = lazy(() => import('./pages/SignupPage').then(({ SignupPage }) => ({ default: SignupPage })));
+const ForgotPasswordPage = lazy(() => import('./pages/ForgotPasswordPage').then(({ ForgotPasswordPage }) => ({ default: ForgotPasswordPage })));
+const ResetPasswordPage = lazy(() => import('./pages/ResetPasswordPage').then(({ ResetPasswordPage }) => ({ default: ResetPasswordPage })));
+const AboutPage = lazy(() => import('./pages/AboutPage').then(({ AboutPage }) => ({ default: AboutPage })));
+const ContactPage = lazy(() => import('./pages/ContactPage').then(({ ContactPage }) => ({ default: ContactPage })));
+const PrivacyPage = lazy(() => import('./pages/PrivacyPage').then(({ PrivacyPage }) => ({ default: PrivacyPage })));
+const TermsPage = lazy(() => import('./pages/TermsPage').then(({ TermsPage }) => ({ default: TermsPage })));
+const AccountSettingsPage = lazy(() => import('./pages/AccountSettingsPage').then(({ AccountSettingsPage }) => ({ default: AccountSettingsPage })));
+const SocialPage = lazy(() => import('./pages/SocialPage').then(({ SocialPage }) => ({ default: SocialPage })));
+const PostPage = lazy(() => import('./pages/PostPage').then(({ PostPage }) => ({ default: PostPage })));
+const ReviewPage = lazy(() => import('./pages/ReviewPage').then(({ ReviewPage }) => ({ default: ReviewPage })));
+const NotificationsPage = lazy(() => import('./pages/NotificationsPage').then(({ NotificationsPage }) => ({ default: NotificationsPage })));
+const CollectionPage = lazy(() => import('./collections/CollectionPage').then(({ CollectionPage }) => ({ default: CollectionPage })));
+const AdminShell = lazy(() => import('./admin/AdminShell').then(({ AdminShell }) => ({ default: AdminShell })));
 
 const STORAGE_THEME = 'qt-theme';
 const ACCENT_HUE = 60;
@@ -193,6 +195,7 @@ function App() {
     <div>
       <Navbar current={currentPage} onNav={nav} theme={theme} onToggleTheme={toggleTheme} />
       <EmailVerificationStatusBanner status={emailVerificationStatus} />
+      <Suspense fallback={<RouteFallback />}>
       <Routes>
         <Route
           path="/"
@@ -269,6 +272,7 @@ function App() {
         />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      </Suspense>
 
       <footer
         style={{
@@ -296,6 +300,14 @@ function App() {
       </footer>
     </div>
     </HelmetProvider>
+  );
+}
+
+function RouteFallback() {
+  return (
+    <main className="container page-shell" style={{ minHeight: '40vh', color: 'var(--text-dim)', fontSize: 13 }}>
+      Loading…
+    </main>
   );
 }
 

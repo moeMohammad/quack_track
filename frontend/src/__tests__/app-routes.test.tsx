@@ -105,6 +105,33 @@ describe('catalog routes', () => {
     expect(await screen.findByText('End of season')).toBeInTheDocument();
   });
 
+  test('tv media route defaults to season one when specials are present', async () => {
+    mockApi({ includeSpecials: true });
+
+    renderAt('/media/tv/202');
+
+    expect(await screen.findByRole('heading', { name: 'Northwind' })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(([input]) => {
+          const url = requestUrl(input);
+          return url.pathname === '/api/media/tv/202/episodes' && url.searchParams.get('season') === '1';
+        }),
+      ).toBe(true);
+    });
+    expect(await screen.findByText('Pilot')).toBeInTheDocument();
+    expect(screen.queryByText('Atom Eve')).not.toBeInTheDocument();
+  });
+
+  test('canonical special episode route renders season zero episodes', async () => {
+    mockApi({ includeSpecials: true });
+
+    renderAt('/tv/202-northwind/season/0/episode/1-atom-eve');
+
+    expect(await screen.findByRole('heading', { name: 'Atom Eve' })).toBeInTheDocument();
+    expect(screen.getByText('S0')).toBeInTheDocument();
+  });
+
   test('canonical tv slug route renders detail by parsing the TMDB id prefix', async () => {
     mockApi();
 
@@ -280,12 +307,18 @@ describe('catalog routes', () => {
     expect(await screen.findByText('Rewatching')).toBeInTheDocument();
     await user.click(await screen.findByLabelText('Mark episode 1 rewatched'));
 
-    expect(
-      fetchMock.mock.calls.some(([input, init]) => {
-        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-        return url.includes('/api/library/tv/202/seasons/1/rewatch/episodes/1') && init?.method === 'PUT';
-      }),
-    ).toBe(true);
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(([input, init]) => {
+          const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+          return (
+            url.includes('/api/library/tv/202/seasons/1/rewatch/episodes') &&
+            init?.method === 'PUT' &&
+            String(init.body).includes('"episodeNumber":1')
+          );
+        }),
+      ).toBe(true);
+    });
   });
 
   test('tv media route allows rewatching a fully watched season before the show is completed', async () => {
@@ -629,6 +662,7 @@ function mockApi(options: {
   authenticated?: boolean;
   role?: string;
   completedSeason?: boolean;
+  includeSpecials?: boolean;
   manySeasons?: boolean;
   unairedEpisode?: boolean;
   pendingRecommendations?: boolean;
@@ -1182,6 +1216,27 @@ function mockApi(options: {
               communityRatingCount: 3,
             };
           })
+        : options.includeSpecials
+          ? [
+              {
+                seasonNumber: 0,
+                name: 'Specials',
+                episodeCount: 1,
+                posterPath: '/specials.jpg',
+                rating10: 8.6,
+                communityRating10: null,
+                communityRatingCount: 0,
+              },
+              {
+                seasonNumber: 1,
+                name: 'Season 1',
+                episodeCount: 8,
+                posterPath: '/s1.jpg',
+                rating10: 8.2,
+                communityRating10: 9.1,
+                communityRatingCount: 3,
+              },
+            ]
         : [
             {
               seasonNumber: 1,
@@ -1302,6 +1357,21 @@ function mockApi(options: {
     }
 
     if (url.pathname === '/api/media/tv/202/episodes') {
+      if (options.includeSpecials && url.searchParams.get('season') === '0') {
+        return jsonResponse([
+          {
+            id: 10,
+            episodeNumber: 1,
+            title: 'Atom Eve',
+            airDate: '2023-07-21',
+            runtime: 55,
+            rating10: 8.6,
+            stillPath: '/atom-eve.jpg',
+            episodeType: 'standard',
+          },
+        ]);
+      }
+
       return jsonResponse([
         {
           id: 1,
@@ -1314,6 +1384,20 @@ function mockApi(options: {
           episodeType: 'finale',
         },
       ]);
+    }
+
+    if (url.pathname === '/api/media/tv/202/seasons/0/episodes/1') {
+      return jsonResponse({
+        id: 10,
+        seasonNumber: 0,
+        episodeNumber: 1,
+        title: 'Atom Eve',
+        overview: 'A special origin story.',
+        airDate: '2023-07-21',
+        runtime: 55,
+        rating10: 8.6,
+        stillPath: '/atom-eve.jpg',
+      });
     }
 
     if (url.pathname === '/api/media/tv/202/seasons/1/episodes/1') {
@@ -1382,16 +1466,26 @@ function mockApi(options: {
       });
     }
 
-    if (url.pathname === '/api/library/tv/202/seasons/1/rewatch/episodes/1' && init?.method === 'PUT') {
+    if (url.pathname === '/api/library/tv/202/seasons/1/rewatch/episodes' && init?.method === 'PUT') {
       return jsonResponse({
         mediaType: 'tv',
         tmdbId: 202,
         seasonNumber: 1,
-        episodeNumber: 1,
-        watched: true,
+        accepted: [{
+          mediaType: 'tv',
+          tmdbId: 202,
+          seasonNumber: 1,
+          episodeNumber: 1,
+          watched: true,
+          passCompleted: true,
+          seasonRewatches: 1,
+          showRewatches: 1,
+        }],
+        rejectedEpisodeNumbers: [],
         passCompleted: true,
         seasonRewatches: 1,
         showRewatches: 1,
+        activitySummary: null,
       });
     }
 
@@ -1421,13 +1515,17 @@ function mockApi(options: {
 }
 
 function requestPath(input: Parameters<typeof fetch>[0]) {
+  return requestUrl(input).pathname;
+}
+
+function requestUrl(input: Parameters<typeof fetch>[0]) {
   const requestUrl =
     typeof input === 'string'
       ? input
       : input instanceof URL
         ? input.toString()
         : input.url;
-  return new URL(requestUrl, 'http://localhost').pathname;
+  return new URL(requestUrl, 'http://localhost');
 }
 
 function reviewPage() {

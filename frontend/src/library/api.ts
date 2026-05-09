@@ -48,6 +48,21 @@ export interface EpisodeProgressEntry {
   watched: boolean;
 }
 
+export interface EpisodeProgressChange {
+  episodeNumber: number;
+  watched: boolean;
+}
+
+export interface EpisodeProgressBatchResult {
+  mediaType: MediaType;
+  tmdbId: number;
+  seasonNumber: number;
+  accepted: EpisodeProgressEntry[];
+  rejectedEpisodeNumbers: number[];
+  seasonCompleted: boolean;
+  activitySummary: string | null;
+}
+
 export interface RewatchPassResult {
   mediaType: MediaType;
   tmdbId: number;
@@ -81,6 +96,18 @@ export interface RewatchEpisodeProgressEntry {
   passCompleted: boolean;
   seasonRewatches: number;
   showRewatches: number;
+}
+
+export interface RewatchEpisodeProgressBatchResult {
+  mediaType: MediaType;
+  tmdbId: number;
+  seasonNumber: number;
+  accepted: RewatchEpisodeProgressEntry[];
+  rejectedEpisodeNumbers: number[];
+  passCompleted: boolean;
+  seasonRewatches: number;
+  showRewatches: number;
+  activitySummary: string | null;
 }
 
 export interface SeasonEntry {
@@ -158,11 +185,12 @@ async function parseError(response: Response): Promise<string> {
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     credentials: 'include',
+    ...init,
     headers: {
       Accept: 'application/json',
       ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.headers ?? {}),
     },
-    ...init,
   });
 
   if (!response.ok) {
@@ -176,8 +204,8 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
-export function getLibraryItem(mediaType: MediaType, tmdbId: number) {
-  return apiFetch<LibraryItem>(`/api/library/${mediaType}/${tmdbId}`);
+export function getLibraryItem(mediaType: MediaType, tmdbId: number, init?: RequestInit) {
+  return apiFetch<LibraryItem>(`/api/library/${mediaType}/${tmdbId}`, init);
 }
 
 export function upsertLibraryItem(mediaType: MediaType, tmdbId: number, input: LibraryItemInput) {
@@ -211,9 +239,10 @@ export interface NextEpisodeInfo {
   lastWatched: { seasonNumber: number; episodeNumber: number } | null;
 }
 
-export function peekNextEpisode(mediaType: MediaType, tmdbId: number) {
+export function peekNextEpisode(mediaType: MediaType, tmdbId: number, init?: RequestInit) {
   return apiFetch<NextEpisodeInfo>(
     `/api/library/${mediaType}/${tmdbId}/next-episode`,
+    init,
   );
 }
 
@@ -227,12 +256,12 @@ export interface AiringSoonItem {
   airDate: string | null;
 }
 
-export function listAiringSoon() {
-  return apiFetch<AiringSoonItem[]>(`/api/library/airing-soon`);
+export function listAiringSoon(init?: RequestInit) {
+  return apiFetch<AiringSoonItem[]>(`/api/library/airing-soon`, init);
 }
 
-export function getEpisodeProgress(mediaType: MediaType, tmdbId: number, season: number) {
-  return apiFetch<EpisodeProgress>(`/api/library/${mediaType}/${tmdbId}/episodes?season=${season}`);
+export function getEpisodeProgress(mediaType: MediaType, tmdbId: number, season: number, init?: RequestInit) {
+  return apiFetch<EpisodeProgress>(`/api/library/${mediaType}/${tmdbId}/episodes?season=${season}`, init);
 }
 
 export function setEpisodeWatched(
@@ -251,12 +280,27 @@ export function setEpisodeWatched(
   );
 }
 
-export function getSeasonEntry(mediaType: MediaType, tmdbId: number, seasonNumber: number) {
-  return apiFetch<SeasonEntry>(`/api/library/${mediaType}/${tmdbId}/seasons/${seasonNumber}`);
+export function setEpisodeWatchedBatch(
+  mediaType: MediaType,
+  tmdbId: number,
+  seasonNumber: number,
+  changes: EpisodeProgressChange[],
+) {
+  return apiFetch<EpisodeProgressBatchResult>(
+    `/api/library/${mediaType}/${tmdbId}/episodes/${seasonNumber}`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({ changes }),
+    },
+  );
 }
 
-export function getSeasonRewatch(mediaType: MediaType, tmdbId: number, seasonNumber: number) {
-  return apiFetch<RewatchProgress>(`/api/library/${mediaType}/${tmdbId}/seasons/${seasonNumber}/rewatch`);
+export function getSeasonEntry(mediaType: MediaType, tmdbId: number, seasonNumber: number, init?: RequestInit) {
+  return apiFetch<SeasonEntry>(`/api/library/${mediaType}/${tmdbId}/seasons/${seasonNumber}`, init);
+}
+
+export function getSeasonRewatch(mediaType: MediaType, tmdbId: number, seasonNumber: number, init?: RequestInit) {
+  return apiFetch<RewatchProgress>(`/api/library/${mediaType}/${tmdbId}/seasons/${seasonNumber}/rewatch`, init);
 }
 
 export function startSeasonRewatch(mediaType: MediaType, tmdbId: number, seasonNumber: number) {
@@ -282,7 +326,22 @@ export function setRewatchEpisodeWatched(
   );
 }
 
-export function listUserLibrary(username: string, options: ListUserLibraryOptions = {}) {
+export function setRewatchEpisodeWatchedBatch(
+  mediaType: MediaType,
+  tmdbId: number,
+  seasonNumber: number,
+  changes: EpisodeProgressChange[],
+) {
+  return apiFetch<RewatchEpisodeProgressBatchResult>(
+    `/api/library/${mediaType}/${tmdbId}/seasons/${seasonNumber}/rewatch/episodes`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({ changes }),
+    },
+  );
+}
+
+export function listUserLibrary(username: string, options: ListUserLibraryOptions = {}, init?: RequestInit) {
   const params = new URLSearchParams();
   if (options.mediaType) params.set('mediaType', options.mediaType);
   if (options.status) params.set('status', options.status);
@@ -290,6 +349,7 @@ export function listUserLibrary(username: string, options: ListUserLibraryOption
   const suffix = query ? `?${query}` : '';
   return apiFetch<LibraryEntryDetail[]>(
     `/api/users/${encodeURIComponent(username)}/library${suffix}`,
+    init,
   );
 }
 

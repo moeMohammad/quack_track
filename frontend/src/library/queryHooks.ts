@@ -1,14 +1,18 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useEffect, useRef, useState } from 'react';
 import type { MediaType } from '../types';
 import { useMe } from '../auth/queryHooks';
 import type {
+  EpisodeProgressChange,
   EpisodeProgress,
+  EpisodeProgressBatchResult,
   EpisodeProgressItem,
   LibraryEntryDetail,
   LibraryItem,
   LibraryItemInput,
   ListUserLibraryOptions,
   RewatchProgress,
+  RewatchEpisodeProgressBatchResult,
   SeasonEntry,
   SeasonEntryInput,
 } from './api';
@@ -23,8 +27,8 @@ import {
   markNextEpisode,
   peekNextEpisode,
   removeLibraryItem,
-  setRewatchEpisodeWatched,
-  setEpisodeWatched,
+  setEpisodeWatchedBatch,
+  setRewatchEpisodeWatchedBatch,
   startSeasonRewatch,
   toggleFavorite,
   upsertLibraryItem,
@@ -65,6 +69,27 @@ function nextEpisodeKey(mediaType: MediaType, tmdbId: number) {
   return ['library-next-episode', mediaType, tmdbId] as const;
 }
 
+const EPISODE_BATCH_DELAY_MS = 600;
+
+type BatchMutationOptions<T> = {
+  onSuccess?: (data: T) => void;
+  onError?: (error: Error) => void;
+};
+
+function mergeEpisodeItems<T extends { episodeNumber: number; watched: boolean }>(
+  current: EpisodeProgressItem[],
+  changes: T[],
+) {
+  const byEpisode = new Map(current.map((episode) => [episode.episodeNumber, episode]));
+  changes.forEach((change) => {
+    byEpisode.set(change.episodeNumber, {
+      episodeNumber: change.episodeNumber,
+      watched: change.watched,
+    });
+  });
+  return Array.from(byEpisode.values()).sort((a, b) => a.episodeNumber - b.episodeNumber);
+}
+
 export function useNextAiredEpisode(
   mediaType: MediaType,
   tmdbId: number,
@@ -72,7 +97,7 @@ export function useNextAiredEpisode(
 ) {
   return useQuery<NextEpisodeInfo>({
     queryKey: nextEpisodeKey(mediaType, tmdbId),
-    queryFn: () => peekNextEpisode(mediaType, tmdbId),
+    queryFn: ({ signal }) => peekNextEpisode(mediaType, tmdbId, { signal }),
     enabled,
     staleTime: 60_000,
   });
@@ -99,7 +124,7 @@ export function useMarkNextEpisode(mediaType: MediaType, tmdbId: number) {
 export function useAiringSoon(enabled: boolean) {
   return useQuery<AiringSoonItem[]>({
     queryKey: ['airing-soon'],
-    queryFn: listAiringSoon,
+    queryFn: ({ signal }) => listAiringSoon({ signal }),
     enabled,
     staleTime: 5 * 60_000,
   });
@@ -113,7 +138,7 @@ export function useUserLibrary(
     queryKey: username
       ? userLibraryKey(username, options)
       : ['user-library', 'none', options.mediaType ?? null, options.status ?? null],
-    queryFn: () => listUserLibrary(username as string, options),
+    queryFn: ({ signal }) => listUserLibrary(username as string, options, { signal }),
     enabled: Boolean(username),
     staleTime: 30_000,
   });
@@ -123,7 +148,7 @@ export function useLibraryItem(mediaType: MediaType | null, tmdbId: number | nul
   const me = useMe();
   return useQuery<LibraryItem>({
     queryKey: ['library', mediaType, tmdbId],
-    queryFn: () => getLibraryItem(mediaType as MediaType, tmdbId as number),
+    queryFn: ({ signal }) => getLibraryItem(mediaType as MediaType, tmdbId as number, { signal }),
     enabled: Boolean(me.data) && mediaType !== null && tmdbId !== null && Number.isFinite(tmdbId),
     staleTime: 30_000,
   });
@@ -137,7 +162,8 @@ export function useEpisodeProgress(
   const me = useMe();
   return useQuery<EpisodeProgress>({
     queryKey: ['library-episodes', mediaType, tmdbId, season],
-    queryFn: () => getEpisodeProgress(mediaType as MediaType, tmdbId as number, season as number),
+    queryFn: ({ signal }) =>
+      getEpisodeProgress(mediaType as MediaType, tmdbId as number, season as number, { signal }),
     enabled:
       Boolean(me.data) &&
       mediaType !== null &&
@@ -164,7 +190,10 @@ export function useUpsertLibraryItem(mediaType: MediaType, tmdbId: number) {
         favorite: previous?.favorite ?? false,
         score: input.score ?? previous?.score ?? null,
         startedAt: input.startedAt ?? previous?.startedAt ?? null,
-        completedAt: previous?.completedAt ?? null,
+        completedAt:
+          input.status && input.status !== 'completed'
+            ? null
+            : previous?.completedAt ?? null,
         rewatches: input.rewatches ?? previous?.rewatches ?? 0,
       };
       qc.setQueryData(key, next);
@@ -262,8 +291,8 @@ export function useSeasonEntry(
   const me = useMe();
   return useQuery<SeasonEntry>({
     queryKey: ['library-season', mediaType, tmdbId, seasonNumber],
-    queryFn: () =>
-      getSeasonEntry(mediaType as MediaType, tmdbId as number, seasonNumber as number),
+    queryFn: ({ signal }) =>
+      getSeasonEntry(mediaType as MediaType, tmdbId as number, seasonNumber as number, { signal }),
     enabled:
       Boolean(me.data) &&
       mediaType === 'tv' &&
@@ -286,8 +315,8 @@ export function useSeasonRewatch(
       mediaType !== null && tmdbId !== null && seasonNumber !== null
         ? seasonRewatchKey(mediaType, tmdbId, seasonNumber)
         : ['library-season-rewatch', mediaType, tmdbId, seasonNumber],
-    queryFn: () =>
-      getSeasonRewatch(mediaType as MediaType, tmdbId as number, seasonNumber as number),
+    queryFn: ({ signal }) =>
+      getSeasonRewatch(mediaType as MediaType, tmdbId as number, seasonNumber as number, { signal }),
     enabled:
       Boolean(me.data) &&
       mediaType === 'tv' &&
@@ -317,36 +346,95 @@ export function useSetRewatchEpisodeWatched(mediaType: MediaType, tmdbId: number
   const qc = useQueryClient();
   const me = useMe();
   const key = seasonRewatchKey(mediaType, tmdbId, season);
-  return useMutation({
-    mutationFn: ({ episodeNumber, watched }: { episodeNumber: number; watched: boolean }) =>
-      setRewatchEpisodeWatched(mediaType, tmdbId, season, episodeNumber, watched),
-    onMutate: async ({ episodeNumber, watched }) => {
-      await qc.cancelQueries({ queryKey: key });
-      const previous = qc.getQueryData<RewatchProgress>(key);
-      if (previous) {
-        const episodes = [...previous.episodes];
-        const idx = episodes.findIndex((e) => e.episodeNumber === episodeNumber);
-        if (idx >= 0) {
-          episodes[idx] = { episodeNumber, watched };
-        } else {
-          episodes.push({ episodeNumber, watched });
-        }
-        qc.setQueryData(key, { ...previous, episodes });
+  const pendingRef = useRef<Map<number, boolean>>(new Map());
+  const previousRef = useRef<RewatchProgress | undefined>(undefined);
+  const callbackRef = useRef<BatchMutationOptions<RewatchEpisodeProgressBatchResult>[]>([]);
+  const timerRef = useRef<number | null>(null);
+  const [queuedCount, setQueuedCount] = useState(0);
+  const mutation = useMutation({
+    mutationFn: (changes: EpisodeProgressChange[]) =>
+      setRewatchEpisodeWatchedBatch(mediaType, tmdbId, season, changes),
+    onError: (error) => {
+      if (previousRef.current) {
+        qc.setQueryData(key, previousRef.current);
       }
-      return { previous };
+      callbackRef.current.forEach((options) => options.onError?.(error));
+      callbackRef.current = [];
+      previousRef.current = undefined;
     },
-    onError: (_err, _vars, ctx) => {
-      if (ctx?.previous) {
-        qc.setQueryData(key, ctx.previous);
-      }
-    },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: key });
+    onSuccess: (data) => {
+      qc.setQueryData<RewatchProgress>(key, (previous) => {
+        if (!previous) return previous;
+        return {
+          ...previous,
+          status: data.passCompleted ? 'completed' : previous.status,
+          seasonRewatches: data.seasonRewatches,
+          showRewatches: data.showRewatches,
+          episodes: mergeEpisodeItems(previous.episodes, data.accepted),
+        };
+      });
+      callbackRef.current.forEach((options) => options.onSuccess?.(data));
+      callbackRef.current = [];
+      previousRef.current = undefined;
       qc.invalidateQueries({ queryKey: libraryKey(mediaType, tmdbId) });
       qc.invalidateQueries({ queryKey: ['library-season', mediaType, tmdbId, season] });
       invalidateUserDerived(qc, me.data?.username ?? null);
     },
   });
+
+  useEffect(() => () => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+    }
+  }, []);
+
+  const flush = () => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    const changes = Array.from(pendingRef.current.entries()).map(([episodeNumber, watched]) => ({
+      episodeNumber,
+      watched,
+    }));
+    pendingRef.current.clear();
+    setQueuedCount(0);
+    if (changes.length > 0) {
+      mutation.mutate(changes);
+    }
+  };
+
+  const mutate = (
+    { episodeNumber, watched }: EpisodeProgressChange,
+    options?: BatchMutationOptions<RewatchEpisodeProgressBatchResult>,
+  ) => {
+    void qc.cancelQueries({ queryKey: key });
+    if (!previousRef.current) {
+      previousRef.current = qc.getQueryData<RewatchProgress>(key);
+    }
+    const previous = qc.getQueryData<RewatchProgress>(key);
+    if (previous) {
+      qc.setQueryData(key, {
+        ...previous,
+        episodes: mergeEpisodeItems(previous.episodes, [{ episodeNumber, watched }]),
+      });
+    }
+    if (options) {
+      callbackRef.current.push(options);
+    }
+    pendingRef.current.set(episodeNumber, watched);
+    setQueuedCount(pendingRef.current.size);
+    if (options?.onSuccess || options?.onError) {
+      flush();
+      return;
+    }
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+    }
+    timerRef.current = window.setTimeout(flush, EPISODE_BATCH_DELAY_MS);
+  };
+
+  return { ...mutation, mutate, isPending: mutation.isPending || queuedCount > 0 };
 }
 
 export function useUpsertSeasonEntry(mediaType: MediaType, tmdbId: number, seasonNumber: number) {
@@ -406,40 +494,89 @@ export function useSetEpisodeWatched(mediaType: MediaType, tmdbId: number, seaso
   const qc = useQueryClient();
   const me = useMe();
   const key = episodeProgressKey(mediaType, tmdbId, season);
-  return useMutation({
-    mutationFn: ({ episodeNumber, watched }: { episodeNumber: number; watched: boolean }) =>
-      setEpisodeWatched(mediaType, tmdbId, season, episodeNumber, watched),
-    onMutate: async ({ episodeNumber, watched }) => {
-      await qc.cancelQueries({ queryKey: key });
-      const previous = qc.getQueryData<EpisodeProgress>(key);
-      const episodes: EpisodeProgressItem[] = previous?.episodes ? [...previous.episodes] : [];
-      const idx = episodes.findIndex((e) => e.episodeNumber === episodeNumber);
-      if (idx >= 0) {
-        episodes[idx] = { episodeNumber, watched };
-      } else {
-        episodes.push({ episodeNumber, watched });
+  const pendingRef = useRef<Map<number, boolean>>(new Map());
+  const previousRef = useRef<EpisodeProgress | undefined>(undefined);
+  const callbackRef = useRef<BatchMutationOptions<EpisodeProgressBatchResult>[]>([]);
+  const timerRef = useRef<number | null>(null);
+  const [queuedCount, setQueuedCount] = useState(0);
+  const mutation = useMutation({
+    mutationFn: (changes: EpisodeProgressChange[]) =>
+      setEpisodeWatchedBatch(mediaType, tmdbId, season, changes),
+    onError: (error) => {
+      if (previousRef.current) {
+        qc.setQueryData(key, previousRef.current);
       }
+      callbackRef.current.forEach((options) => options.onError?.(error));
+      callbackRef.current = [];
+      previousRef.current = undefined;
+    },
+    onSuccess: (data) => {
       qc.setQueryData<EpisodeProgress>(key, {
         mediaType,
         tmdbId,
         seasonNumber: season,
-        episodes,
+        episodes: mergeEpisodeItems(
+          qc.getQueryData<EpisodeProgress>(key)?.episodes ?? [],
+          data.accepted,
+        ),
       });
-      return { previous };
-    },
-    onError: (_err, _vars, ctx) => {
-      if (ctx?.previous) {
-        qc.setQueryData(key, ctx.previous);
-      }
-    },
-    onSuccess: () => {
-      // Episode marks can flip the show-level status (planning→watching),
-      // the season-level status, and the next-aired peek — invalidate all
-      // of them so the UI updates without a manual refresh.
+      callbackRef.current.forEach((options) => options.onSuccess?.(data));
+      callbackRef.current = [];
+      previousRef.current = undefined;
       qc.invalidateQueries({ queryKey: libraryKey(mediaType, tmdbId) });
       qc.invalidateQueries({ queryKey: ['library-season', mediaType, tmdbId, season] });
       qc.invalidateQueries({ queryKey: nextEpisodeKey(mediaType, tmdbId) });
       invalidateUserDerived(qc, me.data?.username ?? null);
     },
   });
+
+  useEffect(() => () => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+    }
+  }, []);
+
+  const flush = () => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    const changes = Array.from(pendingRef.current.entries()).map(([episodeNumber, watched]) => ({
+      episodeNumber,
+      watched,
+    }));
+    pendingRef.current.clear();
+    setQueuedCount(0);
+    if (changes.length > 0) {
+      mutation.mutate(changes);
+    }
+  };
+
+  const mutate = (
+    { episodeNumber, watched }: EpisodeProgressChange,
+    options?: BatchMutationOptions<EpisodeProgressBatchResult>,
+  ) => {
+    void qc.cancelQueries({ queryKey: key });
+    if (!previousRef.current) {
+      previousRef.current = qc.getQueryData<EpisodeProgress>(key);
+    }
+    const current = qc.getQueryData<EpisodeProgress>(key);
+    qc.setQueryData<EpisodeProgress>(key, {
+      mediaType,
+      tmdbId,
+      seasonNumber: season,
+      episodes: mergeEpisodeItems(current?.episodes ?? [], [{ episodeNumber, watched }]),
+    });
+    if (options) {
+      callbackRef.current.push(options);
+    }
+    pendingRef.current.set(episodeNumber, watched);
+    setQueuedCount(pendingRef.current.size);
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+    }
+    timerRef.current = window.setTimeout(flush, EPISODE_BATCH_DELAY_MS);
+  };
+
+  return { ...mutation, mutate, isPending: mutation.isPending || queuedCount > 0 };
 }

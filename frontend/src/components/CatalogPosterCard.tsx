@@ -58,6 +58,8 @@ export function CatalogPosterCard({ media, rank, reason }: Props) {
               alt={mediaImageAlt(media.title, media.mediaType, isBackdropFallback ? 'backdrop' : 'poster')}
               width={imageDimensions.width}
               height={imageDimensions.height}
+              loading="lazy"
+              decoding="async"
               style={{
                 width: '100%',
                 height: '100%',

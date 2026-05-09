@@ -174,8 +174,9 @@ describe('HomePage status composer', () => {
               ? input.toString()
               : input.url;
         return (
-          url.includes('/api/library/tv/202/seasons/1/rewatch/episodes/1') &&
+          url.includes('/api/library/tv/202/seasons/1/rewatch/episodes') &&
           init?.method === 'PUT' &&
+          String(init.body).includes('"episodeNumber":1') &&
           String(init.body).includes('"watched":true')
         );
       });
@@ -570,34 +571,31 @@ function mockHomeApi(options: {
     }
 
     if (
-      url.pathname === '/api/library/tv/202/seasons/1/rewatch/episodes/1' &&
+      url.pathname === '/api/library/tv/202/seasons/1/rewatch/episodes' &&
       init?.method === 'PUT'
     ) {
+      const body = String(init.body ?? '');
+      const episodeNumber = body.includes('"episodeNumber":2') ? 2 : 1;
+      const passCompleted = episodeNumber === 2 && options.completedRewatchEpisode === 2;
       return jsonResponse({
         mediaType: 'tv',
         tmdbId: 202,
         seasonNumber: 1,
-        episodeNumber: 1,
-        watched: true,
-        passCompleted: false,
+        accepted: [{
+          mediaType: 'tv',
+          tmdbId: 202,
+          seasonNumber: 1,
+          episodeNumber,
+          watched: true,
+          passCompleted,
+          seasonRewatches: 1,
+          showRewatches: passCompleted ? 0 : 1,
+        }],
+        rejectedEpisodeNumbers: [],
+        passCompleted,
         seasonRewatches: 1,
-        showRewatches: 1,
-      });
-    }
-
-    if (
-      url.pathname === '/api/library/tv/202/seasons/1/rewatch/episodes/2' &&
-      init?.method === 'PUT'
-    ) {
-      return jsonResponse({
-        mediaType: 'tv',
-        tmdbId: 202,
-        seasonNumber: 1,
-        episodeNumber: 2,
-        watched: true,
-        passCompleted: options.completedRewatchEpisode === 2,
-        seasonRewatches: 1,
-        showRewatches: 0,
+        showRewatches: passCompleted ? 0 : 1,
+        activitySummary: null,
       });
     }
 

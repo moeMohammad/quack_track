@@ -4,6 +4,8 @@ import tools.jackson.databind.JsonNode;
 import com.quacktrack.config.TmdbProperties;
 import com.quacktrack.exception.UpstreamApiException;
 import java.net.URI;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -19,6 +21,8 @@ import org.springframework.web.util.UriComponentsBuilder;
 
 @Component
 public class TmdbClient implements TmdbGateway {
+
+    private static final Logger log = LoggerFactory.getLogger(TmdbClient.class);
 
     private final RestTemplate restTemplate;
     private final TmdbProperties properties;
@@ -98,6 +102,7 @@ public class TmdbClient implements TmdbGateway {
         headers.setBearerAuth(properties.readAccessToken());
         headers.setAccept(java.util.List.of(MediaType.APPLICATION_JSON));
 
+        long started = System.nanoTime();
         try {
             ResponseEntity<JsonNode> response = restTemplate.exchange(
                     uri,
@@ -105,13 +110,24 @@ public class TmdbClient implements TmdbGateway {
                     new HttpEntity<>(headers),
                     JsonNode.class
             );
+            logTmdbTiming(path, started, response.getStatusCode().value());
             return response.getBody();
         } catch (HttpStatusCodeException exception) {
+            logTmdbTiming(path, started, exception.getStatusCode().value());
             HttpStatus status = HttpStatus.resolve(exception.getStatusCode().value());
             throw new UpstreamApiException(
                     status == null ? HttpStatus.BAD_GATEWAY : status,
                     "TMDB request failed: " + exception.getStatusText()
             );
+        }
+    }
+
+    private void logTmdbTiming(String path, long started, int status) {
+        long elapsedMillis = java.time.Duration.ofNanos(System.nanoTime() - started).toMillis();
+        if (elapsedMillis >= 750) {
+            log.warn("Slow TMDB call path={} status={} durationMs={}", path, status, elapsedMillis);
+        } else {
+            log.debug("TMDB call path={} status={} durationMs={}", path, status, elapsedMillis);
         }
     }
 

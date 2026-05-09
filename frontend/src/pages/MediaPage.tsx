@@ -92,8 +92,11 @@ export function MediaPage({ mediaTypeOverride }: MediaPageProps = {}) {
   const seasonSelectionKey = detail ? `${mediaType}:${tmdbId}:${seasonParam ?? ''}:${detail.id}` : null;
   const defaultSelectedSeason = (() => {
     if (detail?.seasons?.length) {
-      const requestedSeason = seasonParam ? Number(seasonParam) : NaN;
-      const season = detail.seasons.find((entry) => entry.seasonNumber === requestedSeason) ?? detail.seasons[0];
+      const requestedSeason = seasonParam !== null && seasonParam !== '' ? Number(seasonParam) : NaN;
+      const season =
+        detail.seasons.find((entry) => entry.seasonNumber === requestedSeason) ??
+        detail.seasons.find((entry) => entry.seasonNumber === 1) ??
+        detail.seasons[0];
       return season.seasonNumber;
     }
     return null;
@@ -327,6 +330,9 @@ export function MediaPage({ mediaTypeOverride }: MediaPageProps = {}) {
             alt={mediaImageAlt(detail.title, mediaType, 'backdrop')}
             width={backdropDimensions.width}
             height={backdropDimensions.height}
+            loading="eager"
+            fetchPriority="high"
+            decoding="async"
             style={{
               position: 'absolute',
               inset: 0,
@@ -375,6 +381,9 @@ export function MediaPage({ mediaTypeOverride }: MediaPageProps = {}) {
                     alt={mediaImageAlt(detail.title, mediaType)}
                     width={posterDimensions.width}
                     height={posterDimensions.height}
+                    loading="eager"
+                    fetchPriority="high"
+                    decoding="async"
                     style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
                   />
                 ) : (
@@ -997,6 +1006,8 @@ export function MediaPage({ mediaTypeOverride }: MediaPageProps = {}) {
                               alt={mediaImageAlt(episode.title, 'tv', 'still')}
                               width={episodeStillDimensions.width}
                               height={episodeStillDimensions.height}
+                              loading="lazy"
+                              decoding="async"
                               style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
                             />
                           ) : null}
