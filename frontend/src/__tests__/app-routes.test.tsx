@@ -102,6 +102,7 @@ describe('catalog routes', () => {
 
     expect(await screen.findByRole('heading', { name: 'Northwind' })).toBeInTheDocument();
     expect(await screen.findByText('Pilot')).toBeInTheDocument();
+    expect(await screen.findByText('End of season')).toBeInTheDocument();
   });
 
   test('canonical tv slug route renders detail by parsing the TMDB id prefix', async () => {
@@ -1310,6 +1311,7 @@ function mockApi(options: {
           runtime: 52,
           rating10: 8.4,
           stillPath: '/ep1.jpg',
+          episodeType: 'finale',
         },
       ]);
     }

@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useMe } from '../auth/queryHooks';
 import { useEpisodeDetail, useMediaDetail } from '../catalog/queryHooks';
 import { formatRating10, isMediaType, mediaImageAlt, tmdbImageDimensions, tmdbImageUrl } from '../catalog/utils';
+import { isEndOfSeasonEpisode } from '../catalog/episodeTypes';
 import { isEpisodeUnaired } from '../library/airDates';
 import { useEpisodeProgress, useSetEpisodeWatched } from '../library/queryHooks';
 import { ReviewSection } from '../reviews/ReviewSection';
@@ -105,6 +106,7 @@ export function EpisodePage({ mediaTypeOverride }: EpisodePageProps = {}) {
             <span className="pill">S{seasonNumber}</span>
             <span className="pill">E{episodeNumber}</span>
             <span className="pill">{episode.airDate || 'TBA'}</span>
+            {isEndOfSeasonEpisode(episode.episodeType) && <span className="pill pill-accent">End of season</span>}
           </div>
           <h1 style={{ margin: 0, fontSize: 34, letterSpacing: '-0.02em', lineHeight: 1.1 }}>
             {episode.title}

@@ -155,7 +155,8 @@ public class DefaultCatalogService implements CatalogService {
                     text(item, "air_date"),
                     intValue(item, "runtime"),
                     rating10(item),
-                    text(item, "still_path")
+                    text(item, "still_path"),
+                    text(item, "episode_type")
             ));
         }
         return episodes;
@@ -178,7 +179,8 @@ public class DefaultCatalogService implements CatalogService {
                         text(item, "air_date"),
                         intValue(item, "runtime"),
                         rating10(item),
-                        text(item, "still_path")
+                        text(item, "still_path"),
+                        text(item, "episode_type")
                 );
             }
         }

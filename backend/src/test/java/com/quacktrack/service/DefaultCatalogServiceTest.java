@@ -319,7 +319,8 @@ class DefaultCatalogServiceTest {
                               "air_date": "2024-01-01",
                               "runtime": 52,
                               "vote_average": 8.1,
-                              "still_path": "/ep1.jpg"
+                              "still_path": "/ep1.jpg",
+                              "episode_type": "finale"
                             }
                           ]
                         }
@@ -360,11 +361,13 @@ class DefaultCatalogServiceTest {
         assertEquals(1, episodes.size());
         assertEquals("Pilot", episodes.get(0).title());
         assertEquals(52, episodes.get(0).runtime());
+        assertEquals("finale", episodes.get(0).episodeType());
 
         var episode = service.getSeasonEpisode("tv", 202, 1, 1);
         assertEquals(1, episode.seasonNumber());
         assertEquals(1, episode.episodeNumber());
         assertEquals("A cold case opens.", episode.overview());
+        assertEquals("finale", episode.episodeType());
 
         assertEquals("Elaine Vosse", person.name());
         assertEquals("Acting", person.knownForDepartment());
