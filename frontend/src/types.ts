@@ -83,6 +83,7 @@ export interface SeasonEpisode {
   runtime?: number | null;
   rating10?: number | null;
   stillPath?: string | null;
+  episodeType?: string | null;
 }
 
 export interface EpisodeDetail extends SeasonEpisode {

@@ -30,6 +30,7 @@ import { isEpisodeUnaired } from '../library/airDates';
 import { ReviewSection } from '../reviews/ReviewSection';
 import type { LibraryStatus } from '../library/api';
 import type { MediaType } from '../types';
+import { isEndOfSeasonEpisode } from '../catalog/episodeTypes';
 import { CollectionPickerDialog } from '../collections/CollectionPickerDialog';
 import { ShareDialog } from '../moderation/ShareDialog';
 import { buildMediaHrefFromTmdb, buildTvEpisodeHref, parseIdSlug } from '../routing/seoUrls';
@@ -1018,8 +1019,23 @@ export function MediaPage({ mediaTypeOverride }: MediaPageProps = {}) {
                           >
                             {episode.title}
                           </Link>
-                          <div style={{ fontSize: 11, color: 'var(--text-dim)', marginTop: 4 }}>
-                            {episode.airDate || 'TBA'}{episode.runtime ? ` · ${episode.runtime} min` : ''}
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 8,
+                              flexWrap: 'wrap',
+                              fontSize: 11,
+                              color: 'var(--text-dim)',
+                              marginTop: 4,
+                            }}
+                          >
+                            <span>{episode.airDate || 'TBA'}{episode.runtime ? ` · ${episode.runtime} min` : ''}</span>
+                            {isEndOfSeasonEpisode(episode.episodeType) && (
+                              <span className="pill pill-accent" style={{ padding: '2px 8px', fontSize: 10 }}>
+                                End of season
+                              </span>
+                            )}
                           </div>
                         </div>
                         <div

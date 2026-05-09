@@ -9,6 +9,7 @@ public record EpisodeDetailResponse(
         String airDate,
         Integer runtime,
         Double rating10,
-        String stillPath
+        String stillPath,
+        String episodeType
 ) {
 }
