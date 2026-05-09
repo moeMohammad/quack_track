@@ -130,6 +130,77 @@ describe('ProfilePage media editing', () => {
     });
   });
 
+  test('uploads a cropped avatar when an infinite feed query is cached', async () => {
+    const user = userEvent.setup();
+    const queryClient = createTestQueryClient();
+    const blob = new Blob(['duck'], { type: 'image/webp' });
+    cropMocks.renderProfileMediaBlob.mockResolvedValue(blob);
+    profileApiMocks.createProfileMediaUpload.mockResolvedValue({
+      objectKey: 'users/user-1/profile/avatar/new-avatar.webp',
+      publicUrl: 'https://cdn.quacktrack.test/users/user-1/profile/avatar/new-avatar.webp',
+      uploadUrl: 'https://upload.quacktrack.test/avatar',
+      uploadHeaders: { 'Content-Type': 'image/webp' },
+    } satisfies ProfileMediaUploadTarget);
+    profileApiMocks.uploadProfileMediaBlob.mockResolvedValue(undefined);
+    profileApiMocks.completeProfileMediaUpload.mockResolvedValue({
+      id: 'user-1',
+      email: 'duck@example.com',
+      username: 'duckfan',
+      bio: '',
+      avatarUrl: 'https://cdn.quacktrack.test/users/user-1/profile/avatar/new-avatar.webp',
+      bannerUrl: null,
+    });
+    queryClient.setQueryData(['feed', 'global', 'infinite'], {
+      pages: [
+        {
+          content: [
+            {
+              id: 'feed-1',
+              feedItemType: 'post',
+              actor: { id: 'user-1', username: 'duckfan', avatarUrl: null },
+              media: null,
+              body: 'hello',
+              activityType: null,
+              reviewId: null,
+              seasonNumber: null,
+              episodeNumber: null,
+              createdAt: '2026-05-01T00:00:00Z',
+              likeCount: 0,
+              commentCount: 0,
+              likedByViewer: false,
+            },
+          ],
+          page: 0,
+          size: 20,
+          totalElements: 1,
+          totalPages: 1,
+          last: true,
+        },
+      ],
+      pageParams: [0],
+    });
+
+    renderProfilePage({}, queryClient);
+
+    await screen.findByRole('button', { name: 'Change avatar image' });
+
+    const input = screen.getByLabelText('Choose avatar image') as HTMLInputElement;
+    await user.upload(input, new File(['source'], 'avatar.png', { type: 'image/png' }));
+    await user.click(await screen.findByRole('button', { name: 'Apply' }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Edit image' })).not.toBeInTheDocument();
+    });
+    expect(screen.queryByText("Cannot read properties of undefined (reading 'map')")).not.toBeInTheDocument();
+    expect(queryClient.getQueryData<{ pages: Array<{ content: Array<{ actor: { avatarUrl: string | null } }> }> }>([
+      'feed',
+      'global',
+      'infinite',
+    ])?.pages[0].content[0].actor.avatarUrl).toBe(
+      'https://cdn.quacktrack.test/users/user-1/profile/avatar/new-avatar.webp',
+    );
+  });
+
   test('shows following and follower avatar tiles on the social tab', async () => {
     const user = userEvent.setup();
 
@@ -661,14 +732,19 @@ describe('ProfilePage media editing', () => {
   });
 });
 
-function renderProfilePage(props: Partial<ComponentProps<typeof ProfilePage>> = {}) {
-  const queryClient = new QueryClient({
+function createTestQueryClient() {
+  return new QueryClient({
     defaultOptions: {
       queries: { retry: false },
       mutations: { retry: false },
     },
   });
+}
 
+function renderProfilePage(
+  props: Partial<ComponentProps<typeof ProfilePage>> = {},
+  queryClient = createTestQueryClient(),
+) {
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>

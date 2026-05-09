@@ -1,5 +1,5 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState, useTransition } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import type { NavFn } from '../types';
 import type { PagedResponse, MediaReview } from '../types';
@@ -8,6 +8,7 @@ import { MarkdownToolbar } from '../components/MarkdownToolbar';
 import { UserRoleTag } from '../components/UserRoleTag';
 import { VerifiedBadge } from '../components/VerifiedBadge';
 import { useMe, useUpdateMe } from '../auth/queryHooks';
+import type { AuthUser } from '../auth/types';
 import { ReasonDialog } from '../moderation/ReasonDialog';
 import { useCreateReport } from '../moderation/queryHooks';
 import {
@@ -170,25 +171,9 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
       );
 
       if (slot === 'avatar') {
-        queryClient.setQueriesData<PagedResponse<FeedItem>>(
+        queryClient.setQueriesData<PagedResponse<FeedItem> | InfiniteData<PagedResponse<FeedItem>>>(
           { queryKey: ['feed'] },
-          (current) =>
-            current
-              ? {
-                  ...current,
-                  content: current.content.map((item) =>
-                    item.actor.id === updatedUser.id
-                      ? {
-                          ...item,
-                          actor: {
-                            ...item.actor,
-                            avatarUrl: updatedUser.avatarUrl,
-                          },
-                        }
-                      : item,
-                  ),
-                }
-              : current,
+          (current) => updateFeedAvatarCache(current, updatedUser),
         );
         queryClient.setQueriesData<PagedResponse<MediaReview>>(
           { queryKey: ['reviews'] },
@@ -454,6 +439,41 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
       )}
     </main>
   );
+}
+
+function updateFeedAvatarCache(
+  current: PagedResponse<FeedItem> | InfiniteData<PagedResponse<FeedItem>> | undefined,
+  updatedUser: AuthUser,
+) {
+  if (!current) {
+    return current;
+  }
+
+  if ('pages' in current) {
+    return {
+      ...current,
+      pages: current.pages.map((page) => updateFeedAvatarPage(page, updatedUser)),
+    };
+  }
+
+  return updateFeedAvatarPage(current, updatedUser);
+}
+
+function updateFeedAvatarPage(page: PagedResponse<FeedItem>, updatedUser: AuthUser): PagedResponse<FeedItem> {
+  return {
+    ...page,
+    content: page.content.map((item) =>
+      item.actor.id === updatedUser.id
+        ? {
+            ...item,
+            actor: {
+              ...item.actor,
+              avatarUrl: updatedUser.avatarUrl,
+            },
+          }
+        : item,
+    ),
+  };
 }
 
 function ProfileActions({ userId, username, isFollowing }: { userId: string; username: string; isFollowing: boolean }) {
