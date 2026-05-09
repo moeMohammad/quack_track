@@ -432,13 +432,13 @@ public class ReviewService {
             return new ReviewTarget("media", null, null);
         }
         if ("season".equals(target)) {
-            if (seasonNumber == null || seasonNumber <= 0 || episodeNumber != null) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Season reviews require a positive season only");
+            if (seasonNumber == null || seasonNumber < 0 || episodeNumber != null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Season reviews require a non-negative season only");
             }
             return new ReviewTarget("season", seasonNumber, null);
         }
-        if (seasonNumber == null || seasonNumber <= 0 || episodeNumber == null || episodeNumber <= 0) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Episode reviews require a positive season and episode");
+        if (seasonNumber == null || seasonNumber < 0 || episodeNumber == null || episodeNumber <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Episode reviews require a non-negative season and positive episode");
         }
         return new ReviewTarget("episode", seasonNumber, episodeNumber);
     }

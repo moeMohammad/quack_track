@@ -12,6 +12,9 @@ public interface SeasonProgressRepository extends JpaRepository<SeasonProgressEn
 
     long countByLibraryEntryIdAndStatus(UUID libraryEntryId, LibraryStatus status);
 
+    long countByLibraryEntryIdAndStatusAndSeasonNumberGreaterThan(
+            UUID libraryEntryId, LibraryStatus status, int seasonNumber);
+
     java.util.List<SeasonProgressEntity> findByLibraryEntryIdInOrderBySeasonNumberAsc(
             java.util.Collection<UUID> libraryEntryIds);
 }

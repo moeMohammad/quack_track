@@ -9,6 +9,7 @@ import com.quacktrack.dto.response.EpisodeProgressResponse;
 import com.quacktrack.dto.response.FavoriteResponse;
 import com.quacktrack.dto.response.LibraryItemDetailResponse;
 import com.quacktrack.dto.response.LibraryItemResponse;
+import com.quacktrack.dto.response.MediaSeasonResponse;
 import com.quacktrack.dto.response.RewatchEpisodeProgressEntry;
 import com.quacktrack.dto.response.RewatchPassResponse;
 import com.quacktrack.dto.response.RewatchProgressResponse;
@@ -220,7 +221,10 @@ public class LibraryService {
         } catch (RuntimeException ex) {
             return;
         }
-        if (detail.seasons().isEmpty()) return;
+        List<MediaSeasonResponse> seasons = detail.seasons().stream()
+                .filter(LibraryService::isNormalSeason)
+                .toList();
+        if (seasons.isEmpty()) return;
 
         // Flush pending JPA writes (the library_entry + media rows created
         // earlier in this transaction) so the DB triggers fired by our
@@ -231,7 +235,7 @@ public class LibraryService {
         java.sql.Timestamp ts = java.sql.Timestamp.from(now.toInstant());
 
         List<Object[]> episodeBatch = new java.util.ArrayList<>();
-        for (var season : detail.seasons()) {
+        for (var season : seasons) {
             int seasonNumber = season.seasonNumber();
             for (int ep = 1; ep <= season.episodeCount(); ep++) {
                 episodeBatch.add(new Object[]{
@@ -269,7 +273,7 @@ public class LibraryService {
         }
 
         List<Object[]> seasonBatch = new java.util.ArrayList<>();
-        for (var season : detail.seasons()) {
+        for (var season : seasons) {
             seasonBatch.add(new Object[]{
                     UUID.randomUUID(),
                     entry.getId(),
@@ -748,7 +752,8 @@ public class LibraryService {
         // currently-aired season does not mean the show is done.
         if (!isTvEnded(tmdbStatus)) return;
         long completed = seasonProgressRepository
-                .countByLibraryEntryIdAndStatus(entry.getId(), LibraryStatus.completed);
+                .countByLibraryEntryIdAndStatusAndSeasonNumberGreaterThan(
+                        entry.getId(), LibraryStatus.completed, 0);
         if (completed < seasonCount) return;
 
         LibraryStatus previousShowStatus = entry.getStatus();
@@ -1416,6 +1421,7 @@ public class LibraryService {
         java.time.LocalDate today = java.time.LocalDate.now();
         for (var season : detail.seasons()) {
             int seasonNumber = season.seasonNumber();
+            if (seasonNumber <= 0) continue;
             var watchedNumbers = episodeProgressRepository
                     .findByLibraryEntryIdAndSeasonNumber(libraryEntryId, seasonNumber)
                     .stream()
@@ -1442,6 +1448,10 @@ public class LibraryService {
             }
         }
         return null;
+    }
+
+    private static boolean isNormalSeason(MediaSeasonResponse season) {
+        return season != null && season.seasonNumber() != null && season.seasonNumber() > 0;
     }
 
     @Transactional(readOnly = true)

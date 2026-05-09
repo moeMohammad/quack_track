@@ -304,6 +304,52 @@ class DefaultCatalogServiceTest {
     }
 
     @Test
+    void tvDetailMappingIncludesSpecialsSeasonZero() throws Exception {
+        StubTmdbGateway gateway = new StubTmdbGateway(objectMapper)
+                .withTvDetail("""
+                        {
+                          "id": 202,
+                          "name": "Northwind",
+                          "original_name": "Northwind",
+                          "status": "Returning Series",
+                          "number_of_seasons": 1,
+                          "number_of_episodes": 8,
+                          "seasons": [
+                            {
+                              "season_number": 0,
+                              "episode_count": 1,
+                              "poster_path": "/specials.jpg",
+                              "name": "Specials",
+                              "vote_average": 8.6
+                            },
+                            {
+                              "season_number": 1,
+                              "episode_count": 8,
+                              "poster_path": "/s1.jpg",
+                              "name": "Season 1",
+                              "vote_average": 8.2
+                            }
+                          ]
+                        }
+                        """);
+
+        DefaultCatalogService service = new DefaultCatalogService(
+                gateway,
+                objectMapper,
+                mock(MediaRepository.class),
+                mock(CommunityRatingRepository.class)
+        );
+
+        MediaDetailResponse tv = service.getMediaDetail("tv", 202);
+
+        assertEquals(2, tv.seasons().size());
+        assertEquals(0, tv.seasons().get(0).seasonNumber());
+        assertEquals("Specials", tv.seasons().get(0).name());
+        assertEquals(1, tv.seasons().get(0).episodeCount());
+        assertEquals(1, tv.seasons().get(1).seasonNumber());
+    }
+
+    @Test
     void seasonEpisodesAndPersonDetailAreMapped() throws Exception {
         StubTmdbGateway gateway = new StubTmdbGateway(objectMapper)
                 .withSeason("""

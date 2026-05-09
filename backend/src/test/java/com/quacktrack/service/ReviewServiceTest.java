@@ -7,6 +7,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.quacktrack.dto.response.PagedResponse;
+import com.quacktrack.dto.response.ReviewResponse;
 import com.quacktrack.repository.MediaRepository;
 import com.quacktrack.repository.UserRepository;
 import java.util.UUID;
@@ -24,6 +26,25 @@ class ReviewServiceTest {
         double manyStrongVotes = ReviewService.wilsonLowerBound(90, 10);
 
         assertTrue(manyStrongVotes > onePerfectVote);
+    }
+
+    @Test
+    void seasonZeroReviewsAreAcceptedForTmdbSpecials() {
+        ReviewService service = new ReviewService(
+                mock(JdbcTemplate.class),
+                mock(MediaCatalogService.class),
+                mock(MediaRepository.class),
+                mock(UserRepository.class),
+                mock(CatalogService.class)
+        );
+
+        PagedResponse<ReviewResponse> seasonResponse = service.listReviews(
+                null, "tv", 202, "season", 0, null, "top", 0, 20);
+        PagedResponse<ReviewResponse> episodeResponse = service.listReviews(
+                null, "tv", 202, "episode", 0, 1, "top", 0, 20);
+
+        assertTrue(seasonResponse.content().isEmpty());
+        assertTrue(episodeResponse.content().isEmpty());
     }
 
     @Test

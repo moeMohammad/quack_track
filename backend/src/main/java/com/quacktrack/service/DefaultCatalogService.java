@@ -304,7 +304,7 @@ public class DefaultCatalogService implements CatalogService {
         List<MediaSeasonResponse> seasons = new ArrayList<>();
         for (JsonNode item : seasonsNode) {
             int seasonNumber = intValue(item, "season_number");
-            if (seasonNumber <= 0) {
+            if (seasonNumber < 0) {
                 continue;
             }
             CommunityRatingRepository.RatingStats stats = seasonStats.getOrDefault(

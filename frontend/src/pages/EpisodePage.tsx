@@ -22,33 +22,36 @@ export function EpisodePage({ mediaTypeOverride }: EpisodePageProps = {}) {
   const mediaType = mediaTypeOverride ?? (isMediaType(params.mediaType) ? params.mediaType : null);
   const parsedMediaSlug = parseIdSlug(params.mediaSlug ?? params.tmdbId);
   const tmdbId = parsedMediaSlug?.id ?? null;
-  const seasonNumber = params.seasonNumber ? Number(params.seasonNumber) : null;
+  const seasonNumber = params.seasonNumber !== undefined ? Number(params.seasonNumber) : null;
   const parsedEpisodeSlug = parseIdSlug(params.episodeSlug ?? params.episodeNumber);
   const episodeNumber = parsedEpisodeSlug?.id ?? null;
+  const validSeasonNumber =
+    seasonNumber !== null && Number.isInteger(seasonNumber) && seasonNumber >= 0;
+  const selectedSeasonNumber = validSeasonNumber ? seasonNumber : null;
 
   const mediaQuery = useMediaDetail(mediaType, tmdbId);
-  const episodeQuery = useEpisodeDetail(mediaType, tmdbId, seasonNumber, episodeNumber);
+  const episodeQuery = useEpisodeDetail(mediaType, tmdbId, selectedSeasonNumber, episodeNumber);
   const me = useMe();
-  const progressQuery = useEpisodeProgress(mediaType, tmdbId, seasonNumber);
-  const setEpisodeWatched = useSetEpisodeWatched(mediaType as MediaType, tmdbId as number, seasonNumber ?? 0);
+  const progressQuery = useEpisodeProgress(mediaType, tmdbId, selectedSeasonNumber);
+  const setEpisodeWatched = useSetEpisodeWatched(mediaType as MediaType, tmdbId as number, selectedSeasonNumber ?? 0);
   const detail = mediaQuery.data;
   const episode = episodeQuery.data;
   const stillUrl = tmdbImageUrl(episode?.stillPath, 'w780');
   const stillDimensions = tmdbImageDimensions('w780', 'backdrop');
 
   useEffect(() => {
-    if (!detail || !episode || mediaType !== 'tv' || !tmdbId || !seasonNumber || !episodeNumber) {
+    if (!detail || !episode || mediaType !== 'tv' || !tmdbId || selectedSeasonNumber === null || !episodeNumber) {
       return;
     }
-    const canonicalPath = buildTvEpisodeHref(tmdbId, detail.title, seasonNumber, episodeNumber, episode.title);
+    const canonicalPath = buildTvEpisodeHref(tmdbId, detail.title, selectedSeasonNumber, episodeNumber, episode.title);
     const current = `${location.pathname}${location.search}${location.hash}`;
     const canonical = `${canonicalPath}${location.hash}`;
     if (current !== canonical) {
       navigate(canonical, { replace: true });
     }
-  }, [detail, episode, episodeNumber, location.hash, location.pathname, location.search, mediaType, navigate, seasonNumber, tmdbId]);
+  }, [detail, episode, episodeNumber, location.hash, location.pathname, location.search, mediaType, navigate, selectedSeasonNumber, tmdbId]);
 
-  if (mediaType !== 'tv' || !tmdbId || !seasonNumber || !episodeNumber) {
+  if (mediaType !== 'tv' || !tmdbId || selectedSeasonNumber === null || !episodeNumber) {
     return <EpisodeState title="That episode page does not exist." />;
   }
 
@@ -76,7 +79,7 @@ export function EpisodePage({ mediaTypeOverride }: EpisodePageProps = {}) {
         >
           {detail.title}
         </Link>
-        <span> / Season {seasonNumber} / Episode {episodeNumber}</span>
+        <span> / Season {selectedSeasonNumber} / Episode {episodeNumber}</span>
       </div>
 
       <div className="episode-layout">
@@ -103,7 +106,7 @@ export function EpisodePage({ mediaTypeOverride }: EpisodePageProps = {}) {
 
         <div style={{ minWidth: 0 }}>
           <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
-            <span className="pill">S{seasonNumber}</span>
+            <span className="pill">S{selectedSeasonNumber}</span>
             <span className="pill">E{episodeNumber}</span>
             <span className="pill">{episode.airDate || 'TBA'}</span>
             {isEndOfSeasonEpisode(episode.episodeType) && <span className="pill pill-accent">End of season</span>}
@@ -179,7 +182,7 @@ export function EpisodePage({ mediaTypeOverride }: EpisodePageProps = {}) {
             mediaType="tv"
             tmdbId={tmdbId}
             targetType="episode"
-            seasonNumber={seasonNumber}
+            seasonNumber={selectedSeasonNumber}
             episodeNumber={episodeNumber}
             title="Episode review"
           />

@@ -92,8 +92,11 @@ export function MediaPage({ mediaTypeOverride }: MediaPageProps = {}) {
   const seasonSelectionKey = detail ? `${mediaType}:${tmdbId}:${seasonParam ?? ''}:${detail.id}` : null;
   const defaultSelectedSeason = (() => {
     if (detail?.seasons?.length) {
-      const requestedSeason = seasonParam ? Number(seasonParam) : NaN;
-      const season = detail.seasons.find((entry) => entry.seasonNumber === requestedSeason) ?? detail.seasons[0];
+      const requestedSeason = seasonParam !== null && seasonParam !== '' ? Number(seasonParam) : NaN;
+      const season =
+        detail.seasons.find((entry) => entry.seasonNumber === requestedSeason) ??
+        detail.seasons.find((entry) => entry.seasonNumber === 1) ??
+        detail.seasons[0];
       return season.seasonNumber;
     }
     return null;
