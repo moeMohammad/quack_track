@@ -14,7 +14,12 @@ export function ReviewPage() {
   const review = useReview(reviewId);
   const reviewData = review.data;
   const reviewMediaPath = reviewData
-    ? buildMediaHrefFromTmdb(reviewData.media.mediaType, reviewData.media.tmdbId, reviewData.media.title)
+    ? buildMediaHrefFromTmdb(
+        reviewData.media.mediaType,
+        reviewData.media.tmdbId,
+        reviewData.media.parentTitle ?? reviewData.media.title,
+        reviewData.media.mediaVariant,
+      )
     : null;
   const reviewSchema = reviewData ? buildReviewJsonLd(reviewData) : null;
 

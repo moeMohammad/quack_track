@@ -67,6 +67,24 @@ public class SeoService {
             return browse("/browse");
         }
 
+        if (segments.size() == 3
+                && "tv".equals(segments.get(0))
+                && "specials".equals(segments.get(2))) {
+            return specials(parseIdSlug(segments.get(1), "tmdbId"), canonicalPath);
+        }
+
+        if (segments.size() == 5
+                && "tv".equals(segments.get(0))
+                && "specials".equals(segments.get(2))
+                && "episode".equals(segments.get(3))) {
+            return episode(
+                    parseIdSlug(segments.get(1), "tmdbId"),
+                    0,
+                    parseIdSlug(segments.get(4), "episode"),
+                    canonicalPath
+            );
+        }
+
         if (segments.size() == 2 && isPublicMediaType(segments.get(0))) {
             return media(segments.get(0), parseIdSlug(segments.get(1), "tmdbId"), canonicalPath);
         }
@@ -81,7 +99,7 @@ public class SeoService {
                 && "episode".equals(segments.get(4))) {
             return episode(
                     parseIdSlug(segments.get(1), "tmdbId"),
-                    parsePositiveInt(segments.get(3), "season"),
+                    parseNonNegativeInt(segments.get(3), "season"),
                     parseIdSlug(segments.get(5), "episode"),
                     canonicalPath
             );
@@ -94,7 +112,7 @@ public class SeoService {
                 && "episodes".equals(segments.get(5))) {
             return episode(
                     parsePositiveInt(segments.get(2), "tmdbId"),
-                    parsePositiveInt(segments.get(4), "season"),
+                    parseNonNegativeInt(segments.get(4), "season"),
                     parsePositiveInt(segments.get(6), "episode"),
                     canonicalPath
             );
@@ -181,19 +199,79 @@ public class SeoService {
         );
     }
 
+    private SeoRenderResponse specials(int tmdbId, String requestedPath) {
+        MediaDetailResponse detail = catalogService.getSpecialsDetail(tmdbId);
+        String parentTitle = detail.parentTitle() == null || detail.parentTitle().isBlank()
+                ? detail.title().replaceFirst(": Specials$", "")
+                : detail.parentTitle();
+        String title = "%s: Specials - Reviews & Watchlist | %s".formatted(parentTitle, SITE_NAME);
+        String description = summaryOrFallback(
+                detail.overview(),
+                "Track %s specials on %s. Review, watchlist, and log special episodes separately from the main show."
+                        .formatted(parentTitle, SITE_NAME)
+        );
+        String imageUrl = tmdbImage(detail.posterPath(), "w500");
+        String parentPath = canonicalMediaPath(MediaKind.tv, tmdbId, parentTitle);
+        String canonicalPath = canonicalSpecialsPath(tmdbId, parentTitle);
+
+        Map<String, Object> schema = orderedMap();
+        schema.put("@context", "https://schema.org");
+        schema.put("@type", "TVSeason");
+        schema.put("name", detail.title());
+        schema.put("description", description);
+        schema.put("seasonNumber", 0);
+        schema.put("url", canonicalPath);
+        schema.put("partOfSeries", Map.of("@type", "TVSeries", "name", parentTitle, "url", parentPath));
+        if (detail.episodeCount() != null) {
+            schema.put("numberOfEpisodes", detail.episodeCount());
+        }
+        if (imageUrl != null) {
+            schema.put("image", imageUrl);
+        }
+
+        return new SeoRenderResponse(
+                title,
+                description,
+                canonicalPath,
+                redirectPath(requestedPath, canonicalPath),
+                INDEX_ROBOTS,
+                imageUrl,
+                List.of(schema, breadcrumb("Home", "/browse", parentTitle, parentPath, "Specials", canonicalPath)),
+                new SeoSnapshotResponse(
+                        "media",
+                        "TV Specials",
+                        detail.title(),
+                        description,
+                        imageUrl,
+                        detail.title() + " Poster",
+                        compactFacts(
+                                "TV Season",
+                                "Season 0",
+                                detail.episodeCount() == null ? null : detail.episodeCount() + " special episodes",
+                                detail.communityRating10() == null ? null : "Community rating " + detail.communityRating10() + "/10"
+                        ),
+                        List.of(new SeoSnapshotLinkResponse(parentTitle, parentPath))
+                )
+        );
+    }
+
     private SeoRenderResponse episode(int tmdbId, int seasonNumber, int episodeNumber, String requestedPath) {
         MediaDetailResponse show = catalogService.getMediaDetail("tv", tmdbId);
         EpisodeDetailResponse episode = catalogService.getSeasonEpisode("tv", tmdbId, seasonNumber, episodeNumber);
+        String showTitle = show.title();
+        String sectionLabel = seasonNumber == 0 ? "Specials" : "Season " + seasonNumber;
         String title = "%s - %s S%d E%d | %s".formatted(
                 episode.title(),
-                show.title(),
+                showTitle,
                 seasonNumber,
                 episodeNumber,
                 SITE_NAME
         );
         String description = summaryOrFallback(
                 episode.overview(),
-                "Track %s season %d episode %d on %s.".formatted(show.title(), seasonNumber, episodeNumber, SITE_NAME)
+                seasonNumber == 0
+                        ? "Track %s special episode %d on %s.".formatted(showTitle, episodeNumber, SITE_NAME)
+                        : "Track %s season %d episode %d on %s.".formatted(showTitle, seasonNumber, episodeNumber, SITE_NAME)
         );
         String imageUrl = tmdbImage(episode.stillPath(), "w780");
         Map<String, Object> schema = orderedMap();
@@ -203,12 +281,14 @@ public class SeoService {
         schema.put("description", description);
         schema.put("episodeNumber", episodeNumber);
         schema.put("partOfSeason", Map.of("@type", "TVSeason", "seasonNumber", seasonNumber));
-        schema.put("partOfSeries", Map.of("@type", "TVSeries", "name", show.title()));
+        schema.put("partOfSeries", Map.of("@type", "TVSeries", "name", showTitle));
         if (imageUrl != null) {
             schema.put("image", imageUrl);
         }
-        String showPath = canonicalMediaPath(MediaKind.tv, tmdbId, show.title());
-        String canonicalPath = canonicalEpisodePath(tmdbId, show.title(), seasonNumber, episodeNumber, episode.title());
+        String showPath = canonicalMediaPath(MediaKind.tv, tmdbId, showTitle);
+        String canonicalPath = canonicalEpisodePath(tmdbId, showTitle, seasonNumber, episodeNumber, episode.title());
+        String parentPath = seasonNumber == 0 ? canonicalSpecialsPath(tmdbId, showTitle) : showPath;
+        String parentLabel = seasonNumber == 0 ? showTitle + ": Specials" : showTitle;
         return new SeoRenderResponse(
                 title,
                 description,
@@ -216,7 +296,7 @@ public class SeoService {
                 redirectPath(requestedPath, canonicalPath),
                 INDEX_ROBOTS,
                 imageUrl != null ? imageUrl : tmdbImage(show.posterPath(), "w500"),
-                List.of(schema, breadcrumb("Home", "/browse", show.title(), showPath, episode.title(), canonicalPath)),
+                List.of(schema, breadcrumb("Home", "/browse", parentLabel, parentPath, episode.title(), canonicalPath)),
                 new SeoSnapshotResponse(
                         "episode",
                         "TV Episode",
@@ -225,12 +305,12 @@ public class SeoService {
                         imageUrl,
                         episode.title() + " Episode Still",
                         compactFacts(
-                                "Season " + seasonNumber,
+                                sectionLabel,
                                 "Episode " + episodeNumber,
                                 episode.airDate(),
                                 episode.runtime() == null ? null : episode.runtime() + " min"
                         ),
-                        List.of(new SeoSnapshotLinkResponse(show.title(), showPath))
+                        List.of(new SeoSnapshotLinkResponse(parentLabel, parentPath))
                 )
         );
     }
@@ -357,7 +437,12 @@ public class SeoService {
                                 .limit(8)
                                 .map(item -> new SeoSnapshotLinkResponse(
                                         item.title(),
-                                        canonicalMediaPath(parseMediaKind(item.mediaType()), item.tmdbId(), item.title())
+                                        canonicalMediaPath(
+                                                parseMediaKind(item.mediaType()),
+                                                item.tmdbId(),
+                                                item.parentTitle() == null ? item.title() : item.parentTitle(),
+                                                item.mediaVariant()
+                                        )
                                 ))
                                 .toList()
                 )
@@ -385,7 +470,12 @@ public class SeoService {
             schema.put("datePublished", DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(review.createdAt()));
         }
         MediaKind reviewMediaKind = parseMediaKind(review.media().mediaType());
-        String mediaPath = canonicalMediaPath(reviewMediaKind, review.media().tmdbId(), review.media().title());
+        String mediaPath = canonicalMediaPath(
+                reviewMediaKind,
+                review.media().tmdbId(),
+                review.media().parentTitle() == null ? review.media().title() : review.media().parentTitle(),
+                review.media().mediaVariant()
+        );
         String authorPath = canonicalProfilePath(review.author().username());
         return new SeoRenderResponse(
                 title,
@@ -575,6 +665,18 @@ public class SeoService {
         }
     }
 
+    private int parseNonNegativeInt(String raw, String label) {
+        try {
+            int value = Integer.parseInt(raw);
+            if (value < 0) {
+                throw new NumberFormatException(label);
+            }
+            return value;
+        } catch (NumberFormatException exception) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Invalid " + label);
+        }
+    }
+
     private String normalizePath(String rawPath) {
         if (rawPath == null || rawPath.isBlank()) {
             return "/browse";
@@ -650,6 +752,17 @@ public class SeoService {
         return "/" + kind.name() + "/" + tmdbId + "-" + slugify(title);
     }
 
+    private String canonicalMediaPath(MediaKind kind, long tmdbId, String title, String mediaVariant) {
+        if (kind == MediaKind.tv && "specials".equalsIgnoreCase(mediaVariant)) {
+            return canonicalSpecialsPath(tmdbId, title);
+        }
+        return canonicalMediaPath(kind, tmdbId, title);
+    }
+
+    private String canonicalSpecialsPath(long tmdbId, String showTitle) {
+        return canonicalMediaPath(MediaKind.tv, tmdbId, showTitle) + "/specials";
+    }
+
     private String canonicalEpisodePath(
             int tmdbId,
             String showTitle,
@@ -657,6 +770,10 @@ public class SeoService {
             int episodeNumber,
             String episodeTitle
     ) {
+        if (seasonNumber == 0) {
+            return canonicalSpecialsPath(tmdbId, showTitle)
+                    + "/episode/" + episodeNumber + "-" + slugify(episodeTitle);
+        }
         return canonicalMediaPath(MediaKind.tv, tmdbId, showTitle)
                 + "/season/" + seasonNumber
                 + "/episode/" + episodeNumber + "-" + slugify(episodeTitle);

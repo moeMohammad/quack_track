@@ -1,4 +1,4 @@
-import type { MediaType } from '../types';
+import type { MediaType, MediaVariant } from '../types';
 
 const ID_SLUG_PATTERN = /^(\d+)(?:-(.*))?$/;
 
@@ -35,6 +35,9 @@ export function buildIdSlug(id: number, title: string | null | undefined): strin
 }
 
 export function buildMediaHref(media: { mediaType: MediaType; id: number; title?: string | null }): string {
+  if ('mediaVariant' in media && media.mediaType === 'tv' && (media as { mediaVariant?: MediaVariant }).mediaVariant === 'specials') {
+    return buildSpecialsHref(media.id, media.title);
+  }
   return `/${media.mediaType}/${buildIdSlug(media.id, media.title)}`;
 }
 
@@ -42,8 +45,33 @@ export function buildMediaHrefFromTmdb(
   mediaType: MediaType,
   tmdbId: number,
   title: string | null | undefined,
+  mediaVariant: MediaVariant = 'main',
 ): string {
+  if (mediaType === 'tv' && mediaVariant === 'specials') {
+    return buildSpecialsHref(tmdbId, title);
+  }
   return buildMediaHref({ mediaType, id: tmdbId, title });
+}
+
+export function specialsParentTitle(title: string | null | undefined): string | null | undefined {
+  if (!title) return title;
+  return title.endsWith(': Specials') ? title.slice(0, -': Specials'.length) : title;
+}
+
+export function buildSpecialsHref(showTmdbId: number, showTitle: string | null | undefined): string {
+  return `/tv/${buildIdSlug(showTmdbId, specialsParentTitle(showTitle))}/specials`;
+}
+
+export function buildSpecialEpisodeHref(
+  showTmdbId: number,
+  showTitle: string | null | undefined,
+  episodeNumber: number,
+  episodeTitle?: string | null,
+): string {
+  return `${buildSpecialsHref(showTmdbId, showTitle)}/episode/${buildIdSlug(
+    episodeNumber,
+    episodeTitle || `episode-${episodeNumber}`,
+  )}`;
 }
 
 export function buildTvEpisodeHref(
@@ -53,6 +81,9 @@ export function buildTvEpisodeHref(
   episodeNumber: number,
   episodeTitle?: string | null,
 ): string {
+  if (seasonNumber === 0) {
+    return buildSpecialEpisodeHref(showTmdbId, showTitle, episodeNumber, episodeTitle);
+  }
   return `/tv/${buildIdSlug(showTmdbId, showTitle)}/season/${seasonNumber}/episode/${buildIdSlug(
     episodeNumber,
     episodeTitle || `episode-${episodeNumber}`,

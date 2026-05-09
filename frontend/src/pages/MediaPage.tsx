@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { useMediaDetail, useSeasonEpisodes } from '../catalog/queryHooks';
+import { useMediaDetail, useSeasonEpisodes, useSpecialsDetail } from '../catalog/queryHooks';
 import {
   formatRating10,
   getPersonHref,
@@ -29,11 +29,11 @@ import {
 import { isEpisodeUnaired } from '../library/airDates';
 import { ReviewSection } from '../reviews/ReviewSection';
 import type { LibraryStatus } from '../library/api';
-import type { MediaType } from '../types';
+import type { MediaType, MediaVariant } from '../types';
 import { isEndOfSeasonEpisode } from '../catalog/episodeTypes';
 import { CollectionPickerDialog } from '../collections/CollectionPickerDialog';
 import { ShareDialog } from '../moderation/ShareDialog';
-import { buildMediaHrefFromTmdb, buildTvEpisodeHref, parseIdSlug } from '../routing/seoUrls';
+import { buildMediaHrefFromTmdb, buildSpecialsHref, buildTvEpisodeHref, parseIdSlug } from '../routing/seoUrls';
 import { JsonLd } from '../seo/JsonLdScript';
 import { buildBreadcrumbJsonLd, buildMediaJsonLd } from '../seo/jsonLd';
 import { Seo } from '../seo/Seo';
@@ -65,14 +65,17 @@ function formatStartedDate(value: string | null | undefined): string {
 
 interface MediaPageProps {
   mediaTypeOverride?: MediaType;
+  mediaVariantOverride?: MediaVariant;
 }
 
-export function MediaPage({ mediaTypeOverride }: MediaPageProps = {}) {
+export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: MediaPageProps = {}) {
   const params = useParams();
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const mediaType = mediaTypeOverride ?? (isMediaType(params.mediaType) ? params.mediaType : null);
+  const mediaVariant: MediaVariant = mediaTypeOverride === 'tv' ? mediaVariantOverride : 'main';
+  const isSpecialsPage = mediaVariant === 'specials';
   const parsedMediaSlug = parseIdSlug(params.mediaSlug ?? params.tmdbId);
   const tmdbId = parsedMediaSlug?.id ?? null;
   const seasonParam = searchParams.get('season');
@@ -82,15 +85,20 @@ export function MediaPage({ mediaTypeOverride }: MediaPageProps = {}) {
   const [collectionsOpen, setCollectionsOpen] = useState(false);
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
 
-  const detailQuery = useMediaDetail(mediaType, tmdbId);
+  const mainDetailQuery = useMediaDetail(mediaType, tmdbId);
+  const specialsDetailQuery = useSpecialsDetail(isSpecialsPage ? tmdbId : null);
+  const detailQuery = isSpecialsPage ? specialsDetailQuery : mainDetailQuery;
   const detail = detailQuery.data;
-  const seasonOneNumber = detail?.seasons.find((season) => season.seasonNumber === 1)?.seasonNumber ?? null;
+  const seasonOneNumber = isSpecialsPage ? null : detail?.seasons.find((season) => season.seasonNumber === 1)?.seasonNumber ?? null;
 
   const [manualSeasonSelection, setManualSeasonSelection] = useState<SeasonSelection | null>(null);
   const [episodeMode, setEpisodeMode] = useState<'first' | 'rewatch'>('first');
 
   const seasonSelectionKey = detail ? `${mediaType}:${tmdbId}:${seasonParam ?? ''}:${detail.id}` : null;
   const defaultSelectedSeason = (() => {
+    if (isSpecialsPage) {
+      return 0;
+    }
     if (detail?.seasons?.length) {
       const requestedSeason = seasonParam !== null && seasonParam !== '' ? Number(seasonParam) : NaN;
       const season =
@@ -107,47 +115,51 @@ export function MediaPage({ mediaTypeOverride }: MediaPageProps = {}) {
       : defaultSelectedSeason;
 
   const episodesQuery = useSeasonEpisodes(mediaType, tmdbId, selectedSeason);
-  const libraryQuery = useLibraryItem(mediaType, tmdbId);
+  const libraryQuery = useLibraryItem(mediaType, tmdbId, mediaVariant);
   const libraryItem = libraryQuery.data;
-  const upsertLibrary = useUpsertLibraryItem(mediaType as MediaType, tmdbId as number);
-  const favoriteMutation = useToggleFavorite(mediaType as MediaType, tmdbId as number);
+  const upsertLibrary = useUpsertLibraryItem(mediaType as MediaType, tmdbId as number, mediaVariant);
+  const favoriteMutation = useToggleFavorite(mediaType as MediaType, tmdbId as number, mediaVariant);
   const logMovieRewatch = useLogMovieRewatch(mediaType as MediaType, tmdbId as number);
-  const progressQuery = useEpisodeProgress(mediaType, tmdbId, selectedSeason);
+  const progressQuery = useEpisodeProgress(mediaType, tmdbId, selectedSeason, mediaVariant);
   const setEpisodeWatched = useSetEpisodeWatched(
     mediaType as MediaType,
     tmdbId as number,
     selectedSeason ?? 0,
+    mediaVariant,
   );
-  const rewatchQuery = useSeasonRewatch(mediaType, tmdbId, selectedSeason);
+  const rewatchQuery = useSeasonRewatch(mediaType, tmdbId, selectedSeason, mediaVariant);
   const startRewatch = useStartSeasonRewatch(
     mediaType as MediaType,
     tmdbId as number,
     selectedSeason ?? 0,
+    mediaVariant,
   );
   const setRewatchEpisodeWatched = useSetRewatchEpisodeWatched(
     mediaType as MediaType,
     tmdbId as number,
     selectedSeason ?? 0,
+    mediaVariant,
   );
-  const seasonEntryQuery = useSeasonEntry(mediaType, tmdbId, selectedSeason);
+  const seasonEntryQuery = useSeasonEntry(mediaType, tmdbId, selectedSeason, mediaVariant);
   const seasonOneEntryQuery = useSeasonEntry(mediaType, tmdbId, seasonOneNumber);
   const upsertSeason = useUpsertSeasonEntry(
     mediaType as MediaType,
     tmdbId as number,
     selectedSeason ?? 0,
+    mediaVariant,
   );
 
   useEffect(() => {
     if (!detail || !mediaType || !tmdbId) {
       return;
     }
-    const canonicalPath = buildMediaHrefFromTmdb(mediaType, tmdbId, detail.title);
+    const canonicalPath = buildMediaHrefFromTmdb(mediaType, tmdbId, detail.parentTitle ?? detail.title, mediaVariant);
     const current = `${location.pathname}${location.search}${location.hash}`;
     const canonical = `${canonicalPath}${location.search}${location.hash}`;
     if (current !== canonical) {
       navigate(canonical, { replace: true });
     }
-  }, [detail, location.hash, location.pathname, location.search, mediaType, navigate, tmdbId]);
+  }, [detail, location.hash, location.pathname, location.search, mediaType, mediaVariant, navigate, tmdbId]);
 
   const watchedSet = useMemo(() => {
     const out = new Set<number>();
@@ -194,7 +206,7 @@ export function MediaPage({ mediaTypeOverride }: MediaPageProps = {}) {
       ? detail.seasons.find((season) => season.seasonNumber === selectedSeason) ?? null
       : null;
   const selectedSeasonMetricLabel = selectedSeasonDetail
-    ? `Season ${selectedSeasonDetail.seasonNumber}`
+    ? isSpecialsPage ? 'Specials' : `Season ${selectedSeasonDetail.seasonNumber}`
     : 'Season';
 
   const infoPairs: Array<[string, string]> = [
@@ -291,13 +303,15 @@ export function MediaPage({ mediaTypeOverride }: MediaPageProps = {}) {
   const handleShare = () => {
     setShareDialogOpen(true);
   };
-  const seoTitle = mediaSeoTitle(detail.title, detail.releaseYear);
+  const seoTitle = isSpecialsPage
+    ? `${detail.parentTitle ?? detail.title}: Specials - Reviews & Watchlist | QuackTrack`
+    : mediaSeoTitle(detail.title, detail.releaseYear);
   const seoDescription = plainTextSummary(
     detail.overview,
     `Track ${detail.title} on QuackTrack. View cast, ratings, community reviews, and watchlist details.`,
   );
   const seoImageUrl = posterUrl ?? backdropUrl;
-  const canonicalPath = buildMediaHrefFromTmdb(mediaType, tmdbId, detail.title);
+  const canonicalPath = buildMediaHrefFromTmdb(mediaType, tmdbId, detail.parentTitle ?? detail.title, mediaVariant);
   const mediaJsonLd = buildMediaJsonLd(detail, { canonicalPath, imageUrl: seoImageUrl });
   const breadcrumbJsonLd = buildBreadcrumbJsonLd([
     { name: 'Home', path: '/browse' },
@@ -646,6 +660,55 @@ export function MediaPage({ mediaTypeOverride }: MediaPageProps = {}) {
                   </section>
                 )}
 
+            {!isSpecialsPage && isTv && detail.specials && (
+              <section className="card" style={{ padding: 16, marginBottom: 28 }}>
+                <Link
+                  to={buildSpecialsHref(tmdbId, detail.title)}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 14,
+                    color: 'inherit',
+                    textDecoration: 'none',
+                  }}
+                >
+                  <div
+                    style={{
+                      width: 54,
+                      height: 80,
+                      borderRadius: 6,
+                      overflow: 'hidden',
+                      background: 'var(--bg-hover)',
+                      flexShrink: 0,
+                      ...(!detail.specials.posterPath ? posterHatch(210) : {}),
+                    }}
+                  >
+                    {detail.specials.posterPath ? (
+                      <img
+                        src={tmdbImageUrl(detail.specials.posterPath, 'w185') || undefined}
+                        alt={mediaImageAlt(`${detail.title}: Specials`, 'tv')}
+                        width={185}
+                        height={278}
+                        loading="lazy"
+                        decoding="async"
+                        style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                      />
+                    ) : null}
+                  </div>
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>
+                      {detail.title}: Specials
+                    </h2>
+                    <div style={{ marginTop: 4, color: 'var(--text-dim)', fontSize: 13 }}>
+                      {detail.specials.episodeCount.toLocaleString()} special episode{detail.specials.episodeCount === 1 ? '' : 's'}
+                      {detail.specials.rating10 ? ` · ${formatRating10(detail.specials.rating10)} TMDB` : ''}
+                    </div>
+                  </div>
+                  <span className="btn" style={{ pointerEvents: 'none' }}>Open</span>
+                </Link>
+              </section>
+            )}
+
             {detail.mediaType === 'tv' && detail.seasons.length > 0 && (
               <section style={{ marginBottom: 32 }}>
                 <div
@@ -657,23 +720,26 @@ export function MediaPage({ mediaTypeOverride }: MediaPageProps = {}) {
                     marginBottom: 14,
                   }}
                 >
-                  <h2 style={{ margin: 0, fontSize: 18, fontWeight: 600, flexShrink: 0 }}>Episodes</h2>
-                  <div
-                    style={{
-                      display: 'flex',
-                      gap: 4,
-                      background: 'var(--bg-card)',
-                      padding: 3,
-                      borderRadius: 10,
-                      border: '1px solid var(--border-soft)',
-                      flex: '1 1 auto',
-                      flexWrap: 'nowrap',
-                      minWidth: 0,
-                      overflowX: 'auto',
-                      scrollbarWidth: 'thin',
-                    }}
-                  >
-                    {detail.seasons.map((season) => (
+                  <h2 style={{ margin: 0, fontSize: 18, fontWeight: 600, flexShrink: 0 }}>
+                    {isSpecialsPage ? 'Special episodes' : 'Episodes'}
+                  </h2>
+                  {!isSpecialsPage && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        gap: 4,
+                        background: 'var(--bg-card)',
+                        padding: 3,
+                        borderRadius: 10,
+                        border: '1px solid var(--border-soft)',
+                        flex: '1 1 auto',
+                        flexWrap: 'nowrap',
+                        minWidth: 0,
+                        overflowX: 'auto',
+                        scrollbarWidth: 'thin',
+                      }}
+                    >
+                      {detail.seasons.map((season) => (
                       <button
                         key={season.seasonNumber}
                         onClick={() => {
@@ -698,8 +764,9 @@ export function MediaPage({ mediaTypeOverride }: MediaPageProps = {}) {
                       >
                         {season.name || `Season ${season.seasonNumber}`}
                       </button>
-                    ))}
-                  </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 {loggedIn && (
@@ -1068,9 +1135,10 @@ export function MediaPage({ mediaTypeOverride }: MediaPageProps = {}) {
                   <ReviewSection
                     mediaType="tv"
                     tmdbId={tmdbId}
-                    targetType="season"
-                    seasonNumber={selectedSeason}
-                    title="Season reviews"
+                    mediaVariant={mediaVariant}
+                    targetType={isSpecialsPage ? 'media' : 'season'}
+                    seasonNumber={isSpecialsPage ? undefined : selectedSeason}
+                    title={isSpecialsPage ? 'Specials reviews' : 'Season reviews'}
                     topSpacing={32}
                   />
                 )}
@@ -1123,22 +1191,26 @@ export function MediaPage({ mediaTypeOverride }: MediaPageProps = {}) {
               </section>
             )}
 
-            <ReviewSection
-              mediaType={mediaType}
-              tmdbId={tmdbId}
-              targetType="media"
-              title={isTv ? 'Show reviews' : 'Movie reviews'}
-            />
+            {!isSpecialsPage && (
+              <ReviewSection
+                mediaType={mediaType}
+                tmdbId={tmdbId}
+                mediaVariant={mediaVariant}
+                targetType="media"
+                title={isTv ? 'Show reviews' : 'Movie reviews'}
+              />
+            )}
           </div>
         </div>
       </div>
       {loggedIn && (
-        <CollectionPickerDialog
-          open={collectionsOpen}
-          mediaType={mediaType}
-          tmdbId={tmdbId}
-          title={detail.title}
-          onClose={() => setCollectionsOpen(false)}
+            <CollectionPickerDialog
+              open={collectionsOpen}
+              mediaType={mediaType}
+              mediaVariant={mediaVariant}
+              tmdbId={tmdbId}
+              title={detail.title}
+              onClose={() => setCollectionsOpen(false)}
         />
       )}
       {shareDialogOpen && (

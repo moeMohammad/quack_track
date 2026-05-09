@@ -1,6 +1,7 @@
 package com.quacktrack.entity;
 
 import com.quacktrack.entity.enums.MediaKind;
+import com.quacktrack.entity.enums.MediaVariant;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -33,6 +34,17 @@ public class MediaEntity {
 
     @Column(name = "tmdb_id", nullable = false)
     private long tmdbId;
+
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.NAMED_ENUM)
+    @Column(name = "media_variant", nullable = false, columnDefinition = "media_variant")
+    private MediaVariant mediaVariant = MediaVariant.main;
+
+    @Column(name = "parent_media_id")
+    private UUID parentMediaId;
+
+    @Column(name = "variant_season_number")
+    private Integer variantSeasonNumber;
 
     @Column(nullable = false)
     private String title;
@@ -78,6 +90,14 @@ public class MediaEntity {
         this.mediaType = mediaType;
         this.tmdbId = tmdbId;
         this.title = title;
+        this.mediaVariant = MediaVariant.main;
+    }
+
+    public MediaEntity(MediaKind mediaType, long tmdbId, String title, MediaVariant mediaVariant) {
+        this.mediaType = mediaType;
+        this.tmdbId = tmdbId;
+        this.title = title;
+        this.mediaVariant = mediaVariant == null ? MediaVariant.main : mediaVariant;
     }
 
     @PrePersist
@@ -95,6 +115,12 @@ public class MediaEntity {
     public UUID getId() { return id; }
     public MediaKind getMediaType() { return mediaType; }
     public long getTmdbId() { return tmdbId; }
+    public MediaVariant getMediaVariant() { return mediaVariant; }
+    public void setMediaVariant(MediaVariant mediaVariant) { this.mediaVariant = mediaVariant == null ? MediaVariant.main : mediaVariant; }
+    public UUID getParentMediaId() { return parentMediaId; }
+    public void setParentMediaId(UUID parentMediaId) { this.parentMediaId = parentMediaId; }
+    public Integer getVariantSeasonNumber() { return variantSeasonNumber; }
+    public void setVariantSeasonNumber(Integer variantSeasonNumber) { this.variantSeasonNumber = variantSeasonNumber; }
     public String getTitle() { return title; }
     public void setTitle(String title) { this.title = title; }
     public String getOriginalTitle() { return originalTitle; }

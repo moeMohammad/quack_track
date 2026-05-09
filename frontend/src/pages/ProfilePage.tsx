@@ -1267,7 +1267,7 @@ function LibraryListRow({
         <td style={{ padding: '10px 14px', display: 'flex', alignItems: 'center', gap: 10 }}>
           <PosterThumb entry={entry} />
           <Link
-            to={buildMediaHrefFromTmdb(entry.mediaType, entry.tmdbId, entry.title)}
+            to={buildMediaHrefFromTmdb(entry.mediaType, entry.tmdbId, entry.parentTitle ?? entry.title, entry.mediaVariant)}
             style={{ fontWeight: 500, color: 'inherit', textDecoration: 'none' }}
             onClick={(e) => e.stopPropagation()}
           >
@@ -1637,7 +1637,7 @@ function LibraryPoster({
 
   return (
     <Link
-      to={buildMediaHrefFromTmdb(entry.mediaType, entry.tmdbId, entry.title)}
+      to={buildMediaHrefFromTmdb(entry.mediaType, entry.tmdbId, entry.parentTitle ?? entry.title, entry.mediaVariant)}
       style={{ textDecoration: 'none', color: 'inherit', display: 'block' }}
       title={entry.title}
       onMouseEnter={() => setHovered(true)}

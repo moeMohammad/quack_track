@@ -7,22 +7,24 @@ import { isEndOfSeasonEpisode } from '../catalog/episodeTypes';
 import { isEpisodeUnaired } from '../library/airDates';
 import { useEpisodeProgress, useSetEpisodeWatched } from '../library/queryHooks';
 import { ReviewSection } from '../reviews/ReviewSection';
-import type { MediaType } from '../types';
+import type { MediaType, MediaVariant } from '../types';
 import { posterHatch } from '../utils';
-import { buildMediaHrefFromTmdb, buildTvEpisodeHref, parseIdSlug } from '../routing/seoUrls';
+import { buildMediaHrefFromTmdb, buildSpecialsHref, buildTvEpisodeHref, parseIdSlug } from '../routing/seoUrls';
 
 interface EpisodePageProps {
   mediaTypeOverride?: MediaType;
+  mediaVariantOverride?: MediaVariant;
 }
 
-export function EpisodePage({ mediaTypeOverride }: EpisodePageProps = {}) {
+export function EpisodePage({ mediaTypeOverride, mediaVariantOverride = 'main' }: EpisodePageProps = {}) {
   const params = useParams();
   const location = useLocation();
   const navigate = useNavigate();
   const mediaType = mediaTypeOverride ?? (isMediaType(params.mediaType) ? params.mediaType : null);
+  const mediaVariant: MediaVariant = mediaTypeOverride === 'tv' ? mediaVariantOverride : 'main';
   const parsedMediaSlug = parseIdSlug(params.mediaSlug ?? params.tmdbId);
   const tmdbId = parsedMediaSlug?.id ?? null;
-  const seasonNumber = params.seasonNumber !== undefined ? Number(params.seasonNumber) : null;
+  const seasonNumber = mediaVariant === 'specials' ? 0 : params.seasonNumber !== undefined ? Number(params.seasonNumber) : null;
   const parsedEpisodeSlug = parseIdSlug(params.episodeSlug ?? params.episodeNumber);
   const episodeNumber = parsedEpisodeSlug?.id ?? null;
   const validSeasonNumber =
@@ -32,8 +34,8 @@ export function EpisodePage({ mediaTypeOverride }: EpisodePageProps = {}) {
   const mediaQuery = useMediaDetail(mediaType, tmdbId);
   const episodeQuery = useEpisodeDetail(mediaType, tmdbId, selectedSeasonNumber, episodeNumber);
   const me = useMe();
-  const progressQuery = useEpisodeProgress(mediaType, tmdbId, selectedSeasonNumber);
-  const setEpisodeWatched = useSetEpisodeWatched(mediaType as MediaType, tmdbId as number, selectedSeasonNumber ?? 0);
+  const progressQuery = useEpisodeProgress(mediaType, tmdbId, selectedSeasonNumber, mediaVariant);
+  const setEpisodeWatched = useSetEpisodeWatched(mediaType as MediaType, tmdbId as number, selectedSeasonNumber ?? 0, mediaVariant);
   const detail = mediaQuery.data;
   const episode = episodeQuery.data;
   const stillUrl = tmdbImageUrl(episode?.stillPath, 'w780');
@@ -49,7 +51,7 @@ export function EpisodePage({ mediaTypeOverride }: EpisodePageProps = {}) {
     if (current !== canonical) {
       navigate(canonical, { replace: true });
     }
-  }, [detail, episode, episodeNumber, location.hash, location.pathname, location.search, mediaType, navigate, selectedSeasonNumber, tmdbId]);
+  }, [detail, episode, episodeNumber, location.hash, location.pathname, location.search, mediaType, mediaVariant, navigate, selectedSeasonNumber, tmdbId]);
 
   if (mediaType !== 'tv' || !tmdbId || selectedSeasonNumber === null || !episodeNumber) {
     return <EpisodeState title="That episode page does not exist." />;
@@ -74,12 +76,12 @@ export function EpisodePage({ mediaTypeOverride }: EpisodePageProps = {}) {
     <main className="container page-shell" style={{ maxWidth: 980 }}>
       <div style={{ marginBottom: 18, fontSize: 12, color: 'var(--text-mute)' }}>
         <Link
-          to={buildMediaHrefFromTmdb('tv', tmdbId, detail.title)}
+          to={mediaVariant === 'specials' ? buildSpecialsHref(tmdbId, detail.title) : buildMediaHrefFromTmdb('tv', tmdbId, detail.title)}
           style={{ color: 'var(--accent)', textDecoration: 'none', fontWeight: 700 }}
         >
           {detail.title}
         </Link>
-        <span> / Season {selectedSeasonNumber} / Episode {episodeNumber}</span>
+        <span> / {mediaVariant === 'specials' ? 'Specials' : `Season ${selectedSeasonNumber}`} / Episode {episodeNumber}</span>
       </div>
 
       <div className="episode-layout">
@@ -179,9 +181,10 @@ export function EpisodePage({ mediaTypeOverride }: EpisodePageProps = {}) {
       {!unaired && (
         <div style={{ marginTop: 34 }}>
           <ReviewSection
-            mediaType="tv"
-            tmdbId={tmdbId}
-            targetType="episode"
+          mediaType="tv"
+          tmdbId={tmdbId}
+          mediaVariant={mediaVariant}
+          targetType="episode"
             seasonNumber={selectedSeasonNumber}
             episodeNumber={episodeNumber}
             title="Episode review"

@@ -33,6 +33,29 @@ type MediaJsonLdOptions = {
 };
 
 export function buildMediaJsonLd(media: MediaDetail, options: MediaJsonLdOptions): JsonLdObject {
+  if (media.mediaType === 'tv' && media.mediaVariant === 'specials') {
+    const schema: JsonLdObject = {
+      '@context': 'https://schema.org',
+      '@type': 'TVSeason',
+      name: media.title,
+      seasonNumber: 0,
+      numberOfEpisodes: media.episodeCount ?? media.seasons[0]?.episodeCount,
+      partOfSeries: {
+        '@type': 'TVSeries',
+        name: media.parentTitle ?? media.title.replace(/: Specials$/, ''),
+      },
+      description: plainTextSummary(media.overview, `Track ${media.title} on QuackTrack.`),
+      url: absoluteSeoUrl(options.canonicalPath),
+    };
+    if (options.imageUrl) {
+      schema.image = absoluteSeoUrl(options.imageUrl);
+    }
+    if (options.review) {
+      schema.review = options.review;
+    }
+    return schema;
+  }
+
   const schema: JsonLdObject = {
     '@context': 'https://schema.org',
     '@type': media.mediaType === 'tv' ? 'TVSeries' : 'Movie',
@@ -116,7 +139,12 @@ export function buildReviewJsonLd(review: MediaReview): JsonLdObject {
       '@type': review.media.mediaType === 'tv' ? 'TVSeries' : 'Movie',
       name: review.media.title,
       url: absoluteSeoUrl(
-        buildMediaHrefFromTmdb(review.media.mediaType, review.media.tmdbId, review.media.title),
+        buildMediaHrefFromTmdb(
+          review.media.mediaType,
+          review.media.tmdbId,
+          review.media.parentTitle ?? review.media.title,
+          review.media.mediaVariant,
+        ),
       ),
     },
   };
@@ -130,7 +158,12 @@ export function buildReviewedMediaJsonLd(review: MediaReview, reviewSchema = bui
     '@type': review.media.mediaType === 'tv' ? 'TVSeries' : 'Movie',
     name: review.media.title,
     url: absoluteSeoUrl(
-      buildMediaHrefFromTmdb(review.media.mediaType, review.media.tmdbId, review.media.title),
+      buildMediaHrefFromTmdb(
+        review.media.mediaType,
+        review.media.tmdbId,
+        review.media.parentTitle ?? review.media.title,
+        review.media.mediaVariant,
+      ),
     ),
     ...(imageUrl ? { image: absoluteSeoUrl(imageUrl) } : {}),
     review: reviewSchema,

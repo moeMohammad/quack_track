@@ -14,6 +14,7 @@ import com.quacktrack.dto.response.SearchResultResponse;
 import com.quacktrack.dto.response.SeasonEpisodeResponse;
 import com.quacktrack.entity.MediaEntity;
 import com.quacktrack.entity.enums.MediaKind;
+import com.quacktrack.entity.enums.MediaVariant;
 import com.quacktrack.repository.CommunityRatingRepository;
 import com.quacktrack.repository.MediaRepository;
 import java.util.ArrayList;
@@ -22,8 +23,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import org.springframework.http.HttpStatus;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 
 @Service
 public class DefaultCatalogService implements CatalogService {
@@ -118,6 +121,10 @@ public class DefaultCatalogService implements CatalogService {
         Map<Integer, CommunityRatingRepository.RatingStats> seasonStats = localMedia
                 .map(media -> communityRatingRepository.forSeasons(media.getId()))
                 .orElseGet(Map::of);
+        List<MediaSeasonResponse> normalSeasons = seasons(root.path("seasons"), seasonStats, false);
+        MediaSeasonResponse specials = "tv".equals(mediaType)
+                ? seasonByNumber(root.path("seasons"), 0, CommunityRatingRepository.RatingStats.empty())
+                : null;
         return new MediaDetailResponse(
                 intValue(root, "id"),
                 mediaType,
@@ -141,7 +148,66 @@ public class DefaultCatalogService implements CatalogService {
                 mediaStats.ratingCount(),
                 cast(root.path("credits").path("cast")),
                 tags(root.path("keywords"), mediaType),
-                seasons(root.path("seasons"), seasonStats)
+                normalSeasons,
+                "main",
+                null,
+                specials
+        );
+    }
+
+    @Override
+    @Cacheable(value = "catalogSpecialsDetail", key = "#tmdbId")
+    public MediaDetailResponse getSpecialsDetail(int tmdbId) {
+        JsonNode root = tmdbGateway.getMediaDetail("tv", tmdbId);
+        Optional<MediaEntity> localMedia = mediaRepository.findByMediaTypeAndTmdbIdAndMediaVariant(
+                MediaKind.tv,
+                tmdbId,
+                MediaVariant.specials
+        );
+        CommunityRatingRepository.RatingStats mediaStats = localMedia
+                .map(media -> communityRatingRepository.forMedia(media.getId()))
+                .orElseGet(CommunityRatingRepository.RatingStats::empty);
+        MediaSeasonResponse specialSeason = seasonByNumber(
+                root.path("seasons"),
+                0,
+                CommunityRatingRepository.RatingStats.empty()
+        );
+        if (specialSeason == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Specials not found");
+        }
+        String parentTitle = mediaTitle(root, "tv");
+        String title = parentTitle + ": Specials";
+        String specialPoster = specialSeason.posterPath() == null || specialSeason.posterPath().isBlank()
+                ? text(root, "poster_path")
+                : specialSeason.posterPath();
+        Double specialRating = specialSeason.rating10() == null ? rating10(root) : specialSeason.rating10();
+        return new MediaDetailResponse(
+                intValue(root, "id"),
+                "tv",
+                title,
+                title,
+                text(root, "overview"),
+                text(root, "status"),
+                names(root.path("genres"), "name"),
+                runtime(root, "tv"),
+                1,
+                specialSeason.episodeCount(),
+                networkOrStudio(root, "tv"),
+                country(root, "tv"),
+                certification(root, "tv"),
+                specialPoster,
+                text(root, "backdrop_path"),
+                specialRating,
+                specialRating == null ? null : (int) Math.round(specialRating * 10.0),
+                intValue(root, "vote_count"),
+                mediaStats.rating10(),
+                mediaStats.ratingCount(),
+                cast(root.path("credits").path("cast")),
+                tags(root.path("keywords"), "tv"),
+                List.of(specialSeason),
+                "specials",
+                parentTitle,
+                null
         );
     }
 
@@ -304,7 +370,8 @@ public class DefaultCatalogService implements CatalogService {
 
     private List<MediaSeasonResponse> seasons(
             JsonNode seasonsNode,
-            Map<Integer, CommunityRatingRepository.RatingStats> seasonStats
+            Map<Integer, CommunityRatingRepository.RatingStats> seasonStats,
+            boolean includeSpecials
     ) {
         if (seasonsNode == null || !seasonsNode.isArray()) {
             return List.of();
@@ -312,7 +379,7 @@ public class DefaultCatalogService implements CatalogService {
         List<MediaSeasonResponse> seasons = new ArrayList<>();
         for (JsonNode item : seasonsNode) {
             int seasonNumber = intValue(item, "season_number");
-            if (seasonNumber < 0) {
+            if (seasonNumber < 0 || (!includeSpecials && seasonNumber == 0)) {
                 continue;
             }
             CommunityRatingRepository.RatingStats stats = seasonStats.getOrDefault(
@@ -330,6 +397,32 @@ public class DefaultCatalogService implements CatalogService {
             ));
         }
         return seasons;
+    }
+
+    private MediaSeasonResponse seasonByNumber(
+            JsonNode seasonsNode,
+            int requestedSeasonNumber,
+            CommunityRatingRepository.RatingStats stats
+    ) {
+        if (seasonsNode == null || !seasonsNode.isArray()) {
+            return null;
+        }
+        for (JsonNode item : seasonsNode) {
+            int seasonNumber = intValue(item, "season_number");
+            if (seasonNumber != requestedSeasonNumber) {
+                continue;
+            }
+            return new MediaSeasonResponse(
+                    seasonNumber,
+                    text(item, "name"),
+                    intValue(item, "episode_count"),
+                    text(item, "poster_path"),
+                    seasonRating10(item),
+                    stats.rating10(),
+                    stats.ratingCount()
+            );
+        }
+        return null;
     }
 
     private String certification(JsonNode root, String mediaType) {

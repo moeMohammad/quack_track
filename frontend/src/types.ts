@@ -2,6 +2,7 @@ import type { UserRole } from './users/roles';
 import type { ContentVisibility } from './seo/robots';
 
 export type MediaType = 'movie' | 'tv';
+export type MediaVariant = 'main' | 'specials';
 
 export interface ActivityItem {
   id: number;
@@ -30,6 +31,8 @@ export interface PagedResponse<T> {
 export interface MediaSummary {
   id: number;
   mediaType: MediaType;
+  mediaVariant?: MediaVariant;
+  parentTitle?: string | null;
   title: string;
   releaseYear?: number | null;
   posterPath?: string | null;
@@ -59,6 +62,14 @@ export interface MediaSeason {
   communityRatingCount?: number | null;
 }
 
+export interface MediaSpecialsSummary {
+  seasonNumber: 0;
+  name: string;
+  episodeCount: number;
+  posterPath?: string | null;
+  rating10?: number | null;
+}
+
 export interface MediaDetail extends MediaSummary {
   originalTitle?: string | null;
   overview?: string | null;
@@ -73,6 +84,7 @@ export interface MediaDetail extends MediaSummary {
   cast: MediaCast[];
   tags: string[];
   seasons: MediaSeason[];
+  specials?: MediaSpecialsSummary | null;
 }
 
 export interface SeasonEpisode {
@@ -104,6 +116,8 @@ export interface ReviewAuthor {
 
 export interface ReviewMedia {
   mediaType: MediaType;
+  mediaVariant?: MediaVariant;
+  parentTitle?: string | null;
   tmdbId: number;
   title: string;
   posterPath?: string | null;

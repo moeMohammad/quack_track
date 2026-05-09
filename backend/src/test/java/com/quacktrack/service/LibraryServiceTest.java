@@ -23,6 +23,7 @@ import com.quacktrack.entity.MediaEntity;
 import com.quacktrack.entity.SeasonProgressEntity;
 import com.quacktrack.entity.enums.LibraryStatus;
 import com.quacktrack.entity.enums.MediaKind;
+import com.quacktrack.entity.enums.MediaVariant;
 import com.quacktrack.repository.EpisodeProgressRepository;
 import com.quacktrack.repository.LibraryEntryRepository;
 import com.quacktrack.repository.MediaRepository;
@@ -133,6 +134,53 @@ class LibraryServiceTest {
         assertEquals("tv", response.mediaType());
         assertEquals("watching", response.status());
         assertEquals(7.0, response.score());
+    }
+
+    @Test
+    void specialsLibraryItemUsesSeparateMediaVariantRow() {
+        MediaCatalogService mediaCatalogService = mock(MediaCatalogService.class);
+        MediaRepository mediaRepository = mock(MediaRepository.class);
+        LibraryEntryRepository libraryEntryRepository = mock(LibraryEntryRepository.class);
+        EpisodeProgressRepository episodeProgressRepository = mock(EpisodeProgressRepository.class);
+        SeasonProgressRepository seasonProgressRepository = mock(SeasonProgressRepository.class);
+        ActivityPostService activityPostService = mock(ActivityPostService.class);
+        CatalogService catalogService = mock(CatalogService.class);
+        TmdbGateway tmdbGateway = mock(TmdbGateway.class);
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+
+        LibraryService service = new LibraryService(
+                mediaCatalogService,
+                mediaRepository,
+                libraryEntryRepository,
+                episodeProgressRepository,
+                seasonProgressRepository,
+                activityPostService,
+                catalogService,
+                tmdbGateway,
+                jdbcTemplate
+        );
+
+        UUID userId = UUID.randomUUID();
+        UUID specialsMediaId = UUID.randomUUID();
+        MediaEntity specials = new MediaEntity(MediaKind.tv, 202, "Northwind: Specials", MediaVariant.specials);
+        ReflectionTestUtils.setField(specials, "id", specialsMediaId);
+
+        when(mediaCatalogService.resolveOrCreate(MediaKind.tv, 202, MediaVariant.specials)).thenReturn(specials);
+        when(libraryEntryRepository.findByUserIdAndMediaId(userId, specialsMediaId)).thenReturn(Optional.empty());
+        when(libraryEntryRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+        var response = service.upsertLibraryItem(
+                userId,
+                "tv",
+                202,
+                new LibraryItemRequest("watching", null, null, null),
+                "specials"
+        );
+
+        assertEquals("tv", response.mediaType());
+        assertEquals("specials", response.mediaVariant());
+        assertEquals("watching", response.status());
+        verify(libraryEntryRepository).findByUserIdAndMediaId(userId, specialsMediaId);
     }
 
     @Test

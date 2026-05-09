@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMe } from '../auth/queryHooks';
-import type { MediaType } from '../types';
+import type { MediaType, MediaVariant } from '../types';
 import type {
   AddCollectionItemInput,
   CollectionSummary,
@@ -27,8 +27,8 @@ export function collectionDetailKey(username: string, slug: string) {
   return ['collections', 'detail', username.toLowerCase(), slug] as const;
 }
 
-export function myCollectionsKey(mediaType?: MediaType | null, tmdbId?: number | null) {
-  return ['collections', 'mine', mediaType ?? null, tmdbId ?? null] as const;
+export function myCollectionsKey(mediaType?: MediaType | null, tmdbId?: number | null, mediaVariant: MediaVariant = 'main') {
+  return ['collections', 'mine', mediaType ?? null, tmdbId ?? null, mediaVariant] as const;
 }
 
 function invalidateCollections(
@@ -42,7 +42,7 @@ function invalidateCollections(
     qc.invalidateQueries({ queryKey: ['user-profile', username.toLowerCase()] });
   }
   if (media) {
-    qc.invalidateQueries({ queryKey: ['library', media.mediaType, media.tmdbId] });
+    qc.invalidateQueries({ queryKey: ['library', media.mediaType, media.tmdbId, media.mediaVariant ?? 'main'] });
     qc.invalidateQueries({ queryKey: ['catalog', 'detail', media.mediaType, media.tmdbId] });
   }
   qc.invalidateQueries({ queryKey: ['user-library'] });
@@ -70,11 +70,12 @@ export function useMyCollectionsForMedia(
   mediaType: MediaType | null | undefined,
   tmdbId: number | null | undefined,
   enabled = true,
+  mediaVariant: MediaVariant = 'main',
 ) {
   const me = useMe();
   return useQuery({
-    queryKey: myCollectionsKey(mediaType, tmdbId),
-    queryFn: () => listMyCollections(mediaType, tmdbId),
+    queryKey: myCollectionsKey(mediaType, tmdbId, mediaVariant),
+    queryFn: () => listMyCollections(mediaType, tmdbId, mediaVariant),
     enabled: enabled && Boolean(me.data) && Boolean(mediaType) && typeof tmdbId === 'number',
     staleTime: 15_000,
   });
@@ -128,7 +129,7 @@ export function useRemoveCollectionItem(collectionId: string) {
   });
 }
 
-export function useRemoveCurrentMediaFromCollection(mediaType: MediaType, tmdbId: number) {
+export function useRemoveCurrentMediaFromCollection(mediaType: MediaType, tmdbId: number, mediaVariant: MediaVariant = 'main') {
   const qc = useQueryClient();
   const me = useMe();
   return useMutation({
@@ -137,13 +138,18 @@ export function useRemoveCurrentMediaFromCollection(mediaType: MediaType, tmdbId
         throw new Error('Sign in to edit collections');
       }
       const detail = await getUserCollection(me.data.username, collection.slug);
-      const item = detail.items.find((entry) => entry.mediaType === mediaType && entry.tmdbId === tmdbId);
+      const item = detail.items.find(
+        (entry) =>
+          entry.mediaType === mediaType &&
+          entry.tmdbId === tmdbId &&
+          (entry.mediaVariant ?? 'main') === mediaVariant,
+      );
       if (!item) {
         return;
       }
       await removeCollectionItem(collection.id, item.id);
     },
-    onSuccess: () => invalidateCollections(qc, me.data?.username ?? null, { mediaType, tmdbId }),
+    onSuccess: () => invalidateCollections(qc, me.data?.username ?? null, { mediaType, tmdbId, mediaVariant }),
   });
 }
 

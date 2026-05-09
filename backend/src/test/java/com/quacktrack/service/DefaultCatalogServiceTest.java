@@ -2,6 +2,7 @@ package com.quacktrack.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -304,7 +305,7 @@ class DefaultCatalogServiceTest {
     }
 
     @Test
-    void tvDetailMappingIncludesSpecialsSeasonZero() throws Exception {
+    void tvDetailMappingExposesSpecialsSeparatelyFromNormalSeasons() throws Exception {
         StubTmdbGateway gateway = new StubTmdbGateway(objectMapper)
                 .withTvDetail("""
                         {
@@ -342,11 +343,23 @@ class DefaultCatalogServiceTest {
 
         MediaDetailResponse tv = service.getMediaDetail("tv", 202);
 
-        assertEquals(2, tv.seasons().size());
-        assertEquals(0, tv.seasons().get(0).seasonNumber());
-        assertEquals("Specials", tv.seasons().get(0).name());
-        assertEquals(1, tv.seasons().get(0).episodeCount());
-        assertEquals(1, tv.seasons().get(1).seasonNumber());
+        assertEquals("main", tv.mediaVariant());
+        assertEquals(1, tv.seasons().size());
+        assertEquals(1, tv.seasons().get(0).seasonNumber());
+        assertNotNull(tv.specials());
+        assertEquals(0, tv.specials().seasonNumber());
+        assertEquals("Specials", tv.specials().name());
+        assertEquals(1, tv.specials().episodeCount());
+        assertEquals("/specials.jpg", tv.specials().posterPath());
+        assertEquals(8.6, tv.specials().rating10());
+
+        MediaDetailResponse specials = service.getSpecialsDetail(202);
+
+        assertEquals("Northwind: Specials", specials.title());
+        assertEquals("specials", specials.mediaVariant());
+        assertEquals("Northwind", specials.parentTitle());
+        assertEquals(1, specials.seasons().size());
+        assertEquals(0, specials.seasons().get(0).seasonNumber());
     }
 
     @Test

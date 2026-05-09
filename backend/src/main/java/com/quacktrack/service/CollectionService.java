@@ -16,6 +16,7 @@ import com.quacktrack.entity.MediaEntity;
 import com.quacktrack.entity.UserEntity;
 import com.quacktrack.entity.enums.LibraryStatus;
 import com.quacktrack.entity.enums.MediaKind;
+import com.quacktrack.entity.enums.MediaVariant;
 import com.quacktrack.repository.CollectionItemRepository;
 import com.quacktrack.repository.CollectionRepository;
 import com.quacktrack.repository.LibraryEntryRepository;
@@ -96,7 +97,17 @@ public class CollectionService {
             String mediaType,
             Long tmdbId
     ) {
-        UUID requestedMediaId = requestedMediaId(mediaType, tmdbId).orElse(null);
+        return listCurrentUserCollections(userId, mediaType, tmdbId, MediaVariant.main.name());
+    }
+
+    @Transactional(readOnly = true)
+    public List<CollectionSummaryResponse> listCurrentUserCollections(
+            UUID userId,
+            String mediaType,
+            Long tmdbId,
+            String rawVariant
+    ) {
+        UUID requestedMediaId = requestedMediaId(mediaType, tmdbId, rawVariant).orElse(null);
         return toSummaries(collectionRepository.findByUserIdOrderByCreatedAtDesc(userId), userId, requestedMediaId);
     }
 
@@ -139,10 +150,11 @@ public class CollectionService {
     public CollectionItemResponse addItem(UUID userId, UUID collectionId, AddCollectionItemRequest request) {
         CollectionEntity collection = requireOwnedCollection(userId, collectionId);
         MediaKind mediaKind = parseMediaKind(request.mediaType());
+        MediaVariant mediaVariant = parseMediaVariant(request.mediaVariant());
         if (request.tmdbId() <= 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "tmdbId is required");
         }
-        MediaEntity media = mediaCatalogService.resolveOrCreate(mediaKind, request.tmdbId());
+        MediaEntity media = resolveOrCreate(mediaKind, request.tmdbId(), mediaVariant);
         ensurePlanningLibraryEntry(userId, media);
 
         CollectionItemEntity item = collectionItemRepository
@@ -300,7 +312,9 @@ public class CollectionService {
                 media.getPosterPath(),
                 media.getBackdropPath(),
                 item.getPosition(),
-                item.getAddedAt() == null ? null : item.getAddedAt().toString()
+                item.getAddedAt() == null ? null : item.getAddedAt().toString(),
+                media.getMediaVariant().name(),
+                parentTitle(media)
         );
     }
 
@@ -311,7 +325,9 @@ public class CollectionService {
                 media.getTitle(),
                 media.getReleaseYear(),
                 media.getPosterPath(),
-                media.getBackdropPath()
+                media.getBackdropPath(),
+                media.getMediaVariant().name(),
+                parentTitle(media)
         );
     }
 
@@ -327,12 +343,24 @@ public class CollectionService {
         return mediaById;
     }
 
-    private Optional<UUID> requestedMediaId(String mediaType, Long tmdbId) {
+    private Optional<UUID> requestedMediaId(String mediaType, Long tmdbId, String rawVariant) {
         if (mediaType == null || mediaType.isBlank() || tmdbId == null) {
             return Optional.empty();
         }
-        return mediaRepository.findByMediaTypeAndTmdbId(parseMediaKind(mediaType), tmdbId)
+        MediaKind mediaKind = parseMediaKind(mediaType);
+        MediaVariant mediaVariant = parseMediaVariant(rawVariant);
+        Optional<MediaEntity> media = mediaVariant == MediaVariant.main
+                ? mediaRepository.findByMediaTypeAndTmdbId(mediaKind, tmdbId)
+                : mediaRepository.findByMediaTypeAndTmdbIdAndMediaVariant(mediaKind, tmdbId, mediaVariant);
+        return media
                 .map(MediaEntity::getId);
+    }
+
+    private MediaEntity resolveOrCreate(MediaKind kind, long tmdbId, MediaVariant variant) {
+        if (variant == MediaVariant.main) {
+            return mediaCatalogService.resolveOrCreate(kind, tmdbId);
+        }
+        return mediaCatalogService.resolveOrCreate(kind, tmdbId, variant);
     }
 
     private CollectionEntity requireOwnedCollection(UUID userId, UUID collectionId) {
@@ -362,6 +390,24 @@ public class CollectionService {
         } catch (IllegalArgumentException ex) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported mediaType: " + raw);
         }
+    }
+
+    private MediaVariant parseMediaVariant(String raw) {
+        try {
+            return MediaVariant.fromString(raw);
+        } catch (IllegalArgumentException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported mediaVariant: " + raw);
+        }
+    }
+
+    private String parentTitle(MediaEntity media) {
+        if (media == null || media.getMediaVariant() != MediaVariant.specials || media.getTitle() == null) {
+            return null;
+        }
+        String suffix = ": Specials";
+        return media.getTitle().endsWith(suffix)
+                ? media.getTitle().substring(0, media.getTitle().length() - suffix.length())
+                : null;
     }
 
     private String cleanName(String raw) {

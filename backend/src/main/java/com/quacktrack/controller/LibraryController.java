@@ -48,28 +48,31 @@ public class LibraryController {
     public LibraryItemResponse getLibraryItem(
             @PathVariable String mediaType,
             @PathVariable long tmdbId,
+            @RequestParam(value = "variant", defaultValue = "main") String variant,
             Authentication authentication
     ) {
-        return libraryService.getLibraryItem(requireUserId(authentication), mediaType, tmdbId);
+        return libraryService.getLibraryItem(requireUserId(authentication), mediaType, tmdbId, variant);
     }
 
     @PutMapping("/{mediaType}/{tmdbId}")
     public LibraryItemResponse upsertLibraryItem(
             @PathVariable String mediaType,
             @PathVariable long tmdbId,
+            @RequestParam(value = "variant", defaultValue = "main") String variant,
             @RequestBody LibraryItemRequest request,
             Authentication authentication
     ) {
-        return libraryService.upsertLibraryItem(requireUserId(authentication), mediaType, tmdbId, request);
+        return libraryService.upsertLibraryItem(requireUserId(authentication), mediaType, tmdbId, request, variant);
     }
 
     @DeleteMapping("/{mediaType}/{tmdbId}")
     public ResponseEntity<Void> removeLibraryItem(
             @PathVariable String mediaType,
             @PathVariable long tmdbId,
+            @RequestParam(value = "variant", defaultValue = "main") String variant,
             Authentication authentication
     ) {
-        libraryService.deleteLibraryItem(requireUserId(authentication), mediaType, tmdbId);
+        libraryService.deleteLibraryItem(requireUserId(authentication), mediaType, tmdbId, variant);
         return ResponseEntity.status(HttpStatus.NO_CONTENT).build();
     }
 
@@ -77,9 +80,10 @@ public class LibraryController {
     public FavoriteResponse toggleFavorite(
             @PathVariable String mediaType,
             @PathVariable long tmdbId,
+            @RequestParam(value = "variant", defaultValue = "main") String variant,
             Authentication authentication
     ) {
-        return libraryService.toggleFavorite(requireUserId(authentication), mediaType, tmdbId);
+        return libraryService.toggleFavorite(requireUserId(authentication), mediaType, tmdbId, variant);
     }
 
     @PostMapping("/{mediaType}/{tmdbId}/rewatches")
@@ -95,9 +99,10 @@ public class LibraryController {
     public ResponseEntity<EpisodeProgressEntry> markNextEpisode(
             @PathVariable String mediaType,
             @PathVariable long tmdbId,
+            @RequestParam(value = "variant", defaultValue = "main") String variant,
             Authentication authentication
     ) {
-        return libraryService.markNextEpisode(requireUserId(authentication), mediaType, tmdbId)
+        return libraryService.markNextEpisode(requireUserId(authentication), mediaType, tmdbId, variant)
                 .map(ResponseEntity::ok)
                 .orElseGet(() -> ResponseEntity.status(HttpStatus.NO_CONTENT).build());
     }
@@ -111,9 +116,10 @@ public class LibraryController {
     public NextEpisodeInfoResponse peekNextEpisode(
             @PathVariable String mediaType,
             @PathVariable long tmdbId,
+            @RequestParam(value = "variant", defaultValue = "main") String variant,
             Authentication authentication
     ) {
-        return libraryService.peekNextEpisode(requireUserId(authentication), mediaType, tmdbId);
+        return libraryService.peekNextEpisode(requireUserId(authentication), mediaType, tmdbId, variant);
     }
 
     @GetMapping("/{mediaType}/{tmdbId}/episodes")
@@ -121,10 +127,11 @@ public class LibraryController {
             @PathVariable String mediaType,
             @PathVariable long tmdbId,
             @RequestParam("season") int season,
+            @RequestParam(value = "variant", defaultValue = "main") String variant,
             Authentication authentication
     ) {
         return libraryService.getEpisodeProgress(
-                requireUserId(authentication), mediaType, tmdbId, season);
+                requireUserId(authentication), mediaType, tmdbId, season, variant);
     }
 
     @PutMapping("/{mediaType}/{tmdbId}/episodes/{seasonNumber}/{episodeNumber}")
@@ -133,11 +140,12 @@ public class LibraryController {
             @PathVariable long tmdbId,
             @PathVariable int seasonNumber,
             @PathVariable int episodeNumber,
+            @RequestParam(value = "variant", defaultValue = "main") String variant,
             @RequestBody EpisodeProgressRequest request,
             Authentication authentication
     ) {
         return libraryService.setEpisodeWatched(
-                requireUserId(authentication), mediaType, tmdbId, seasonNumber, episodeNumber, request);
+                requireUserId(authentication), mediaType, tmdbId, seasonNumber, episodeNumber, request, variant);
     }
 
     @PutMapping("/{mediaType}/{tmdbId}/episodes/{seasonNumber}")
@@ -145,11 +153,12 @@ public class LibraryController {
             @PathVariable String mediaType,
             @PathVariable long tmdbId,
             @PathVariable int seasonNumber,
+            @RequestParam(value = "variant", defaultValue = "main") String variant,
             @RequestBody EpisodeProgressBatchRequest request,
             Authentication authentication
     ) {
         return libraryService.setEpisodeWatchedBatch(
-                requireUserId(authentication), mediaType, tmdbId, seasonNumber, request);
+                requireUserId(authentication), mediaType, tmdbId, seasonNumber, request, variant);
     }
 
     @GetMapping("/{mediaType}/{tmdbId}/seasons/{seasonNumber}")
@@ -157,10 +166,11 @@ public class LibraryController {
             @PathVariable String mediaType,
             @PathVariable long tmdbId,
             @PathVariable int seasonNumber,
+            @RequestParam(value = "variant", defaultValue = "main") String variant,
             Authentication authentication
     ) {
         return libraryService.getSeasonEntry(
-                requireUserId(authentication), mediaType, tmdbId, seasonNumber);
+                requireUserId(authentication), mediaType, tmdbId, seasonNumber, variant);
     }
 
     @PutMapping("/{mediaType}/{tmdbId}/seasons/{seasonNumber}")
@@ -168,11 +178,12 @@ public class LibraryController {
             @PathVariable String mediaType,
             @PathVariable long tmdbId,
             @PathVariable int seasonNumber,
+            @RequestParam(value = "variant", defaultValue = "main") String variant,
             @RequestBody SeasonEntryRequest request,
             Authentication authentication
     ) {
         return libraryService.upsertSeasonEntry(
-                requireUserId(authentication), mediaType, tmdbId, seasonNumber, request);
+                requireUserId(authentication), mediaType, tmdbId, seasonNumber, request, variant);
     }
 
     @GetMapping("/{mediaType}/{tmdbId}/seasons/{seasonNumber}/rewatch")
@@ -180,10 +191,11 @@ public class LibraryController {
             @PathVariable String mediaType,
             @PathVariable long tmdbId,
             @PathVariable int seasonNumber,
+            @RequestParam(value = "variant", defaultValue = "main") String variant,
             Authentication authentication
     ) {
         return libraryService.getSeasonRewatch(
-                requireUserId(authentication), mediaType, tmdbId, seasonNumber);
+                requireUserId(authentication), mediaType, tmdbId, seasonNumber, variant);
     }
 
     @PostMapping("/{mediaType}/{tmdbId}/seasons/{seasonNumber}/rewatch/start")
@@ -191,10 +203,11 @@ public class LibraryController {
             @PathVariable String mediaType,
             @PathVariable long tmdbId,
             @PathVariable int seasonNumber,
+            @RequestParam(value = "variant", defaultValue = "main") String variant,
             Authentication authentication
     ) {
         return libraryService.startSeasonRewatch(
-                requireUserId(authentication), mediaType, tmdbId, seasonNumber);
+                requireUserId(authentication), mediaType, tmdbId, seasonNumber, variant);
     }
 
     @PutMapping("/{mediaType}/{tmdbId}/seasons/{seasonNumber}/rewatch/episodes/{episodeNumber}")
@@ -203,11 +216,12 @@ public class LibraryController {
             @PathVariable long tmdbId,
             @PathVariable int seasonNumber,
             @PathVariable int episodeNumber,
+            @RequestParam(value = "variant", defaultValue = "main") String variant,
             @RequestBody EpisodeProgressRequest request,
             Authentication authentication
     ) {
         return libraryService.setRewatchEpisodeWatched(
-                requireUserId(authentication), mediaType, tmdbId, seasonNumber, episodeNumber, request);
+                requireUserId(authentication), mediaType, tmdbId, seasonNumber, episodeNumber, request, variant);
     }
 
     @PutMapping("/{mediaType}/{tmdbId}/seasons/{seasonNumber}/rewatch/episodes")
@@ -215,11 +229,12 @@ public class LibraryController {
             @PathVariable String mediaType,
             @PathVariable long tmdbId,
             @PathVariable int seasonNumber,
+            @RequestParam(value = "variant", defaultValue = "main") String variant,
             @RequestBody EpisodeProgressBatchRequest request,
             Authentication authentication
     ) {
         return libraryService.setRewatchEpisodeWatchedBatch(
-                requireUserId(authentication), mediaType, tmdbId, seasonNumber, request);
+                requireUserId(authentication), mediaType, tmdbId, seasonNumber, request, variant);
     }
 
     private UUID requireUserId(Authentication authentication) {

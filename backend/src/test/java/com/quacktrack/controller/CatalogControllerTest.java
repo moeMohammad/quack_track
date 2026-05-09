@@ -119,6 +119,11 @@ class CatalogControllerTest {
         }
 
         @Override
+        public MediaDetailResponse getSpecialsDetail(int tmdbId) {
+            return getMediaDetail("tv", tmdbId);
+        }
+
+        @Override
         public List<com.quacktrack.dto.response.SeasonEpisodeResponse> getSeasonEpisodes(String mediaType, int tmdbId, int seasonNumber) {
             throw new UnsupportedOperationException();
         }

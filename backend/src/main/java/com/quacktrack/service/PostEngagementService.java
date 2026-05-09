@@ -37,6 +37,7 @@ public class PostEngagementService {
                   p.id as feed_item_id, 'post' as feed_item_type, p.user_id as actor_id,
                   u.username as actor_username, u.avatar_url as actor_avatar, u.role::text as actor_role,
                   m.media_type as m_type, m.tmdb_id as m_tmdb, m.title as m_title, m.poster_path as m_poster,
+                  m.media_variant::text as m_variant,
                   p.body, generated_post_activity.activity_type as activity_type,
                   null as season_number, null as episode_number, p.created_at,
                   (select count(*) from public.reactions r where r.post_id = p.id and r.reaction_type = 'like') as like_count,
@@ -308,7 +309,9 @@ public class PostEngagementService {
                     mediaType,
                     rs.getLong("m_tmdb"),
                     rs.getString("m_title"),
-                    rs.getString("m_poster")
+                    rs.getString("m_poster"),
+                    mediaVariant(rs),
+                    parentTitle(rs)
             );
         }
         return new FeedItemResponse(
@@ -361,6 +364,23 @@ public class PostEngagementService {
 
     private OffsetDateTime offset(Timestamp timestamp) {
         return timestamp == null ? null : timestamp.toInstant().atOffset(ZoneOffset.UTC);
+    }
+
+    private String mediaVariant(java.sql.ResultSet rs) throws java.sql.SQLException {
+        String raw = rs.getString("m_variant");
+        return raw == null || raw.isBlank() ? "main" : raw;
+    }
+
+    private String parentTitle(java.sql.ResultSet rs) throws java.sql.SQLException {
+        if (!"specials".equals(mediaVariant(rs))) {
+            return null;
+        }
+        String title = rs.getString("m_title");
+        if (title == null) {
+            return null;
+        }
+        String suffix = ": Specials";
+        return title.endsWith(suffix) ? title.substring(0, title.length() - suffix.length()) : null;
     }
 
     private String preview(String body) {

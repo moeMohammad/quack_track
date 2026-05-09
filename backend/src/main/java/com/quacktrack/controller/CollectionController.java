@@ -40,9 +40,10 @@ public class CollectionController {
     public List<CollectionSummaryResponse> listMine(
             @RequestParam(value = "mediaType", required = false) String mediaType,
             @RequestParam(value = "tmdbId", required = false) Long tmdbId,
+            @RequestParam(value = "mediaVariant", defaultValue = "main") String mediaVariant,
             Authentication authentication
     ) {
-        return collectionService.listCurrentUserCollections(requireUserId(authentication), mediaType, tmdbId);
+        return collectionService.listCurrentUserCollections(requireUserId(authentication), mediaType, tmdbId, mediaVariant);
     }
 
     @PostMapping

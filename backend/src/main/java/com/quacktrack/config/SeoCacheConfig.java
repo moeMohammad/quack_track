@@ -25,6 +25,7 @@ public class SeoCacheConfig {
             "catalogTrending",
             "catalogDiscover",
             "catalogMediaDetail",
+            "catalogSpecialsDetail",
             "catalogSeasonEpisodes",
             "catalogSeasonEpisode",
             "catalogPersonDetail"

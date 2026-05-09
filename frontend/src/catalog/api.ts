@@ -94,6 +94,10 @@ export function getMediaDetail(mediaType: MediaType, tmdbId: number, init?: Requ
   return apiFetch<MediaDetail>(`/api/media/${mediaType}/${tmdbId}`, undefined, init);
 }
 
+export function getSpecialsDetail(tmdbId: number, init?: RequestInit) {
+  return apiFetch<MediaDetail>(`/api/media/tv/${tmdbId}/specials`, undefined, init);
+}
+
 export function getSeasonEpisodes(mediaType: MediaType, tmdbId: number, season: number, init?: RequestInit) {
   return apiFetch<SeasonEpisode[]>(`/api/media/${mediaType}/${tmdbId}/episodes`, { season }, init);
 }

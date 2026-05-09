@@ -42,11 +42,25 @@ public class ReviewController {
             @RequestParam(value = "target", defaultValue = "media") String target,
             @RequestParam(value = "season", required = false) Integer season,
             @RequestParam(value = "episode", required = false) Integer episode,
+            @RequestParam(value = "variant", defaultValue = "main") String variant,
             @RequestParam(value = "sort", defaultValue = "top") String sort,
             @RequestParam(value = "page", defaultValue = "0") int page,
             @RequestParam(value = "size", defaultValue = "20") int size,
             Authentication authentication
     ) {
+        if (isMainVariant(variant)) {
+            return reviewService.listReviews(
+                    viewerIdOrNull(authentication),
+                    mediaType,
+                    tmdbId,
+                    target,
+                    season,
+                    episode,
+                    sort,
+                    page,
+                    size
+            );
+        }
         return reviewService.listReviews(
                 viewerIdOrNull(authentication),
                 mediaType,
@@ -56,7 +70,8 @@ public class ReviewController {
                 episode,
                 sort,
                 page,
-                size
+                size,
+                variant
         );
     }
 
@@ -67,9 +82,22 @@ public class ReviewController {
             @RequestParam(value = "target", defaultValue = "media") String target,
             @RequestParam(value = "season", required = false) Integer season,
             @RequestParam(value = "episode", required = false) Integer episode,
+            @RequestParam(value = "variant", defaultValue = "main") String variant,
             @RequestBody CreateReviewRequest request,
             Authentication authentication
     ) {
+        if (isMainVariant(variant)) {
+            return reviewService.upsertReview(
+                    requireViewerId(authentication),
+                    mediaType,
+                    tmdbId,
+                    target,
+                    season,
+                    episode,
+                    request.body(),
+                    request.sentiment()
+            );
+        }
         return reviewService.upsertReview(
                 requireViewerId(authentication),
                 mediaType,
@@ -78,8 +106,13 @@ public class ReviewController {
                 season,
                 episode,
                 request.body(),
-                request.sentiment()
+                request.sentiment(),
+                variant
         );
+    }
+
+    private boolean isMainVariant(String variant) {
+        return variant == null || variant.isBlank() || "main".equalsIgnoreCase(variant);
     }
 
     @GetMapping("/reviews/{reviewId}")

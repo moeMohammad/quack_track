@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { MediaType } from '../types';
+import type { MediaType, MediaVariant } from '../types';
 import type { CollectionSummary } from './api';
 import {
   useAddCollectionItem,
@@ -11,16 +11,17 @@ import {
 interface Props {
   open: boolean;
   mediaType: MediaType;
+  mediaVariant?: MediaVariant;
   tmdbId: number;
   title: string;
   onClose: () => void;
 }
 
-export function CollectionPickerDialog({ open, mediaType, tmdbId, title, onClose }: Props) {
-  const query = useMyCollectionsForMedia(mediaType, tmdbId, open);
+export function CollectionPickerDialog({ open, mediaType, mediaVariant = 'main', tmdbId, title, onClose }: Props) {
+  const query = useMyCollectionsForMedia(mediaType, tmdbId, open, mediaVariant);
   const collections = query.data ?? [];
   const add = useAddCollectionItem();
-  const removeCurrent = useRemoveCurrentMediaFromCollection(mediaType, tmdbId);
+  const removeCurrent = useRemoveCurrentMediaFromCollection(mediaType, tmdbId, mediaVariant);
   const [creating, setCreating] = useState(false);
 
   if (!open) {
@@ -79,6 +80,7 @@ export function CollectionPickerDialog({ open, mediaType, tmdbId, title, onClose
         {creating && (
           <CreateAndAddForm
             mediaType={mediaType}
+            mediaVariant={mediaVariant}
             tmdbId={tmdbId}
             onDone={() => setCreating(false)}
           />
@@ -103,7 +105,7 @@ export function CollectionPickerDialog({ open, mediaType, tmdbId, title, onClose
                 key={collection.id}
                 collection={collection}
                 pending={add.isPending || removeCurrent.isPending}
-                onAdd={() => add.mutate({ collectionId: collection.id, item: { mediaType, tmdbId } })}
+                onAdd={() => add.mutate({ collectionId: collection.id, item: { mediaType, tmdbId, mediaVariant } })}
                 onRemove={() => removeCurrent.mutate(collection)}
               />
             ))}
@@ -116,10 +118,12 @@ export function CollectionPickerDialog({ open, mediaType, tmdbId, title, onClose
 
 function CreateAndAddForm({
   mediaType,
+  mediaVariant,
   tmdbId,
   onDone,
 }: {
   mediaType: MediaType;
+  mediaVariant: MediaVariant;
   tmdbId: number;
   onDone: () => void;
 }) {
@@ -139,7 +143,7 @@ function CreateAndAddForm({
       });
       await add.mutateAsync({
         collectionId: collection.id,
-        item: { mediaType, tmdbId },
+        item: { mediaType, tmdbId, mediaVariant },
       });
       setName('');
       setDescription('');
