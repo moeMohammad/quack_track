@@ -6,6 +6,8 @@ import com.quacktrack.entity.UserEntity;
 import com.quacktrack.repository.UserRepository;
 import java.time.Duration;
 import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -21,7 +23,13 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class ProfileMediaService {
 
-    private static final String OUTPUT_CONTENT_TYPE = "image/webp";
+    private static final List<ProfileMediaFormat> SUPPORTED_OUTPUT_FORMATS = List.of(
+            new ProfileMediaFormat("image/webp", "webp"),
+            new ProfileMediaFormat("image/png", "png"),
+            new ProfileMediaFormat("image/jpeg", "jpg")
+    );
+    private static final String SUPPORTED_OUTPUT_TYPES_MESSAGE =
+            "Profile media uploads must use image/webp, image/png, or image/jpeg";
     private static final Logger log = LoggerFactory.getLogger(ProfileMediaService.class);
 
     private final UserRepository userRepository;
@@ -52,19 +60,19 @@ public class ProfileMediaService {
 
     public ProfileMediaUploadResponse createUpload(UUID userId, String slotValue, String contentType, long contentLength) {
         ProfileMediaSlot slot = ProfileMediaSlot.fromValue(slotValue);
-        requireWebp(contentType);
+        ProfileMediaFormat outputFormat = requireSupportedOutputFormat(contentType);
         requireFileSize(slot, contentLength);
         String publicBaseUrl = requirePublicBaseUrl();
 
-        String objectKey = "users/" + userId + "/profile/" + slot.value() + "/" + keyGenerator.get() + ".webp";
+        String objectKey = "users/" + userId + "/profile/" + slot.value() + "/" + keyGenerator.get() + "." + outputFormat.extension();
         Duration expiry = Duration.ofSeconds(properties.uploadExpirySeconds());
-        String uploadUrl = storageClient.createPresignedUploadUrl(objectKey, OUTPUT_CONTENT_TYPE, expiry).toString();
+        String uploadUrl = storageClient.createPresignedUploadUrl(objectKey, outputFormat.contentType(), expiry).toString();
 
         return new ProfileMediaUploadResponse(
                 objectKey,
                 publicBaseUrl + "/" + objectKey,
                 uploadUrl,
-                Map.of("Content-Type", OUTPUT_CONTENT_TYPE)
+                Map.of("Content-Type", outputFormat.contentType())
         );
     }
 
@@ -126,23 +134,27 @@ public class ProfileMediaService {
     }
 
     private void verifyUploadedObject(ProfileMediaSlot slot, String objectKey) {
+        ProfileMediaFormat expectedFormat = formatForObjectKey(objectKey);
         ProfileMediaStorageClient.ObjectMetadata metadata = storageClient.objectMetadata(objectKey)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.BAD_REQUEST,
                         "Uploaded profile media was not found"
                 ));
 
-        if (!OUTPUT_CONTENT_TYPE.equalsIgnoreCase(metadata.contentType() == null ? "" : metadata.contentType().trim())
+        if (expectedFormat == null
+                || !expectedFormat.contentType().equals(normalizeContentType(metadata.contentType()))
                 || metadata.contentLength() <= 0
                 || metadata.contentLength() > properties.maxBytesFor(slot)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Uploaded profile media metadata is invalid");
         }
     }
 
-    private void requireWebp(String contentType) {
-        if (!OUTPUT_CONTENT_TYPE.equalsIgnoreCase(contentType == null ? "" : contentType.trim())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Profile media uploads must use image/webp");
+    private ProfileMediaFormat requireSupportedOutputFormat(String contentType) {
+        ProfileMediaFormat format = formatForContentType(contentType);
+        if (format == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, SUPPORTED_OUTPUT_TYPES_MESSAGE);
         }
+        return format;
     }
 
     private void requireFileSize(ProfileMediaSlot slot, long contentLength) {
@@ -162,17 +174,53 @@ public class ProfileMediaService {
         }
 
         String prefix = "users/" + userId + "/profile/" + slot.value() + "/";
-        if (!objectKey.startsWith(prefix) || !objectKey.endsWith(".webp")) {
+        ProfileMediaFormat format = formatForObjectKey(objectKey);
+        if (!objectKey.startsWith(prefix) || format == null) {
             return false;
         }
 
-        String fileName = objectKey.substring(prefix.length(), objectKey.length() - ".webp".length());
+        String suffix = "." + format.extension();
+        String fileName = objectKey.substring(prefix.length(), objectKey.length() - suffix.length());
         try {
             UUID.fromString(fileName);
             return true;
         } catch (IllegalArgumentException exception) {
             return false;
         }
+    }
+
+    private ProfileMediaFormat formatForContentType(String contentType) {
+        String normalized = normalizeContentType(contentType);
+        for (ProfileMediaFormat format : SUPPORTED_OUTPUT_FORMATS) {
+            if (format.contentType().equals(normalized)) {
+                return format;
+            }
+        }
+        return null;
+    }
+
+    private ProfileMediaFormat formatForObjectKey(String objectKey) {
+        if (objectKey == null) {
+            return null;
+        }
+        for (ProfileMediaFormat format : SUPPORTED_OUTPUT_FORMATS) {
+            if (objectKey.endsWith("." + format.extension())) {
+                return format;
+            }
+        }
+        return null;
+    }
+
+    private String normalizeContentType(String contentType) {
+        if (contentType == null) {
+            return "";
+        }
+        String normalized = contentType.trim().toLowerCase(Locale.ROOT);
+        int parametersIndex = normalized.indexOf(';');
+        if (parametersIndex >= 0) {
+            normalized = normalized.substring(0, parametersIndex).trim();
+        }
+        return normalized;
     }
 
     private String managedKeyFromPublicUrl(String publicUrl) {
@@ -193,5 +241,8 @@ public class ProfileMediaService {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Profile media public base URL is not configured");
         }
         return properties.publicBaseUrl();
+    }
+
+    private record ProfileMediaFormat(String contentType, String extension) {
     }
 }

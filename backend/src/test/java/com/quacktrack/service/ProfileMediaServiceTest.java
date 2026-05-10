@@ -54,6 +54,54 @@ class ProfileMediaServiceTest {
     }
 
     @Test
+    void createUploadAcceptsPngCanvasFallbackWithMatchingExtensionAndHeaders() {
+        UserRepository userRepository = mock(UserRepository.class);
+        RecordingStorageClient storageClient = new RecordingStorageClient();
+        ProfileMediaService service = new ProfileMediaService(
+                userRepository,
+                storageClient,
+                properties(),
+                () -> UUID.fromString("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+        );
+
+        UUID userId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+
+        ProfileMediaUploadResponse response = service.createUpload(userId, "avatar", "image/png", 128_000L);
+
+        assertEquals(
+                "users/bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb/profile/avatar/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.png",
+                response.objectKey()
+        );
+        assertEquals(
+                "https://cdn.quacktrack.test/users/bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb/profile/avatar/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.png",
+                response.publicUrl()
+        );
+        assertEquals(Map.of("Content-Type", "image/png"), response.uploadHeaders());
+        assertEquals("users/bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb/profile/avatar/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.png", storageClient.lastObjectKey);
+        assertEquals("image/png", storageClient.lastContentType);
+    }
+
+    @Test
+    void createUploadRejectsUnsupportedProfileMediaType() {
+        UserRepository userRepository = mock(UserRepository.class);
+        RecordingStorageClient storageClient = new RecordingStorageClient();
+        ProfileMediaService service = new ProfileMediaService(
+                userRepository,
+                storageClient,
+                properties(),
+                UUID::randomUUID
+        );
+
+        ResponseStatusException error = assertThrows(
+                ResponseStatusException.class,
+                () -> service.createUpload(UUID.randomUUID(), "avatar", "image/gif", 128_000L)
+        );
+
+        assertEquals("Profile media uploads must use image/webp, image/png, or image/jpeg", error.getReason());
+        verifyNoInteractions(userRepository);
+    }
+
+    @Test
     void createUploadRejectsOversizeBanner() {
         UserRepository userRepository = mock(UserRepository.class);
         RecordingStorageClient storageClient = new RecordingStorageClient();
@@ -99,6 +147,37 @@ class ProfileMediaServiceTest {
 
         assertEquals("Upload key is not valid for this profile media slot", error.getReason());
         assertNull(storageClient.lastObjectKey);
+    }
+
+    @Test
+    void completeUploadAcceptsPngCanvasFallbackWhenMetadataMatches() {
+        UserRepository userRepository = mock(UserRepository.class);
+        RecordingStorageClient storageClient = new RecordingStorageClient();
+        storageClient.objectMetadata = Optional.of(new ProfileMediaStorageClient.ObjectMetadata("image/png", 128_000L));
+        ProfileMediaService service = new ProfileMediaService(
+                userRepository,
+                storageClient,
+                properties(),
+                UUID::randomUUID
+        );
+
+        UUID userId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+        UserEntity user = new UserEntity("duck@example.com", "duckfan", "", null, null);
+        ReflectionTestUtils.setField(user, "id", userId);
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        when(userRepository.save(user)).thenReturn(user);
+
+        UserEntity updated = service.completeUpload(
+                userId,
+                "avatar",
+                "users/bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb/profile/avatar/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.png"
+        );
+
+        assertEquals(
+                "https://cdn.quacktrack.test/users/bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb/profile/avatar/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.png",
+                updated.getAvatarUrl()
+        );
+        verify(userRepository).save(user);
     }
 
     @Test
