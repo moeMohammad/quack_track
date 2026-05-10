@@ -1,6 +1,5 @@
 package com.quacktrack.service;
 
-import com.quacktrack.config.AuthProperties;
 import com.quacktrack.dto.request.LoginRequest;
 import com.quacktrack.dto.request.RegisterRequest;
 import com.quacktrack.dto.request.UpdateProfileRequest;
@@ -14,10 +13,11 @@ import java.time.OffsetDateTime;
 import java.util.Locale;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
-import org.springframework.security.crypto.password.PasswordEncoder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -30,27 +30,25 @@ public class AuthService {
 
     private final UserRepository userRepository;
     private final UserCredentialRepository credentialRepository;
-    private final PasswordEncoder passwordEncoder;
-    private final AuthProperties authProperties;
+    private final PasswordHashService passwordHashService;
     private final ProfileMediaService profileMediaService;
     private final EmailVerificationService emailVerificationService;
 
     public AuthService(
             UserRepository userRepository,
             UserCredentialRepository credentialRepository,
-            PasswordEncoder passwordEncoder,
-            AuthProperties authProperties,
+            PasswordHashService passwordHashService,
             ProfileMediaService profileMediaService,
             EmailVerificationService emailVerificationService
     ) {
         this.userRepository = userRepository;
         this.credentialRepository = credentialRepository;
-        this.passwordEncoder = passwordEncoder;
-        this.authProperties = authProperties;
+        this.passwordHashService = passwordHashService;
         this.profileMediaService = profileMediaService;
         this.emailVerificationService = emailVerificationService;
     }
 
+    @Transactional
     public UserEntity register(RegisterRequest request) {
         String normalizedEmail = request.email().trim().toLowerCase(Locale.ROOT);
         String normalizedUsername = request.username().trim().replaceAll(" +", " ");
@@ -76,6 +74,7 @@ public class AuthService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Username is already taken");
         }
 
+        String passwordHash = passwordHashService.hash(request.password());
         UserEntity user = new UserEntity(
                 normalizedEmail,
                 normalizedUsername,
@@ -88,16 +87,9 @@ public class AuthService {
         user.setTermsAcceptedAt(now);
         user = userRepository.save(user);
 
-        credentialRepository.save(new UserCredentialEntity(
-                user,
-                passwordEncoder.encode(request.password() + authProperties.passwordPepper())
-        ));
+        credentialRepository.save(new UserCredentialEntity(user, passwordHash));
 
-        try {
-            emailVerificationService.sendVerificationEmail(user);
-        } catch (RuntimeException exception) {
-            LOGGER.warn("Could not send verification email for user {}", user.getId(), exception);
-        }
+        sendVerificationEmailAfterCommit(user);
 
         return user;
     }
@@ -119,16 +111,11 @@ public class AuthService {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid credentials");
         }
 
-        boolean matches = passwordEncoder.matches(request.password() + authProperties.passwordPepper(), credentials.getPasswordHash());
+        boolean matches = passwordHashService.matches(request.password(), credentials.getPasswordHash());
         if (!matches) {
             credentials.recordFailedLogin(now, LOGIN_LOCK_THRESHOLD, LOGIN_LOCK_DURATION);
             credentialRepository.save(credentials);
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid credentials");
-        }
-
-        if (credentials.getFailedLoginAttempts() > 0 || credentials.getLockedUntil() != null) {
-            credentials.clearLoginFailures();
-            credentialRepository.save(credentials);
         }
 
         if (user.isSuspensionExpired(now)) {
@@ -141,6 +128,19 @@ public class AuthService {
                     user.getSuspendedUntil(),
                     user.getBanDeleteAfter()
             );
+        }
+
+        boolean shouldSaveCredentials = false;
+        if (credentials.getFailedLoginAttempts() > 0 || credentials.getLockedUntil() != null) {
+            credentials.clearLoginFailures();
+            shouldSaveCredentials = true;
+        }
+        if (passwordHashService.needsUpgrade(credentials.getPasswordHash())) {
+            credentials.updatePasswordHash(passwordHashService.hash(request.password()));
+            shouldSaveCredentials = true;
+        }
+        if (shouldSaveCredentials) {
+            credentialRepository.save(credentials);
         }
 
         return user;
@@ -166,7 +166,7 @@ public class AuthService {
         UserCredentialEntity credentials = credentialRepository.findById(userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid credentials"));
 
-        boolean matches = passwordEncoder.matches(password + authProperties.passwordPepper(), credentials.getPasswordHash());
+        boolean matches = passwordHashService.matches(password, credentials.getPasswordHash());
         if (!matches) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid credentials");
         }
@@ -207,6 +207,28 @@ public class AuthService {
                     HttpStatus.BAD_REQUEST,
                     "Password must be 8-120 characters and include uppercase, lowercase, number, and symbol"
             );
+        }
+    }
+
+    private void sendVerificationEmailAfterCommit(UserEntity user) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            sendVerificationEmailSafely(user);
+            return;
+        }
+
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                sendVerificationEmailSafely(user);
+            }
+        });
+    }
+
+    private void sendVerificationEmailSafely(UserEntity user) {
+        try {
+            emailVerificationService.sendVerificationEmail(user);
+        } catch (RuntimeException exception) {
+            LOGGER.warn("Could not send verification email for user {}", user.getId(), exception);
         }
     }
 }
