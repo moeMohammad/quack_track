@@ -7,6 +7,27 @@ public record MediaSeasonResponse(
         String posterPath,
         Double rating10,
         Double communityRating10,
-        Long communityRatingCount
+        Long communityRatingCount,
+        String airDate
 ) {
+    public MediaSeasonResponse(
+            Integer seasonNumber,
+            String name,
+            Integer episodeCount,
+            String posterPath,
+            Double rating10,
+            Double communityRating10,
+            Long communityRatingCount
+    ) {
+        this(
+                seasonNumber,
+                name,
+                episodeCount,
+                posterPath,
+                rating10,
+                communityRating10,
+                communityRatingCount,
+                null
+        );
+    }
 }
