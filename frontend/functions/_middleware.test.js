@@ -3,6 +3,7 @@ import { handlePagesRequest } from './_middleware.js';
 
 const env = {
   API_BASE_URL: 'https://api.quacktrack.tv',
+  VITE_PUBLIC_SITE_URL: 'https://quacktrack.tv',
   SEO_CACHE_SECONDS: '300',
 };
 
@@ -71,7 +72,7 @@ describe('Pages SEO middleware', () => {
     const context = pagesContext();
 
     const response = await handlePagesRequest(
-      new Request('https://quacktrack.tv/media/movie/550', {
+      new Request('https://quacktrack-frontend.pages.dev/media/movie/550', {
         headers: {
           accept: 'text/html',
           'user-agent': 'Mozilla/5.0 Chrome/124 Safari/537.36',

@@ -67,7 +67,7 @@ export async function handlePagesRequest(request, env, context) {
       return originResponse;
     }
 
-    const requestUrl = new URL(request.url);
+    const requestUrl = publicRequestUrl(request, env);
     const headHtml = buildHeadInjectionHtml(payload, requestUrl);
     const snapshotHtml = renderSnapshotHtml(payload.snapshot);
     const transformed = new HTMLRewriter()
@@ -185,7 +185,7 @@ function seoCacheKey(request) {
 }
 
 function redirectToCanonical(request, env, redirectPath) {
-  const requestUrl = new URL(request.url);
+  const requestUrl = publicRequestUrl(request, env);
   const target = new URL(redirectPath, requestUrl.origin);
   if (!target.search && requestUrl.search) {
     target.search = requestUrl.search;
@@ -198,6 +198,20 @@ function redirectToCanonical(request, env, redirectPath) {
       'x-quacktrack-seo': 'canonical-redirect',
     },
   });
+}
+
+function publicRequestUrl(request, env) {
+  const requestUrl = new URL(request.url);
+  const publicSiteUrl = env.PUBLIC_SITE_URL || env.VITE_PUBLIC_SITE_URL;
+  if (!publicSiteUrl) {
+    return requestUrl;
+  }
+  try {
+    const siteUrl = new URL(publicSiteUrl);
+    return new URL(requestUrl.pathname + requestUrl.search, siteUrl.origin);
+  } catch {
+    return requestUrl;
+  }
 }
 
 function seoCacheControl(env) {
