@@ -89,10 +89,92 @@ describe('catalog routes', () => {
     renderAt('/browse');
 
     expect(await screen.findByText('New Drama')).toBeInTheDocument();
-    await user.type(screen.getByPlaceholderText('Search titles'), 'Lantern');
+    await user.selectOptions(screen.getByLabelText('Genres'), 'Mystery');
 
     expect(screen.queryByText('New Drama')).not.toBeInTheDocument();
     expect(screen.getByText('No recommended titles match the current filters.')).toBeInTheDocument();
+    expect(screen.getByText('Friend Mystery')).toBeInTheDocument();
+  });
+
+  test('browse search uses live title results instead of preloaded sections', async () => {
+    mockApi();
+    const user = userEvent.setup();
+
+    renderAt('/browse');
+
+    expect(await screen.findByText('The Quiet Hour')).toBeInTheDocument();
+    await user.type(screen.getByPlaceholderText('Search titles'), 'north');
+
+    expect(await screen.findByRole('heading', { name: 'Search results' })).toBeInTheDocument();
+    expect(await screen.findByText('Northwind')).toBeInTheDocument();
+    expect(screen.queryByText('The Quiet Hour')).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(([input]) => {
+          const url = requestUrl(input);
+          return (
+            url.pathname === '/api/search/multi' &&
+            url.searchParams.get('q') === 'north' &&
+            url.searchParams.get('page') === '1'
+          );
+        }),
+      ).toBe(true);
+    });
+  });
+
+  test('browse live search applies format and year filters without genre', async () => {
+    mockApi({ authenticated: true, recommendations: true });
+    const user = userEvent.setup();
+
+    renderAt('/browse');
+
+    expect(await screen.findByText('New Drama')).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText('Genres'), 'Drama');
+    await user.selectOptions(screen.getByLabelText('Year'), '2025');
+    await user.type(screen.getByPlaceholderText('Search titles'), 'north');
+
+    expect(await screen.findByRole('heading', { name: 'Search results' })).toBeInTheDocument();
+    expect(await screen.findByText('Northwind')).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText('Format'), 'movie');
+    expect(await screen.findByText('No titles found for this search.')).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText('Format'), 'tv');
+    expect(await screen.findByText('Northwind')).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText('Year'), '2024');
+    expect(await screen.findByText('No titles found for this search.')).toBeInTheDocument();
+  });
+
+  test('browse live search excludes people results', async () => {
+    mockApi();
+    const user = userEvent.setup();
+
+    renderAt('/browse');
+
+    expect(await screen.findByText('The Quiet Hour')).toBeInTheDocument();
+    await user.type(screen.getByPlaceholderText('Search titles'), 'elaine');
+
+    expect(await screen.findByRole('heading', { name: 'Search results' })).toBeInTheDocument();
+    expect(screen.queryByText('Elaine Vosse')).not.toBeInTheDocument();
+    expect(await screen.findByText('No titles found for this search.')).toBeInTheDocument();
+  });
+
+  test('browse live search shows loading and failed states', async () => {
+    mockApi();
+    const user = userEvent.setup();
+
+    renderAt('/browse');
+
+    expect(await screen.findByText('The Quiet Hour')).toBeInTheDocument();
+    await user.type(screen.getByPlaceholderText('Search titles'), 'slow');
+
+    expect(await screen.findByText('Searching live titles...')).toBeInTheDocument();
+
+    await user.clear(screen.getByPlaceholderText('Search titles'));
+    await user.type(screen.getByPlaceholderText('Search titles'), 'broken');
+
+    expect(await screen.findByText('Live search failed.')).toBeInTheDocument();
   });
 
   test('media route renders detail and episodes from the backend', async () => {
@@ -743,6 +825,14 @@ function mockApi(options: {
 
     if (url.pathname === '/api/search/multi') {
       const query = (url.searchParams.get('q') || '').toLowerCase();
+      if (query.includes('slow')) {
+        return new Promise<Response>(() => {});
+      }
+
+      if (query.includes('broken')) {
+        return jsonResponse({ message: 'Search failed' }, 500);
+      }
+
       if (query.includes('elaine')) {
         return jsonResponse({
           content: [

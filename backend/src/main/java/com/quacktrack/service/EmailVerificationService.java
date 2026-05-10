@@ -15,6 +15,7 @@ import java.util.Base64;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -49,7 +50,7 @@ public class EmailVerificationService {
         sendVerificationEmail(user);
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void sendVerificationEmail(UserEntity user) {
         if (user.isEmailVerified()) {
             return;

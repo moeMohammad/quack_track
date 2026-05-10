@@ -36,8 +36,7 @@ class AuthServiceTest {
         AuthService authService = new AuthService(
                 userRepository,
                 credentialRepository,
-                new BCryptPasswordEncoder(),
-                new AuthProperties("qt_session", "", false, "Lax", 14, "pepper"),
+                passwordHashService(new BCryptPasswordEncoder()),
                 mock(ProfileMediaService.class),
                 emailVerificationService
         );
@@ -64,12 +63,40 @@ class AuthServiceTest {
     }
 
     @Test
+    void registerAcceptsLongPasswordWithProductionLengthPepper() {
+        UserRepository userRepository = mock(UserRepository.class);
+        UserCredentialRepository credentialRepository = mock(UserCredentialRepository.class);
+        AuthService authService = new AuthService(
+                userRepository,
+                credentialRepository,
+                passwordHashService(new BCryptPasswordEncoder(), longPepper()),
+                mock(ProfileMediaService.class),
+                mock(EmailVerificationService.class)
+        );
+
+        when(userRepository.existsByEmailIgnoreCase("long@example.com")).thenReturn(false);
+        when(userRepository.existsByUsernameIgnoreCase("Long Password")).thenReturn(false);
+        when(userRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(credentialRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+        UserEntity response = authService.register(new RegisterRequest(
+                "long@example.com",
+                "Long Password",
+                longValidPassword(),
+                true,
+                true
+        ));
+
+        assertEquals("long@example.com", response.getEmail());
+        verify(credentialRepository).save(any(UserCredentialEntity.class));
+    }
+
+    @Test
     void registerRejectsMissingLegalAcknowledgements() {
         AuthService authService = new AuthService(
                 mock(UserRepository.class),
                 mock(UserCredentialRepository.class),
-                new BCryptPasswordEncoder(),
-                new AuthProperties("qt_session", "", false, "Lax", 14, "pepper"),
+                passwordHashService(new BCryptPasswordEncoder()),
                 mock(ProfileMediaService.class),
                 mock(EmailVerificationService.class)
         );
@@ -96,8 +123,7 @@ class AuthServiceTest {
         AuthService authService = new AuthService(
                 mock(UserRepository.class),
                 mock(UserCredentialRepository.class),
-                new BCryptPasswordEncoder(),
-                new AuthProperties("qt_session", "", false, "Lax", 14, "pepper"),
+                passwordHashService(new BCryptPasswordEncoder()),
                 mock(ProfileMediaService.class),
                 mock(EmailVerificationService.class)
         );
@@ -121,8 +147,7 @@ class AuthServiceTest {
         AuthService authService = new AuthService(
                 userRepository,
                 credentialRepository,
-                encoder,
-                new AuthProperties("qt_session", "", false, "Lax", 14, "pepper"),
+                passwordHashService(encoder),
                 mock(ProfileMediaService.class),
                 mock(EmailVerificationService.class)
         );
@@ -146,8 +171,7 @@ class AuthServiceTest {
         AuthService authService = new AuthService(
                 userRepository,
                 credentialRepository,
-                encoder,
-                new AuthProperties("qt_session", "", false, "Lax", 14, "pepper"),
+                passwordHashService(encoder),
                 mock(ProfileMediaService.class),
                 mock(EmailVerificationService.class)
         );
@@ -175,8 +199,7 @@ class AuthServiceTest {
         AuthService authService = new AuthService(
                 userRepository,
                 credentialRepository,
-                encoder,
-                new AuthProperties("qt_session", "", false, "Lax", 14, "pepper"),
+                passwordHashService(encoder),
                 mock(ProfileMediaService.class),
                 mock(EmailVerificationService.class)
         );
@@ -198,6 +221,32 @@ class AuthServiceTest {
     }
 
     @Test
+    void loginUpgradesLegacyPasswordHashAfterSuccessfulMatch() {
+        UserRepository userRepository = mock(UserRepository.class);
+        UserCredentialRepository credentialRepository = mock(UserCredentialRepository.class);
+        BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
+        AuthService authService = new AuthService(
+                userRepository,
+                credentialRepository,
+                passwordHashService(encoder),
+                mock(ProfileMediaService.class),
+                mock(EmailVerificationService.class)
+        );
+
+        UUID userId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+        UserEntity user = new UserEntity("duck@example.com", "Duck Fan", "", null, null);
+        ReflectionTestUtils.setField(user, "id", userId);
+        UserCredentialEntity credentials = new UserCredentialEntity(user, encoder.encode("CorrectPassword123!pepper"));
+        when(userRepository.findByEmailIgnoreCase("duck@example.com")).thenReturn(Optional.of(user));
+        when(credentialRepository.findById(userId)).thenReturn(Optional.of(credentials));
+
+        authService.login(new LoginRequest("duck@example.com", "CorrectPassword123!"));
+
+        org.junit.jupiter.api.Assertions.assertTrue(credentials.getPasswordHash().startsWith("{qt-sha256-bcrypt}"));
+        verify(credentialRepository).save(credentials);
+    }
+
+    @Test
     void loginRejectsSuspendedUserWithRestrictionDetails() {
         UserRepository userRepository = mock(UserRepository.class);
         UserCredentialRepository credentialRepository = mock(UserCredentialRepository.class);
@@ -205,8 +254,7 @@ class AuthServiceTest {
         AuthService authService = new AuthService(
                 userRepository,
                 credentialRepository,
-                encoder,
-                new AuthProperties("qt_session", "", false, "Lax", 14, "pepper"),
+                passwordHashService(encoder),
                 mock(ProfileMediaService.class),
                 mock(EmailVerificationService.class)
         );
@@ -242,8 +290,7 @@ class AuthServiceTest {
         AuthService authService = new AuthService(
                 userRepository,
                 credentialRepository,
-                encoder,
-                new AuthProperties("qt_session", "", false, "Lax", 14, "pepper"),
+                passwordHashService(encoder),
                 profileMediaService,
                 mock(EmailVerificationService.class)
         );
@@ -272,8 +319,7 @@ class AuthServiceTest {
         AuthService authService = new AuthService(
                 userRepository,
                 credentialRepository,
-                encoder,
-                new AuthProperties("qt_session", "", false, "Lax", 14, "pepper"),
+                passwordHashService(encoder),
                 profileMediaService,
                 mock(EmailVerificationService.class)
         );
@@ -292,5 +338,24 @@ class AuthServiceTest {
         inOrder.verify(profileMediaService).deleteManagedProfileMedia(user);
         inOrder.verify(credentialRepository).delete(any(UserCredentialEntity.class));
         inOrder.verify(userRepository).delete(user);
+    }
+
+    private PasswordHashService passwordHashService(BCryptPasswordEncoder encoder) {
+        return passwordHashService(encoder, "pepper");
+    }
+
+    private PasswordHashService passwordHashService(BCryptPasswordEncoder encoder, String pepper) {
+        return new PasswordHashService(
+                encoder,
+                new AuthProperties("qt_session", "", false, "Lax", 14, pepper)
+        );
+    }
+
+    private String longPepper() {
+        return "prod-pepper-".repeat(8);
+    }
+
+    private String longValidPassword() {
+        return "Aa1!" + "long-password-".repeat(7);
     }
 }

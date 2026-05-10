@@ -113,9 +113,70 @@ class PasswordResetServiceTest {
 
         service.resetPassword(new ResetPasswordRequest("raw-token", "NewPassword123!", "NewPassword123!"));
 
-        assertTrue(passwordEncoder.matches("NewPassword123!pepper", credentials.getPasswordHash()));
+        assertTrue(passwordHashService(passwordEncoder).matches("NewPassword123!", credentials.getPasswordHash()));
         assertTrue(token.getUsedAt() != null);
         verify(credentialRepository).save(credentials);
+        verify(tokenRepository).markUnusedTokensUsedForUser(org.mockito.Mockito.eq(user.getId()), any());
+        verify(sessionService).revokeAllForUser(user.getId());
+    }
+
+    @Test
+    void validResetAcceptsLongPasswordWithProductionLengthPepper() {
+        UserRepository userRepository = mock(UserRepository.class);
+        UserCredentialRepository credentialRepository = mock(UserCredentialRepository.class);
+        PasswordResetTokenRepository tokenRepository = mock(PasswordResetTokenRepository.class);
+        PasswordResetEmailSender emailSender = mock(PasswordResetEmailSender.class);
+        SessionService sessionService = mock(SessionService.class);
+        BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+        PasswordResetService service = service(
+                userRepository,
+                credentialRepository,
+                tokenRepository,
+                emailSender,
+                sessionService,
+                passwordEncoder,
+                longPepper()
+        );
+        UserEntity user = user("duck@example.com");
+        UserCredentialEntity credentials = new UserCredentialEntity(user, passwordEncoder.encode("OldPassword123!short"));
+        PasswordResetTokenEntity token = new PasswordResetTokenEntity(user, "hashed-token", OffsetDateTime.now().plusMinutes(30));
+
+        when(tokenRepository.findByTokenHash(any())).thenReturn(Optional.of(token));
+        when(credentialRepository.findById(user.getId())).thenReturn(Optional.of(credentials));
+
+        service.resetPassword(new ResetPasswordRequest("raw-token", longValidPassword(), longValidPassword()));
+
+        assertTrue(credentials.getPasswordHash().startsWith("{qt-sha256-bcrypt}"));
+        verify(credentialRepository).save(credentials);
+    }
+
+    @Test
+    void validResetCreatesCredentialsWhenAccountHasNoCredentialRow() {
+        UserRepository userRepository = mock(UserRepository.class);
+        UserCredentialRepository credentialRepository = mock(UserCredentialRepository.class);
+        PasswordResetTokenRepository tokenRepository = mock(PasswordResetTokenRepository.class);
+        PasswordResetEmailSender emailSender = mock(PasswordResetEmailSender.class);
+        SessionService sessionService = mock(SessionService.class);
+        PasswordResetService service = service(
+                userRepository,
+                credentialRepository,
+                tokenRepository,
+                emailSender,
+                sessionService
+        );
+        UserEntity user = user("duck@example.com");
+        PasswordResetTokenEntity token = new PasswordResetTokenEntity(user, "hashed-token", OffsetDateTime.now().plusMinutes(30));
+
+        when(tokenRepository.findByTokenHash(any())).thenReturn(Optional.of(token));
+        when(credentialRepository.findById(user.getId())).thenReturn(Optional.empty());
+        when(credentialRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+        service.resetPassword(new ResetPasswordRequest("raw-token", "NewPassword123!", "NewPassword123!"));
+
+        ArgumentCaptor<UserCredentialEntity> credentialsCaptor = ArgumentCaptor.forClass(UserCredentialEntity.class);
+        verify(credentialRepository).save(credentialsCaptor.capture());
+        assertTrue(credentialsCaptor.getValue().getPasswordHash().startsWith("{qt-sha256-bcrypt}"));
+        assertTrue(token.getUsedAt() != null);
         verify(tokenRepository).markUnusedTokensUsedForUser(org.mockito.Mockito.eq(user.getId()), any());
         verify(sessionService).revokeAllForUser(user.getId());
     }
@@ -220,15 +281,45 @@ class PasswordResetServiceTest {
             SessionService sessionService,
             PasswordEncoder passwordEncoder
     ) {
+        return service(
+                userRepository,
+                credentialRepository,
+                tokenRepository,
+                emailSender,
+                sessionService,
+                passwordEncoder,
+                "pepper"
+        );
+    }
+
+    private PasswordResetService service(
+            UserRepository userRepository,
+            UserCredentialRepository credentialRepository,
+            PasswordResetTokenRepository tokenRepository,
+            PasswordResetEmailSender emailSender,
+            SessionService sessionService,
+            PasswordEncoder passwordEncoder,
+            String pepper
+    ) {
         return new PasswordResetService(
                 userRepository,
                 credentialRepository,
                 tokenRepository,
-                passwordEncoder,
-                new AuthProperties("qt_session", "", false, "Lax", 14, "pepper"),
+                passwordHashService(passwordEncoder, pepper),
                 new PasswordResetProperties("http://localhost:5173", 30),
                 emailSender,
                 sessionService
+        );
+    }
+
+    private PasswordHashService passwordHashService(PasswordEncoder passwordEncoder) {
+        return passwordHashService(passwordEncoder, "pepper");
+    }
+
+    private PasswordHashService passwordHashService(PasswordEncoder passwordEncoder, String pepper) {
+        return new PasswordHashService(
+                passwordEncoder,
+                new AuthProperties("qt_session", "", false, "Lax", 14, pepper)
         );
     }
 
@@ -236,5 +327,13 @@ class PasswordResetServiceTest {
         UserEntity user = new UserEntity(email, "Duck Fan", "", null, null);
         ReflectionTestUtils.setField(user, "id", UUID.fromString("11111111-1111-1111-1111-111111111111"));
         return user;
+    }
+
+    private String longPepper() {
+        return "prod-pepper-".repeat(8);
+    }
+
+    private String longValidPassword() {
+        return "Aa1!" + "long-password-".repeat(7);
     }
 }

@@ -1,7 +1,7 @@
 import { useDeferredValue, useMemo, useState } from 'react';
 import { CatalogPosterCard } from '../components/CatalogPosterCard';
-import { useDiscoveredCatalog, useTrendingCatalog } from '../catalog/queryHooks';
-import type { MediaSummary } from '../types';
+import { useCatalogSearch, useDiscoveredCatalog, useTrendingCatalog } from '../catalog/queryHooks';
+import type { MediaSearchResult, MediaSummary, SearchResult } from '../types';
 import { useBrowseRecommendations } from '../recommendations/queryHooks';
 import { Seo } from '../seo/Seo';
 
@@ -23,6 +23,9 @@ export function BrowsePage() {
   const deferredGenreValue = useDeferredValue(genreValue);
   const deferredYearValue = useDeferredValue(yearValue);
   const deferredFormatValue = useDeferredValue(formatValue);
+  const liveSearchText = deferredSearchValue.trim();
+  const liveSearchActive = liveSearchText.length >= 2;
+  const searchQuery = useCatalogSearch(liveSearchText);
   const filtersPending =
     searchValue !== deferredSearchValue ||
     genreValue !== deferredGenreValue ||
@@ -30,12 +33,11 @@ export function BrowsePage() {
     formatValue !== deferredFormatValue;
   const deferredFilters = useMemo(
     () => ({
-      searchValue: deferredSearchValue,
       genreValue: deferredGenreValue,
       yearValue: deferredYearValue,
       formatValue: deferredFormatValue,
     }),
-    [deferredFormatValue, deferredGenreValue, deferredSearchValue, deferredYearValue],
+    [deferredFormatValue, deferredGenreValue, deferredYearValue],
   );
 
   const recommendedForYou = recommendationsQuery.data?.recommendedForYou ?? EMPTY_BROWSE_ITEMS;
@@ -69,6 +71,18 @@ export function BrowsePage() {
     [deferredFilters, recentlyAdded],
   );
   const filteredSeasonal = useMemo(() => filterBrowseItems(seasonal, deferredFilters), [deferredFilters, seasonal]);
+  const liveSearchResults = useMemo(
+    () => (searchQuery.data?.content ?? []).filter(isMediaSearchResult),
+    [searchQuery.data],
+  );
+  const filteredLiveSearchResults = useMemo(
+    () =>
+      filterLiveSearchItems(liveSearchResults, {
+        yearValue: deferredYearValue,
+        formatValue: deferredFormatValue,
+      }),
+    [deferredFormatValue, deferredYearValue, liveSearchResults],
+  );
 
   return (
     <main className="container page-shell" aria-busy={filtersPending}>
@@ -98,66 +112,81 @@ export function BrowsePage() {
         showReset={hasActiveFilters}
       />
 
-      {showRecommendedForYou && (
+      {liveSearchActive ? (
         <CatalogSection
-          title="Recommended for you"
-          moreLabel="Based on your library"
-          items={filteredRecommendedForYou}
-          isLoading={recommendationsQuery.isLoading}
-          isError={recommendationsQuery.isError}
-          loadingLabel="Loading personalized recommendations..."
-          errorLabel="Personalized recommendations failed to load."
-          emptyLabel="No recommended titles match the current filters."
+          title="Search results"
+          moreLabel="Live from TMDB"
+          items={filteredLiveSearchResults}
+          isLoading={searchQuery.isLoading}
+          isError={searchQuery.isError}
+          loadingLabel="Searching live titles..."
+          errorLabel="Live search failed."
+          emptyLabel="No titles found for this search."
         />
+      ) : (
+        <>
+          {showRecommendedForYou && (
+            <CatalogSection
+              title="Recommended for you"
+              moreLabel="Based on your library"
+              items={filteredRecommendedForYou}
+              isLoading={recommendationsQuery.isLoading}
+              isError={recommendationsQuery.isError}
+              loadingLabel="Loading personalized recommendations..."
+              errorLabel="Personalized recommendations failed to load."
+              emptyLabel="No recommended titles match the current filters."
+            />
+          )}
+
+          {peopleYouFollowWatched.length > 0 && (
+            <CatalogSection
+              title="People you follow watched"
+              moreLabel="Social picks"
+              items={filteredPeopleYouFollowWatched}
+              isLoading={recommendationsQuery.isLoading}
+              isError={recommendationsQuery.isError}
+              emptyLabel="No followed-user titles match the current filters."
+            />
+          )}
+
+          <CatalogSection
+            title="Trending now"
+            moreLabel="Live from TMDB"
+            items={filteredTrending}
+            isLoading={trendingQuery.isLoading}
+            isError={trendingQuery.isError}
+            emptyLabel="No trending titles match the current filters."
+            ranked
+          />
+
+          <CatalogSection
+            title="Top rated"
+            moreLabel="Fan favorites"
+            items={filteredTopRated}
+            isLoading={topRatedQuery.isLoading}
+            isError={topRatedQuery.isError}
+            emptyLabel="No top-rated titles match the current filters."
+          />
+
+          <CatalogSection
+            title="Recently added"
+            moreLabel="Latest releases"
+            items={filteredRecentlyAdded}
+            isLoading={recentlyAddedQuery.isLoading}
+            isError={recentlyAddedQuery.isError}
+            emptyLabel="No recent releases match the current filters."
+          />
+
+          <CatalogSection
+            title="Popular this season"
+            moreLabel="TV spotlight"
+            items={filteredSeasonal}
+            isLoading={seasonalQuery.isLoading}
+            isError={seasonalQuery.isError}
+            emptyLabel="No seasonal titles match the current filters."
+          />
+        </>
       )}
-
-      {peopleYouFollowWatched.length > 0 && (
-        <CatalogSection
-          title="People you follow watched"
-          moreLabel="Social picks"
-          items={filteredPeopleYouFollowWatched}
-          isLoading={recommendationsQuery.isLoading}
-          isError={recommendationsQuery.isError}
-          emptyLabel="No followed-user titles match the current filters."
-        />
-      )}
-
-      <CatalogSection
-        title="Trending now"
-        moreLabel="Live from TMDB"
-        items={filteredTrending}
-        isLoading={trendingQuery.isLoading}
-        isError={trendingQuery.isError}
-        emptyLabel="No trending titles match the current filters."
-        ranked
-      />
-
-      <CatalogSection
-        title="Top rated"
-        moreLabel="Fan favorites"
-        items={filteredTopRated}
-        isLoading={topRatedQuery.isLoading}
-        isError={topRatedQuery.isError}
-        emptyLabel="No top-rated titles match the current filters."
-      />
-
-      <CatalogSection
-        title="Recently added"
-        moreLabel="Latest releases"
-        items={filteredRecentlyAdded}
-        isLoading={recentlyAddedQuery.isLoading}
-        isError={recentlyAddedQuery.isError}
-        emptyLabel="No recent releases match the current filters."
-      />
-
-      <CatalogSection
-        title="Popular this season"
-        moreLabel="TV spotlight"
-        items={filteredSeasonal}
-        isLoading={seasonalQuery.isLoading}
-        isError={seasonalQuery.isError}
-        emptyLabel="No seasonal titles match the current filters."
-      />
     </main>
   );
 }
@@ -398,14 +427,11 @@ function uniqueYears(items: BrowseMediaItem[]) {
 function filterBrowseItems(
   items: BrowseMediaItem[],
   filters: {
-    searchValue: string;
     genreValue: string;
     yearValue: string;
     formatValue: 'all' | 'movie' | 'tv';
   },
 ) {
-  const search = filters.searchValue.trim().toLowerCase();
-
   return items.filter((item) => {
     if (filters.formatValue !== 'all' && item.mediaType !== filters.formatValue) {
       return false;
@@ -419,12 +445,32 @@ function filterBrowseItems(
       return false;
     }
 
-    if (search.length > 0 && !item.title.toLowerCase().includes(search)) {
+    return true;
+  });
+}
+
+function filterLiveSearchItems(
+  items: MediaSearchResult[],
+  filters: {
+    yearValue: string;
+    formatValue: 'all' | 'movie' | 'tv';
+  },
+) {
+  return items.filter((item) => {
+    if (filters.formatValue !== 'all' && item.mediaType !== filters.formatValue) {
+      return false;
+    }
+
+    if (filters.yearValue !== 'all' && String(item.releaseYear ?? '') !== filters.yearValue) {
       return false;
     }
 
     return true;
   });
+}
+
+function isMediaSearchResult(result: SearchResult): result is MediaSearchResult {
+  return result.resultType === 'media';
 }
 
 const selectStyle: React.CSSProperties = {

@@ -1,6 +1,5 @@
 package com.quacktrack.service;
 
-import com.quacktrack.config.AuthProperties;
 import com.quacktrack.config.PasswordResetProperties;
 import com.quacktrack.dto.request.ResetPasswordRequest;
 import com.quacktrack.entity.PasswordResetTokenEntity;
@@ -17,8 +16,8 @@ import java.security.SecureRandom;
 import java.time.OffsetDateTime;
 import java.util.Base64;
 import java.util.Locale;
+import java.util.Optional;
 import org.springframework.http.HttpStatus;
-import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
@@ -29,8 +28,7 @@ public class PasswordResetService {
     private final UserRepository userRepository;
     private final UserCredentialRepository credentialRepository;
     private final PasswordResetTokenRepository tokenRepository;
-    private final PasswordEncoder passwordEncoder;
-    private final AuthProperties authProperties;
+    private final PasswordHashService passwordHashService;
     private final PasswordResetProperties passwordResetProperties;
     private final PasswordResetEmailSender emailSender;
     private final SessionService sessionService;
@@ -40,8 +38,7 @@ public class PasswordResetService {
             UserRepository userRepository,
             UserCredentialRepository credentialRepository,
             PasswordResetTokenRepository tokenRepository,
-            PasswordEncoder passwordEncoder,
-            AuthProperties authProperties,
+            PasswordHashService passwordHashService,
             PasswordResetProperties passwordResetProperties,
             PasswordResetEmailSender emailSender,
             SessionService sessionService
@@ -49,8 +46,7 @@ public class PasswordResetService {
         this.userRepository = userRepository;
         this.credentialRepository = credentialRepository;
         this.tokenRepository = tokenRepository;
-        this.passwordEncoder = passwordEncoder;
-        this.authProperties = authProperties;
+        this.passwordHashService = passwordHashService;
         this.passwordResetProperties = passwordResetProperties;
         this.emailSender = emailSender;
         this.sessionService = sessionService;
@@ -85,9 +81,12 @@ public class PasswordResetService {
         }
 
         UserEntity user = resetToken.getUser();
-        UserCredentialEntity credentials = credentialRepository.findById(user.getId())
-                .orElseThrow(this::invalidToken);
-        credentials.updatePasswordHash(passwordEncoder.encode(request.newPassword() + authProperties.passwordPepper()));
+        String passwordHash = passwordHashService.hash(request.newPassword());
+        Optional<UserCredentialEntity> existingCredentials = credentialRepository.findById(user.getId());
+        UserCredentialEntity credentials = existingCredentials.orElseGet(() -> new UserCredentialEntity(user, passwordHash));
+        if (existingCredentials.isPresent()) {
+            credentials.updatePasswordHash(passwordHash);
+        }
         credentialRepository.save(credentials);
 
         resetToken.markUsed(now);
