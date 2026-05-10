@@ -87,6 +87,7 @@ public class SecurityConfig {
                                 "/api/auth/verify-email"
                         ).permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/search/**", "/api/media/**", "/api/people/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/seo/render").permitAll()
                         .requestMatchers(HttpMethod.PUT, "/api/media/*/*/reviews").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/reviews/**").permitAll()
                         .requestMatchers("/api/reviews/**").authenticated()
