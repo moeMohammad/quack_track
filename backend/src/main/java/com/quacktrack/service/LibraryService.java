@@ -1969,6 +1969,7 @@ public class LibraryService {
             int watchedEpisodes,
             Map<Integer, Integer> seasonRewatchCounts
     ) {
+        SeasonCountSummary seasonCounts = catalogSeasonCounts(media);
         List<LibraryItemDetailResponse.SeasonSummary> seasonSummaries = seasons.stream()
                 .map(s -> new LibraryItemDetailResponse.SeasonSummary(
                         s.getSeasonNumber(),
@@ -1994,6 +1995,8 @@ public class LibraryService {
                 media.getTmdbId(),
                 media.getTitle(),
                 media.getReleaseYear(),
+                seasonCounts.seasonCount(),
+                seasonCounts.airedSeasonCount(),
                 media.getPosterPath(),
                 media.getBackdropPath(),
                 media.getRating10() == null ? null : media.getRating10().doubleValue(),
@@ -2012,6 +2015,43 @@ public class LibraryService {
                 media.getMediaVariant().name(),
                 parentTitle(media)
         );
+    }
+
+    private record SeasonCountSummary(Integer seasonCount, Integer airedSeasonCount) {
+    }
+
+    private SeasonCountSummary catalogSeasonCounts(MediaEntity media) {
+        if (media == null || media.getMediaType() != MediaKind.tv || media.getMediaVariant() == MediaVariant.specials) {
+            return new SeasonCountSummary(null, null);
+        }
+        try {
+            var detail = catalogService.getMediaDetail("tv", (int) media.getTmdbId());
+            if (detail == null || detail.seasonCount() == null || detail.seasonCount() <= 0) {
+                return new SeasonCountSummary(null, null);
+            }
+            return new SeasonCountSummary(detail.seasonCount(), airedSeasonCount(detail.seasons()));
+        } catch (RuntimeException ex) {
+            return new SeasonCountSummary(null, null);
+        }
+    }
+
+    private Integer airedSeasonCount(List<com.quacktrack.dto.response.MediaSeasonResponse> seasons) {
+        if (seasons == null || seasons.isEmpty()) return 0;
+        java.time.LocalDate today = java.time.LocalDate.now();
+        int count = 0;
+        for (var season : seasons) {
+            if (season.seasonNumber() == null || season.seasonNumber() <= 0) continue;
+            String airDate = season.airDate();
+            if (airDate == null || airDate.isBlank()) continue;
+            try {
+                if (!java.time.LocalDate.parse(airDate).isAfter(today)) {
+                    count++;
+                }
+            } catch (java.time.format.DateTimeParseException ignored) {
+                // Ignore incomplete or malformed dates from upstream metadata.
+            }
+        }
+        return count;
     }
 
     private Optional<LibraryEntryEntity> findEntry(UUID userId, MediaKind kind, long tmdbId) {

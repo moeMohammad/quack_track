@@ -800,6 +800,20 @@ function formatRewatchCount(count: number) {
   return `${count} ${count === 1 ? 'rewatch' : 'rewatches'}`;
 }
 
+function completedSeasonRatioLabel(entry: LibraryEntryDetail) {
+  if (entry.mediaType !== 'tv' || entry.status === 'completed') return null;
+
+  const seasons = entry.seasons.filter((season) => season.seasonNumber > 0);
+  if (seasons.length === 0) return null;
+
+  const completed = seasons.filter((season) => season.completed || season.status === 'completed').length;
+  if (completed === 0) return null;
+  const seasonCount = entry.airedSeasonCount ?? entry.seasonCount ?? seasons.length;
+  if (seasonCount <= 0) return null;
+
+  return `${completed}/${seasonCount} ${seasonCount === 1 ? 'season' : 'seasons'}`;
+}
+
 function ScoreDistributionChart({ buckets }: { buckets: number[] }) {
   const [hoveredBucket, setHoveredBucket] = useState<number | null>(null);
   const max = Math.max(1, ...buckets);
@@ -1623,6 +1637,7 @@ function LibraryPoster({
   const isTvPlusButton = kind === 'tv-next';
   const isMovieCheckButton = kind === 'movie-complete';
   const showOverlay = showMarkButton || showRemoveFromPlanning;
+  const seasonRatioLabel = completedSeasonRatioLabel(entry);
 
   const nextAired = useNextAiredEpisode(entry.mediaType, entry.tmdbId, showMarkButton);
   const lastWatched = nextAired.data?.lastWatched ?? null;
@@ -1795,6 +1810,19 @@ function LibraryPoster({
       >
         {entry.title}
       </div>
+      {seasonRatioLabel && (
+        <div
+          style={{
+            fontSize: 11,
+            fontFamily: 'var(--font-mono)',
+            color: 'var(--text-mute)',
+            lineHeight: 1.2,
+            marginTop: 2,
+          }}
+        >
+          {seasonRatioLabel}
+        </div>
+      )}
       {entry.score != null && (
         <div
           style={{

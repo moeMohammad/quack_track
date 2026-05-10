@@ -393,7 +393,8 @@ public class DefaultCatalogService implements CatalogService {
                     text(item, "poster_path"),
                     seasonRating10(item),
                     stats.rating10(),
-                    stats.ratingCount()
+                    stats.ratingCount(),
+                    text(item, "air_date")
             ));
         }
         return seasons;
@@ -419,7 +420,8 @@ public class DefaultCatalogService implements CatalogService {
                     text(item, "poster_path"),
                     seasonRating10(item),
                     stats.rating10(),
-                    stats.ratingCount()
+                    stats.ratingCount(),
+                    text(item, "air_date")
             );
         }
         return null;

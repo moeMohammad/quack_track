@@ -158,6 +158,8 @@ export interface LibraryEntryDetail {
   tmdbId: number;
   title: string;
   releaseYear: number | null;
+  seasonCount?: number | null;
+  airedSeasonCount?: number | null;
   posterPath: string | null;
   backdropPath: string | null;
   rating10: number | null;

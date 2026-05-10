@@ -385,6 +385,32 @@ describe('ProfilePage media editing', () => {
     expect(screen.queryByText(formatTestDate('2026-02-10T09:00:00Z'))).not.toBeInTheDocument();
   });
 
+  test('shows completed season ratio on overview poster grids', async () => {
+    mockProfileApi({
+      library: [partiallyCompletedWatchingShow()],
+    });
+
+    renderProfilePage();
+
+    expect(await screen.findByText('Currently watching')).toBeInTheDocument();
+    expect(screen.getByText('1/4 seasons')).toBeInTheDocument();
+  });
+
+  test('shows completed season ratio on shows grid cards only', async () => {
+    const user = userEvent.setup();
+    mockProfileApi({
+      library: [partiallyCompletedWatchingShow()],
+    });
+
+    renderProfilePage({ tab: 'shows' });
+
+    expect(await screen.findByText('1/4 seasons')).toBeInTheDocument();
+
+    await user.click(await screen.findByRole('button', { name: 'List view' }));
+
+    expect(screen.queryByText('1/4 seasons')).not.toBeInTheDocument();
+  });
+
   test('shows watched date for completed movies in list view', async () => {
     const user = userEvent.setup();
     mockProfileApi({
@@ -1054,6 +1080,66 @@ function showWithSeasonAndTitleRatings() {
         rewatches: 0,
         startedAt: '2026-01-04T10:15:30Z',
         completedAt: '2026-01-18T22:05:00Z',
+      },
+    ],
+  };
+}
+
+function partiallyCompletedWatchingShow() {
+  return {
+    mediaType: 'tv',
+    tmdbId: 202,
+    title: 'Northwind',
+    releaseYear: 2026,
+    seasonCount: 9,
+    airedSeasonCount: 4,
+    posterPath: '/northwind.jpg',
+    backdropPath: null,
+    rating10: null,
+    status: 'watching',
+    favorite: false,
+    score: null,
+    startedAt: '2026-01-04T10:15:30Z',
+    completedAt: null,
+    lastInteractedAt: '2026-01-18T22:05:00Z',
+    watchedEpisodeCount: 10,
+    rewatches: 0,
+    activeRewatch: null,
+    hasUnwatchedAiredEpisode: true,
+    genres: [],
+    seasons: [
+      {
+        seasonNumber: 0,
+        status: 'completed',
+        score: null,
+        completed: true,
+        watchedEpisodeCount: 1,
+        totalEpisodeCount: 1,
+        rewatches: 0,
+        startedAt: '2026-01-03T10:15:30Z',
+        completedAt: '2026-01-03T11:15:30Z',
+      },
+      {
+        seasonNumber: 1,
+        status: 'completed',
+        score: null,
+        completed: true,
+        watchedEpisodeCount: 8,
+        totalEpisodeCount: 8,
+        rewatches: 0,
+        startedAt: '2026-01-04T10:15:30Z',
+        completedAt: '2026-01-18T22:05:00Z',
+      },
+      {
+        seasonNumber: 2,
+        status: 'watching',
+        score: null,
+        completed: false,
+        watchedEpisodeCount: 2,
+        totalEpisodeCount: 8,
+        rewatches: 0,
+        startedAt: '2026-02-01T09:00:00Z',
+        completedAt: null,
       },
     ],
   };

@@ -345,6 +345,89 @@ class LibraryServiceTest {
     }
 
     @Test
+    void listForUserIncludesCatalogAndAiredSeasonCountsForTvShows() throws Exception {
+        MediaCatalogService mediaCatalogService = mock(MediaCatalogService.class);
+        MediaRepository mediaRepository = mock(MediaRepository.class);
+        LibraryEntryRepository libraryEntryRepository = mock(LibraryEntryRepository.class);
+        EpisodeProgressRepository episodeProgressRepository = mock(EpisodeProgressRepository.class);
+        SeasonProgressRepository seasonProgressRepository = mock(SeasonProgressRepository.class);
+        ActivityPostService activityPostService = mock(ActivityPostService.class);
+        CatalogService catalogService = mock(CatalogService.class);
+        TmdbGateway tmdbGateway = mock(TmdbGateway.class);
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+
+        LibraryService service = new LibraryService(
+                mediaCatalogService,
+                mediaRepository,
+                libraryEntryRepository,
+                episodeProgressRepository,
+                seasonProgressRepository,
+                activityPostService,
+                catalogService,
+                tmdbGateway,
+                jdbcTemplate
+        );
+
+        UUID userId = UUID.randomUUID();
+        UUID mediaId = UUID.randomUUID();
+        UUID entryId = UUID.randomUUID();
+        MediaEntity media = new MediaEntity(MediaKind.tv, 202, "Northwind");
+        ReflectionTestUtils.setField(media, "id", mediaId);
+        LibraryEntryEntity entry = new LibraryEntryEntity(userId, mediaId, LibraryStatus.paused);
+        ReflectionTestUtils.setField(entry, "id", entryId);
+        entry.setLastInteractedAt(OffsetDateTime.parse("2026-02-01T00:00:00Z"));
+
+        SeasonProgressEntity seasonOne = new SeasonProgressEntity(entryId, 1);
+        seasonOne.setStatus(LibraryStatus.completed);
+        seasonOne.setCompleted(true);
+        seasonOne.setWatchedEpisodeCount(8);
+        seasonOne.setTotalEpisodeCount(8);
+        SeasonProgressEntity seasonTwo = new SeasonProgressEntity(entryId, 2);
+        seasonTwo.setStatus(LibraryStatus.watching);
+        seasonTwo.setWatchedEpisodeCount(2);
+        seasonTwo.setTotalEpisodeCount(8);
+
+        when(libraryEntryRepository.findByUserId(userId)).thenReturn(List.of(entry));
+        when(mediaRepository.findAllById(List.of(mediaId))).thenReturn(List.of(media));
+        when(seasonProgressRepository.findByLibraryEntryIdInOrderBySeasonNumberAsc(List.of(entryId)))
+                .thenReturn(List.of(seasonOne, seasonTwo));
+        when(episodeProgressRepository.countWatchedByLibraryEntryIds(List.of(entryId)))
+                .thenReturn(List.<Object[]>of(new Object[] { entryId, 10L }));
+        when(catalogService.getMediaDetail("tv", 202)).thenReturn(new com.quacktrack.dto.response.MediaDetailResponse(
+                202, "tv", "Northwind", null, "", "Returning Series", List.of(), 45, 6, 134,
+                null, null, null, null, null, null, null, null, null, null, List.of(), List.of(),
+                List.of(
+                        new com.quacktrack.dto.response.MediaSeasonResponse(
+                                1, "Season 1", 8, null, null, null, 0L, LocalDate.now().minusYears(5).toString()),
+                        new com.quacktrack.dto.response.MediaSeasonResponse(
+                                2, "Season 2", 8, null, null, null, 0L, LocalDate.now().minusYears(4).toString()),
+                        new com.quacktrack.dto.response.MediaSeasonResponse(
+                                3, "Season 3", 8, null, null, null, 0L, LocalDate.now().minusYears(3).toString()),
+                        new com.quacktrack.dto.response.MediaSeasonResponse(
+                                4, "Season 4", 8, null, null, null, 0L, LocalDate.now().toString()),
+                        new com.quacktrack.dto.response.MediaSeasonResponse(
+                                5, "Season 5", 8, null, null, null, 0L, LocalDate.now().plusMonths(6).toString()),
+                        new com.quacktrack.dto.response.MediaSeasonResponse(
+                                6, "Season 6", 8, null, null, null, 0L, null)
+                )
+        ));
+
+        var response = service.listForUser(userId, MediaKind.tv, null);
+
+        assertEquals(1, response.size());
+        var seasonCount = java.util.Arrays.stream(response.getFirst().getClass().getRecordComponents())
+                .filter(component -> component.getName().equals("seasonCount"))
+                .findFirst();
+        assertTrue(seasonCount.isPresent());
+        assertEquals(6, seasonCount.get().getAccessor().invoke(response.getFirst()));
+        var airedSeasonCount = java.util.Arrays.stream(response.getFirst().getClass().getRecordComponents())
+                .filter(component -> component.getName().equals("airedSeasonCount"))
+                .findFirst();
+        assertTrue(airedSeasonCount.isPresent());
+        assertEquals(4, airedSeasonCount.get().getAccessor().invoke(response.getFirst()));
+    }
+
+    @Test
     void listForUserDerivesSeasonRewatchesFromCompletedRewatchPasses() {
         MediaCatalogService mediaCatalogService = mock(MediaCatalogService.class);
         MediaRepository mediaRepository = mock(MediaRepository.class);
