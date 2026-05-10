@@ -897,15 +897,13 @@ public class LibraryService {
             requireSeasonFullyAired((int) tmdbId, effectiveSeasonNumber);
         }
         MediaEntity media = resolveOrCreate(kind, tmdbId, variant);
+        OffsetDateTime now = OffsetDateTime.now();
         LibraryEntryEntity entry = libraryEntryRepository.findByUserIdAndMediaId(userId, media.getId())
                 .orElseGet(() -> {
                     LibraryEntryEntity e = new LibraryEntryEntity(userId, media.getId(), LibraryStatus.watching);
-                    e.setStartedAt(OffsetDateTime.now());
-                    e.setLastInteractedAt(OffsetDateTime.now());
-                    LibraryEntryEntity saved = libraryEntryRepository.save(e);
-                    activityPostService.postLibraryStatusChange(
-                            userId, media, saved, null, LibraryStatus.watching);
-                    return saved;
+                    e.setStartedAt(now);
+                    e.setLastInteractedAt(now);
+                    return libraryEntryRepository.save(e);
                 });
 
         SeasonProgressEntity season = seasonProgressRepository
@@ -924,6 +922,7 @@ public class LibraryService {
             season.setRewatches(Math.max(0, request.rewatches()));
         }
         SeasonProgressEntity saved = seasonProgressRepository.save(season);
+        cascadeShowStatusFromSeason(entry, newStatus, now);
 
         if (seasonStatusChanged) {
             activityPostService.postSeasonStatusChange(
@@ -935,10 +934,24 @@ public class LibraryService {
             maybeCompleteShow(userId, media, entry, (int) tmdbId);
         }
 
-        entry.setLastInteractedAt(OffsetDateTime.now());
+        entry.setLastInteractedAt(now);
         libraryEntryRepository.save(entry);
 
         return toSeasonResponse(mediaType, tmdbId, saved);
+    }
+
+    private void cascadeShowStatusFromSeason(
+            LibraryEntryEntity entry, LibraryStatus seasonStatus, OffsetDateTime now) {
+        if (seasonStatus == null) return;
+        if (seasonStatus == LibraryStatus.watching) {
+            promoteShowToWatching(entry, now);
+            return;
+        }
+        if (seasonStatus == LibraryStatus.paused || seasonStatus == LibraryStatus.dropped) {
+            entry.setStatus(seasonStatus);
+            if (entry.getStartedAt() == null) entry.setStartedAt(now);
+            if (entry.getCompletedAt() != null) entry.setCompletedAt(null);
+        }
     }
 
     /**

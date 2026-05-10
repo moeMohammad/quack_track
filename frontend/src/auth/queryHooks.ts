@@ -19,6 +19,7 @@ import type {
   ResetPasswordInput,
   UpdateProfileInput,
 } from './types';
+import type { UserProfile } from '../users/api';
 
 const ME_KEY = ['auth', 'me'] as const;
 
@@ -80,6 +81,20 @@ export function useUpdateMe() {
     mutationFn: (input: UpdateProfileInput) => updateMe(input),
     onSuccess: (user) => {
       qc.setQueryData(ME_KEY, user);
+      qc.setQueriesData<UserProfile>({ queryKey: ['user-profile'] }, (profile) => {
+        if (!profile || profile.id !== user.id) {
+          return profile;
+        }
+        return {
+          ...profile,
+          username: user.username,
+          role: user.role,
+          bio: user.bio,
+          avatarUrl: user.avatarUrl,
+          bannerUrl: user.bannerUrl,
+          emailVerified: Boolean(user.emailVerified),
+        };
+      });
     },
   });
 }

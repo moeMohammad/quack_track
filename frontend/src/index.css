@@ -523,6 +523,11 @@ img {
   min-width: 0;
 }
 
+[data-theme='light'] .profile-title-row h1 {
+  color: #fff;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.7);
+}
+
 .verified-badge {
   --verified-badge-shape: polygon(
     50% 0%,

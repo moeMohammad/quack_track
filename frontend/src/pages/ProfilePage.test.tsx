@@ -236,6 +236,19 @@ describe('ProfilePage media editing', () => {
     expect(tag.querySelector('.user-role-tag-crown-gem')).toBeInTheDocument();
   });
 
+  test('shows saved bio immediately on the profile without refreshing', async () => {
+    const user = userEvent.setup();
+
+    renderProfilePage();
+
+    await user.click(await screen.findByRole('button', { name: 'Add a bio' }));
+    await user.type(screen.getByPlaceholderText('Tell people a little about yourself...'), 'Still quacking.');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByText('Still quacking.')).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('Tell people a little about yourself...')).not.toBeInTheDocument();
+  });
+
   test('shows a subtle verified checkmark on the profile avatar for verified accounts', async () => {
     mockProfileApi({ profileEmailVerified: true });
 
@@ -271,6 +284,15 @@ describe('ProfilePage media editing', () => {
 
     const avatarRule = indexCss.match(/\.profile-avatar\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
     expect(avatarRule).not.toMatch(/#22c55e|#16a34a/);
+  });
+
+  test('keeps the overlapped profile name readable in light mode without layout changes', () => {
+    expect(indexCss).toMatch(
+      /\[data-theme='light'\]\s+\.profile-title-row h1\s*\{[\s\S]*color:\s*#fff;[\s\S]*text-shadow:/,
+    );
+    expect(indexCss).not.toMatch(
+      /\[data-theme='light'\]\s+\.profile-header\s*\{[\s\S]*(?:flex-direction|align-items|margin-top|transform):/,
+    );
   });
 
   test('shows the follow button on another user profile', async () => {
@@ -759,8 +781,10 @@ function mockProfileApi(options: {
   nextEpisode?: { seasonNumber: number; episodeNumber: number } | null;
   profileRole?: 'user' | 'moderator' | 'admin' | 'owner';
   profileEmailVerified?: boolean;
+  profileBio?: string;
 } = {}) {
   let library = [...(options.library ?? [])];
+  let selfBio = options.profileBio ?? '';
 
   fetchMock.mockImplementation(async (input, init) => {
     const requestUrl =
@@ -775,11 +799,25 @@ function mockProfileApi(options: {
       (typeof input === 'object' && input !== null && 'method' in input ? input.method : 'GET');
 
     if (url.pathname === '/api/auth/me') {
+      if (requestMethod === 'PATCH') {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { bio?: string };
+        selfBio = body.bio ?? selfBio;
+        return jsonResponse({
+          id: 'user-1',
+          email: 'duck@example.com',
+          username: 'duckfan',
+          bio: selfBio,
+          role: options.profileRole ?? 'user',
+          avatarUrl: null,
+          bannerUrl: null,
+          emailVerified: options.profileEmailVerified ?? false,
+        });
+      }
       return jsonResponse({
         id: 'user-1',
         email: 'duck@example.com',
         username: 'duckfan',
-        bio: '',
+        bio: selfBio,
         role: options.profileRole ?? 'user',
         avatarUrl: null,
         bannerUrl: null,
@@ -791,7 +829,7 @@ function mockProfileApi(options: {
       return jsonResponse({
         id: 'user-1',
         username: 'duckfan',
-        bio: '',
+        bio: selfBio,
         role: options.profileRole ?? 'user',
         avatarUrl: null,
         bannerUrl: null,
