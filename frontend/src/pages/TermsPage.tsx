@@ -4,7 +4,7 @@ export function TermsPage() {
       <header style={headerStyle}>
         <p style={eyebrowStyle}>Legal</p>
         <h1 style={titleStyle}>Terms of Service</h1>
-        <p style={effectiveStyle}>Effective date: May 4, 2026</p>
+        <p style={effectiveStyle}>Effective date: May 10, 2026</p>
         <p style={leadStyle}>
           These Terms govern your use of QuackTrack. By creating an account or using the service,
           you agree to these Terms and our Privacy Policy.
@@ -25,6 +25,8 @@ export function TermsPage() {
           QuackTrack lets users create profiles, library entries, ratings, reviews, posts, comments,
           collections, follows, reactions, and other content. Some of this content is public by design,
           including public profiles, reviews, posts, comments, collections, and visible social activity.
+          Public content may be visible to other users, search engines, social preview crawlers, and external
+          sites that link to or cache public pages.
         </p>
         <p style={paragraphStyle}>
           You keep ownership of content you create. You grant QuackTrack a non-exclusive, worldwide,
@@ -54,9 +56,10 @@ export function TermsPage() {
         </p>
         <p style={paragraphStyle}>
           We may remove content, restrict visibility, suspend accounts, terminate accounts, or preserve records
-          when needed to enforce these Terms, comply with law, protect users, or protect QuackTrack. Where
-          appropriate, we may explain moderation decisions and allow you to request review by contacting the same
-          email address.
+          when needed to enforce these Terms, comply with law, protect users, or protect QuackTrack. This can
+          include reports, warnings, suspensions, bans, delayed deletion for appeal or abuse-prevention purposes,
+          and internal audit records for staff actions. Where appropriate, we may explain moderation decisions and
+          allow you to request review by contacting the same email address.
         </p>
       </Section>
 
@@ -64,10 +67,13 @@ export function TermsPage() {
         <p style={paragraphStyle}>
           You may delete your account from Account settings. Account deletion is immediate and does not have a
           waiting period, grace period, or delayed removal window. Deletion removes your user account and user-owned
-          database rows, including credentials, sessions, password reset tokens, library/progress, reviews, posts,
-          comments, reactions, follows, notifications, collections, and recommendation cache. Managed avatar and
-          banner objects are deleted before your account row is removed. Shared catalog metadata and TMDB cache
-          records may remain because they are not user-specific after your links are removed.
+          database rows, including credentials, sessions, password reset and email verification tokens,
+          library/progress, reviews, posts, comments, reactions, follows, notifications, collections, and
+          recommendation cache. Managed avatar and banner objects are deleted before your account row is removed.
+          Shared catalog metadata and TMDB cache records may remain because they are not user-specific after your
+          links are removed. Non-user-owned security, moderation, audit, legal, provider log, and backup records may
+          also remain where needed to operate the service, enforce these Terms, resolve disputes, prevent abuse, or
+          comply with law.
         </p>
       </Section>
 
@@ -81,9 +87,10 @@ export function TermsPage() {
 
       <Section title="Third-Party Services">
         <p style={paragraphStyle}>
-          QuackTrack currently uses Supabase/Postgres for database storage, Cloudflare R2 for managed profile
-          media, Resend for transactional email, Bunny Fonts for font loading, and TMDB for catalog metadata
-          and images. These services may process technical data needed to provide their services.
+          QuackTrack currently uses Supabase/Postgres for database storage, Cloudflare Workers for edge rendering
+          and caching, Cloudflare R2 for managed profile media, Resend for transactional email, Bunny Fonts for
+          font loading, TMDB for catalog metadata and images, and Discord as an optional community/support channel.
+          These services may process technical data needed to provide their services.
         </p>
       </Section>
 

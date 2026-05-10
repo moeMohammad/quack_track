@@ -43,7 +43,8 @@ function emailVerificationStatusForSearch(search: string): EmailVerificationStat
 }
 
 function pageForPath(pathname: string): PageId {
-  if (pathname === '/about' || pathname === '/contact' || pathname === '/terms' || pathname === '/privacy') return 'legal';
+  if (pathname === '/contact') return 'contact';
+  if (pathname === '/about' || pathname === '/terms' || pathname === '/privacy') return 'legal';
   if (pathname.startsWith('/settings')) return 'settings';
   if (pathname.startsWith('/profile/shows')) return 'shows';
   if (pathname.startsWith('/profile/movies')) return 'movies';
@@ -78,6 +79,8 @@ function pathForPage(page: PageId) {
       return '/profile/movies';
     case 'social':
       return '/social';
+    case 'contact':
+      return '/contact';
     case 'admin':
       return '/admin';
     case 'notifications':

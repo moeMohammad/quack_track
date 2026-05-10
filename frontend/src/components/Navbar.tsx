@@ -120,6 +120,7 @@ function NavbarContent({ current, onNav, theme, onToggleTheme }: Props) {
     : [
         { id: 'browse', label: 'Browse' },
         { id: 'social', label: 'Social' },
+        { id: 'contact', label: 'Contact us' },
       ];
 
   const handleNav = (id: PageId) => {

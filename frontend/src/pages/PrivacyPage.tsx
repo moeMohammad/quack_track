@@ -6,7 +6,7 @@ export function PrivacyPage() {
       <header style={headerStyle}>
         <p style={eyebrowStyle}>Legal</p>
         <h1 style={titleStyle}>Privacy Policy</h1>
-        <p style={effectiveStyle}>Effective date: May 4, 2026</p>
+        <p style={effectiveStyle}>Effective date: May 10, 2026</p>
         <p style={leadStyle}>
           This policy explains what QuackTrack collects, why it is used, how long it is kept,
           and the choices available to you. For account help, email <a href="mailto:support@quacktrack.tv" style={linkStyle}>support@quacktrack.tv</a>.
@@ -24,13 +24,15 @@ export function PrivacyPage() {
 
       <Section title="Information We Collect">
         <BulletList items={[
-          'Account data: email address, username, profile bio, account timestamps, and your 16+ and Terms acceptance timestamps.',
-          'Password data: QuackTrack stores password hashes and password reset tokens, not your raw password.',
+          'Account data: email address, username, profile bio, account status, role, email verification status, account timestamps, and your 16+ and Terms acceptance timestamps.',
+          'Password and verification data: QuackTrack stores password hashes, failed-login and lockout data, password reset token hashes, and email verification token hashes, not your raw password or raw reset/verification tokens.',
           'Profile media: avatar and banner image URLs and the managed Cloudflare R2 objects you upload.',
-          'Session and security data: the qt_session necessary HTTP-only session cookie, hashed session tokens, IP address, user agent, expiry, last-seen, and revocation timestamps.',
+          'Session and security data: necessary HTTP-only qt_session and qt_csrf cookies, hashed session tokens, IP address, user agent, expiry, last-seen, revocation timestamps, CSRF tokens, and rate-limit signals.',
           'Library and progress data: watched and watchlist statuses, episode and season progress, rewatches, ratings, favorites, dates, and related notes or metadata.',
           'Public and social data: reviews, posts, comments, reactions, follows, public profiles, public collections, and notification records.',
+          'Moderation data: reports you submit, reported content references, report reasons, deletion reasons, warnings, restrictions, ban appeal timing, account action notices, and staff audit records.',
           'Recommendation data: generated recommendation cache entries and the signals needed to explain recommendations.',
+          'Support communications: email or Discord messages, contact details, and related context you choose to send us.',
           'Preferences: qt-theme in localStorage stores your light or dark theme preference.',
         ]} />
       </Section>
@@ -39,17 +41,20 @@ export function PrivacyPage() {
         <div style={tableStyle}>
           <PolicyRow purpose="Provide the service" data="Account, profile, library, progress, social, collection, recommendation, and notification data." basis="Contract necessity." />
           <PolicyRow purpose="Secure accounts" data="Password hashes, sessions, IP addresses, user agents, reset tokens, and abuse signals." basis="Legitimate interests and contract necessity." />
-          <PolicyRow purpose="Show public content" data="Profiles, reviews, posts, comments, collections, follows, and reactions you choose to create." basis="Contract necessity and legitimate interests." />
-          <PolicyRow purpose="Send service email" data="Email address and password reset or account emails sent through Resend." basis="Contract necessity and legitimate interests." />
-          <PolicyRow purpose="Meet legal obligations" data="Records needed to respond to lawful requests, enforce Terms, and handle reports." basis="Legal obligation and legitimate interests." />
+          <PolicyRow purpose="Show public content" data="Profiles, reviews, posts, comments, collections, follows, reactions, and SEO/social preview snapshots for public pages." basis="Contract necessity and legitimate interests." />
+          <PolicyRow purpose="Send service email" data="Email address and password reset, email verification, moderation, restriction, or account emails sent through Resend." basis="Contract necessity and legitimate interests." />
+          <PolicyRow purpose="Moderate and support" data="Reports, report reasons, moderation actions, staff audit records, support messages, and account notices." basis="Legitimate interests, contract necessity, and legal obligation where applicable." />
+          <PolicyRow purpose="Meet legal obligations" data="Records needed to respond to lawful requests, enforce Terms, resolve disputes, and handle reports." basis="Legal obligation and legitimate interests." />
         </div>
       </Section>
 
       <Section title="Cookies, Local Storage, Fonts, And TMDB">
         <p style={paragraphStyle}>
           QuackTrack uses <strong>qt_session</strong> as a necessary HTTP-only session cookie so you can stay signed in.
-          QuackTrack also stores <strong>qt-theme</strong> in localStorage so the site remembers your theme preference.
-          We do not currently use advertising cookies, analytics cookies, tracking pixels, or non-essential tracking.
+          QuackTrack uses <strong>qt_csrf</strong> as a necessary HTTP-only CSRF protection cookie for account and write
+          actions. QuackTrack also stores <strong>qt-theme</strong> in localStorage so the site remembers your theme
+          preference. We do not currently use advertising cookies, analytics cookies, tracking pixels, or non-essential
+          tracking.
         </p>
         <p style={paragraphStyle}>
           The site loads Geist and Geist Mono through Bunny Fonts from <strong>fonts.bunny.net</strong>. Bunny states that
@@ -59,13 +64,24 @@ export function PrivacyPage() {
         </p>
       </Section>
 
+      <Section title="Public Pages, Search, And Social Previews">
+        <p style={paragraphStyle}>
+          Public profiles, reviews, posts, comments, collections, and visible social activity can be viewed by people
+          without an account when the relevant route is public. QuackTrack may render and cache public-page snapshots
+          through Cloudflare Workers so search engines and social preview crawlers can display accurate titles,
+          descriptions, images, and links. Removing or changing public content can take time to disappear from third-party
+          search indexes, crawler caches, browser caches, or sites that already linked to it.
+        </p>
+      </Section>
+
       <Section title="Service Providers And Disclosures">
         <BulletList items={[
           'Supabase/Postgres stores QuackTrack database records.',
-          'Cloudflare R2 stores managed profile media such as uploaded avatars and banners.',
-          'Resend sends transactional service email such as password reset messages.',
+          'Cloudflare Workers helps render and cache public SEO/social preview pages, and Cloudflare R2 stores managed profile media such as uploaded avatars and banners.',
+          'Resend sends transactional service email such as password reset, email verification, moderation, restriction, and account messages.',
           'Bunny Fonts serves the Geist and Geist Mono fonts loaded by the frontend.',
           'TMDB provides movie and TV metadata and artwork through its APIs and image service.',
+          'Discord provides the optional community/support channel linked from the Contact page if you choose to use it.',
         ]} />
         <p style={paragraphStyle}>
           QuackTrack does not currently sell personal information, share personal information for cross-context behavioral
@@ -84,18 +100,21 @@ export function PrivacyPage() {
 
       <Section title="Retention And Deletion">
         <p style={paragraphStyle}>
-          We keep account data while your account is active and keep operational logs, sessions, reset tokens, and
-          moderation records only as long as needed for security, legal, operational, and abuse-prevention purposes.
+          We keep account data while your account is active and keep operational logs, sessions, reset and verification
+          tokens, moderation records, and audit records only as long as needed for security, legal, operational, and
+          abuse-prevention purposes.
           Specific retention can vary based on account activity, legal requirements, backups, and technical constraints.
         </p>
         <p style={paragraphStyle}>
           You can delete your account from <Link to="/settings/account" style={linkStyle}>Account settings</Link>.
           Account deletion is immediate and does not have a waiting period, grace period, or delayed removal window.
           Deletion hard-deletes your user account and user-owned database rows through database cascades, including
-          credentials, sessions, password reset tokens, library/progress, reviews, posts, comments, reactions, follows,
-          notifications, collections, and recommendation cache. Managed avatar and banner objects are deleted before
-          the account row is removed. Shared catalog metadata and TMDB cache records can remain because they are not
-          user-specific after your links are removed.
+          credentials, sessions, password reset and email verification tokens, library/progress, reviews, posts, comments,
+          reactions, follows, notifications, collections, reports tied to your account, and recommendation cache. Managed
+          avatar and banner objects are deleted before the account row is removed. Shared catalog metadata and TMDB cache
+          records can remain because they are not user-specific after your links are removed. Non-user-owned security,
+          moderation, audit, legal, provider log, and backup records may remain as needed to operate the service, enforce
+          the Terms, resolve disputes, prevent abuse, or comply with law.
         </p>
       </Section>
 
