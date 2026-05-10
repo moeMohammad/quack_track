@@ -22,6 +22,12 @@ const payload: SeoRenderPayload = {
   },
 };
 
+const env: Env = {
+  API_BASE_URL: 'https://api.quacktrack.tv',
+  ORIGIN_BASE_URL: 'https://quacktrack-frontend.pages.dev',
+  SEO_CACHE_SECONDS: '300',
+};
+
 describe('SEO Worker request handling', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -43,11 +49,7 @@ describe('SEO Worker request handling', () => {
           'user-agent': 'Googlebot',
         },
       }),
-      {
-        API_BASE_URL: 'http://localhost:8080',
-        ORIGIN_BASE_URL: 'http://localhost:5173',
-        SEO_CACHE_SECONDS: '300',
-      },
+      env,
       {
         waitUntil: vi.fn(),
         passThroughOnException: vi.fn(),
@@ -74,11 +76,7 @@ describe('SEO Worker request handling', () => {
           'user-agent': 'Mozilla/5.0 Chrome/124 Safari/537.36',
         },
       }),
-      {
-        API_BASE_URL: 'http://localhost:8080',
-        ORIGIN_BASE_URL: 'http://localhost:5173',
-        SEO_CACHE_SECONDS: '300',
-      },
+      env,
       {
         waitUntil: vi.fn(),
         passThroughOnException: vi.fn(),
