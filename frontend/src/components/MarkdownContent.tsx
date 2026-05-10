@@ -91,12 +91,17 @@ function Spoiler({ children }: { children: ReactNode }) {
   return (
     <span
       className={`spoiler${revealed ? ' spoiler--revealed' : ''}`}
-      onClick={() => setRevealed(true)}
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setRevealed(true);
+      }}
       role="button"
       tabIndex={0}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
+          e.stopPropagation();
           setRevealed(true);
         }
       }}

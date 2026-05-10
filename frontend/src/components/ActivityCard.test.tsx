@@ -505,6 +505,55 @@ describe('ActivityCard', () => {
     expect(await screen.findByText('Post detail route')).toBeInTheDocument();
   });
 
+  test('reveals spoiler text without opening the post when clicked', async () => {
+    const user = userEvent.setup();
+
+    renderCardWithRoutes({
+      id: 'post-spoiler-click',
+      feedItemType: 'post',
+      actor: { id: 'user-1', username: 'reviewer', avatarUrl: null },
+      media: null,
+      body: 'Spoiler: ||the butler did it||',
+      activityType: null,
+      seasonNumber: null,
+      episodeNumber: null,
+      createdAt: '2026-04-22T18:00:00Z',
+      likeCount: 4,
+      commentCount: 2,
+      likedByViewer: false,
+    });
+
+    await user.click(screen.getByRole('button', { name: 'the butler did it' }));
+
+    expect(screen.getByRole('button', { name: 'the butler did it' })).toHaveClass('spoiler--revealed');
+    expect(screen.queryByText('Post detail route')).not.toBeInTheDocument();
+  });
+
+  test('reveals spoiler text without opening the post from the keyboard', async () => {
+    const user = userEvent.setup();
+
+    renderCardWithRoutes({
+      id: 'post-spoiler-keyboard',
+      feedItemType: 'post',
+      actor: { id: 'user-1', username: 'reviewer', avatarUrl: null },
+      media: null,
+      body: 'Spoiler: ||keyboard secret||',
+      activityType: null,
+      seasonNumber: null,
+      episodeNumber: null,
+      createdAt: '2026-04-22T18:00:00Z',
+      likeCount: 4,
+      commentCount: 2,
+      likedByViewer: false,
+    });
+
+    screen.getByRole('button', { name: 'keyboard secret' }).focus();
+    await user.keyboard('{Enter}');
+
+    expect(screen.getByRole('button', { name: 'keyboard secret' })).toHaveClass('spoiler--revealed');
+    expect(screen.queryByText('Post detail route')).not.toBeInTheDocument();
+  });
+
   test('opens the media page when the media artwork is clicked', async () => {
     const user = userEvent.setup();
 
