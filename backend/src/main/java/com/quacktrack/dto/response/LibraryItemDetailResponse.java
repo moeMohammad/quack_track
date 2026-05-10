@@ -21,6 +21,7 @@ public record LibraryItemDetailResponse(
         int rewatches,
         ActiveRewatchSummary activeRewatch,
         List<String> genres,
+        Boolean hasUnwatchedAiredEpisode,
         String mediaVariant,
         String parentTitle
 ) {
@@ -63,6 +64,7 @@ public record LibraryItemDetailResponse(
                 rewatches,
                 activeRewatch,
                 genres,
+                null,
                 "main",
                 null
         );

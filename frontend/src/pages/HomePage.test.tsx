@@ -122,6 +122,59 @@ describe('HomePage status composer', () => {
     expect(indexCss).not.toMatch(/\.home-sidebar-scroll\s*\{[\s\S]*overflow-y:\s*auto;/);
   });
 
+  test('hides caught-up watching TV shows from in progress', async () => {
+    mockHomeApi({
+      library: [
+        {
+          mediaType: 'movie',
+          tmdbId: 101,
+          title: 'The Quiet Hour',
+          releaseYear: 2026,
+          posterPath: '/quiet-hour.jpg',
+          backdropPath: null,
+          rating10: null,
+          status: 'watching',
+          favorite: false,
+          score: null,
+          startedAt: '2026-01-04T10:15:30Z',
+          completedAt: null,
+          lastInteractedAt: '2026-04-27T12:00:00Z',
+          watchedEpisodeCount: 0,
+          rewatches: 0,
+          activeRewatch: null,
+          genres: [],
+          seasons: [],
+        },
+        {
+          mediaType: 'tv',
+          tmdbId: 202,
+          title: 'Northwind',
+          releaseYear: 2026,
+          posterPath: '/northwind.jpg',
+          backdropPath: null,
+          rating10: null,
+          status: 'watching',
+          favorite: false,
+          score: null,
+          startedAt: '2026-01-04T10:15:30Z',
+          completedAt: null,
+          lastInteractedAt: '2026-04-27T12:00:00Z',
+          watchedEpisodeCount: 12,
+          rewatches: 0,
+          activeRewatch: null,
+          hasUnwatchedAiredEpisode: false,
+          genres: [],
+          seasons: [],
+        },
+      ],
+    });
+
+    renderHomePage();
+
+    expect(await screen.findByAltText('The Quiet Hour Movie Poster')).toBeInTheDocument();
+    expect(screen.queryByAltText('Northwind TV Poster')).not.toBeInTheDocument();
+  });
+
   test('shows active rewatch passes in progress', async () => {
     const user = userEvent.setup();
     mockHomeApi({
@@ -184,6 +237,64 @@ describe('HomePage status composer', () => {
     });
   });
 
+  test('hides active rewatch passes with no next episode', async () => {
+    mockHomeApi({
+      library: [
+        {
+          mediaType: 'movie',
+          tmdbId: 101,
+          title: 'The Quiet Hour',
+          releaseYear: 2026,
+          posterPath: '/quiet-hour.jpg',
+          backdropPath: null,
+          rating10: null,
+          status: 'watching',
+          favorite: false,
+          score: null,
+          startedAt: '2026-01-04T10:15:30Z',
+          completedAt: null,
+          lastInteractedAt: '2026-04-27T12:00:00Z',
+          watchedEpisodeCount: 0,
+          rewatches: 0,
+          activeRewatch: null,
+          genres: [],
+          seasons: [],
+        },
+        {
+          mediaType: 'tv',
+          tmdbId: 202,
+          title: 'Northwind',
+          releaseYear: 2026,
+          posterPath: '/northwind.jpg',
+          backdropPath: null,
+          rating10: null,
+          status: 'completed',
+          favorite: false,
+          score: null,
+          startedAt: '2026-01-04T10:15:30Z',
+          completedAt: '2026-01-18T22:05:00Z',
+          lastInteractedAt: '2026-04-27T12:00:00Z',
+          watchedEpisodeCount: 8,
+          rewatches: 1,
+          activeRewatch: {
+            seasonNumber: 1,
+            nextEpisodeNumber: null,
+            watchedEpisodeCount: 1,
+            totalEpisodeCount: 1,
+            startedAt: '2026-04-27T12:00:00Z',
+          },
+          genres: [],
+          seasons: [],
+        },
+      ],
+    });
+
+    renderHomePage();
+
+    expect(await screen.findByAltText('The Quiet Hour Movie Poster')).toBeInTheDocument();
+    expect(screen.queryByAltText('Northwind TV Poster')).not.toBeInTheDocument();
+  });
+
   test('shows first-watch and rewatch progress separately for the same show', async () => {
     const user = userEvent.setup();
     mockHomeApi({
@@ -212,6 +323,7 @@ describe('HomePage status composer', () => {
             totalEpisodeCount: 10,
             startedAt: '2026-04-27T12:00:00Z',
           },
+          hasUnwatchedAiredEpisode: true,
           genres: [],
           seasons: [],
         },
@@ -255,6 +367,7 @@ describe('HomePage status composer', () => {
           watchedEpisodeCount: 3,
           rewatches: 0,
           activeRewatch: null,
+          hasUnwatchedAiredEpisode: true,
           genres: [],
           seasons: [],
         },
@@ -309,6 +422,7 @@ describe('HomePage status composer', () => {
             totalEpisodeCount: 2,
             startedAt: '2026-04-27T12:00:00Z',
           },
+          hasUnwatchedAiredEpisode: true,
           genres: [],
           seasons: [
             {
@@ -394,6 +508,7 @@ describe('HomePage status composer', () => {
             totalEpisodeCount: 2,
             startedAt: '2026-04-27T12:00:00Z',
           },
+          hasUnwatchedAiredEpisode: true,
           genres: [],
           seasons: [
             {

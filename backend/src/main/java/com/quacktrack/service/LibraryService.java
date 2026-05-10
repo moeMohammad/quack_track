@@ -1836,6 +1836,9 @@ public class LibraryService {
         } catch (RuntimeException ex) {
             return null;
         }
+        if (detail == null || detail.seasons() == null) {
+            return null;
+        }
         java.time.LocalDate today = java.time.LocalDate.now();
         for (var season : detail.seasons()) {
             int seasonNumber = season.seasonNumber();
@@ -1968,6 +1971,11 @@ public class LibraryService {
                 .toList();
         String[] genres = media.getGenres();
         List<String> genreList = genres == null ? List.of() : java.util.Arrays.asList(genres);
+        Boolean hasUnwatchedAiredEpisode = null;
+        if (media.getMediaType() == MediaKind.tv && entry.getStatus() == LibraryStatus.watching) {
+            hasUnwatchedAiredEpisode =
+                    findNextAiredEpisode(entry.getId(), (int) media.getTmdbId(), media.getMediaVariant()) != null;
+        }
         return new LibraryItemDetailResponse(
                 media.getMediaType().name(),
                 media.getTmdbId(),
@@ -1987,6 +1995,7 @@ public class LibraryService {
                 rewatchCountForMedia(entry, media),
                 activeRewatchSummary(entry.getId(), (int) media.getTmdbId(), seasons),
                 genreList,
+                hasUnwatchedAiredEpisode,
                 media.getMediaVariant().name(),
                 parentTitle(media)
         );
