@@ -1,6 +1,12 @@
 package com.quacktrack.config;
 
 import com.quacktrack.security.SessionAuthenticationFilter;
+import com.quacktrack.security.ClientIpResolver;
+import com.quacktrack.security.CsrfProtectionFilter;
+import com.quacktrack.security.InMemoryRateLimiter;
+import com.quacktrack.security.RateLimitFilter;
+import com.quacktrack.security.SecurityHeadersFilter;
+import com.quacktrack.service.CsrfService;
 import com.quacktrack.service.SessionService;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
@@ -8,6 +14,7 @@ import java.util.List;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.config.Customizer;
@@ -27,15 +34,26 @@ public class SecurityConfig {
 
     @Bean
     PasswordEncoder passwordEncoder() {
-        return new BCryptPasswordEncoder();
+        return new BCryptPasswordEncoder(12);
     }
 
     @Bean
     SecurityFilterChain securityFilterChain(
             HttpSecurity http,
             SessionService sessionService,
-            AuthProperties authProperties
+            AuthProperties authProperties,
+            CsrfService csrfService,
+            RateLimitProperties rateLimitProperties,
+            InMemoryRateLimiter rateLimiter,
+            ClientIpResolver clientIpResolver,
+            RequestSecurityProperties requestSecurityProperties
     ) throws Exception {
+        SessionAuthenticationFilter sessionAuthenticationFilter =
+                new SessionAuthenticationFilter(sessionService, authProperties.cookieName());
+        RateLimitFilter rateLimitFilter = new RateLimitFilter(rateLimitProperties, rateLimiter, clientIpResolver);
+        CsrfProtectionFilter csrfProtectionFilter = new CsrfProtectionFilter(csrfService);
+        SecurityHeadersFilter securityHeadersFilter = new SecurityHeadersFilter(requestSecurityProperties);
+
         http
                 .csrf(AbstractHttpConfigurer::disable)
                 .cors(Customizer.withDefaults())
@@ -55,24 +73,28 @@ public class SecurityConfig {
                     );
                 }))
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .addFilterBefore(
-                        new SessionAuthenticationFilter(sessionService, authProperties.cookieName()),
-                        UsernamePasswordAuthenticationFilter.class
-                )
+                .addFilterBefore(sessionAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
+                .addFilterAfter(rateLimitFilter, SessionAuthenticationFilter.class)
+                .addFilterAfter(csrfProtectionFilter, RateLimitFilter.class)
+                .addFilterAfter(securityHeadersFilter, CsrfProtectionFilter.class)
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(
+                                "/api/auth/csrf",
                                 "/api/auth/register",
                                 "/api/auth/login",
                                 "/api/auth/forgot-password",
                                 "/api/auth/reset-password",
                                 "/api/auth/verify-email"
                         ).permitAll()
-                        .requestMatchers("/api/search/**", "/api/media/**", "/api/people/**").permitAll()
-                        .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/announcements/active").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/search/**", "/api/media/**", "/api/people/**").permitAll()
+                        .requestMatchers(HttpMethod.PUT, "/api/media/*/*/reviews").authenticated()
+                        .requestMatchers(HttpMethod.GET, "/api/reviews/**").permitAll()
+                        .requestMatchers("/api/reviews/**").authenticated()
+                        .requestMatchers(HttpMethod.GET, "/api/announcements/active").permitAll()
                         .requestMatchers("/api/admin/**").authenticated()
-                        .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/feed").permitAll()
-                        .requestMatchers(org.springframework.http.HttpMethod.POST, "/api/feed").authenticated()
-                        .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/posts/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/feed").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/feed").authenticated()
+                        .requestMatchers(HttpMethod.GET, "/api/posts/**").permitAll()
                         .requestMatchers("/api/posts/**").authenticated()
                         .requestMatchers("/api/notifications/**").authenticated()
                         .requestMatchers("/api/reports").authenticated()
@@ -82,7 +104,7 @@ public class SecurityConfig {
                         .requestMatchers("/api/profile-media/**").authenticated()
                         .requestMatchers("/api/library/**").authenticated()
                         .requestMatchers(
-                                org.springframework.http.HttpMethod.GET,
+                                HttpMethod.GET,
                                 "/api/users",
                                 "/api/users/*",
                                 "/api/users/*/collections",
@@ -93,6 +115,7 @@ public class SecurityConfig {
                                 "/api/users/*/followers"
                         ).permitAll()
                         .requestMatchers("/api/users/**").authenticated()
+                        .requestMatchers("/api/**").denyAll()
                         .anyRequest().permitAll()
                 )
                 .headers(headers -> headers
@@ -106,7 +129,12 @@ public class SecurityConfig {
         CorsConfiguration configuration = new CorsConfiguration();
         configuration.setAllowedOrigins(corsProperties.allowedOrigins());
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-        configuration.setAllowedHeaders(List.of("*"));
+        configuration.setAllowedHeaders(List.of(
+                "Accept",
+                "Authorization",
+                "Content-Type",
+                "X-XSRF-TOKEN"
+        ));
         configuration.setAllowCredentials(true);
         configuration.setMaxAge(3600L);
 

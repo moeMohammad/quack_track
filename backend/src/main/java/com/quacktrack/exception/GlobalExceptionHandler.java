@@ -3,6 +3,8 @@ package com.quacktrack.exception;
 import com.quacktrack.dto.response.ApiErrorResponse;
 import com.quacktrack.dto.response.AccountRestrictionResponse;
 import java.time.OffsetDateTime;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -12,6 +14,8 @@ import org.springframework.web.server.ResponseStatusException;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
     @ExceptionHandler(UpstreamApiException.class)
     public ResponseEntity<ApiErrorResponse> handleUpstream(UpstreamApiException exception) {
@@ -56,7 +60,8 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiErrorResponse> handleUnhandled(Exception exception) {
-        return build(HttpStatus.INTERNAL_SERVER_ERROR, exception.getMessage());
+        LOGGER.error("Unhandled request failure", exception);
+        return build(HttpStatus.INTERNAL_SERVER_ERROR, "Unexpected server error");
     }
 
     private ResponseEntity<ApiErrorResponse> build(HttpStatus status, String message) {

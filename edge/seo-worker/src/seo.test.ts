@@ -69,4 +69,26 @@ describe('SEO Worker helpers', () => {
     expect(html).toContain('href="/browse"');
     expect(html).toContain('alt="The Quiet Hour Movie Poster"');
   });
+
+  test('filters unsafe protocols from crawler-facing URLs', () => {
+    const head = buildHeadInjectionHtml(
+      { ...payload, canonicalPath: 'javascript:alert(1)', imageUrl: 'data:text/html;base64,abc' },
+      new URL('https://quacktrack.test/movie/101-the-quiet-hour'),
+    );
+    const snapshot = renderSnapshotHtml({
+      ...payload.snapshot,
+      imageUrl: 'javascript:alert(1)',
+      links: [
+        { label: 'Unsafe', href: 'javascript:alert(1)' },
+        { label: 'Safe', href: '/browse' },
+      ],
+    });
+
+    expect(head).not.toContain('javascript:');
+    expect(head).not.toContain('data:text');
+    expect(head).toContain('<link rel="canonical" href="https://quacktrack.test/movie/101-the-quiet-hour">');
+    expect(snapshot).not.toContain('javascript:');
+    expect(snapshot).toContain('<li>Unsafe</li>');
+    expect(snapshot).toContain('href="/browse"');
+  });
 });

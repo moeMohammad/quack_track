@@ -77,6 +77,7 @@ public class ProfileMediaService {
         if (!isManagedKeyForUserSlot(userId, slot, objectKey)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Upload key is not valid for this profile media slot");
         }
+        verifyUploadedObject(slot, objectKey);
 
         String publicBaseUrl = requirePublicBaseUrl();
         String previousUrl = slot == ProfileMediaSlot.AVATAR ? user.getAvatarUrl() : user.getBannerUrl();
@@ -121,6 +122,20 @@ public class ProfileMediaService {
                         exception
                 );
             }
+        }
+    }
+
+    private void verifyUploadedObject(ProfileMediaSlot slot, String objectKey) {
+        ProfileMediaStorageClient.ObjectMetadata metadata = storageClient.objectMetadata(objectKey)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Uploaded profile media was not found"
+                ));
+
+        if (!OUTPUT_CONTENT_TYPE.equalsIgnoreCase(metadata.contentType() == null ? "" : metadata.contentType().trim())
+                || metadata.contentLength() <= 0
+                || metadata.contentLength() > properties.maxBytesFor(slot)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Uploaded profile media metadata is invalid");
         }
     }
 

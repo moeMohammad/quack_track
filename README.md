@@ -72,6 +72,14 @@ APP_AUTH_COOKIE_SECURE=false
 APP_AUTH_COOKIE_SAME_SITE=Lax
 APP_AUTH_SESSION_DAYS=14
 APP_AUTH_PASSWORD_PEPPER=replace_with_a_long_random_local_dev_secret
+APP_CSRF_ENABLED=true
+APP_CSRF_COOKIE_NAME=qt_csrf
+APP_CSRF_HEADER_NAME=X-XSRF-TOKEN
+APP_CSRF_COOKIE_SECURE=false
+APP_CSRF_COOKIE_SAME_SITE=Lax
+APP_RATE_LIMIT_ENABLED=true
+APP_TRUST_FORWARDED_HEADERS=false
+APP_HSTS_ENABLED=false
 APP_PASSWORD_RESET_FRONTEND_BASE_URL=http://localhost:5173
 APP_PASSWORD_RESET_TOKEN_MINUTES=30
 RESEND_API_KEY=
@@ -139,4 +147,21 @@ npm run dev
 
 The QuackTrack database schema lives in `supabase/migrations/`. No Supabase client auth keys are required for the app architecture in this repo because the frontend only talks to the Spring backend.
 
-For production backend access, copy the Supavisor session pooler details from Supabase Dashboard -> Connect into `backend/.env.production.example` values.
+For production backend access, use the Supavisor session pooler from Supabase Dashboard -> Connect, but do not connect as `postgres`. The hardening migration creates a NOLOGIN `quacktrack_app` group role; create a secret LOGIN role and grant it:
+
+```sql
+create role quacktrack_backend login password '<long_random_secret>';
+grant quacktrack_app to quacktrack_backend;
+```
+
+Then set `SPRING_DATASOURCE_USERNAME=quacktrack_backend.<project_ref>` and the matching password in production.
+
+The app does not require Supabase Data API access. Keep using the Spring backend as the only data path and disable/avoid exposing the Supabase Data API for app tables in the Supabase project settings when available.
+
+If the backend is deployed to Cloud Run with the current in-memory rate limiter, cap the service to one instance for globally consistent limits:
+
+```bash
+gcloud run services update <service> --max-instances=1
+```
+
+Before raising Cloud Run above one instance, move rate limiting to Redis, Valkey, or another shared store.

@@ -66,7 +66,7 @@ class PasswordResetServiceTest {
     }
 
     @Test
-    void unknownEmailThrowsNotFoundAndDoesNotCreateTokenOrSendEmail() {
+    void unknownEmailReturnsWithoutCreatingTokenOrSendingEmail() {
         UserRepository userRepository = mock(UserRepository.class);
         UserCredentialRepository credentialRepository = mock(UserCredentialRepository.class);
         PasswordResetTokenRepository tokenRepository = mock(PasswordResetTokenRepository.class);
@@ -82,7 +82,7 @@ class PasswordResetServiceTest {
 
         when(userRepository.findByEmailIgnoreCase("missing@example.com")).thenReturn(Optional.empty());
 
-        assertThrows(ResponseStatusException.class, () -> service.requestPasswordReset("missing@example.com"));
+        service.requestPasswordReset("missing@example.com");
 
         verifyNoInteractions(tokenRepository);
         verifyNoInteractions(emailSender);

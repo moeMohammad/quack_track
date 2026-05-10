@@ -154,7 +154,7 @@ class AuthControllerTest {
     }
 
     @Test
-    void forgotPasswordReturnsNotFoundForUnknownEmail() throws Exception {
+    void forgotPasswordReturnsNoContentForUnknownEmail() throws Exception {
         AuthService authService = mock(AuthService.class);
         SessionService sessionService = mock(SessionService.class);
         PasswordResetService passwordResetService = mock(PasswordResetService.class);
@@ -169,12 +169,11 @@ class AuthControllerTest {
         mockMvc.perform(post("/api/auth/forgot-password")
                         .contentType("application/json")
                         .content("""
-                                {
-                                  "email": "missing@example.com"
-                                }
-                                """))
-                .andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.message").value("Email not found"));
+                        {
+                          "email": "missing@example.com"
+                        }
+                        """))
+                .andExpect(status().isNoContent());
     }
 
     @Test

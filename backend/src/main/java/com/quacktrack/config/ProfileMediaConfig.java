@@ -4,6 +4,7 @@ import com.quacktrack.service.ProfileMediaStorageClient;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.time.Duration;
+import java.util.Optional;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpStatus;
@@ -15,7 +16,10 @@ import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3Configuration;
 import software.amazon.awssdk.services.s3.S3Configuration.Builder;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
+import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
+import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
+import software.amazon.awssdk.services.s3.model.S3Exception;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 import software.amazon.awssdk.services.s3.presigner.model.PutObjectPresignRequest;
 
@@ -69,6 +73,11 @@ public class ProfileMediaConfig {
         }
 
         @Override
+        public Optional<ProfileMediaStorageClient.ObjectMetadata> objectMetadata(String objectKey) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Profile media uploads are not configured");
+        }
+
+        @Override
         public void deleteObject(String objectKey) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Profile media uploads are not configured");
         }
@@ -101,6 +110,27 @@ public class ProfileMediaConfig {
                 ).url().toURI();
             } catch (URISyntaxException exception) {
                 throw new IllegalStateException("Generated an invalid presigned upload URL", exception);
+            }
+        }
+
+        @Override
+        public Optional<ProfileMediaStorageClient.ObjectMetadata> objectMetadata(String objectKey) {
+            try {
+                var response = client.headObject(HeadObjectRequest.builder()
+                        .bucket(bucket)
+                        .key(objectKey)
+                        .build());
+                return Optional.of(new ProfileMediaStorageClient.ObjectMetadata(
+                        response.contentType(),
+                        response.contentLength()
+                ));
+            } catch (NoSuchKeyException exception) {
+                return Optional.empty();
+            } catch (S3Exception exception) {
+                if (exception.statusCode() == HttpStatus.NOT_FOUND.value()) {
+                    return Optional.empty();
+                }
+                throw exception;
             }
         }
 

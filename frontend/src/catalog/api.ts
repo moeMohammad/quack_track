@@ -1,3 +1,4 @@
+import { apiFetch as backendFetch } from '../api/client';
 import type {
   EpisodeDetail,
   MediaDetail,
@@ -23,8 +24,6 @@ interface TrendingParams {
   page?: number;
 }
 
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
-
 function buildQuery(params: Record<string, string | number | undefined>) {
   const searchParams = new URLSearchParams();
 
@@ -43,29 +42,7 @@ async function apiFetch<T>(
   params?: Record<string, string | number | undefined>,
   init?: RequestInit,
 ): Promise<T> {
-  const response = await fetch(`${API_BASE_URL}${path}${params ? buildQuery(params) : ''}`, {
-    credentials: 'include',
-    ...init,
-    headers: {
-      Accept: 'application/json',
-      ...(init?.headers ?? {}),
-    },
-  });
-
-  if (!response.ok) {
-    let message = 'Request failed';
-
-    try {
-      const errorPayload = (await response.json()) as { message?: string };
-      message = errorPayload.message || message;
-    } catch {
-      message = response.statusText || message;
-    }
-
-    throw new Error(message);
-  }
-
-  return (await response.json()) as T;
+  return backendFetch<T>(`${path}${params ? buildQuery(params) : ''}`, init);
 }
 
 export function searchMulti(query: string, page = 1, init?: RequestInit) {

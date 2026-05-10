@@ -60,7 +60,10 @@ public class PasswordResetService {
     public void requestPasswordReset(String email) {
         String normalizedEmail = email.trim().toLowerCase(Locale.ROOT);
         UserEntity user = userRepository.findByEmailIgnoreCase(normalizedEmail)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Email not found"));
+                .orElse(null);
+        if (user == null) {
+            return;
+        }
 
         String rawToken = generateToken();
         String tokenHash = hashToken(rawToken);
@@ -98,9 +101,35 @@ public class PasswordResetService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Passwords do not match");
         }
 
-        if (request.newPassword().length() < 8 || request.newPassword().length() > 120) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Password must be 8-120 characters");
+        if (!isStrongPassword(request.newPassword())) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Password must be 8-120 characters and include uppercase, lowercase, number, and symbol"
+            );
         }
+    }
+
+    private boolean isStrongPassword(String password) {
+        if (password == null || password.length() < 8 || password.length() > 120) {
+            return false;
+        }
+        boolean upper = false;
+        boolean lower = false;
+        boolean digit = false;
+        boolean symbol = false;
+        for (int i = 0; i < password.length(); i++) {
+            char c = password.charAt(i);
+            if (Character.isUpperCase(c)) {
+                upper = true;
+            } else if (Character.isLowerCase(c)) {
+                lower = true;
+            } else if (Character.isDigit(c)) {
+                digit = true;
+            } else {
+                symbol = true;
+            }
+        }
+        return upper && lower && digit && symbol;
     }
 
     private ResponseStatusException invalidToken() {

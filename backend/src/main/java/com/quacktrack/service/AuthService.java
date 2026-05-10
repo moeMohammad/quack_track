@@ -25,6 +25,8 @@ import org.springframework.web.server.ResponseStatusException;
 public class AuthService {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(AuthService.class);
+    private static final int LOGIN_LOCK_THRESHOLD = 5;
+    private static final java.time.Duration LOGIN_LOCK_DURATION = java.time.Duration.ofMinutes(15);
 
     private final UserRepository userRepository;
     private final UserCredentialRepository credentialRepository;
@@ -52,6 +54,7 @@ public class AuthService {
     public UserEntity register(RegisterRequest request) {
         String normalizedEmail = request.email().trim().toLowerCase(Locale.ROOT);
         String normalizedUsername = request.username().trim().replaceAll(" +", " ");
+        validateStrongPassword(request.password());
 
         if (normalizedUsername.length() < 3 || normalizedUsername.length() > 30) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Username must be 3-30 characters");
@@ -101,6 +104,7 @@ public class AuthService {
 
     @Transactional
     public UserEntity login(LoginRequest request) {
+        validateLoginPasswordShape(request.password());
         String identifier = request.identifier().trim();
         UserEntity user = (identifier.contains("@")
                 ? userRepository.findByEmailIgnoreCase(identifier)
@@ -110,12 +114,23 @@ public class AuthService {
         UserCredentialEntity credentials = credentialRepository.findById(user.getId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid credentials"));
 
-        boolean matches = passwordEncoder.matches(request.password() + authProperties.passwordPepper(), credentials.getPasswordHash());
-        if (!matches) {
+        OffsetDateTime now = OffsetDateTime.now();
+        if (credentials.isLockedAt(now)) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid credentials");
         }
 
-        OffsetDateTime now = OffsetDateTime.now();
+        boolean matches = passwordEncoder.matches(request.password() + authProperties.passwordPepper(), credentials.getPasswordHash());
+        if (!matches) {
+            credentials.recordFailedLogin(now, LOGIN_LOCK_THRESHOLD, LOGIN_LOCK_DURATION);
+            credentialRepository.save(credentials);
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid credentials");
+        }
+
+        if (credentials.getFailedLoginAttempts() > 0 || credentials.getLockedUntil() != null) {
+            credentials.clearLoginFailures();
+            credentialRepository.save(credentials);
+        }
+
         if (user.isSuspensionExpired(now)) {
             userRepository.clearAccountRestriction(user.getId());
             user.markRestrictionCleared();
@@ -145,6 +160,7 @@ public class AuthService {
 
     @Transactional
     public void deleteAccount(UUID userId, String password) {
+        validateLoginPasswordShape(password);
         UserEntity user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
         UserCredentialEntity credentials = credentialRepository.findById(userId)
@@ -171,5 +187,26 @@ public class AuthService {
                 user.getBannerUrl(),
                 user.isEmailVerified()
         );
+    }
+
+    private void validateLoginPasswordShape(String password) {
+        if (password == null || password.length() < 8 || password.length() > 120) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid credentials");
+        }
+    }
+
+    private void validateStrongPassword(String password) {
+        if (password == null
+                || password.length() < 8
+                || password.length() > 120
+                || password.chars().noneMatch(Character::isUpperCase)
+                || password.chars().noneMatch(Character::isLowerCase)
+                || password.chars().noneMatch(Character::isDigit)
+                || password.chars().noneMatch(character -> !Character.isLetterOrDigit(character))) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Password must be 8-120 characters and include uppercase, lowercase, number, and symbol"
+            );
+        }
     }
 }
