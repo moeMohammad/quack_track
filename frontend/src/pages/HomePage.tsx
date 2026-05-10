@@ -184,10 +184,13 @@ function InProgressSection({ username, onNav }: { username: string; onNav: NavFn
     .flatMap((entry): InProgressItem[] => {
       const key = libraryEntryKey(entry);
       const out: InProgressItem[] = [];
-      if (entry.status === 'watching') {
+      if (
+        entry.status === 'watching' &&
+        (entry.mediaType !== 'tv' || entry.hasUnwatchedAiredEpisode === true)
+      ) {
         out.push({ key: `${key}-watch`, entry, mode: 'watch' });
       }
-      if (entry.activeRewatch || continuationPrompts[key] != null) {
+      if (entry.activeRewatch?.nextEpisodeNumber != null || continuationPrompts[key] != null) {
         out.push({ key: `${key}-rewatch`, entry, mode: 'rewatch' });
       }
       return out;

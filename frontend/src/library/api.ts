@@ -177,6 +177,7 @@ export interface LibraryEntryDetail {
     totalEpisodeCount: number | null;
     startedAt: string | null;
   } | null;
+  hasUnwatchedAiredEpisode?: boolean | null;
   genres: string[];
 }
 
