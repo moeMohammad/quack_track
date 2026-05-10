@@ -81,6 +81,38 @@ describe('HomePage status composer', () => {
     expect(screen.getAllByAltText('duckfan')).toHaveLength(2);
   });
 
+  test('updates infinite feed like counts immediately after liking a post', async () => {
+    const user = userEvent.setup();
+    mockHomeApi({
+      feedItems: [
+        {
+          id: 'post-liked',
+          feedItemType: 'post',
+          actor: { id: 'user-2', username: 'goosefan', avatarUrl: null },
+          media: null,
+          body: 'Like me',
+          activityType: null,
+          seasonNumber: null,
+          episodeNumber: null,
+          createdAt: '2026-04-22T18:00:00Z',
+          likeCount: 4,
+          commentCount: 0,
+          likedByViewer: false,
+        },
+      ],
+    });
+
+    renderHomePage();
+
+    expect(await screen.findByText('Like me')).toBeInTheDocument();
+    expect(screen.getByText('4')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Like post' }));
+
+    expect(await screen.findByRole('button', { name: 'Unlike post' })).toBeInTheDocument();
+    expect(screen.getByText('5')).toBeInTheDocument();
+  });
+
   test('renders active home announcements above Airing soon', async () => {
     mockHomeApi({
       homeAnnouncements: [
@@ -577,12 +609,7 @@ function renderHomePage() {
 function mockHomeApi(options: {
   failPostMessage?: string;
   avatarUrl?: string | null;
-  library?: unknown[];
-  completedRewatchEpisode?: number;
-  nextEpisode?: { seasonNumber: number; episodeNumber: number } | null;
-  homeAnnouncements?: unknown[];
-} = {}) {
-  let feedItems: Array<{
+  feedItems?: Array<{
     id: string;
     feedItemType: 'post';
     actor: { id: string; username: string; avatarUrl: string | null };
@@ -595,7 +622,13 @@ function mockHomeApi(options: {
     likeCount: number;
     commentCount: number;
     likedByViewer: boolean;
-  }> = [];
+  }>;
+  library?: unknown[];
+  completedRewatchEpisode?: number;
+  nextEpisode?: { seasonNumber: number; episodeNumber: number } | null;
+  homeAnnouncements?: unknown[];
+} = {}) {
+  let feedItems = [...(options.feedItems ?? [])];
 
   fetchMock.mockImplementation(async (input, init) => {
     const requestUrl =
@@ -662,6 +695,37 @@ function mockHomeApi(options: {
       };
       feedItems = [created, ...feedItems];
       return jsonResponse(created, 201);
+    }
+
+    const likeMatch = url.pathname.match(/^\/api\/posts\/([^/]+)\/like$/);
+    if (likeMatch && init?.method === 'PUT') {
+      const postId = likeMatch[1];
+      const updated = feedItems.find((item) => item.id === postId);
+      if (!updated) {
+        return jsonResponse({ message: 'Post not found' }, 404);
+      }
+      const response = {
+        ...updated,
+        likedByViewer: true,
+        likeCount: updated.likedByViewer ? updated.likeCount : updated.likeCount + 1,
+      };
+      feedItems = feedItems.map((item) => (item.id === postId ? response : item));
+      return jsonResponse(response);
+    }
+
+    if (likeMatch && init?.method === 'DELETE') {
+      const postId = likeMatch[1];
+      const updated = feedItems.find((item) => item.id === postId);
+      if (!updated) {
+        return jsonResponse({ message: 'Post not found' }, 404);
+      }
+      const response = {
+        ...updated,
+        likedByViewer: false,
+        likeCount: updated.likedByViewer ? Math.max(0, updated.likeCount - 1) : updated.likeCount,
+      };
+      feedItems = feedItems.map((item) => (item.id === postId ? response : item));
+      return jsonResponse(response);
     }
 
     if (url.pathname === '/api/library/airing-soon') {

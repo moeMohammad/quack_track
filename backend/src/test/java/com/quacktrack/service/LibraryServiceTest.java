@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -16,6 +17,7 @@ import static org.mockito.Mockito.when;
 import com.quacktrack.dto.request.EpisodeProgressBatchRequest;
 import com.quacktrack.dto.request.EpisodeProgressRequest;
 import com.quacktrack.dto.request.LibraryItemRequest;
+import com.quacktrack.dto.request.SeasonEntryRequest;
 import com.quacktrack.dto.response.AiringSoonResponse;
 import com.quacktrack.dto.response.SeasonEpisodeResponse;
 import com.quacktrack.entity.LibraryEntryEntity;
@@ -975,6 +977,157 @@ class LibraryServiceTest {
 
         assertEquals(1, items.size());
         assertEquals(exactAirDate, items.getFirst().airDate());
+    }
+
+    @Test
+    void pausingSeasonPausesShowWithoutDuplicateShowActivity() {
+        MediaCatalogService mediaCatalogService = mock(MediaCatalogService.class);
+        MediaRepository mediaRepository = mock(MediaRepository.class);
+        LibraryEntryRepository libraryEntryRepository = mock(LibraryEntryRepository.class);
+        EpisodeProgressRepository episodeProgressRepository = mock(EpisodeProgressRepository.class);
+        SeasonProgressRepository seasonProgressRepository = mock(SeasonProgressRepository.class);
+        ActivityPostService activityPostService = mock(ActivityPostService.class);
+        CatalogService catalogService = mock(CatalogService.class);
+        TmdbGateway tmdbGateway = mock(TmdbGateway.class);
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+
+        LibraryService service = new LibraryService(
+                mediaCatalogService,
+                mediaRepository,
+                libraryEntryRepository,
+                episodeProgressRepository,
+                seasonProgressRepository,
+                activityPostService,
+                catalogService,
+                tmdbGateway,
+                jdbcTemplate
+        );
+
+        UUID userId = UUID.randomUUID();
+        UUID mediaId = UUID.randomUUID();
+        UUID entryId = UUID.randomUUID();
+        MediaEntity media = new MediaEntity(MediaKind.tv, 202, "Northwind");
+        ReflectionTestUtils.setField(media, "id", mediaId);
+        LibraryEntryEntity entry = new LibraryEntryEntity(userId, mediaId, LibraryStatus.watching);
+        ReflectionTestUtils.setField(entry, "id", entryId);
+        SeasonProgressEntity season = new SeasonProgressEntity(entryId, 1);
+        season.setStatus(LibraryStatus.watching);
+
+        when(mediaCatalogService.resolveOrCreate(MediaKind.tv, 202)).thenReturn(media);
+        when(libraryEntryRepository.findByUserIdAndMediaId(userId, mediaId)).thenReturn(Optional.of(entry));
+        when(seasonProgressRepository.findByLibraryEntryIdAndSeasonNumber(entryId, 1))
+                .thenReturn(Optional.of(season));
+        when(seasonProgressRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(libraryEntryRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+        service.upsertSeasonEntry(userId, "tv", 202, 1, new SeasonEntryRequest("paused", null, null));
+
+        assertEquals(LibraryStatus.paused, season.getStatus());
+        assertEquals(LibraryStatus.paused, entry.getStatus());
+        verify(activityPostService).postSeasonStatusChange(
+                userId, media, entry, 1, LibraryStatus.watching, LibraryStatus.paused);
+        verify(activityPostService, never()).postLibraryStatusChange(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void droppingSeasonDropsShowWithoutDuplicateShowActivity() {
+        MediaCatalogService mediaCatalogService = mock(MediaCatalogService.class);
+        MediaRepository mediaRepository = mock(MediaRepository.class);
+        LibraryEntryRepository libraryEntryRepository = mock(LibraryEntryRepository.class);
+        EpisodeProgressRepository episodeProgressRepository = mock(EpisodeProgressRepository.class);
+        SeasonProgressRepository seasonProgressRepository = mock(SeasonProgressRepository.class);
+        ActivityPostService activityPostService = mock(ActivityPostService.class);
+        CatalogService catalogService = mock(CatalogService.class);
+        TmdbGateway tmdbGateway = mock(TmdbGateway.class);
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+
+        LibraryService service = new LibraryService(
+                mediaCatalogService,
+                mediaRepository,
+                libraryEntryRepository,
+                episodeProgressRepository,
+                seasonProgressRepository,
+                activityPostService,
+                catalogService,
+                tmdbGateway,
+                jdbcTemplate
+        );
+
+        UUID userId = UUID.randomUUID();
+        UUID mediaId = UUID.randomUUID();
+        UUID entryId = UUID.randomUUID();
+        MediaEntity media = new MediaEntity(MediaKind.tv, 202, "Northwind");
+        ReflectionTestUtils.setField(media, "id", mediaId);
+        LibraryEntryEntity entry = new LibraryEntryEntity(userId, mediaId, LibraryStatus.watching);
+        ReflectionTestUtils.setField(entry, "id", entryId);
+        SeasonProgressEntity season = new SeasonProgressEntity(entryId, 2);
+        season.setStatus(LibraryStatus.paused);
+
+        when(mediaCatalogService.resolveOrCreate(MediaKind.tv, 202)).thenReturn(media);
+        when(libraryEntryRepository.findByUserIdAndMediaId(userId, mediaId)).thenReturn(Optional.of(entry));
+        when(seasonProgressRepository.findByLibraryEntryIdAndSeasonNumber(entryId, 2))
+                .thenReturn(Optional.of(season));
+        when(seasonProgressRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(libraryEntryRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+        service.upsertSeasonEntry(userId, "tv", 202, 2, new SeasonEntryRequest("dropped", null, null));
+
+        assertEquals(LibraryStatus.dropped, season.getStatus());
+        assertEquals(LibraryStatus.dropped, entry.getStatus());
+        verify(activityPostService).postSeasonStatusChange(
+                userId, media, entry, 2, LibraryStatus.paused, LibraryStatus.dropped);
+        verify(activityPostService, never()).postLibraryStatusChange(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void settingSeasonWatchingRestoresPausedShowWithoutDuplicateShowActivity() {
+        MediaCatalogService mediaCatalogService = mock(MediaCatalogService.class);
+        MediaRepository mediaRepository = mock(MediaRepository.class);
+        LibraryEntryRepository libraryEntryRepository = mock(LibraryEntryRepository.class);
+        EpisodeProgressRepository episodeProgressRepository = mock(EpisodeProgressRepository.class);
+        SeasonProgressRepository seasonProgressRepository = mock(SeasonProgressRepository.class);
+        ActivityPostService activityPostService = mock(ActivityPostService.class);
+        CatalogService catalogService = mock(CatalogService.class);
+        TmdbGateway tmdbGateway = mock(TmdbGateway.class);
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+
+        LibraryService service = new LibraryService(
+                mediaCatalogService,
+                mediaRepository,
+                libraryEntryRepository,
+                episodeProgressRepository,
+                seasonProgressRepository,
+                activityPostService,
+                catalogService,
+                tmdbGateway,
+                jdbcTemplate
+        );
+
+        UUID userId = UUID.randomUUID();
+        UUID mediaId = UUID.randomUUID();
+        UUID entryId = UUID.randomUUID();
+        MediaEntity media = new MediaEntity(MediaKind.tv, 202, "Northwind");
+        ReflectionTestUtils.setField(media, "id", mediaId);
+        LibraryEntryEntity entry = new LibraryEntryEntity(userId, mediaId, LibraryStatus.paused);
+        ReflectionTestUtils.setField(entry, "id", entryId);
+        SeasonProgressEntity season = new SeasonProgressEntity(entryId, 1);
+        season.setStatus(LibraryStatus.paused);
+
+        when(mediaCatalogService.resolveOrCreate(MediaKind.tv, 202)).thenReturn(media);
+        when(libraryEntryRepository.findByUserIdAndMediaId(userId, mediaId)).thenReturn(Optional.of(entry));
+        when(seasonProgressRepository.findByLibraryEntryIdAndSeasonNumber(entryId, 1))
+                .thenReturn(Optional.of(season));
+        when(seasonProgressRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(libraryEntryRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+        service.upsertSeasonEntry(userId, "tv", 202, 1, new SeasonEntryRequest("watching", null, null));
+
+        assertEquals(LibraryStatus.watching, season.getStatus());
+        assertEquals(LibraryStatus.watching, entry.getStatus());
+        assertNotNull(entry.getStartedAt());
+        verify(activityPostService).postSeasonStatusChange(
+                userId, media, entry, 1, LibraryStatus.paused, LibraryStatus.watching);
+        verify(activityPostService, never()).postLibraryStatusChange(any(), any(), any(), any(), any());
     }
 
     @Test
