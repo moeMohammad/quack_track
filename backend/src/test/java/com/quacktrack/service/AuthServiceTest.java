@@ -92,6 +92,28 @@ class AuthServiceTest {
     }
 
     @Test
+    void registerRejectsWeakPassword() {
+        AuthService authService = new AuthService(
+                mock(UserRepository.class),
+                mock(UserCredentialRepository.class),
+                new BCryptPasswordEncoder(),
+                new AuthProperties("qt_session", "", false, "Lax", 14, "pepper"),
+                mock(ProfileMediaService.class),
+                mock(EmailVerificationService.class)
+        );
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class, () -> authService.register(new RegisterRequest(
+                "duck@example.com",
+                "Duck Fan",
+                "password",
+                true,
+                true
+        )));
+
+        assertEquals("Password must be 8-120 characters and include uppercase, lowercase, number, and symbol", error.getReason());
+    }
+
+    @Test
     void loginRejectsWrongPassword() {
         UserRepository userRepository = mock(UserRepository.class);
         UserCredentialRepository credentialRepository = mock(UserCredentialRepository.class);
@@ -107,11 +129,72 @@ class AuthServiceTest {
 
         UserEntity user = new UserEntity("duck@example.com", "Duck Fan", "", null, null);
         when(userRepository.findByEmailIgnoreCase("duck@example.com")).thenReturn(java.util.Optional.of(user));
-        when(credentialRepository.findById(any())).thenReturn(java.util.Optional.of(
-                new UserCredentialEntity(user, encoder.encode("CorrectPassword123!pepper"))
-        ));
+        UserCredentialEntity credentials = new UserCredentialEntity(user, encoder.encode("CorrectPassword123!pepper"));
+        when(credentialRepository.findById(any())).thenReturn(java.util.Optional.of(credentials));
 
         assertThrows(ResponseStatusException.class, () -> authService.login(new LoginRequest("duck@example.com", "wrong-password")));
+
+        assertEquals(1, credentials.getFailedLoginAttempts());
+        verify(credentialRepository).save(credentials);
+    }
+
+    @Test
+    void loginLocksCredentialAfterRepeatedFailures() {
+        UserRepository userRepository = mock(UserRepository.class);
+        UserCredentialRepository credentialRepository = mock(UserCredentialRepository.class);
+        BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
+        AuthService authService = new AuthService(
+                userRepository,
+                credentialRepository,
+                encoder,
+                new AuthProperties("qt_session", "", false, "Lax", 14, "pepper"),
+                mock(ProfileMediaService.class),
+                mock(EmailVerificationService.class)
+        );
+
+        UUID userId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+        UserEntity user = new UserEntity("duck@example.com", "Duck Fan", "", null, null);
+        ReflectionTestUtils.setField(user, "id", userId);
+        UserCredentialEntity credentials = new UserCredentialEntity(user, encoder.encode("CorrectPassword123!pepper"));
+        ReflectionTestUtils.setField(credentials, "failedLoginAttempts", 4);
+        when(userRepository.findByEmailIgnoreCase("duck@example.com")).thenReturn(Optional.of(user));
+        when(credentialRepository.findById(userId)).thenReturn(Optional.of(credentials));
+
+        assertThrows(ResponseStatusException.class, () -> authService.login(new LoginRequest("duck@example.com", "wrong-password")));
+
+        assertEquals(5, credentials.getFailedLoginAttempts());
+        org.junit.jupiter.api.Assertions.assertNotNull(credentials.getLockedUntil());
+        verify(credentialRepository).save(credentials);
+    }
+
+    @Test
+    void loginResetsFailedAttemptsAfterSuccess() {
+        UserRepository userRepository = mock(UserRepository.class);
+        UserCredentialRepository credentialRepository = mock(UserCredentialRepository.class);
+        BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
+        AuthService authService = new AuthService(
+                userRepository,
+                credentialRepository,
+                encoder,
+                new AuthProperties("qt_session", "", false, "Lax", 14, "pepper"),
+                mock(ProfileMediaService.class),
+                mock(EmailVerificationService.class)
+        );
+
+        UUID userId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+        UserEntity user = new UserEntity("duck@example.com", "Duck Fan", "", null, null);
+        ReflectionTestUtils.setField(user, "id", userId);
+        UserCredentialEntity credentials = new UserCredentialEntity(user, encoder.encode("CorrectPassword123!pepper"));
+        ReflectionTestUtils.setField(credentials, "failedLoginAttempts", 2);
+        ReflectionTestUtils.setField(credentials, "lockedUntil", OffsetDateTime.now().minusMinutes(1));
+        when(userRepository.findByEmailIgnoreCase("duck@example.com")).thenReturn(Optional.of(user));
+        when(credentialRepository.findById(userId)).thenReturn(Optional.of(credentials));
+
+        authService.login(new LoginRequest("duck@example.com", "CorrectPassword123!"));
+
+        assertEquals(0, credentials.getFailedLoginAttempts());
+        org.junit.jupiter.api.Assertions.assertNull(credentials.getLockedUntil());
+        verify(credentialRepository).save(credentials);
     }
 
     @Test

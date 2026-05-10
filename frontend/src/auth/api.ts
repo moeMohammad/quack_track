@@ -1,3 +1,4 @@
+import { ApiError, apiFetch, parseApiError } from '../api/client';
 import type {
   AccountRestriction,
   AuthUser,
@@ -9,8 +10,6 @@ import type {
   UpdateProfileInput,
 } from './types';
 
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
-
 export class AccountRestrictionError extends Error {
   restriction: AccountRestriction;
 
@@ -21,14 +20,14 @@ export class AccountRestrictionError extends Error {
   }
 }
 
-async function parseError(response: Response): Promise<string> {
+async function parseAuthError(response: Response): Promise<Error | string> {
   try {
-    const payload = (await response.json()) as { message?: string; accountStatus?: string };
+    const payload = (await response.clone().json()) as { message?: string; accountStatus?: string };
     if (
       response.status === 403 &&
       (payload.accountStatus === 'suspended' || payload.accountStatus === 'banned')
     ) {
-      throw new AccountRestrictionError({
+      return new AccountRestrictionError({
         accountStatus: payload.accountStatus,
         reason: typeof (payload as { reason?: unknown }).reason === 'string' ? (payload as { reason: string }).reason : null,
         suspendedUntil:
@@ -42,47 +41,27 @@ async function parseError(response: Response): Promise<string> {
         message: payload.message || 'Your account is restricted',
       });
     }
-    return payload.message || response.statusText || 'Request failed';
-  } catch (error) {
-    if (error instanceof AccountRestrictionError) {
-      throw error;
-    }
-    return response.statusText || 'Request failed';
+  } catch {
+    // Fall through to the shared parser for non-JSON errors.
   }
+  return parseApiError(response);
 }
 
-async function apiPost<T>(path: string, body: unknown): Promise<T> {
-  const response = await fetch(`${API_BASE_URL}${path}`, {
+function authFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  return apiFetch<T>(path, {
+    ...init,
+    parseError: parseAuthError,
+  });
+}
+
+function apiPost<T>(path: string, body: unknown): Promise<T> {
+  return authFetch<T>(path, {
     method: 'POST',
-    credentials: 'include',
     headers: {
-      Accept: 'application/json',
       'Content-Type': 'application/json',
     },
     body: JSON.stringify(body),
   });
-
-  if (!response.ok) {
-    try {
-      throw new Error(await parseError(response));
-    } catch (error) {
-      if (error instanceof AccountRestrictionError) {
-        throw error;
-      }
-      throw error;
-    }
-  }
-
-  if (response.status === 204) {
-    return undefined as T;
-  }
-
-  const text = await response.text();
-  if (!text) {
-    return undefined as T;
-  }
-
-  return JSON.parse(text) as T;
 }
 
 export function register(input: RegisterInput): Promise<AuthUser> {
@@ -109,53 +88,33 @@ export function logout(): Promise<void> {
   return apiPost<void>('/api/auth/logout', {});
 }
 
-export async function deleteMe(input: DeleteAccountInput): Promise<void> {
-  const response = await fetch(`${API_BASE_URL}/api/auth/me`, {
+export function deleteMe(input: DeleteAccountInput): Promise<void> {
+  return authFetch<void>('/api/auth/me', {
     method: 'DELETE',
-    credentials: 'include',
     headers: {
-      Accept: 'application/json',
       'Content-Type': 'application/json',
     },
     body: JSON.stringify(input),
   });
-
-  if (!response.ok) {
-    throw new Error(await parseError(response));
-  }
 }
 
-export async function updateMe(input: UpdateProfileInput): Promise<AuthUser> {
-  const response = await fetch(`${API_BASE_URL}/api/auth/me`, {
+export function updateMe(input: UpdateProfileInput): Promise<AuthUser> {
+  return authFetch<AuthUser>('/api/auth/me', {
     method: 'PATCH',
-    credentials: 'include',
     headers: {
-      Accept: 'application/json',
       'Content-Type': 'application/json',
     },
     body: JSON.stringify(input),
   });
-
-  if (!response.ok) {
-    throw new Error(await parseError(response));
-  }
-
-  return (await response.json()) as AuthUser;
 }
 
 export async function getMe(): Promise<AuthUser | null> {
-  const response = await fetch(`${API_BASE_URL}/api/auth/me`, {
-    credentials: 'include',
-    headers: { Accept: 'application/json' },
-  });
-
-  if (response.status === 401) {
-    return null;
+  try {
+    return await authFetch<AuthUser>('/api/auth/me');
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) {
+      return null;
+    }
+    throw error;
   }
-
-  if (!response.ok) {
-    throw new Error(await parseError(response));
-  }
-
-  return (await response.json()) as AuthUser;
 }

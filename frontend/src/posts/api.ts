@@ -1,7 +1,6 @@
+import { apiFetch } from '../api/client';
 import type { PagedResponse } from '../types';
 import type { FeedActor, FeedItem } from '../feed/api';
-
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 
 export interface PostComment {
   id: string;
@@ -15,33 +14,6 @@ export interface PostComment {
 export interface DeletePostInput {
   reason?: string | null;
   warnUser?: boolean;
-}
-
-async function parseError(response: Response): Promise<string> {
-  try {
-    const payload = (await response.json()) as { message?: string };
-    return payload.message || response.statusText || 'Request failed';
-  } catch {
-    return response.statusText || 'Request failed';
-  }
-}
-
-async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    credentials: 'include',
-    headers: {
-      Accept: 'application/json',
-      ...(init?.headers ?? {}),
-    },
-    ...init,
-  });
-  if (!response.ok) {
-    throw new Error(await parseError(response));
-  }
-  if (response.status === 204) {
-    return undefined as T;
-  }
-  return (await response.json()) as T;
 }
 
 export function getPost(postId: string) {

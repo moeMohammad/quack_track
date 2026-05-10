@@ -143,6 +143,66 @@ class ProfileMediaServiceTest {
     }
 
     @Test
+    void completeUploadRejectsMissingUploadedObject() {
+        UserRepository userRepository = mock(UserRepository.class);
+        RecordingStorageClient storageClient = new RecordingStorageClient();
+        storageClient.objectMetadata = Optional.empty();
+        ProfileMediaService service = new ProfileMediaService(
+                userRepository,
+                storageClient,
+                properties(),
+                UUID::randomUUID
+        );
+
+        UUID userId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+        UserEntity user = new UserEntity("duck@example.com", "duckfan", "", null, null);
+        ReflectionTestUtils.setField(user, "id", userId);
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+
+        ResponseStatusException error = assertThrows(
+                ResponseStatusException.class,
+                () -> service.completeUpload(
+                        userId,
+                        "avatar",
+                        "users/bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb/profile/avatar/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.webp"
+                )
+        );
+
+        assertEquals("Uploaded profile media was not found", error.getReason());
+        verify(userRepository, org.mockito.Mockito.never()).save(user);
+    }
+
+    @Test
+    void completeUploadRejectsObjectWithUnexpectedMetadata() {
+        UserRepository userRepository = mock(UserRepository.class);
+        RecordingStorageClient storageClient = new RecordingStorageClient();
+        storageClient.objectMetadata = Optional.of(new ProfileMediaStorageClient.ObjectMetadata("text/html", 128_000L));
+        ProfileMediaService service = new ProfileMediaService(
+                userRepository,
+                storageClient,
+                properties(),
+                UUID::randomUUID
+        );
+
+        UUID userId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+        UserEntity user = new UserEntity("duck@example.com", "duckfan", "", null, null);
+        ReflectionTestUtils.setField(user, "id", userId);
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+
+        ResponseStatusException error = assertThrows(
+                ResponseStatusException.class,
+                () -> service.completeUpload(
+                        userId,
+                        "avatar",
+                        "users/bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb/profile/avatar/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.webp"
+                )
+        );
+
+        assertEquals("Uploaded profile media metadata is invalid", error.getReason());
+        verify(userRepository, org.mockito.Mockito.never()).save(user);
+    }
+
+    @Test
     void deleteManagedProfileMediaDeletesAvatarAndBannerObjects() {
         UserRepository userRepository = mock(UserRepository.class);
         RecordingStorageClient storageClient = new RecordingStorageClient();
@@ -191,6 +251,8 @@ class ProfileMediaServiceTest {
         private Duration lastExpiry;
         private String deletedObjectKey;
         private java.util.List<String> deletedObjectKeys = new java.util.ArrayList<>();
+        private Optional<ProfileMediaStorageClient.ObjectMetadata> objectMetadata =
+                Optional.of(new ProfileMediaStorageClient.ObjectMetadata("image/webp", 128_000L));
 
         @Override
         public URI createPresignedUploadUrl(String objectKey, String contentType, Duration expiry) {
@@ -204,6 +266,12 @@ class ProfileMediaServiceTest {
         public void deleteObject(String objectKey) {
             deletedObjectKey = objectKey;
             deletedObjectKeys.add(objectKey);
+        }
+
+        @Override
+        public Optional<ProfileMediaStorageClient.ObjectMetadata> objectMetadata(String objectKey) {
+            lastObjectKey = objectKey;
+            return objectMetadata;
         }
     }
 }

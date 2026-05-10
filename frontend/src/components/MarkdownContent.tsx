@@ -27,17 +27,38 @@ export function MarkdownContent({ content, className }: Props) {
           h4: ({ children }) => <h4>{processSpoilers(children)}</h4>,
           h5: ({ children }) => <h5>{processSpoilers(children)}</h5>,
           h6: ({ children }) => <h6>{processSpoilers(children)}</h6>,
-          a: ({ href, children }) => (
-            <a href={href} target="_blank" rel="noopener noreferrer">
-              {processSpoilers(children)}
-            </a>
-          ),
+          a: ({ href, children }) => {
+            const safeHref = safeLinkHref(href);
+            if (!safeHref) {
+              return <>{processSpoilers(children)}</>;
+            }
+            return (
+              <a href={safeHref} target="_blank" rel="noopener noreferrer">
+                {processSpoilers(children)}
+              </a>
+            );
+          },
         }}
       >
         {content}
       </ReactMarkdown>
     </div>
   );
+}
+
+function safeLinkHref(href?: string): string | null {
+  if (!href) {
+    return null;
+  }
+  if (href.startsWith('/') || href.startsWith('#')) {
+    return href;
+  }
+  try {
+    const url = new URL(href);
+    return ['http:', 'https:', 'mailto:'].includes(url.protocol) ? href : null;
+  } catch {
+    return null;
+  }
 }
 
 function processSpoilers(children: ReactNode): ReactNode {

@@ -5,6 +5,7 @@ describe('profile media api', () => {
 
   beforeEach(() => {
     vi.resetModules();
+    vi.stubEnv('VITE_TEST_ENABLE_CSRF', 'true');
   });
 
   afterEach(() => {
@@ -14,8 +15,14 @@ describe('profile media api', () => {
 
   it('requests an authenticated upload target from the backend', async () => {
     vi.stubEnv('VITE_API_BASE_URL', 'http://localhost:8080/');
-    globalThis.fetch = vi.fn().mockResolvedValue(
-      new Response(
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/api/auth/csrf')) {
+        return new Response(JSON.stringify({ headerName: 'X-XSRF-TOKEN', token: 'csrf-token' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(
         JSON.stringify({
           objectKey: 'users/u/profile/avatar/file.webp',
           publicUrl: 'https://cdn.quacktrack.test/users/u/profile/avatar/file.webp',
@@ -23,8 +30,8 @@ describe('profile media api', () => {
           uploadHeaders: { 'Content-Type': 'image/webp' },
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
-      ),
-    ) as unknown as typeof fetch;
+      );
+    }) as unknown as typeof fetch;
 
     const api = await import('./api');
 
@@ -34,7 +41,8 @@ describe('profile media api', () => {
       fileSize: 120_000,
     });
 
-    expect(globalThis.fetch).toHaveBeenCalledWith(
+    expect(globalThis.fetch).toHaveBeenNthCalledWith(
+      2,
       'http://localhost:8080/api/profile-media/upload',
       expect.objectContaining({
         method: 'POST',
@@ -49,8 +57,14 @@ describe('profile media api', () => {
 
   it('completes the upload through the authenticated backend endpoint', async () => {
     vi.stubEnv('VITE_API_BASE_URL', 'http://localhost:8080/');
-    globalThis.fetch = vi.fn().mockResolvedValue(
-      new Response(
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/api/auth/csrf')) {
+        return new Response(JSON.stringify({ headerName: 'X-XSRF-TOKEN', token: 'csrf-token' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(
         JSON.stringify({
           id: 'user-1',
           email: 'duck@example.com',
@@ -60,8 +74,8 @@ describe('profile media api', () => {
           bannerUrl: null,
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
-      ),
-    ) as unknown as typeof fetch;
+      );
+    }) as unknown as typeof fetch;
 
     const api = await import('./api');
 
@@ -70,7 +84,8 @@ describe('profile media api', () => {
       objectKey: 'users/u/profile/avatar/file.webp',
     });
 
-    expect(globalThis.fetch).toHaveBeenCalledWith(
+    expect(globalThis.fetch).toHaveBeenNthCalledWith(
+      2,
       'http://localhost:8080/api/profile-media/complete',
       expect.objectContaining({
         method: 'POST',

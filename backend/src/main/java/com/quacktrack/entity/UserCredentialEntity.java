@@ -82,6 +82,30 @@ public class UserCredentialEntity {
         this.passwordUpdatedAt = OffsetDateTime.now();
     }
 
+    public int getFailedLoginAttempts() {
+        return failedLoginAttempts;
+    }
+
+    public OffsetDateTime getLockedUntil() {
+        return lockedUntil;
+    }
+
+    public boolean isLockedAt(OffsetDateTime now) {
+        return lockedUntil != null && lockedUntil.isAfter(now);
+    }
+
+    public void recordFailedLogin(OffsetDateTime now, int lockThreshold, java.time.Duration lockDuration) {
+        failedLoginAttempts += 1;
+        if (failedLoginAttempts >= lockThreshold) {
+            lockedUntil = now.plus(lockDuration);
+        }
+    }
+
+    public void clearLoginFailures() {
+        failedLoginAttempts = 0;
+        lockedUntil = null;
+    }
+
     public OffsetDateTime getPasswordUpdatedAt() {
         return passwordUpdatedAt;
     }

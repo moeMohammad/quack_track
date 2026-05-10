@@ -1,6 +1,5 @@
+import { apiFetch } from '../api/client';
 import type { MediaType, MediaVariant } from '../types';
-
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 
 export type LibraryStatus = 'watching' | 'completed' | 'planning' | 'paused' | 'dropped';
 
@@ -184,37 +183,6 @@ export interface LibraryEntryDetail {
 export interface ListUserLibraryOptions {
   mediaType?: MediaType;
   status?: LibraryStatus;
-}
-
-async function parseError(response: Response): Promise<string> {
-  try {
-    const payload = (await response.json()) as { message?: string };
-    return payload.message || response.statusText || 'Request failed';
-  } catch {
-    return response.statusText || 'Request failed';
-  }
-}
-
-async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    credentials: 'include',
-    ...init,
-    headers: {
-      Accept: 'application/json',
-      ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
-      ...(init?.headers ?? {}),
-    },
-  });
-
-  if (!response.ok) {
-    throw new Error(await parseError(response));
-  }
-
-  if (response.status === 204) {
-    return undefined as T;
-  }
-
-  return (await response.json()) as T;
 }
 
 function appendVariant(path: string, mediaVariant: MediaVariant = 'main') {

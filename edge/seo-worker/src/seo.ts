@@ -33,8 +33,9 @@ export function isKnownCrawler(userAgent: string | null): boolean {
 }
 
 export function buildHeadInjectionHtml(payload: SeoRenderPayload, requestUrl: URL): string {
-  const canonicalUrl = absoluteUrl(payload.canonicalPath || requestUrl.pathname, requestUrl);
-  const imageUrl = payload.imageUrl ? absoluteUrl(payload.imageUrl, requestUrl) : null;
+  const canonicalUrl = safeAbsoluteHttpUrl(payload.canonicalPath || requestUrl.pathname, requestUrl)
+    ?? new URL(requestUrl.pathname, requestUrl.origin).toString();
+  const imageUrl = payload.imageUrl ? safeAbsoluteHttpUrl(payload.imageUrl, requestUrl) : null;
   const tags = [
     `<link rel="canonical" href="${escapeAttr(canonicalUrl)}">`,
     `<meta name="description" content="${escapeAttr(payload.description)}">`,
@@ -62,15 +63,21 @@ export function buildHeadInjectionHtml(payload: SeoRenderPayload, requestUrl: UR
 }
 
 export function renderSnapshotHtml(snapshot: SeoSnapshot): string {
-  const image = snapshot.imageUrl
-    ? `<figure class="qt-seo-snapshot__media"><img src="${escapeAttr(snapshot.imageUrl)}" alt="${escapeAttr(snapshot.imageAlt || snapshot.title)}"></figure>`
+  const imageUrl = safeSnapshotUrl(snapshot.imageUrl);
+  const image = imageUrl
+    ? `<figure class="qt-seo-snapshot__media"><img src="${escapeAttr(imageUrl)}" alt="${escapeAttr(snapshot.imageAlt || snapshot.title)}"></figure>`
     : '';
   const facts = snapshot.facts.length
     ? `<ul class="qt-seo-snapshot__facts">${snapshot.facts.map((fact) => `<li>${escapeHtml(fact)}</li>`).join('')}</ul>`
     : '';
   const links = snapshot.links.length
     ? `<nav aria-label="Related pages"><ul>${snapshot.links
-        .map((link) => `<li><a href="${escapeAttr(link.href)}">${escapeHtml(link.label)}</a></li>`)
+        .map((link) => {
+          const href = safeSnapshotUrl(link.href);
+          return href
+            ? `<li><a href="${escapeAttr(href)}">${escapeHtml(link.label)}</a></li>`
+            : `<li>${escapeHtml(link.label)}</li>`;
+        })
         .join('')}</ul></nav>`
     : '';
 
@@ -109,8 +116,28 @@ export function safeJsonLd(value: unknown): string {
     .replace(/&/g, '\\u0026');
 }
 
-function absoluteUrl(value: string, requestUrl: URL): string {
-  return new URL(value, requestUrl.origin).toString();
+function safeAbsoluteHttpUrl(value: string, requestUrl: URL): string | null {
+  try {
+    const url = new URL(value, requestUrl.origin);
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+function safeSnapshotUrl(value?: string | null): string | null {
+  if (!value) {
+    return null;
+  }
+  if (value.startsWith('/') || value.startsWith('#')) {
+    return value;
+  }
+  try {
+    const url = new URL(value);
+    return url.protocol === 'http:' || url.protocol === 'https:' ? value : null;
+  } catch {
+    return null;
+  }
 }
 
 function escapeHtml(value: string): string {

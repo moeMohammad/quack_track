@@ -1,6 +1,5 @@
+import { apiFetch } from '../api/client';
 import type { AuthUser } from '../auth/types';
-
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 
 export type ProfileMediaSlot = 'avatar' | 'banner';
 
@@ -22,31 +21,14 @@ export interface ProfileMediaUploadTarget {
   uploadHeaders: Record<string, string>;
 }
 
-async function parseError(response: Response): Promise<string> {
-  try {
-    const payload = (await response.json()) as { message?: string };
-    return payload.message || response.statusText || 'Request failed';
-  } catch {
-    return response.statusText || 'Request failed';
-  }
-}
-
-async function apiPost<T>(path: string, body: unknown): Promise<T> {
-  const response = await fetch(`${API_BASE_URL}${path}`, {
+function apiPost<T>(path: string, body: unknown): Promise<T> {
+  return apiFetch<T>(path, {
     method: 'POST',
-    credentials: 'include',
     headers: {
-      Accept: 'application/json',
       'Content-Type': 'application/json',
     },
     body: JSON.stringify(body),
   });
-
-  if (!response.ok) {
-    throw new Error(await parseError(response));
-  }
-
-  return (await response.json()) as T;
 }
 
 export function createProfileMediaUpload(input: CreateProfileMediaUploadInput) {

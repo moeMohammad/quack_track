@@ -110,7 +110,13 @@ public class AuthController {
     @PostMapping("/forgot-password")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void forgotPassword(@Valid @RequestBody ForgotPasswordRequest request) {
-        passwordResetService.requestPasswordReset(request.email());
+        try {
+            passwordResetService.requestPasswordReset(request.email());
+        } catch (ResponseStatusException exception) {
+            if (exception.getStatusCode().value() != HttpStatus.NOT_FOUND.value()) {
+                throw exception;
+            }
+        }
     }
 
     @PostMapping("/reset-password")

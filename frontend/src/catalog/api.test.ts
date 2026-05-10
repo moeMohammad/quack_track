@@ -5,17 +5,16 @@ describe('apiFetch', () => {
 
   beforeEach(() => {
     vi.resetModules();
-    globalThis.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({
+    globalThis.fetch = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({
         content: [],
         page: 1,
         totalPages: 1,
         totalElements: 0,
         size: 20,
         last: true,
-      }),
-    }) as unknown as typeof fetch;
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+    ) as unknown as typeof fetch;
   });
 
   afterEach(() => {
