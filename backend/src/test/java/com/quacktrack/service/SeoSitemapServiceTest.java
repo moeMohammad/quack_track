@@ -56,6 +56,22 @@ class SeoSitemapServiceTest {
     }
 
     @Test
+    void sitemapIndexDoesNotReferenceEmptyChildSitemaps() {
+        MediaRepository mediaRepository = mock(MediaRepository.class);
+        UserRepository userRepository = mock(UserRepository.class);
+        when(mediaRepository.countByMediaType(MediaKind.movie)).thenReturn(1L);
+        when(mediaRepository.countByMediaType(MediaKind.tv)).thenReturn(0L);
+        when(userRepository.countIndexableProfiles()).thenReturn(0L);
+        SeoSitemapService service = service(mediaRepository, userRepository, 2);
+
+        String xml = service.sitemapIndex();
+
+        assertContains(xml, "https://quacktrack.test/sitemap_movies_1.xml");
+        assertDoesNotContain(xml, "sitemap_tv_1.xml");
+        assertDoesNotContain(xml, "sitemap_users_1.xml");
+    }
+
+    @Test
     void mediaSitemapBuildsCanonicalSlugUrlsAndLastModifiedDates() {
         MediaRepository mediaRepository = mock(MediaRepository.class);
         MediaEntity quietHour = media(MediaKind.movie, 101, "The Quiet Hour", "2026-01-02T03:04:05Z");
@@ -112,5 +128,9 @@ class SeoSitemapServiceTest {
 
     private void assertContains(String actual, String expected) {
         org.junit.jupiter.api.Assertions.assertTrue(actual.contains(expected), () -> "Expected XML to contain: " + expected + "\n" + actual);
+    }
+
+    private void assertDoesNotContain(String actual, String expected) {
+        org.junit.jupiter.api.Assertions.assertFalse(actual.contains(expected), () -> "Expected XML not to contain: " + expected + "\n" + actual);
     }
 }

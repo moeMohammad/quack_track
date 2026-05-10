@@ -110,6 +110,9 @@ public class SeoSitemapService {
     }
 
     private void appendPaginatedSitemaps(Element root, String filePrefix, long itemCount) {
+        if (itemCount <= 0) {
+            return;
+        }
         int pages = Math.max(1, (int) Math.ceil((double) itemCount / seoProperties.sitemapPageSize()));
         for (int page = 1; page <= pages; page++) {
             Element sitemap = appendElement(root, "sitemap");

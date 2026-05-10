@@ -12,7 +12,10 @@ import com.quacktrack.dto.response.SeoSnapshotResponse;
 import com.quacktrack.dto.response.UserProfileResponse;
 import com.quacktrack.entity.MediaEntity;
 import com.quacktrack.entity.enums.MediaKind;
+import com.quacktrack.entity.enums.MediaVariant;
 import com.quacktrack.repository.MediaRepository;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.text.Normalizer;
@@ -174,8 +177,8 @@ public class SeoService {
     private SeoRenderResponse media(String mediaType, int tmdbId, String requestedPath) {
         MediaKind kind = parseMediaKind(mediaType);
         MediaDetailResponse detail = catalogService.getMediaDetail(kind.name(), tmdbId);
-        Optional<MediaEntity> localMedia = mediaRepository.findByMediaTypeAndTmdbId(kind, tmdbId);
-        Integer year = localMedia.map(MediaEntity::getReleaseYear).orElse(null);
+        MediaEntity localMedia = ensureLocalMedia(kind, tmdbId, MediaVariant.main, detail);
+        Integer year = localMedia.getReleaseYear();
         String titleWithYear = year == null ? detail.title() : "%s (%d)".formatted(detail.title(), year);
         String title = "%s - Cast, Reviews & Watchlist | %s".formatted(titleWithYear, SITE_NAME);
         String description = summaryOrFallback(
@@ -201,6 +204,7 @@ public class SeoService {
 
     private SeoRenderResponse specials(int tmdbId, String requestedPath) {
         MediaDetailResponse detail = catalogService.getSpecialsDetail(tmdbId);
+        ensureLocalMedia(MediaKind.tv, tmdbId, MediaVariant.specials, detail);
         String parentTitle = detail.parentTitle() == null || detail.parentTitle().isBlank()
                 ? detail.title().replaceFirst(": Specials$", "")
                 : detail.parentTitle();
@@ -257,6 +261,7 @@ public class SeoService {
 
     private SeoRenderResponse episode(int tmdbId, int seasonNumber, int episodeNumber, String requestedPath) {
         MediaDetailResponse show = catalogService.getMediaDetail("tv", tmdbId);
+        ensureLocalMedia(MediaKind.tv, tmdbId, MediaVariant.main, show);
         EpisodeDetailResponse episode = catalogService.getSeasonEpisode("tv", tmdbId, seasonNumber, episodeNumber);
         String showTitle = show.title();
         String sectionLabel = seasonNumber == 0 ? "Specials" : "Season " + seasonNumber;
@@ -531,6 +536,44 @@ public class SeoService {
                 facts.isEmpty() ? detail.genres() : facts,
                 links
         );
+    }
+
+    private MediaEntity ensureLocalMedia(
+            MediaKind kind,
+            long tmdbId,
+            MediaVariant variant,
+            MediaDetailResponse detail
+    ) {
+        Optional<MediaEntity> existing = mediaRepository.findByMediaTypeAndTmdbIdAndMediaVariant(kind, tmdbId, variant);
+        if (existing != null && existing.isPresent()) {
+            return existing.get();
+        }
+        MediaEntity media = localMedia(kind, tmdbId, variant, detail);
+        MediaEntity saved = mediaRepository.save(media);
+        return saved == null ? media : saved;
+    }
+
+    private MediaEntity localMedia(
+            MediaKind kind,
+            long tmdbId,
+            MediaVariant variant,
+            MediaDetailResponse detail
+    ) {
+        MediaEntity media = new MediaEntity(kind, tmdbId, detail.title(), variant);
+        media.setOriginalTitle(detail.originalTitle());
+        media.setOverview(detail.overview());
+        media.setPosterPath(detail.posterPath());
+        media.setBackdropPath(detail.backdropPath());
+        media.setVoteCount(detail.voteCount());
+        media.setRuntimeMinutes(detail.runtime());
+        if (detail.rating10() != null) {
+            media.setRating10(BigDecimal.valueOf(detail.rating10()).setScale(1, RoundingMode.HALF_UP));
+        }
+        media.setGenres(detail.genres().toArray(String[]::new));
+        if (variant == MediaVariant.specials) {
+            media.setVariantSeasonNumber(0);
+        }
+        return media;
     }
 
     private Map<String, Object> mediaSchema(

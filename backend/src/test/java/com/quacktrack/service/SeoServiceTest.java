@@ -3,6 +3,7 @@ package com.quacktrack.service;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.quacktrack.dto.response.ActorSummaryResponse;
@@ -20,12 +21,14 @@ import com.quacktrack.dto.response.UserProfileResponse;
 import com.quacktrack.dto.response.UserSummaryResponse;
 import com.quacktrack.entity.MediaEntity;
 import com.quacktrack.entity.enums.MediaKind;
+import com.quacktrack.entity.enums.MediaVariant;
 import com.quacktrack.repository.MediaRepository;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;
 
 class SeoServiceTest {
@@ -57,7 +60,7 @@ class SeoServiceTest {
         MediaEntity localMedia = new MediaEntity(MediaKind.tv, 202, "Northwind");
         ReflectionTestUtils.setField(localMedia, "id", UUID.fromString("22222222-2222-2222-2222-222222222222"));
         localMedia.setReleaseYear(2025);
-        when(mediaRepository.findByMediaTypeAndTmdbId(MediaKind.tv, 202)).thenReturn(Optional.of(localMedia));
+        when(mediaRepository.findByMediaTypeAndTmdbIdAndMediaVariant(MediaKind.tv, 202, MediaVariant.main)).thenReturn(Optional.of(localMedia));
         when(catalogService.getMediaDetail("tv", 202)).thenReturn(new MediaDetailResponse(
                 202,
                 "tv",
@@ -108,7 +111,7 @@ class SeoServiceTest {
     void mediaPayloadRedirectsLegacyIdOnlyRouteToCanonicalSlug() {
         CatalogService catalogService = mock(CatalogService.class);
         MediaRepository mediaRepository = mock(MediaRepository.class);
-        when(mediaRepository.findByMediaTypeAndTmdbId(MediaKind.movie, 101)).thenReturn(Optional.empty());
+        when(mediaRepository.findByMediaTypeAndTmdbIdAndMediaVariant(MediaKind.movie, 101, MediaVariant.main)).thenReturn(Optional.empty());
         when(catalogService.getMediaDetail("movie", 101)).thenReturn(new MediaDetailResponse(
                 101,
                 "movie",
@@ -146,6 +149,56 @@ class SeoServiceTest {
 
         assertEquals("/movie/101-the-quiet-hour", response.canonicalPath());
         assertEquals("/movie/101-the-quiet-hour", response.redirectPath());
+    }
+
+    @Test
+    void mediaPayloadCachesMissingMediaLocallyForSitemaps() {
+        CatalogService catalogService = mock(CatalogService.class);
+        MediaRepository mediaRepository = mock(MediaRepository.class);
+        when(mediaRepository.findByMediaTypeAndTmdbIdAndMediaVariant(MediaKind.movie, 101, MediaVariant.main)).thenReturn(Optional.empty());
+        when(catalogService.getMediaDetail("movie", 101)).thenReturn(new MediaDetailResponse(
+                101,
+                "movie",
+                "The Quiet Hour",
+                "The Quiet Hour",
+                "A precise mystery.",
+                "Released",
+                List.of("Mystery"),
+                102,
+                null,
+                null,
+                "QuackTrack Studios",
+                "US",
+                "PG-13",
+                "/quiet.jpg",
+                "/quiet-bg.jpg",
+                7.7,
+                77,
+                400,
+                8.6,
+                9L,
+                List.of(),
+                List.of(),
+                List.of()
+        ));
+        SeoService service = new SeoService(
+                catalogService,
+                mock(UserProfileService.class),
+                mock(ReviewService.class),
+                mock(CollectionService.class),
+                mediaRepository
+        );
+
+        service.renderForPath("/movie/101-the-quiet-hour");
+
+        ArgumentCaptor<MediaEntity> mediaCaptor = ArgumentCaptor.forClass(MediaEntity.class);
+        verify(mediaRepository).save(mediaCaptor.capture());
+        MediaEntity saved = mediaCaptor.getValue();
+        assertEquals(MediaKind.movie, saved.getMediaType());
+        assertEquals(101, saved.getTmdbId());
+        assertEquals(MediaVariant.main, saved.getMediaVariant());
+        assertEquals("The Quiet Hour", saved.getTitle());
+        assertEquals("/quiet.jpg", saved.getPosterPath());
     }
 
     @Test
