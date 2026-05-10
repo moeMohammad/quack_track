@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "include": [
+    "/",
+    "/browse",
+    "/movie/*",
+    "/tv/*",
+    "/media/*",
+    "/people/*",
+    "/user/*",
+    "/u/*",
+    "/reviews/*",
+    "/robots.txt",
+    "/sitemap_index.xml",
+    "/sitemap_movies_*",
+    "/sitemap_tv_*",
+    "/sitemap_users_*"
+  ],
+  "exclude": [
+    "/assets/*",
+    "/favicon.svg",
+    "/icons.svg"
+  ]
+}
