@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { CLIENT_BUILD_MARKER } from '../buildInfo';
 import { buildMediaHrefFromTmdb, buildTvEpisodeHref, buildUserHref } from '../routing/seoUrls';
 import type {
   MediaReview,
@@ -89,7 +90,7 @@ export function ReviewSection({
   }, [reviews.length, reviewsQuery.isSuccess]);
 
   return (
-    <section style={{ marginTop: topSpacing, marginBottom: 32 }}>
+    <section data-qt-client-build={CLIENT_BUILD_MARKER} style={{ marginTop: topSpacing, marginBottom: 32 }}>
       <div className="section-head">
         <h2>{title}</h2>
         <SortToggle sort={sort} onChange={setSort} />

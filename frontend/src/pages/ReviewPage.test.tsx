@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { CLIENT_BUILD_MARKER } from '../buildInfo';
 import { ReviewPage } from './ReviewPage';
 
 const fetchMock = vi.fn<typeof fetch>();
@@ -47,6 +48,15 @@ describe('ReviewPage', () => {
       expect.stringContaining('/api/reviews/review-page-1'),
       expect.objectContaining({ credentials: 'include' }),
     );
+  });
+
+  test('marks the page with the current client build id', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(null));
+
+    const { container } = renderAt('/reviews/review-page-1');
+
+    expect(await screen.findByRole('main')).toBe(container.querySelector('main'));
+    expect(container.querySelector('main')).toHaveAttribute('data-qt-client-build', CLIENT_BUILD_MARKER);
   });
 });
 

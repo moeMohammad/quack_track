@@ -1,4 +1,5 @@
 import { useParams } from 'react-router-dom';
+import { CLIENT_BUILD_MARKER } from '../buildInfo';
 import { tmdbImageUrl } from '../catalog/utils';
 import { buildMediaHrefFromTmdb } from '../routing/seoUrls';
 import { ReviewCard } from '../reviews/ReviewSection';
@@ -24,7 +25,7 @@ export function ReviewPage() {
   const reviewSchema = reviewData ? buildReviewJsonLd(reviewData) : null;
 
   return (
-    <main className="container page-shell" style={{ maxWidth: 820 }}>
+    <main className="container page-shell" data-qt-client-build={CLIENT_BUILD_MARKER} style={{ maxWidth: 820 }}>
       {reviewData && reviewMediaPath && reviewSchema && (
         <>
           <Seo

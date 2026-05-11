@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { ComponentProps } from 'react';
 import type { MediaReview } from '../types';
+import { CLIENT_BUILD_MARKER } from '../buildInfo';
 import { ReviewCard, ReviewSection } from './ReviewSection';
 
 const fetchMock = vi.fn<typeof fetch>();
@@ -141,6 +142,15 @@ describe('ReviewSection composer', () => {
 
     expect(await screen.findByText('This show has not premiered yet.')).toBeInTheDocument();
     expect(screen.queryByPlaceholderText('Write a review…')).not.toBeInTheDocument();
+  });
+
+  test('marks the section with the current client build id', async () => {
+    mockReviewSectionApi();
+
+    const { container } = renderReviewSection();
+
+    await screen.findByPlaceholderText('Write a review…');
+    expect(container.querySelector('section')).toHaveAttribute('data-qt-client-build', CLIENT_BUILD_MARKER);
   });
 });
 
