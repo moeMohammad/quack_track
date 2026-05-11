@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import App from '../App';
 
 const fetchMock = vi.fn<typeof fetch>();
+const completedFixtureAt = '2026-01-18T22:05:00Z';
 
 describe('catalog routes', () => {
   beforeEach(() => {
@@ -300,9 +301,9 @@ describe('catalog routes', () => {
 
     expect(await screen.findByRole('heading', { name: 'The Quiet Hour' })).toBeInTheDocument();
     expect(await screen.findByText('Watched at')).toBeInTheDocument();
-    expect(screen.getByText('19/01/2026')).toBeInTheDocument();
+    expect(screen.getByText(formatLocalDateDisplayValue(completedFixtureAt))).toBeInTheDocument();
     expect(screen.getByLabelText('Movie watched date')).toHaveAttribute('type', 'date');
-    expect(screen.getByLabelText('Movie watched date')).toHaveValue('2026-01-19');
+    expect(screen.getByLabelText('Movie watched date')).toHaveValue(formatLocalDateInputValue(completedFixtureAt));
     expect(screen.queryByText('Started')).not.toBeInTheDocument();
   });
 
@@ -313,8 +314,8 @@ describe('catalog routes', () => {
 
     const input = await screen.findByLabelText('Movie watched date');
     expect(input).toHaveAttribute('type', 'date');
-    expect(input).toHaveValue('2026-01-19');
-    expect(screen.getByText('19/01/2026')).toBeInTheDocument();
+    expect(input).toHaveValue(formatLocalDateInputValue(completedFixtureAt));
+    expect(screen.getByText(formatLocalDateDisplayValue(completedFixtureAt))).toBeInTheDocument();
 
     fireEvent.change(input, { target: { value: '2026-01-10' } });
 
@@ -483,8 +484,8 @@ describe('catalog routes', () => {
 
     const completedInput = await screen.findByLabelText('Show completed date');
     expect(completedInput).toHaveAttribute('type', 'date');
-    expect(completedInput).toHaveValue('2026-01-19');
-    expect(screen.getByText('19/01/2026')).toBeInTheDocument();
+    expect(completedInput).toHaveValue(formatLocalDateInputValue(completedFixtureAt));
+    expect(screen.getByText(formatLocalDateDisplayValue(completedFixtureAt))).toBeInTheDocument();
 
     fireEvent.change(completedInput, { target: { value: '2026-01-10' } });
 
@@ -1654,7 +1655,7 @@ function mockApi(options: {
         favorite: false,
         score: 9,
         startedAt: '2026-01-04T10:15:30Z',
-        completedAt: (options.movieStatus ?? 'completed') === 'completed' ? '2026-01-18T22:05:00Z' : null,
+        completedAt: (options.movieStatus ?? 'completed') === 'completed' ? completedFixtureAt : null,
         rewatches: 0,
       });
     }
@@ -1682,7 +1683,7 @@ function mockApi(options: {
         favorite: false,
         score: 8,
         startedAt: showStatus === 'completed' ? '2026-01-04T10:15:30Z' : null,
-        completedAt: showStatus === 'completed' ? '2026-01-18T22:05:00Z' : null,
+        completedAt: showStatus === 'completed' ? completedFixtureAt : null,
         rewatches: 0,
       });
     }
@@ -1922,6 +1923,22 @@ function expectLocalDate(value: string | null | undefined, year: number, month: 
   expect(date.getFullYear()).toBe(year);
   expect(date.getMonth() + 1).toBe(month);
   expect(date.getDate()).toBe(day);
+}
+
+function formatLocalDateInputValue(value: string) {
+  const date = new Date(value);
+  const year = String(date.getFullYear()).padStart(4, '0');
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function formatLocalDateDisplayValue(value: string) {
+  const date = new Date(value);
+  const year = String(date.getFullYear()).padStart(4, '0');
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${day}/${month}/${year}`;
 }
 
 function reviewPage() {
