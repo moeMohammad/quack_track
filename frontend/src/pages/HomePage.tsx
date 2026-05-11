@@ -5,6 +5,7 @@ import { Avatar } from '../components/Avatar';
 import { MarkdownContent } from '../components/MarkdownContent';
 import { MarkdownToolbar } from '../components/MarkdownToolbar';
 import { ActivityCard } from '../components/ActivityCard';
+import { useAutosizeTextarea } from '../components/useAutosizeTextarea';
 import { AnnouncementBanner } from '../announcements/AnnouncementBanner';
 import { useMe } from '../auth/queryHooks';
 import { useCreatePost, useInfiniteFeed } from '../feed/queryHooks';
@@ -374,6 +375,7 @@ function StatusComposer({ username, avatarUrl }: { username: string; avatarUrl: 
   const [error, setError] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const createPost = useCreatePost();
+  useAutosizeTextarea(textareaRef, draft);
 
   const handlePost = async () => {
     if (!draft.trim()) return;
@@ -405,6 +407,7 @@ function StatusComposer({ username, avatarUrl }: { username: string; avatarUrl: 
             width: '100%',
             minHeight: 40,
             resize: 'none',
+            overflowY: 'hidden',
             background: 'transparent',
             border: 'none',
             outline: 'none',

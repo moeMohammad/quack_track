@@ -81,6 +81,24 @@ describe('HomePage status composer', () => {
     expect(screen.getAllByAltText('duckfan')).toHaveLength(2);
   });
 
+  test('expands the status textarea as the draft grows', async () => {
+    mockHomeApi();
+
+    renderHomePage();
+
+    await screen.findByText('No activity from people you follow');
+
+    const textarea = screen.getByPlaceholderText('Write a status…') as HTMLTextAreaElement;
+    Object.defineProperty(textarea, 'scrollHeight', { configurable: true, value: 144 });
+
+    fireEvent.change(textarea, {
+      target: { value: 'A longer status draft\nthat wraps onto multiple lines\nand needs more room.' },
+    });
+
+    expect(textarea.style.height).toBe('144px');
+    expect(textarea.style.overflowY).toBe('hidden');
+  });
+
   test('updates infinite feed like counts immediately after liking a post', async () => {
     const user = userEvent.setup();
     mockHomeApi({

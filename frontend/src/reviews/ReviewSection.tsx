@@ -14,6 +14,7 @@ import { Avatar } from '../components/Avatar';
 import { MarkdownContent } from '../components/MarkdownContent';
 import { MarkdownToolbar } from '../components/MarkdownToolbar';
 import { UserRoleTag } from '../components/UserRoleTag';
+import { useAutosizeTextarea } from '../components/useAutosizeTextarea';
 import { ConfirmDialog } from '../moderation/ConfirmDialog';
 import { ReasonDialog } from '../moderation/ReasonDialog';
 import { ShareDialog } from '../moderation/ShareDialog';
@@ -177,6 +178,7 @@ function ReviewComposer({
   const [sentiment, setSentiment] = useState<ReviewSentiment | null>(existingReview?.sentiment ?? null);
   const [error, setError] = useState<string | null>(null);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  useAutosizeTextarea(textareaRef, body);
 
   const submit = async () => {
     if (!body.trim()) return;
@@ -214,7 +216,8 @@ function ReviewComposer({
         style={{
           width: '100%',
           minHeight: 84,
-          resize: 'vertical',
+          resize: 'none',
+          overflowY: 'hidden',
           background: 'transparent',
           color: 'var(--text)',
           border: 'none',
@@ -225,20 +228,6 @@ function ReviewComposer({
           lineHeight: 1.55,
         }}
       />
-
-      {body.trim() && (
-        <div
-          style={{
-            marginTop: 12,
-            padding: 12,
-            background: 'var(--bg-card)',
-            border: '1px solid var(--border-soft)',
-            borderRadius: 6,
-          }}
-        >
-          <MarkdownContent content={body} />
-        </div>
-      )}
 
       <div className="review-composer-footer">
         <div className="review-composer-tools">
@@ -279,6 +268,20 @@ function ReviewComposer({
           </button>
         </div>
       </div>
+
+      {body.trim() && (
+        <div
+          style={{
+            marginTop: 12,
+            padding: 12,
+            background: 'var(--bg-card)',
+            border: '1px solid var(--border-soft)',
+            borderRadius: 6,
+          }}
+        >
+          <MarkdownContent content={body} />
+        </div>
+      )}
       {deleteDialogOpen && (
         <ConfirmDialog
           title="Delete review"
