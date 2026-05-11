@@ -349,6 +349,22 @@ describe('catalog routes', () => {
     ).toBe(true);
   });
 
+  test('movie media route links to the next movie under the user score', async () => {
+    mockApi({ authenticated: true, movieNextMovie: true });
+
+    renderAt('/media/movie/101');
+
+    expect(await screen.findByRole('heading', { name: 'The Quiet Hour' })).toBeInTheDocument();
+    const scoreLabel = await screen.findByText('Your score');
+    const scoreColumn = scoreLabel.parentElement;
+    expect(scoreColumn).not.toBeNull();
+
+    const nextMovieLink = within(scoreColumn as HTMLElement).getByRole('link', {
+      name: 'Next movie The Quiet Hour Returns',
+    });
+    expect(nextMovieLink).toHaveAttribute('href', '/movie/102-the-quiet-hour-returns');
+  });
+
   test('tv media route lets authenticated users rate the show itself with season one started fallback', async () => {
     mockApi({ authenticated: true });
 
@@ -780,6 +796,7 @@ function mockApi(options: {
   pendingRecommendations?: boolean;
   recommendations?: boolean;
   adminAnnouncements?: boolean;
+  movieNextMovie?: boolean;
 } = {}) {
   let collections = [
     {
@@ -1460,6 +1477,20 @@ function mockApi(options: {
         cast: [],
         tags: ['slow burn'],
         seasons: [],
+        nextMovie: options.movieNextMovie
+          ? {
+              id: 102,
+              mediaType: 'movie',
+              title: 'The Quiet Hour Returns',
+              releaseYear: 2025,
+              posterPath: '/quiet-returns.jpg',
+              backdropPath: '/quiet-returns-bg.jpg',
+              genreNames: ['Drama'],
+              rating10: 8.1,
+              communityScore100: 81,
+              voteCount: 500,
+            }
+          : null,
       });
     }
 

@@ -28,8 +28,68 @@ public record MediaDetailResponse(
         List<MediaSeasonResponse> seasons,
         String mediaVariant,
         String parentTitle,
-        MediaSeasonResponse specials
+        MediaSeasonResponse specials,
+        MediaSummaryResponse nextMovie
 ) {
+    public MediaDetailResponse(
+            Integer id,
+            String mediaType,
+            String title,
+            String originalTitle,
+            String overview,
+            String status,
+            List<String> genres,
+            Integer runtime,
+            Integer seasonCount,
+            Integer episodeCount,
+            String networkOrStudio,
+            String country,
+            String certification,
+            String posterPath,
+            String backdropPath,
+            Double rating10,
+            Integer communityScore100,
+            Integer voteCount,
+            Double communityRating10,
+            Long communityRatingCount,
+            List<MediaCastResponse> cast,
+            List<String> tags,
+            List<MediaSeasonResponse> seasons,
+            String mediaVariant,
+            String parentTitle,
+            MediaSeasonResponse specials
+    ) {
+        this(
+                id,
+                mediaType,
+                title,
+                originalTitle,
+                overview,
+                status,
+                genres,
+                runtime,
+                seasonCount,
+                episodeCount,
+                networkOrStudio,
+                country,
+                certification,
+                posterPath,
+                backdropPath,
+                rating10,
+                communityScore100,
+                voteCount,
+                communityRating10,
+                communityRatingCount,
+                cast,
+                tags,
+                seasons,
+                mediaVariant,
+                parentTitle,
+                specials,
+                null
+        );
+    }
+
     public MediaDetailResponse(
             Integer id,
             String mediaType,
@@ -80,6 +140,7 @@ public record MediaDetailResponse(
                 tags,
                 seasons,
                 "main",
+                null,
                 null,
                 null
         );

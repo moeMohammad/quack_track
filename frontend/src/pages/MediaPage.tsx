@@ -33,7 +33,7 @@ import type { MediaType, MediaVariant } from '../types';
 import { isEndOfSeasonEpisode } from '../catalog/episodeTypes';
 import { CollectionPickerDialog } from '../collections/CollectionPickerDialog';
 import { ShareDialog } from '../moderation/ShareDialog';
-import { buildMediaHrefFromTmdb, buildSpecialsHref, buildTvEpisodeHref, parseIdSlug } from '../routing/seoUrls';
+import { buildMediaHref, buildMediaHrefFromTmdb, buildSpecialsHref, buildTvEpisodeHref, parseIdSlug } from '../routing/seoUrls';
 import { JsonLd } from '../seo/JsonLdScript';
 import { buildBreadcrumbJsonLd, buildMediaJsonLd } from '../seo/jsonLd';
 import { Seo } from '../seo/Seo';
@@ -635,6 +635,36 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
                   <div>
                     <StatLabel>{isTv ? 'Show score' : 'Your score'}</StatLabel>
                     <StarInput value={showScore} onChange={handleShowScoreChange} />
+                    {!isTv && detail.nextMovie && (
+                      <Link
+                        to={buildMediaHref(detail.nextMovie)}
+                        aria-label={`Next movie ${detail.nextMovie.title}`}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 8,
+                          marginTop: 10,
+                          maxWidth: '100%',
+                          color: 'var(--text)',
+                          textDecoration: 'none',
+                          fontSize: 13,
+                        }}
+                      >
+                        <span style={{ color: 'var(--text-mute)' }}>Next movie</span>
+                        <span
+                          style={{
+                            color: 'var(--accent)',
+                            fontWeight: 600,
+                            minWidth: 0,
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {detail.nextMovie.title}
+                        </span>
+                      </Link>
+                    )}
                   </div>
                   <div>
                     <StatLabel>{isTv ? 'Started' : 'Watched at'}</StatLabel>
