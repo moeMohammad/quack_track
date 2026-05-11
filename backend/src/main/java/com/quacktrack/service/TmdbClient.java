@@ -70,6 +70,11 @@ public class TmdbClient implements TmdbGateway {
     }
 
     @Override
+    public JsonNode getCollectionDetail(int collectionId) {
+        return get("/collection/" + collectionId, baseParams(null));
+    }
+
+    @Override
     public JsonNode getSeasonDetail(int tmdbId, int seasonNumber) {
         return get("/tv/" + tmdbId + "/season/" + seasonNumber, baseParams(null));
     }

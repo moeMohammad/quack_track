@@ -12,6 +12,8 @@ public interface TmdbGateway {
 
     JsonNode getMediaDetail(String mediaType, int tmdbId);
 
+    JsonNode getCollectionDetail(int collectionId);
+
     JsonNode getSeasonDetail(int tmdbId, int seasonNumber);
 
     JsonNode getPersonDetail(int personId);

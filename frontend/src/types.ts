@@ -85,6 +85,7 @@ export interface MediaDetail extends MediaSummary {
   tags: string[];
   seasons: MediaSeason[];
   specials?: MediaSpecialsSummary | null;
+  nextMovie?: MediaSummary | null;
 }
 
 export interface SeasonEpisode {

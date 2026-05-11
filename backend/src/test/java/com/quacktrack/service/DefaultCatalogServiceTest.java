@@ -305,6 +305,88 @@ class DefaultCatalogServiceTest {
     }
 
     @Test
+    void movieDetailMapsNextLaterMovieFromCollection() throws Exception {
+        StubTmdbGateway gateway = new StubTmdbGateway(objectMapper)
+                .withMovieDetail("""
+                        {
+                          "id": 101,
+                          "title": "The Quiet Hour",
+                          "original_title": "The Quiet Hour",
+                          "status": "Released",
+                          "release_date": "2024-03-01",
+                          "genres": [{ "id": 18, "name": "Drama" }],
+                          "runtime": 104,
+                          "vote_average": 7.8,
+                          "vote_count": 900,
+                          "belongs_to_collection": {
+                            "id": 55,
+                            "name": "The Quiet Hour Collection"
+                          }
+                        }
+                        """)
+                .withCollectionDetail("""
+                        {
+                          "id": 55,
+                          "name": "The Quiet Hour Collection",
+                          "parts": [
+                            {
+                              "id": 100,
+                              "title": "The Earlier Hour",
+                              "release_date": "2022-02-01",
+                              "poster_path": "/earlier.jpg",
+                              "backdrop_path": "/earlier-bg.jpg",
+                              "vote_average": 7.1,
+                              "vote_count": 300
+                            },
+                            {
+                              "id": 101,
+                              "title": "The Quiet Hour",
+                              "release_date": "2024-03-01",
+                              "poster_path": "/quiet.jpg",
+                              "backdrop_path": "/quiet-bg.jpg",
+                              "vote_average": 7.8,
+                              "vote_count": 900
+                            },
+                            {
+                              "id": 102,
+                              "title": "The Quiet Hour Returns",
+                              "release_date": "2025-06-13",
+                              "poster_path": "/quiet-returns.jpg",
+                              "backdrop_path": "/quiet-returns-bg.jpg",
+                              "vote_average": 8.1,
+                              "vote_count": 500
+                            },
+                            {
+                              "id": 103,
+                              "title": "The Loud Hour",
+                              "release_date": "2027-09-10",
+                              "poster_path": "/loud.jpg",
+                              "backdrop_path": "/loud-bg.jpg",
+                              "vote_average": 6.8,
+                              "vote_count": 200
+                            }
+                          ]
+                        }
+                        """);
+
+        DefaultCatalogService service = new DefaultCatalogService(
+                gateway,
+                objectMapper,
+                mock(MediaRepository.class),
+                mock(CommunityRatingRepository.class)
+        );
+
+        MediaDetailResponse movie = service.getMediaDetail("movie", 101);
+
+        assertNotNull(movie.nextMovie());
+        assertEquals(102, movie.nextMovie().id());
+        assertEquals("movie", movie.nextMovie().mediaType());
+        assertEquals("The Quiet Hour Returns", movie.nextMovie().title());
+        assertEquals(2025, movie.nextMovie().releaseYear());
+        assertEquals("/quiet-returns.jpg", movie.nextMovie().posterPath());
+    }
+
+    @Test
     void tvDetailMappingExposesSpecialsSeparatelyFromNormalSeasons() throws Exception {
         StubTmdbGateway gateway = new StubTmdbGateway(objectMapper)
                 .withTvDetail("""
@@ -448,6 +530,7 @@ class DefaultCatalogServiceTest {
         private JsonNode discover;
         private JsonNode movieDetail;
         private JsonNode tvDetail;
+        private JsonNode collectionDetail;
         private JsonNode season;
         private JsonNode person;
         private JsonNode movieGenres;
@@ -479,6 +562,11 @@ class DefaultCatalogServiceTest {
 
         private StubTmdbGateway withTvDetail(String value) throws Exception {
             this.tvDetail = objectMapper.readTree(value);
+            return this;
+        }
+
+        private StubTmdbGateway withCollectionDetail(String value) throws Exception {
+            this.collectionDetail = objectMapper.readTree(value);
             return this;
         }
 
@@ -515,6 +603,11 @@ class DefaultCatalogServiceTest {
         @Override
         public JsonNode getMediaDetail(String mediaType, int tmdbId) {
             return "movie".equals(mediaType) ? movieDetail : tvDetail;
+        }
+
+        @Override
+        public JsonNode getCollectionDetail(int collectionId) {
+            return collectionDetail;
         }
 
         @Override

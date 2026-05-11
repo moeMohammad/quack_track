@@ -17,6 +17,8 @@ import com.quacktrack.entity.enums.MediaKind;
 import com.quacktrack.entity.enums.MediaVariant;
 import com.quacktrack.repository.CommunityRatingRepository;
 import com.quacktrack.repository.MediaRepository;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -125,6 +127,7 @@ public class DefaultCatalogService implements CatalogService {
         MediaSeasonResponse specials = "tv".equals(mediaType)
                 ? seasonByNumber(root.path("seasons"), 0, CommunityRatingRepository.RatingStats.empty())
                 : null;
+        MediaSummaryResponse nextMovie = "movie".equals(mediaType) ? nextLaterMovie(root) : null;
         return new MediaDetailResponse(
                 intValue(root, "id"),
                 mediaType,
@@ -151,7 +154,8 @@ public class DefaultCatalogService implements CatalogService {
                 normalSeasons,
                 "main",
                 null,
-                specials
+                specials,
+                nextMovie
         );
     }
 
@@ -207,6 +211,7 @@ public class DefaultCatalogService implements CatalogService {
                 List.of(specialSeason),
                 "specials",
                 parentTitle,
+                null,
                 null
         );
     }
@@ -427,6 +432,61 @@ public class DefaultCatalogService implements CatalogService {
         return null;
     }
 
+    private MediaSummaryResponse nextLaterMovie(JsonNode movieRoot) {
+        int currentMovieId = intValue(movieRoot, "id");
+        int collectionId = intValue(movieRoot.path("belongs_to_collection"), "id");
+        LocalDate currentReleaseDate = releaseDate(movieRoot, "movie");
+        if (currentMovieId <= 0 || collectionId <= 0 || currentReleaseDate == null) {
+            return null;
+        }
+
+        JsonNode collectionRoot;
+        try {
+            collectionRoot = tmdbGateway.getCollectionDetail(collectionId);
+        } catch (RuntimeException exception) {
+            return null;
+        }
+
+        JsonNode parts = collectionRoot == null ? null : collectionRoot.path("parts");
+        if (parts == null || !parts.isArray()) {
+            return null;
+        }
+
+        JsonNode next = null;
+        LocalDate nextReleaseDate = null;
+        for (JsonNode part : parts) {
+            int partId = intValue(part, "id");
+            if (partId <= 0 || partId == currentMovieId) {
+                continue;
+            }
+            LocalDate partReleaseDate = releaseDate(part, "movie");
+            if (partReleaseDate == null || !partReleaseDate.isAfter(currentReleaseDate)) {
+                continue;
+            }
+            if (nextReleaseDate == null || partReleaseDate.isBefore(nextReleaseDate)) {
+                next = part;
+                nextReleaseDate = partReleaseDate;
+            }
+        }
+
+        if (next == null) {
+            return null;
+        }
+
+        return new MediaSummaryResponse(
+                intValue(next, "id"),
+                "movie",
+                mediaTitle(next, "movie"),
+                nextReleaseDate.getYear(),
+                text(next, "poster_path"),
+                text(next, "backdrop_path"),
+                List.of(),
+                rating10(next),
+                communityScore100(next),
+                intValue(next, "vote_count")
+        );
+    }
+
     private String certification(JsonNode root, String mediaType) {
         if ("movie".equals(mediaType)) {
             JsonNode results = root.path("release_dates").path("results");
@@ -471,6 +531,18 @@ public class DefaultCatalogService implements CatalogService {
             return null;
         }
         return Integer.parseInt(rawDate.substring(0, 4));
+    }
+
+    private LocalDate releaseDate(JsonNode node, String mediaType) {
+        String rawDate = "movie".equals(mediaType) ? text(node, "release_date") : text(node, "first_air_date");
+        if (rawDate == null || rawDate.isBlank()) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(rawDate);
+        } catch (DateTimeParseException exception) {
+            return null;
+        }
     }
 
     private Double rating10(JsonNode node) {
