@@ -50,6 +50,12 @@ public class SeasonProgressEntity {
     @Column(name = "last_watched_at")
     private OffsetDateTime lastWatchedAt;
 
+    @Column(name = "started_at_override")
+    private OffsetDateTime startedAtOverride;
+
+    @Column(name = "completed_at_override")
+    private OffsetDateTime completedAtOverride;
+
     @Enumerated(EnumType.STRING)
     @JdbcTypeCode(SqlTypes.NAMED_ENUM)
     @Column(name = "status", columnDefinition = "library_status")
@@ -102,6 +108,10 @@ public class SeasonProgressEntity {
     public void setFirstWatchedAt(OffsetDateTime firstWatchedAt) { this.firstWatchedAt = firstWatchedAt; }
     public OffsetDateTime getLastWatchedAt() { return lastWatchedAt; }
     public void setLastWatchedAt(OffsetDateTime lastWatchedAt) { this.lastWatchedAt = lastWatchedAt; }
+    public OffsetDateTime getStartedAtOverride() { return startedAtOverride; }
+    public void setStartedAtOverride(OffsetDateTime startedAtOverride) { this.startedAtOverride = startedAtOverride; }
+    public OffsetDateTime getCompletedAtOverride() { return completedAtOverride; }
+    public void setCompletedAtOverride(OffsetDateTime completedAtOverride) { this.completedAtOverride = completedAtOverride; }
     public LibraryStatus getStatus() { return status; }
     public void setStatus(LibraryStatus status) { this.status = status; }
     public BigDecimal getScore() { return score; }

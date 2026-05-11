@@ -371,6 +371,158 @@ class LibraryServiceTest {
     }
 
     @Test
+    void completedMovieWatchedDateCanBeUpdatedThroughCompletedAt() {
+        MediaCatalogService mediaCatalogService = mock(MediaCatalogService.class);
+        MediaRepository mediaRepository = mock(MediaRepository.class);
+        LibraryEntryRepository libraryEntryRepository = mock(LibraryEntryRepository.class);
+        EpisodeProgressRepository episodeProgressRepository = mock(EpisodeProgressRepository.class);
+        SeasonProgressRepository seasonProgressRepository = mock(SeasonProgressRepository.class);
+        ActivityPostService activityPostService = mock(ActivityPostService.class);
+        CatalogService catalogService = mock(CatalogService.class);
+        TmdbGateway tmdbGateway = mock(TmdbGateway.class);
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+
+        LibraryService service = new LibraryService(
+                mediaCatalogService,
+                mediaRepository,
+                libraryEntryRepository,
+                episodeProgressRepository,
+                seasonProgressRepository,
+                activityPostService,
+                catalogService,
+                tmdbGateway,
+                jdbcTemplate
+        );
+
+        UUID userId = UUID.randomUUID();
+        UUID mediaId = UUID.randomUUID();
+        MediaEntity media = new MediaEntity(MediaKind.movie, 101, "The Quiet Hour");
+        ReflectionTestUtils.setField(media, "id", mediaId);
+        LibraryEntryEntity entry = new LibraryEntryEntity(userId, mediaId, LibraryStatus.completed);
+        entry.setStartedAt(OffsetDateTime.parse("2026-01-04T10:15:30Z"));
+        entry.setCompletedAt(OffsetDateTime.parse("2026-01-18T22:05:00Z"));
+
+        when(mediaCatalogService.resolveOrCreate(MediaKind.movie, 101)).thenReturn(media);
+        when(libraryEntryRepository.findByUserIdAndMediaId(userId, mediaId)).thenReturn(Optional.of(entry));
+        when(libraryEntryRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+        var response = service.upsertLibraryItem(
+                userId,
+                "movie",
+                101,
+                new LibraryItemRequest(null, null, null, "2026-01-10T00:00:00Z", null)
+        );
+
+        assertEquals("completed", response.status());
+        assertEquals("2026-01-10T00:00Z", response.completedAt());
+        assertEquals(OffsetDateTime.parse("2026-01-10T00:00:00Z"), entry.getCompletedAt());
+    }
+
+    @Test
+    void completedShowCompletionBeforeStartClampsStartedDate() {
+        MediaCatalogService mediaCatalogService = mock(MediaCatalogService.class);
+        MediaRepository mediaRepository = mock(MediaRepository.class);
+        LibraryEntryRepository libraryEntryRepository = mock(LibraryEntryRepository.class);
+        EpisodeProgressRepository episodeProgressRepository = mock(EpisodeProgressRepository.class);
+        SeasonProgressRepository seasonProgressRepository = mock(SeasonProgressRepository.class);
+        ActivityPostService activityPostService = mock(ActivityPostService.class);
+        CatalogService catalogService = mock(CatalogService.class);
+        TmdbGateway tmdbGateway = mock(TmdbGateway.class);
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+
+        LibraryService service = new LibraryService(
+                mediaCatalogService,
+                mediaRepository,
+                libraryEntryRepository,
+                episodeProgressRepository,
+                seasonProgressRepository,
+                activityPostService,
+                catalogService,
+                tmdbGateway,
+                jdbcTemplate
+        );
+
+        UUID userId = UUID.randomUUID();
+        UUID mediaId = UUID.randomUUID();
+        MediaEntity media = new MediaEntity(MediaKind.tv, 202, "Northwind");
+        ReflectionTestUtils.setField(media, "id", mediaId);
+        LibraryEntryEntity entry = new LibraryEntryEntity(userId, mediaId, LibraryStatus.completed);
+        entry.setStartedAt(OffsetDateTime.parse("2026-02-01T09:00:00Z"));
+        entry.setCompletedAt(OffsetDateTime.parse("2026-02-10T09:00:00Z"));
+
+        when(mediaCatalogService.resolveOrCreate(MediaKind.tv, 202)).thenReturn(media);
+        when(libraryEntryRepository.findByUserIdAndMediaId(userId, mediaId)).thenReturn(Optional.of(entry));
+        when(libraryEntryRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(catalogService.getMediaDetail("tv", 202)).thenReturn(mediaDetail(
+                "tv",
+                "Northwind",
+                "Ended",
+                LocalDate.now().minusDays(1).toString(),
+                List.of()
+        ));
+
+        var response = service.upsertLibraryItem(
+                userId,
+                "tv",
+                202,
+                new LibraryItemRequest(null, null, null, "2026-01-10T00:00:00Z", null)
+        );
+
+        assertEquals("completed", response.status());
+        assertEquals("2026-01-10T00:00Z", response.startedAt());
+        assertEquals("2026-01-10T00:00Z", response.completedAt());
+        assertEquals(OffsetDateTime.parse("2026-01-10T00:00:00Z"), entry.getStartedAt());
+        assertEquals(OffsetDateTime.parse("2026-01-10T00:00:00Z"), entry.getCompletedAt());
+    }
+
+    @Test
+    void nonCompletedLibraryEntryIgnoresCompletedAt() {
+        MediaCatalogService mediaCatalogService = mock(MediaCatalogService.class);
+        MediaRepository mediaRepository = mock(MediaRepository.class);
+        LibraryEntryRepository libraryEntryRepository = mock(LibraryEntryRepository.class);
+        EpisodeProgressRepository episodeProgressRepository = mock(EpisodeProgressRepository.class);
+        SeasonProgressRepository seasonProgressRepository = mock(SeasonProgressRepository.class);
+        ActivityPostService activityPostService = mock(ActivityPostService.class);
+        CatalogService catalogService = mock(CatalogService.class);
+        TmdbGateway tmdbGateway = mock(TmdbGateway.class);
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+
+        LibraryService service = new LibraryService(
+                mediaCatalogService,
+                mediaRepository,
+                libraryEntryRepository,
+                episodeProgressRepository,
+                seasonProgressRepository,
+                activityPostService,
+                catalogService,
+                tmdbGateway,
+                jdbcTemplate
+        );
+
+        UUID userId = UUID.randomUUID();
+        UUID mediaId = UUID.randomUUID();
+        MediaEntity media = new MediaEntity(MediaKind.tv, 202, "Northwind");
+        ReflectionTestUtils.setField(media, "id", mediaId);
+        LibraryEntryEntity entry = new LibraryEntryEntity(userId, mediaId, LibraryStatus.watching);
+        entry.setStartedAt(OffsetDateTime.parse("2026-02-01T09:00:00Z"));
+
+        when(mediaCatalogService.resolveOrCreate(MediaKind.tv, 202)).thenReturn(media);
+        when(libraryEntryRepository.findByUserIdAndMediaId(userId, mediaId)).thenReturn(Optional.of(entry));
+        when(libraryEntryRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+        var response = service.upsertLibraryItem(
+                userId,
+                "tv",
+                202,
+                new LibraryItemRequest(null, null, null, "2026-01-10T00:00:00Z", null)
+        );
+
+        assertEquals("watching", response.status());
+        assertNull(response.completedAt());
+        assertNull(entry.getCompletedAt());
+    }
+
+    @Test
     void listForUserIncludesSeasonStartAndFinishDates() {
         MediaCatalogService mediaCatalogService = mock(MediaCatalogService.class);
         MediaRepository mediaRepository = mock(MediaRepository.class);
@@ -424,6 +576,283 @@ class LibraryServiceTest {
         var seasonSummary = response.getFirst().seasons().getFirst();
         assertEquals("2026-01-04T10:15:30Z", seasonSummary.startedAt());
         assertEquals("2026-01-18T22:05Z", seasonSummary.completedAt());
+    }
+
+    @Test
+    void getSeasonEntryIncludesCompletedAt() {
+        MediaCatalogService mediaCatalogService = mock(MediaCatalogService.class);
+        MediaRepository mediaRepository = mock(MediaRepository.class);
+        LibraryEntryRepository libraryEntryRepository = mock(LibraryEntryRepository.class);
+        EpisodeProgressRepository episodeProgressRepository = mock(EpisodeProgressRepository.class);
+        SeasonProgressRepository seasonProgressRepository = mock(SeasonProgressRepository.class);
+        ActivityPostService activityPostService = mock(ActivityPostService.class);
+        CatalogService catalogService = mock(CatalogService.class);
+        TmdbGateway tmdbGateway = mock(TmdbGateway.class);
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+
+        LibraryService service = new LibraryService(
+                mediaCatalogService,
+                mediaRepository,
+                libraryEntryRepository,
+                episodeProgressRepository,
+                seasonProgressRepository,
+                activityPostService,
+                catalogService,
+                tmdbGateway,
+                jdbcTemplate
+        );
+
+        UUID userId = UUID.randomUUID();
+        UUID mediaId = UUID.randomUUID();
+        UUID entryId = UUID.randomUUID();
+        MediaEntity media = new MediaEntity(MediaKind.tv, 202, "Northwind");
+        ReflectionTestUtils.setField(media, "id", mediaId);
+        LibraryEntryEntity entry = new LibraryEntryEntity(userId, mediaId, LibraryStatus.completed);
+        ReflectionTestUtils.setField(entry, "id", entryId);
+        SeasonProgressEntity season = new SeasonProgressEntity(entryId, 1);
+        season.setStatus(LibraryStatus.completed);
+        season.setCompleted(true);
+        season.setFirstWatchedAt(OffsetDateTime.parse("2026-01-04T10:15:30Z"));
+        season.setLastWatchedAt(OffsetDateTime.parse("2026-01-18T22:05:00Z"));
+
+        when(mediaRepository.findByMediaTypeAndTmdbId(MediaKind.tv, 202)).thenReturn(Optional.of(media));
+        when(libraryEntryRepository.findByUserIdAndMediaId(userId, mediaId)).thenReturn(Optional.of(entry));
+        when(seasonProgressRepository.findByLibraryEntryIdAndSeasonNumber(entryId, 1))
+                .thenReturn(Optional.of(season));
+
+        var response = service.getSeasonEntry(userId, "tv", 202, 1);
+
+        assertEquals("2026-01-04T10:15:30Z", response.startedAt());
+        assertEquals("2026-01-18T22:05Z", response.completedAt());
+    }
+
+    @Test
+    void watchingSeasonStartedDateWritesOverride() {
+        MediaCatalogService mediaCatalogService = mock(MediaCatalogService.class);
+        MediaRepository mediaRepository = mock(MediaRepository.class);
+        LibraryEntryRepository libraryEntryRepository = mock(LibraryEntryRepository.class);
+        EpisodeProgressRepository episodeProgressRepository = mock(EpisodeProgressRepository.class);
+        SeasonProgressRepository seasonProgressRepository = mock(SeasonProgressRepository.class);
+        ActivityPostService activityPostService = mock(ActivityPostService.class);
+        CatalogService catalogService = mock(CatalogService.class);
+        TmdbGateway tmdbGateway = mock(TmdbGateway.class);
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+
+        LibraryService service = new LibraryService(
+                mediaCatalogService,
+                mediaRepository,
+                libraryEntryRepository,
+                episodeProgressRepository,
+                seasonProgressRepository,
+                activityPostService,
+                catalogService,
+                tmdbGateway,
+                jdbcTemplate
+        );
+
+        UUID userId = UUID.randomUUID();
+        UUID mediaId = UUID.randomUUID();
+        UUID entryId = UUID.randomUUID();
+        MediaEntity media = new MediaEntity(MediaKind.tv, 202, "Northwind");
+        ReflectionTestUtils.setField(media, "id", mediaId);
+        LibraryEntryEntity entry = new LibraryEntryEntity(userId, mediaId, LibraryStatus.watching);
+        ReflectionTestUtils.setField(entry, "id", entryId);
+        SeasonProgressEntity season = new SeasonProgressEntity(entryId, 1);
+        season.setStatus(LibraryStatus.watching);
+
+        when(mediaCatalogService.resolveOrCreate(MediaKind.tv, 202)).thenReturn(media);
+        when(libraryEntryRepository.findByUserIdAndMediaId(userId, mediaId)).thenReturn(Optional.of(entry));
+        when(seasonProgressRepository.findByLibraryEntryIdAndSeasonNumber(entryId, 1))
+                .thenReturn(Optional.of(season));
+        when(seasonProgressRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(libraryEntryRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+        var response = service.upsertSeasonEntry(
+                userId,
+                "tv",
+                202,
+                1,
+                new SeasonEntryRequest(null, null, null, "2026-01-04T00:00:00Z", null)
+        );
+
+        assertEquals("2026-01-04T00:00Z", response.startedAt());
+        assertEquals(OffsetDateTime.parse("2026-01-04T00:00:00Z"), season.getStartedAtOverride());
+        assertNull(season.getCompletedAtOverride());
+    }
+
+    @Test
+    void completedSeasonCompletedDateWritesOverride() {
+        MediaCatalogService mediaCatalogService = mock(MediaCatalogService.class);
+        MediaRepository mediaRepository = mock(MediaRepository.class);
+        LibraryEntryRepository libraryEntryRepository = mock(LibraryEntryRepository.class);
+        EpisodeProgressRepository episodeProgressRepository = mock(EpisodeProgressRepository.class);
+        SeasonProgressRepository seasonProgressRepository = mock(SeasonProgressRepository.class);
+        ActivityPostService activityPostService = mock(ActivityPostService.class);
+        CatalogService catalogService = mock(CatalogService.class);
+        TmdbGateway tmdbGateway = mock(TmdbGateway.class);
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+
+        LibraryService service = new LibraryService(
+                mediaCatalogService,
+                mediaRepository,
+                libraryEntryRepository,
+                episodeProgressRepository,
+                seasonProgressRepository,
+                activityPostService,
+                catalogService,
+                tmdbGateway,
+                jdbcTemplate
+        );
+
+        UUID userId = UUID.randomUUID();
+        UUID mediaId = UUID.randomUUID();
+        UUID entryId = UUID.randomUUID();
+        MediaEntity media = new MediaEntity(MediaKind.tv, 202, "Northwind");
+        ReflectionTestUtils.setField(media, "id", mediaId);
+        LibraryEntryEntity entry = new LibraryEntryEntity(userId, mediaId, LibraryStatus.watching);
+        ReflectionTestUtils.setField(entry, "id", entryId);
+        SeasonProgressEntity season = new SeasonProgressEntity(entryId, 1);
+        season.setStatus(LibraryStatus.completed);
+        season.setCompleted(true);
+        season.setFirstWatchedAt(OffsetDateTime.parse("2026-01-04T00:00:00Z"));
+        season.setLastWatchedAt(OffsetDateTime.parse("2026-01-18T00:00:00Z"));
+
+        when(mediaCatalogService.resolveOrCreate(MediaKind.tv, 202)).thenReturn(media);
+        when(libraryEntryRepository.findByUserIdAndMediaId(userId, mediaId)).thenReturn(Optional.of(entry));
+        when(seasonProgressRepository.findByLibraryEntryIdAndSeasonNumber(entryId, 1))
+                .thenReturn(Optional.of(season));
+        when(seasonProgressRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(libraryEntryRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(catalogService.getSeasonEpisodes("tv", 202, 1)).thenReturn(List.of(
+                new SeasonEpisodeResponse(101, 1, "Pilot", LocalDate.now().minusDays(2).toString(), 52, 7.4, null)
+        ));
+
+        var response = service.upsertSeasonEntry(
+                userId,
+                "tv",
+                202,
+                1,
+                new SeasonEntryRequest(null, null, null, null, "2026-01-10T00:00:00Z")
+        );
+
+        assertEquals("2026-01-10T00:00Z", response.completedAt());
+        assertEquals(OffsetDateTime.parse("2026-01-10T00:00:00Z"), season.getCompletedAtOverride());
+    }
+
+    @Test
+    void completedSeasonCompletionBeforeStartClampsStartedOverride() {
+        MediaCatalogService mediaCatalogService = mock(MediaCatalogService.class);
+        MediaRepository mediaRepository = mock(MediaRepository.class);
+        LibraryEntryRepository libraryEntryRepository = mock(LibraryEntryRepository.class);
+        EpisodeProgressRepository episodeProgressRepository = mock(EpisodeProgressRepository.class);
+        SeasonProgressRepository seasonProgressRepository = mock(SeasonProgressRepository.class);
+        ActivityPostService activityPostService = mock(ActivityPostService.class);
+        CatalogService catalogService = mock(CatalogService.class);
+        TmdbGateway tmdbGateway = mock(TmdbGateway.class);
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+
+        LibraryService service = new LibraryService(
+                mediaCatalogService,
+                mediaRepository,
+                libraryEntryRepository,
+                episodeProgressRepository,
+                seasonProgressRepository,
+                activityPostService,
+                catalogService,
+                tmdbGateway,
+                jdbcTemplate
+        );
+
+        UUID userId = UUID.randomUUID();
+        UUID mediaId = UUID.randomUUID();
+        UUID entryId = UUID.randomUUID();
+        MediaEntity media = new MediaEntity(MediaKind.tv, 202, "Northwind");
+        ReflectionTestUtils.setField(media, "id", mediaId);
+        LibraryEntryEntity entry = new LibraryEntryEntity(userId, mediaId, LibraryStatus.watching);
+        ReflectionTestUtils.setField(entry, "id", entryId);
+        SeasonProgressEntity season = new SeasonProgressEntity(entryId, 1);
+        season.setStatus(LibraryStatus.completed);
+        season.setCompleted(true);
+        season.setStartedAtOverride(OffsetDateTime.parse("2026-02-01T00:00:00Z"));
+        season.setCompletedAtOverride(OffsetDateTime.parse("2026-02-10T00:00:00Z"));
+
+        when(mediaCatalogService.resolveOrCreate(MediaKind.tv, 202)).thenReturn(media);
+        when(libraryEntryRepository.findByUserIdAndMediaId(userId, mediaId)).thenReturn(Optional.of(entry));
+        when(seasonProgressRepository.findByLibraryEntryIdAndSeasonNumber(entryId, 1))
+                .thenReturn(Optional.of(season));
+        when(seasonProgressRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(libraryEntryRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(catalogService.getSeasonEpisodes("tv", 202, 1)).thenReturn(List.of());
+
+        var response = service.upsertSeasonEntry(
+                userId,
+                "tv",
+                202,
+                1,
+                new SeasonEntryRequest(null, null, null, null, "2026-01-10T00:00:00Z")
+        );
+
+        assertEquals("2026-01-10T00:00Z", response.startedAt());
+        assertEquals("2026-01-10T00:00Z", response.completedAt());
+        assertEquals(OffsetDateTime.parse("2026-01-10T00:00:00Z"), season.getStartedAtOverride());
+        assertEquals(OffsetDateTime.parse("2026-01-10T00:00:00Z"), season.getCompletedAtOverride());
+    }
+
+    @Test
+    void movingSeasonAwayFromCompletedClearsCompletedOverride() {
+        MediaCatalogService mediaCatalogService = mock(MediaCatalogService.class);
+        MediaRepository mediaRepository = mock(MediaRepository.class);
+        LibraryEntryRepository libraryEntryRepository = mock(LibraryEntryRepository.class);
+        EpisodeProgressRepository episodeProgressRepository = mock(EpisodeProgressRepository.class);
+        SeasonProgressRepository seasonProgressRepository = mock(SeasonProgressRepository.class);
+        ActivityPostService activityPostService = mock(ActivityPostService.class);
+        CatalogService catalogService = mock(CatalogService.class);
+        TmdbGateway tmdbGateway = mock(TmdbGateway.class);
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+
+        LibraryService service = new LibraryService(
+                mediaCatalogService,
+                mediaRepository,
+                libraryEntryRepository,
+                episodeProgressRepository,
+                seasonProgressRepository,
+                activityPostService,
+                catalogService,
+                tmdbGateway,
+                jdbcTemplate
+        );
+
+        UUID userId = UUID.randomUUID();
+        UUID mediaId = UUID.randomUUID();
+        UUID entryId = UUID.randomUUID();
+        MediaEntity media = new MediaEntity(MediaKind.tv, 202, "Northwind");
+        ReflectionTestUtils.setField(media, "id", mediaId);
+        LibraryEntryEntity entry = new LibraryEntryEntity(userId, mediaId, LibraryStatus.completed);
+        ReflectionTestUtils.setField(entry, "id", entryId);
+        SeasonProgressEntity season = new SeasonProgressEntity(entryId, 1);
+        season.setStatus(LibraryStatus.completed);
+        season.setCompleted(true);
+        season.setStartedAtOverride(OffsetDateTime.parse("2026-01-04T00:00:00Z"));
+        season.setCompletedAtOverride(OffsetDateTime.parse("2026-01-18T00:00:00Z"));
+
+        when(mediaCatalogService.resolveOrCreate(MediaKind.tv, 202)).thenReturn(media);
+        when(libraryEntryRepository.findByUserIdAndMediaId(userId, mediaId)).thenReturn(Optional.of(entry));
+        when(seasonProgressRepository.findByLibraryEntryIdAndSeasonNumber(entryId, 1))
+                .thenReturn(Optional.of(season));
+        when(seasonProgressRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(libraryEntryRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+        var response = service.upsertSeasonEntry(
+                userId,
+                "tv",
+                202,
+                1,
+                new SeasonEntryRequest("watching", null, null)
+        );
+
+        assertEquals("watching", response.status());
+        assertNull(response.completedAt());
+        assertNull(season.getCompletedAtOverride());
     }
 
     @Test

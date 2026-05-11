@@ -19,6 +19,7 @@ export interface LibraryItemInput {
   status?: LibraryStatus | null;
   score?: number | null;
   startedAt?: string | null;
+  completedAt?: string | null;
   rewatches?: number;
 }
 
@@ -130,6 +131,7 @@ export interface SeasonEntry {
   totalEpisodeCount: number | null;
   isCompleted: boolean;
   startedAt: string | null;
+  completedAt: string | null;
   rewatches: number;
 }
 
@@ -137,6 +139,8 @@ export interface SeasonEntryInput {
   status?: LibraryStatus | null;
   score?: number | null;
   rewatches?: number;
+  startedAt?: string | null;
+  completedAt?: string | null;
 }
 
 export interface LibrarySeasonSummary {

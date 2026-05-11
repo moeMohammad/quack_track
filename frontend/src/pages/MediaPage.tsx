@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMediaDetail, useSeasonEpisodes, useSpecialsDetail } from '../catalog/queryHooks';
 import {
@@ -90,14 +90,53 @@ type SeasonSelection = {
 };
 
 function formatStartedDate(value: string | null | undefined): string {
-  if (!value) return '—';
+  if (!value) return '-';
   const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '—';
+  if (Number.isNaN(date.getTime())) return '-';
   return date.toLocaleDateString(undefined, {
     year: 'numeric',
     month: 'short',
     day: 'numeric',
   });
+}
+
+function formatDateInputValue(value: string | null | undefined): string {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  const year = String(date.getFullYear()).padStart(4, '0');
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function formatDateDisplayValue(value: string | null | undefined): string {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  const year = String(date.getFullYear()).padStart(4, '0');
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${day}/${month}/${year}`;
+}
+
+function dateInputValueToIso(value: string): string | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+  if (!match) return null;
+  const [, rawYear, rawMonth, rawDay] = match;
+  const year = Number(rawYear);
+  const month = Number(rawMonth);
+  const day = Number(rawDay);
+  const date = new Date(year, month - 1, day);
+  if (
+    Number.isNaN(date.getTime()) ||
+    date.getFullYear() !== year ||
+    date.getMonth() !== month - 1 ||
+    date.getDate() !== day
+  ) {
+    return null;
+  }
+  return date.toISOString();
 }
 
 interface MediaPageProps {
@@ -269,6 +308,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
   const seasonStatus = seasonEntry?.status ?? '';
   const seasonScore = seasonEntry?.score ?? 0;
   const seasonStartedAt = seasonEntry?.startedAt;
+  const seasonCompletedAt = seasonEntry?.completedAt;
   const seasonRewatches = seasonEntry?.rewatches ?? 0;
   const seasonEntryFullyWatched =
     seasonEntry?.totalEpisodeCount != null &&
@@ -284,11 +324,14 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
     seasonEntryFullyWatched ||
     episodeListFullyWatched,
   );
+  const seasonDateIsCompleted = Boolean(seasonEntry?.isCompleted || seasonEntry?.status === 'completed');
   const activeSeasonRewatch = rewatchQuery.data?.status === 'active';
   const rewatchSeasonCount = rewatchQuery.data?.seasonRewatches ?? seasonRewatches;
   const showStatus = libraryItem?.status ?? '';
   const showScore = libraryItem?.score ?? 0;
   const showStartedAt = libraryItem?.startedAt ?? seasonOneEntryQuery.data?.startedAt;
+  const showStartedDateEditable = Boolean(showStatus) && showStatus !== 'planning';
+  const showStartedStatValue = showStatus === 'planning' ? null : showStartedAt;
   const showCompletedAt = libraryItem?.completedAt;
   const showRewatches = libraryItem?.rewatches ?? 0;
   const isFavorite = libraryItem?.favorite ?? false;
@@ -327,6 +370,20 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
     upsertLibrary.mutate({ score: value });
   };
 
+  const handleShowStartedDateChange = (value: string) => {
+    if (!showStartedDateEditable) return;
+    const startedAt = dateInputValueToIso(value);
+    if (!startedAt) return;
+    upsertLibrary.mutate({ startedAt });
+  };
+
+  const handleShowCompletedDateChange = (value: string) => {
+    if (showStatus !== 'completed') return;
+    const completedAt = dateInputValueToIso(value);
+    if (!completedAt) return;
+    upsertLibrary.mutate({ completedAt });
+  };
+
   const handleLogMovieRewatch = () => {
     logMovieRewatch.mutate(undefined, {
       onError: (err) => {
@@ -353,6 +410,20 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
     if (!isTv || selectedSeason === null) return;
     if (seasonRatingDisabledReason) return;
     upsertSeason.mutate({ score: value });
+  };
+
+  const handleSeasonStartedDateChange = (value: string) => {
+    if (!isTv || selectedSeason === null) return;
+    const startedAt = dateInputValueToIso(value);
+    if (!startedAt) return;
+    upsertSeason.mutate({ startedAt });
+  };
+
+  const handleSeasonCompletedDateChange = (value: string) => {
+    if (!isTv || selectedSeason === null || !seasonDateIsCompleted) return;
+    const completedAt = dateInputValueToIso(value);
+    if (!completedAt) return;
+    upsertSeason.mutate({ completedAt });
   };
 
   const handleShare = () => {
@@ -731,12 +802,32 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
                       </Link>
                     )}
                   </div>
-                  <div>
-                    <StatLabel>{isTv ? 'Started' : 'Watched at'}</StatLabel>
-                    <div style={{ fontFamily: 'var(--font-mono)', fontSize: 14 }}>
-                      {formatStartedDate(isTv ? showStartedAt : showCompletedAt)}
-                    </div>
-                  </div>
+                  {isTv ? (
+                    <>
+                      <EditableDateStat
+                        label="Started"
+                        value={showStartedStatValue}
+                        editable={showStartedDateEditable}
+                        inputLabel="Show started date"
+                        onChange={handleShowStartedDateChange}
+                      />
+                      <EditableDateStat
+                        label="Completed"
+                        value={showCompletedAt}
+                        editable={showStatus === 'completed'}
+                        inputLabel="Show completed date"
+                        onChange={handleShowCompletedDateChange}
+                      />
+                    </>
+                  ) : (
+                    <EditableDateStat
+                      label="Watched at"
+                      value={showCompletedAt}
+                      editable={showStatus === 'completed'}
+                      inputLabel="Movie watched date"
+                      onChange={handleShowCompletedDateChange}
+                    />
+                  )}
                       <div>
                         <StatLabel>Total rewatches</StatLabel>
                         <div style={{ fontFamily: 'var(--font-mono)', fontSize: 14 }}>{showRewatches}</div>
@@ -980,12 +1071,17 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
                           </div>
                         )}
                       </div>
-                      <div>
-                        <StatLabel>Started</StatLabel>
-                        <div style={{ fontFamily: 'var(--font-mono)', fontSize: 14 }}>
-                          {formatStartedDate(seasonStartedAt)}
-                        </div>
-                      </div>
+                      <EditableDateStat
+                        label={seasonDateIsCompleted ? 'Completed' : 'Started'}
+                        value={seasonDateIsCompleted ? seasonCompletedAt : seasonStartedAt}
+                        editable={seasonDateIsCompleted ? true : Boolean(seasonStatus)}
+                        inputLabel={seasonDateIsCompleted ? 'Season completed date' : 'Season started date'}
+                        onChange={
+                          seasonDateIsCompleted
+                            ? handleSeasonCompletedDateChange
+                            : handleSeasonStartedDateChange
+                        }
+                      />
                       <div>
                         <StatLabel>Rewatches</StatLabel>
                         <div style={{ fontFamily: 'var(--font-mono)', fontSize: 14 }}>{rewatchSeasonCount}</div>
@@ -1336,6 +1432,122 @@ function FolderIcon() {
   return (
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
       <path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
+    </svg>
+  );
+}
+
+function EditableDateStat({
+  label,
+  value,
+  editable,
+  inputLabel,
+  onChange,
+}: {
+  label: string;
+  value: string | null | undefined;
+  editable: boolean;
+  inputLabel: string;
+  onChange: (value: string) => void;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const openDatePicker = () => {
+    const input = inputRef.current;
+    if (!input) return;
+    if (typeof input.showPicker === 'function') {
+      try {
+        input.showPicker();
+        return;
+      } catch {
+        // Fall back for browsers that expose showPicker but reject it.
+      }
+    }
+    input.focus();
+    input.click();
+  };
+
+  return (
+    <div>
+      <StatLabel>{label}</StatLabel>
+      {editable ? (
+        <div
+          style={{
+            position: 'relative',
+            display: 'inline-block',
+            width: 118,
+            maxWidth: '100%',
+          }}
+        >
+          <button
+            type="button"
+            aria-label={`Open ${inputLabel} calendar`}
+            onClick={openDatePicker}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 8,
+              width: '100%',
+              maxWidth: '100%',
+              background: 'transparent',
+              border: '1px solid var(--border-soft)',
+              borderRadius: 6,
+              color: 'var(--text)',
+              cursor: 'pointer',
+              fontFamily: 'var(--font-mono)',
+              fontSize: 14,
+              padding: '4px 6px',
+              colorScheme: 'dark',
+            }}
+          >
+            <CalendarIcon />
+            <span>{formatDateDisplayValue(value)}</span>
+          </button>
+          <input
+            ref={inputRef}
+            aria-label={inputLabel}
+            type="date"
+            value={formatDateInputValue(value)}
+            onChange={(event) => {
+              if (event.target.value) {
+                onChange(event.target.value);
+              }
+            }}
+            style={{
+              position: 'absolute',
+              bottom: 0,
+              left: 0,
+              width: 1,
+              height: 1,
+              opacity: 0,
+              pointerEvents: 'none',
+            }}
+          />
+        </div>
+      ) : (
+        <div style={{ fontFamily: 'var(--font-mono)', fontSize: 14 }}>
+          {formatStartedDate(value)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CalendarIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      width="13"
+      height="13"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      style={{ flexShrink: 0, color: 'var(--text-mute)' }}
+    >
+      <rect x="3" y="4" width="18" height="18" rx="2" />
+      <path d="M16 2v4M8 2v4M3 10h18" />
     </svg>
   );
 }
