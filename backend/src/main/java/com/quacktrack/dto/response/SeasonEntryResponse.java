@@ -10,6 +10,7 @@ public record SeasonEntryResponse(
         Integer totalEpisodeCount,
         boolean isCompleted,
         String startedAt,
+        String completedAt,
         int rewatches
 ) {
 }

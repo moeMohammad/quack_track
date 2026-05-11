@@ -208,9 +208,19 @@ public class LibraryService {
         } else if (entry.getStartedAt() == null && newStatus == LibraryStatus.watching) {
             entry.setStartedAt(OffsetDateTime.now());
         }
+        OffsetDateTime parsedCompleted = parseDateTime(request.completedAt());
         if (newStatus == LibraryStatus.completed) {
-            if (entry.getCompletedAt() == null) {
+            if (parsedCompleted != null) {
+                entry.setCompletedAt(parsedCompleted);
+            } else if (entry.getCompletedAt() == null) {
                 entry.setCompletedAt(OffsetDateTime.now());
+            }
+            if (
+                    entry.getStartedAt() != null &&
+                    entry.getCompletedAt() != null &&
+                    entry.getCompletedAt().isBefore(entry.getStartedAt())
+            ) {
+                entry.setStartedAt(entry.getCompletedAt());
             }
         } else if (entry.getCompletedAt() != null) {
             entry.setCompletedAt(null);
@@ -897,9 +907,6 @@ public class LibraryService {
         final int effectiveSeasonNumber = normalizeSeasonForVariant(variant, seasonNumber);
         requireTv(kind);
         LibraryStatus newStatus = parseStatus(request.status());
-        if (newStatus == LibraryStatus.completed) {
-            requireSeasonFullyAired((int) tmdbId, effectiveSeasonNumber);
-        }
         if (request.score() != null) {
             requireSeasonRateable((int) tmdbId, effectiveSeasonNumber, variant);
         }
@@ -918,7 +925,11 @@ public class LibraryService {
                 .orElseGet(() -> new SeasonProgressEntity(entry.getId(), effectiveSeasonNumber));
 
         LibraryStatus previousSeasonStatus = season.getStatus();
+        LibraryStatus effectiveStatus = newStatus == null ? previousSeasonStatus : newStatus;
         boolean seasonStatusChanged = newStatus != null && newStatus != previousSeasonStatus;
+        if (newStatus == LibraryStatus.completed && previousSeasonStatus != LibraryStatus.completed) {
+            requireSeasonFullyAired((int) tmdbId, effectiveSeasonNumber);
+        }
         if (newStatus != null) {
             season.setStatus(newStatus);
         }
@@ -927,6 +938,19 @@ public class LibraryService {
         }
         if (request.rewatches() != null) {
             season.setRewatches(Math.max(0, request.rewatches()));
+        }
+        OffsetDateTime parsedStarted = parseDateTime(request.startedAt());
+        if (parsedStarted != null) {
+            season.setStartedAtOverride(parsedStarted);
+        }
+        OffsetDateTime parsedCompleted = parseDateTime(request.completedAt());
+        if (effectiveStatus == LibraryStatus.completed) {
+            if (parsedCompleted != null) {
+                season.setCompletedAtOverride(parsedCompleted);
+            }
+            clampSeasonStartedOverrideToCompleted(season);
+        } else if (newStatus != null) {
+            season.setCompletedAtOverride(null);
         }
         SeasonProgressEntity saved = seasonProgressRepository.save(season);
         cascadeShowStatusFromSeason(entry, newStatus, now);
@@ -938,6 +962,7 @@ public class LibraryService {
 
         if (newStatus == LibraryStatus.completed) {
             silentlyMarkSeasonEpisodesWatched(entry.getId(), mediaType, (int) tmdbId, effectiveSeasonNumber);
+            saved = reapplySeasonDateOverrides(entry.getId(), effectiveSeasonNumber, season);
             maybeCompleteShow(userId, media, entry, (int) tmdbId);
         }
 
@@ -945,6 +970,30 @@ public class LibraryService {
         libraryEntryRepository.save(entry);
 
         return toSeasonResponse(mediaType, tmdbId, saved);
+    }
+
+    private void clampSeasonStartedOverrideToCompleted(SeasonProgressEntity season) {
+        OffsetDateTime completedAt = effectiveSeasonCompletedAt(season);
+        OffsetDateTime startedAt = effectiveSeasonStartedAt(season);
+        if (completedAt != null && (startedAt == null || completedAt.isBefore(startedAt))) {
+            season.setStartedAtOverride(completedAt);
+        }
+    }
+
+    private SeasonProgressEntity reapplySeasonDateOverrides(
+            UUID libraryEntryId,
+            int seasonNumber,
+            SeasonProgressEntity source
+    ) {
+        if (source.getStartedAtOverride() == null && source.getCompletedAtOverride() == null) {
+            return source;
+        }
+        SeasonProgressEntity current = seasonProgressRepository
+                .findByLibraryEntryIdAndSeasonNumber(libraryEntryId, seasonNumber)
+                .orElse(source);
+        current.setStartedAtOverride(source.getStartedAtOverride());
+        current.setCompletedAtOverride(source.getCompletedAtOverride());
+        return seasonProgressRepository.save(current);
     }
 
     private void cascadeShowStatusFromSeason(
@@ -2057,8 +2106,10 @@ public class LibraryService {
                         s.isCompleted(),
                         s.getWatchedEpisodeCount(),
                         s.getTotalEpisodeCount(),
-                        s.getFirstWatchedAt() == null ? null : s.getFirstWatchedAt().toString(),
-                        s.isCompleted() && s.getLastWatchedAt() != null ? s.getLastWatchedAt().toString() : null,
+                        effectiveSeasonStartedAt(s) == null ? null : effectiveSeasonStartedAt(s).toString(),
+                        s.isCompleted() && effectiveSeasonCompletedAt(s) != null
+                                ? effectiveSeasonCompletedAt(s).toString()
+                                : null,
                         seasonRewatchCounts.getOrDefault(s.getSeasonNumber(), 0)
                 ))
                 .toList();
@@ -2190,7 +2241,23 @@ public class LibraryService {
         return new LibraryItemResponse(mediaType, tmdbId, null, false, null, null, null, 0, variant.name());
     }
 
+    private OffsetDateTime effectiveSeasonStartedAt(SeasonProgressEntity season) {
+        if (season == null) return null;
+        return season.getStartedAtOverride() != null
+                ? season.getStartedAtOverride()
+                : season.getFirstWatchedAt();
+    }
+
+    private OffsetDateTime effectiveSeasonCompletedAt(SeasonProgressEntity season) {
+        if (season == null) return null;
+        return season.getCompletedAtOverride() != null
+                ? season.getCompletedAtOverride()
+                : season.getLastWatchedAt();
+    }
+
     private SeasonEntryResponse toSeasonResponse(String mediaType, long tmdbId, SeasonProgressEntity season) {
+        OffsetDateTime startedAt = effectiveSeasonStartedAt(season);
+        OffsetDateTime completedAt = isSeasonCompleteForRewatch(season) ? effectiveSeasonCompletedAt(season) : null;
         return new SeasonEntryResponse(
                 mediaType,
                 tmdbId,
@@ -2200,13 +2267,14 @@ public class LibraryService {
                 season.getWatchedEpisodeCount(),
                 season.getTotalEpisodeCount(),
                 isSeasonCompleteForRewatch(season),
-                season.getFirstWatchedAt() == null ? null : season.getFirstWatchedAt().toString(),
+                startedAt == null ? null : startedAt.toString(),
+                completedAt == null ? null : completedAt.toString(),
                 season.getRewatches()
         );
     }
 
     private SeasonEntryResponse emptySeasonResponse(String mediaType, long tmdbId, int seasonNumber) {
-        return new SeasonEntryResponse(mediaType, tmdbId, seasonNumber, null, null, 0, null, false, null, 0);
+        return new SeasonEntryResponse(mediaType, tmdbId, seasonNumber, null, null, 0, null, false, null, null, 0);
     }
 
     private MediaKind parseMediaKind(String raw) {

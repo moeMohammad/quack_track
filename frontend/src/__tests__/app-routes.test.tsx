@@ -300,8 +300,71 @@ describe('catalog routes', () => {
 
     expect(await screen.findByRole('heading', { name: 'The Quiet Hour' })).toBeInTheDocument();
     expect(await screen.findByText('Watched at')).toBeInTheDocument();
-    expect(screen.getByText(formatShortDate('2026-01-18T22:05:00Z'))).toBeInTheDocument();
+    expect(screen.getByText('19/01/2026')).toBeInTheDocument();
+    expect(screen.getByLabelText('Movie watched date')).toHaveAttribute('type', 'date');
+    expect(screen.getByLabelText('Movie watched date')).toHaveValue('2026-01-19');
     expect(screen.queryByText('Started')).not.toBeInTheDocument();
+  });
+
+  test('completed movie media route edits watched at date', async () => {
+    mockApi({ authenticated: true });
+
+    renderAt('/media/movie/101');
+
+    const input = await screen.findByLabelText('Movie watched date');
+    expect(input).toHaveAttribute('type', 'date');
+    expect(input).toHaveValue('2026-01-19');
+    expect(screen.getByText('19/01/2026')).toBeInTheDocument();
+
+    fireEvent.change(input, { target: { value: '2026-01-10' } });
+
+    await waitFor(() => {
+      const body = lastJsonBodyFor('/api/library/movie/101', 'PUT');
+      expect(body).not.toBeNull();
+      expectLocalDate(body?.completedAt, 2026, 1, 10);
+    });
+  });
+
+  test('completed movie media route opens the native calendar picker from the visible date', async () => {
+    mockApi({ authenticated: true });
+    const user = userEvent.setup();
+    const showPicker = vi.fn();
+    const inputPrototype = HTMLInputElement.prototype as unknown as { showPicker?: () => void };
+    const originalShowPicker = inputPrototype.showPicker;
+    Object.defineProperty(inputPrototype, 'showPicker', {
+      configurable: true,
+      value: showPicker,
+    });
+
+    try {
+      renderAt('/media/movie/101');
+
+      await screen.findByLabelText('Movie watched date');
+      await user.click(screen.getByRole('button', { name: 'Open Movie watched date calendar' }));
+
+      expect(showPicker).toHaveBeenCalledTimes(1);
+    } finally {
+      if (originalShowPicker) {
+        Object.defineProperty(inputPrototype, 'showPicker', {
+          configurable: true,
+          value: originalShowPicker,
+        });
+      } else {
+        delete inputPrototype.showPicker;
+      }
+    }
+  });
+
+  test('non-completed movie media route keeps watched at read-only', async () => {
+    mockApi({ authenticated: true, movieStatus: 'planning' });
+
+    renderAt('/media/movie/101');
+
+    expect(await screen.findByText('Watched at')).toBeInTheDocument();
+    const showCard = screen.getByText('Your score').closest('section');
+    expect(showCard).not.toBeNull();
+    expect(within(showCard as HTMLElement).getByText('-')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Movie watched date')).not.toBeInTheDocument();
   });
 
   test('media route places share next to favorite before collections', async () => {
@@ -374,8 +437,94 @@ describe('catalog routes', () => {
     const showScore = await screen.findByText('Show score');
     const showCard = showScore.closest('section');
     expect(showCard).not.toBeNull();
-    expect(within(showCard as HTMLElement).getByText(formatShortDate('2026-02-01T12:00:00Z'))).toBeInTheDocument();
+    expect(within(showCard as HTMLElement).getByText('01/02/2026')).toBeInTheDocument();
+    expect(within(showCard as HTMLElement).getByLabelText('Show started date')).toHaveAttribute('type', 'date');
+    expect(within(showCard as HTMLElement).getByLabelText('Show started date')).toHaveValue('2026-02-01');
     expect(screen.getByText('Season score')).toBeInTheDocument();
+  });
+
+  test('watching tv media route edits started and keeps completed read-only', async () => {
+    mockApi({ authenticated: true });
+
+    renderAt('/media/tv/202');
+
+    const startedInput = await screen.findByLabelText('Show started date');
+    expect(startedInput).toHaveAttribute('type', 'date');
+    expect(startedInput).toHaveValue('2026-02-01');
+    expect(within(startedInput.parentElement as HTMLElement).getByText('01/02/2026')).toBeInTheDocument();
+    const showCard = screen.getByText('Show score').closest('section');
+    expect(showCard).not.toBeNull();
+    expect(within(showCard as HTMLElement).getByText('Completed')).toBeInTheDocument();
+    expect(within(showCard as HTMLElement).getByText('-')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Show completed date')).not.toBeInTheDocument();
+  });
+
+  test('planning tv media route keeps started read-only as a placeholder', async () => {
+    mockApi({ authenticated: true, showStatus: 'planning' });
+
+    renderAt('/media/tv/202');
+
+    expect(await screen.findByRole('heading', { name: 'Northwind' })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getAllByRole('combobox')[0]).toHaveValue('planning');
+    });
+    const showCard = screen.getByText('Show score').closest('section');
+    expect(showCard).not.toBeNull();
+    const startedStat = within(showCard as HTMLElement).getByText('Started').parentElement;
+    expect(startedStat).not.toBeNull();
+    expect(within(startedStat as HTMLElement).getByText('-')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Show started date')).not.toBeInTheDocument();
+  });
+
+  test('completed tv media route edits completed date', async () => {
+    mockApi({ authenticated: true, completedShow: true });
+
+    renderAt('/media/tv/202');
+
+    const completedInput = await screen.findByLabelText('Show completed date');
+    expect(completedInput).toHaveAttribute('type', 'date');
+    expect(completedInput).toHaveValue('2026-01-19');
+    expect(screen.getByText('19/01/2026')).toBeInTheDocument();
+
+    fireEvent.change(completedInput, { target: { value: '2026-01-10' } });
+
+    await waitFor(() => {
+      const body = lastJsonBodyFor('/api/library/tv/202', 'PUT');
+      expect(body).not.toBeNull();
+      expectLocalDate(body?.completedAt, 2026, 1, 10);
+    });
+  });
+
+  test('watching season media route edits started date', async () => {
+    mockApi({ authenticated: true });
+
+    renderAt('/media/tv/202');
+
+    const startedInput = await screen.findByLabelText('Season started date');
+    expect(startedInput).toHaveAttribute('type', 'date');
+    expect(startedInput).toHaveValue('2026-02-01');
+    expect(within(startedInput.parentElement as HTMLElement).getByText('01/02/2026')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Season completed date')).not.toBeInTheDocument();
+  });
+
+  test('completed season media route edits completed date', async () => {
+    mockApi({ authenticated: true, completedSeason: true });
+
+    renderAt('/media/tv/202');
+
+    const completedInput = await screen.findByLabelText('Season completed date');
+    expect(completedInput).toHaveAttribute('type', 'date');
+    expect(completedInput).toHaveValue('2026-02-10');
+    expect(screen.getByText('10/02/2026')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Season started date')).not.toBeInTheDocument();
+
+    fireEvent.change(completedInput, { target: { value: '2026-02-05' } });
+
+    await waitFor(() => {
+      const body = lastJsonBodyFor('/api/library/tv/202/seasons/1', 'PUT');
+      expect(body).not.toBeNull();
+      expectLocalDate(body?.completedAt, 2026, 2, 5);
+    });
   });
 
   test('tv media route shows season stats in overview and show stats in summary', async () => {
@@ -797,6 +946,9 @@ function mockApi(options: {
   recommendations?: boolean;
   adminAnnouncements?: boolean;
   movieNextMovie?: boolean;
+  movieStatus?: 'completed' | 'planning';
+  showStatus?: 'watching' | 'completed' | 'planning';
+  completedShow?: boolean;
 } = {}) {
   let collections = [
     {
@@ -1498,11 +1650,11 @@ function mockApi(options: {
       return jsonResponse({
         mediaType: 'movie',
         tmdbId: 101,
-        status: 'completed',
+        status: options.movieStatus ?? 'completed',
         favorite: false,
         score: 9,
         startedAt: '2026-01-04T10:15:30Z',
-        completedAt: '2026-01-18T22:05:00Z',
+        completedAt: (options.movieStatus ?? 'completed') === 'completed' ? '2026-01-18T22:05:00Z' : null,
         rewatches: 0,
       });
     }
@@ -1522,14 +1674,15 @@ function mockApi(options: {
     }
 
     if (url.pathname === '/api/library/tv/202') {
+      const showStatus = options.completedShow ? 'completed' : options.showStatus ?? 'watching';
       return jsonResponse({
         mediaType: 'tv',
         tmdbId: 202,
-        status: 'watching',
+        status: showStatus,
         favorite: false,
         score: 8,
-        startedAt: null,
-        completedAt: null,
+        startedAt: showStatus === 'completed' ? '2026-01-04T10:15:30Z' : null,
+        completedAt: showStatus === 'completed' ? '2026-01-18T22:05:00Z' : null,
         rewatches: 0,
       });
     }
@@ -1626,6 +1779,7 @@ function mockApi(options: {
         totalEpisodeCount: options.completedSeason ? 1 : 8,
         isCompleted: options.completedSeason ?? false,
         startedAt: '2026-02-01T12:00:00Z',
+        completedAt: options.completedSeason ? '2026-02-10T12:00:00Z' : null,
         rewatches: 0,
       });
     }
@@ -1751,6 +1905,25 @@ function requestUrl(input: Parameters<typeof fetch>[0]) {
   return new URL(requestUrl, 'http://localhost');
 }
 
+function lastJsonBodyFor(pathname: string, method: string) {
+  const matchingCalls = fetchMock.mock.calls.filter(([input, init]) => {
+    return requestPath(input) === pathname && init?.method === method;
+  });
+  const lastCall = matchingCalls.at(-1);
+  if (!lastCall || typeof lastCall[1]?.body !== 'string') {
+    return null;
+  }
+  return JSON.parse(lastCall[1].body) as Record<string, string | null | undefined>;
+}
+
+function expectLocalDate(value: string | null | undefined, year: number, month: number, day: number) {
+  expect(value).toEqual(expect.any(String));
+  const date = new Date(value as string);
+  expect(date.getFullYear()).toBe(year);
+  expect(date.getMonth() + 1).toBe(month);
+  expect(date.getDate()).toBe(day);
+}
+
 function reviewPage() {
   return {
     content: [
@@ -1788,14 +1961,6 @@ function reviewPage() {
     totalPages: 1,
     last: true,
   };
-}
-
-function formatShortDate(value: string) {
-  return new Date(value).toLocaleDateString(undefined, {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-  });
 }
 
 function hasText(text: string) {

@@ -76,6 +76,13 @@ type BatchMutationOptions<T> = {
   onError?: (error: Error) => void;
 };
 
+function isBeforeIso(left: string | null | undefined, right: string | null | undefined) {
+  if (!left || !right) return false;
+  const leftTime = Date.parse(left);
+  const rightTime = Date.parse(right);
+  return !Number.isNaN(leftTime) && !Number.isNaN(rightTime) && leftTime < rightTime;
+}
+
 function mergeEpisodeItems<T extends { episodeNumber: number; watched: boolean }>(
   current: EpisodeProgressItem[],
   changes: T[],
@@ -185,18 +192,24 @@ export function useUpsertLibraryItem(mediaType: MediaType, tmdbId: number, media
     onMutate: async (input) => {
       await qc.cancelQueries({ queryKey: key });
       const previous = qc.getQueryData<LibraryItem>(key);
+      const status = input.status ?? previous?.status ?? null;
+      let startedAt = input.startedAt ?? previous?.startedAt ?? null;
+      const completedAt =
+        status === 'completed'
+          ? input.completedAt ?? previous?.completedAt ?? null
+          : null;
+      if (status === 'completed' && completedAt && (!startedAt || isBeforeIso(completedAt, startedAt))) {
+        startedAt = completedAt;
+      }
       const next: LibraryItem = {
         mediaType,
         mediaVariant,
         tmdbId,
-        status: input.status ?? previous?.status ?? null,
+        status,
         favorite: previous?.favorite ?? false,
         score: input.score ?? previous?.score ?? null,
-        startedAt: input.startedAt ?? previous?.startedAt ?? null,
-        completedAt:
-          input.status && input.status !== 'completed'
-            ? null
-            : previous?.completedAt ?? null,
+        startedAt,
+        completedAt,
         rewatches: input.rewatches ?? previous?.rewatches ?? 0,
       };
       qc.setQueryData(key, next);
@@ -453,17 +466,32 @@ export function useUpsertSeasonEntry(mediaType: MediaType, tmdbId: number, seaso
     onMutate: async (input) => {
       await qc.cancelQueries({ queryKey: key });
       const previous = qc.getQueryData<SeasonEntry>(key);
+      const status = input.status ?? previous?.status ?? null;
+      const isCompleted =
+        status === 'completed'
+          ? true
+          : input.status
+            ? false
+            : previous?.isCompleted ?? false;
+      let startedAt = input.startedAt ?? previous?.startedAt ?? null;
+      const completedAt = isCompleted
+        ? input.completedAt ?? previous?.completedAt ?? null
+        : null;
+      if (isCompleted && completedAt && (!startedAt || isBeforeIso(completedAt, startedAt))) {
+        startedAt = completedAt;
+      }
       const next: SeasonEntry = {
         mediaType,
         mediaVariant,
         tmdbId,
         seasonNumber,
-        status: input.status ?? previous?.status ?? null,
+        status,
         score: input.score ?? previous?.score ?? null,
         watchedEpisodeCount: previous?.watchedEpisodeCount ?? 0,
         totalEpisodeCount: previous?.totalEpisodeCount ?? null,
-        isCompleted: previous?.isCompleted ?? false,
-        startedAt: previous?.startedAt ?? null,
+        isCompleted,
+        startedAt,
+        completedAt,
         rewatches: input.rewatches ?? previous?.rewatches ?? 0,
       };
       qc.setQueryData(key, next);
