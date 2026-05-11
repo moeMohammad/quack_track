@@ -34,6 +34,7 @@ export interface MediaSummary {
   mediaVariant?: MediaVariant;
   parentTitle?: string | null;
   title: string;
+  releaseDate?: string | null;
   releaseYear?: number | null;
   posterPath?: string | null;
   backdropPath?: string | null;
@@ -60,6 +61,7 @@ export interface MediaSeason {
   rating10?: number | null;
   communityRating10?: number | null;
   communityRatingCount?: number | null;
+  airDate?: string | null;
 }
 
 export interface MediaSpecialsSummary {
@@ -68,6 +70,7 @@ export interface MediaSpecialsSummary {
   episodeCount: number;
   posterPath?: string | null;
   rating10?: number | null;
+  airDate?: string | null;
 }
 
 export interface MediaDetail extends MediaSummary {

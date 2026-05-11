@@ -135,6 +135,7 @@ public class DefaultCatalogService implements CatalogService {
                 "movie".equals(mediaType) ? text(root, "original_title") : text(root, "original_name"),
                 text(root, "overview"),
                 text(root, "status"),
+                mediaReleaseDate(root, mediaType),
                 names(root.path("genres"), "name"),
                 runtime(root, mediaType),
                 "tv".equals(mediaType) ? intValue(root, "number_of_seasons") : 0,
@@ -192,6 +193,7 @@ public class DefaultCatalogService implements CatalogService {
                 title,
                 text(root, "overview"),
                 text(root, "status"),
+                specialSeason.airDate(),
                 names(root.path("genres"), "name"),
                 runtime(root, "tv"),
                 1,
@@ -533,8 +535,12 @@ public class DefaultCatalogService implements CatalogService {
         return Integer.parseInt(rawDate.substring(0, 4));
     }
 
+    private String mediaReleaseDate(JsonNode node, String mediaType) {
+        return "movie".equals(mediaType) ? text(node, "release_date") : text(node, "first_air_date");
+    }
+
     private LocalDate releaseDate(JsonNode node, String mediaType) {
-        String rawDate = "movie".equals(mediaType) ? text(node, "release_date") : text(node, "first_air_date");
+        String rawDate = mediaReleaseDate(node, mediaType);
         if (rawDate == null || rawDate.isBlank()) {
             return null;
         }

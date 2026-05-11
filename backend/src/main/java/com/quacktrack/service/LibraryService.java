@@ -40,6 +40,7 @@ import jakarta.persistence.PersistenceContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
@@ -187,6 +188,9 @@ public class LibraryService {
         }
         if (statusChanged && newStatus == LibraryStatus.completed) {
             requireFullyReleased(kind, (int) tmdbId);
+        }
+        if (request.score() != null) {
+            requireMediaRateable(kind, (int) tmdbId, variant);
         }
 
         LibraryStatus statusForNewEntry = newStatus;
@@ -896,6 +900,9 @@ public class LibraryService {
         if (newStatus == LibraryStatus.completed) {
             requireSeasonFullyAired((int) tmdbId, effectiveSeasonNumber);
         }
+        if (request.score() != null) {
+            requireSeasonRateable((int) tmdbId, effectiveSeasonNumber, variant);
+        }
         MediaEntity media = resolveOrCreate(kind, tmdbId, variant);
         OffsetDateTime now = OffsetDateTime.now();
         LibraryEntryEntity entry = libraryEntryRepository.findByUserIdAndMediaId(userId, media.getId())
@@ -1507,6 +1514,78 @@ public class LibraryService {
 
     private static boolean isMovieReleased(String status) {
         return status != null && "Released".equalsIgnoreCase(status);
+    }
+
+    private void requireMediaRateable(MediaKind kind, int tmdbId, MediaVariant variant) {
+        if (kind == MediaKind.movie) {
+            requireReleasedDate(
+                    catalogService.getMediaDetail(kind.name(), tmdbId).releaseDate(),
+                    "Cannot rate this movie before it has been released"
+            );
+            return;
+        }
+        if (variant == MediaVariant.specials) {
+            requireSeasonRateable(tmdbId, 0, variant, "Cannot rate these specials before they have premiered");
+            return;
+        }
+        requireReleasedDate(
+                catalogService.getMediaDetail(kind.name(), tmdbId).releaseDate(),
+                "Cannot rate this show before it has premiered"
+        );
+    }
+
+    private void requireSeasonRateable(int tmdbId, int seasonNumber, MediaVariant variant) {
+        requireSeasonRateable(tmdbId, seasonNumber, variant, "Cannot rate this season before it has premiered");
+    }
+
+    private void requireSeasonRateable(int tmdbId, int seasonNumber, MediaVariant variant, String message) {
+        var detail = variant == MediaVariant.specials
+                ? catalogService.getSpecialsDetail(tmdbId)
+                : catalogService.getMediaDetail(MediaKind.tv.name(), tmdbId);
+        Optional<MediaSeasonResponse> season = detail.seasons() == null
+                ? Optional.empty()
+                : detail.seasons()
+                        .stream()
+                        .filter(candidate -> candidate.seasonNumber() != null && candidate.seasonNumber() == seasonNumber)
+                        .findFirst();
+        if (season.isPresent() && hasCatalogDate(season.get().airDate())) {
+            requireReleasedDate(season.get().airDate(), message);
+            return;
+        }
+
+        boolean airedEpisodeExists = catalogService.getSeasonEpisodes(MediaKind.tv.name(), tmdbId, seasonNumber)
+                .stream()
+                .map(SeasonEpisodeResponse::airDate)
+                .anyMatch(this::isReleasedDate);
+        if (!airedEpisodeExists) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, message);
+        }
+    }
+
+    private void requireReleasedDate(String rawDate, String message) {
+        if (!isReleasedDate(rawDate)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, message);
+        }
+    }
+
+    private boolean isReleasedDate(String rawDate) {
+        LocalDate date = parseCatalogDate(rawDate);
+        return date != null && !date.isAfter(LocalDate.now());
+    }
+
+    private boolean hasCatalogDate(String rawDate) {
+        return rawDate != null && !rawDate.isBlank() && parseCatalogDate(rawDate) != null;
+    }
+
+    private LocalDate parseCatalogDate(String rawDate) {
+        if (rawDate == null || rawDate.isBlank()) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(rawDate);
+        } catch (DateTimeParseException exception) {
+            return null;
+        }
     }
 
     /**

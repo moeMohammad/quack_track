@@ -46,6 +46,7 @@ interface Props {
   episodeNumber?: number | null;
   title: string;
   topSpacing?: number;
+  reviewDisabledReason?: string | null;
 }
 
 export function ReviewSection({
@@ -57,6 +58,7 @@ export function ReviewSection({
   episodeNumber = null,
   title,
   topSpacing,
+  reviewDisabledReason = null,
 }: Props) {
   const [sort, setSort] = useState<'top' | 'recent'>('top');
   const target = useMemo<ReviewTargetParams>(
@@ -93,7 +95,11 @@ export function ReviewSection({
         <SortToggle sort={sort} onChange={setSort} />
       </div>
 
-      {me.data ? (
+      {me.data ? reviewDisabledReason ? (
+        <div className="card" style={{ padding: 14, marginBottom: 12, color: 'var(--text-dim)', fontSize: 13 }}>
+          {reviewDisabledReason}
+        </div>
+      ) : (
         <ReviewComposer key={composerKey} target={target} existingReview={ownReview} />
       ) : (
         <div className="card" style={{ padding: 14, marginBottom: 12, color: 'var(--text-dim)', fontSize: 13 }}>
