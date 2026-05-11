@@ -311,6 +311,34 @@ describe('ProfilePage media editing', () => {
     expect(screen.getByText('3 titles')).toBeInTheDocument();
   });
 
+  test('shows all profile favorites split into show and movie sections', async () => {
+    mockProfileApi({
+      library: [
+        ...Array.from({ length: 7 }, (_, index) =>
+          favoriteLibraryEntry('tv', 200 + index, `Show Favorite ${index + 1}`),
+        ),
+        ...Array.from({ length: 7 }, (_, index) =>
+          favoriteLibraryEntry('movie', 100 + index, `Movie Favorite ${index + 1}`),
+        ),
+      ],
+    });
+
+    renderProfilePage();
+
+    const showsHeading = await screen.findByRole('heading', { name: 'Favorite Shows' });
+    const moviesHeading = await screen.findByRole('heading', { name: 'Favorite Movies' });
+    const showsSection = showsHeading.closest('section') as HTMLElement;
+    const moviesSection = moviesHeading.closest('section') as HTMLElement;
+
+    expect(within(showsSection).getByText('Show Favorite 1')).toBeInTheDocument();
+    expect(within(showsSection).getByText('Show Favorite 7')).toBeInTheDocument();
+    expect(within(showsSection).queryByText('Movie Favorite 1')).not.toBeInTheDocument();
+    expect(within(moviesSection).getByText('Movie Favorite 1')).toBeInTheDocument();
+    expect(within(moviesSection).getByText('Movie Favorite 7')).toBeInTheDocument();
+    expect(within(moviesSection).queryByText('Show Favorite 1')).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Favorites' })).not.toBeInTheDocument();
+  });
+
   test('owners can open the collection create form from their profile', async () => {
     const user = userEvent.setup();
 
@@ -1151,6 +1179,29 @@ function formatTestDate(value: string) {
     month: 'short',
     day: 'numeric',
   });
+}
+
+function favoriteLibraryEntry(mediaType: 'tv' | 'movie', tmdbId: number, title: string) {
+  return {
+    mediaType,
+    tmdbId,
+    title,
+    releaseYear: 2026,
+    posterPath: `/${title.toLowerCase().replace(/\s+/g, '-')}.jpg`,
+    backdropPath: null,
+    rating10: null,
+    status: 'planning',
+    favorite: true,
+    score: null,
+    startedAt: null,
+    completedAt: null,
+    lastInteractedAt: '2026-04-27T12:00:00Z',
+    watchedEpisodeCount: 0,
+    rewatches: 0,
+    activeRewatch: null,
+    genres: [],
+    seasons: [],
+  };
 }
 
 function jsonResponse(data: unknown, status = 200) {

@@ -648,7 +648,8 @@ function OverviewTab({
 }) {
   const query = useUserLibrary(username);
   const entries = query.data ?? EMPTY_LIBRARY_ENTRIES;
-  const favorites = entries.filter((e) => e.favorite).slice(0, 6);
+  const favoriteShows = entries.filter((e) => e.favorite && e.mediaType === 'tv');
+  const favoriteMovies = entries.filter((e) => e.favorite && e.mediaType === 'movie');
   const activeRewatches = entries.filter((e) => e.activeRewatch).slice(0, 6);
   const watching = entries.filter((e) => e.status === 'watching' && !e.activeRewatch).slice(0, 6);
   const recentlyCompleted = entries
@@ -673,10 +674,16 @@ function OverviewTab({
   return (
     <div className="profile-overview-layout">
       <div style={{ display: 'flex', flexDirection: 'column', gap: 32 }}>
-        {favorites.length > 0 && (
+        {favoriteShows.length > 0 && (
           <section>
-            <div className="section-head"><h2>Favorites</h2></div>
-            <PosterGrid entries={favorites} />
+            <div className="section-head"><h2>Favorite Shows</h2></div>
+            <PosterGrid entries={favoriteShows} />
+          </section>
+        )}
+        {favoriteMovies.length > 0 && (
+          <section>
+            <div className="section-head"><h2>Favorite Movies</h2></div>
+            <PosterGrid entries={favoriteMovies} />
           </section>
         )}
         {watching.length > 0 && (
