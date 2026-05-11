@@ -1,10 +1,10 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { MediaReview } from '../types';
-import { ReviewCard } from './ReviewSection';
+import { ReviewCard, ReviewSection } from './ReviewSection';
 
 const fetchMock = vi.fn<typeof fetch>();
 
@@ -89,6 +89,51 @@ describe('ReviewCard moderation actions', () => {
   });
 });
 
+describe('ReviewSection composer', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', fetchMock);
+  });
+
+  afterEach(() => {
+    fetchMock.mockReset();
+  });
+
+  test('expands the review textarea as the draft grows', async () => {
+    mockReviewSectionApi();
+
+    renderReviewSection();
+
+    const textarea = await screen.findByPlaceholderText('Write a review…') as HTMLTextAreaElement;
+    Object.defineProperty(textarea, 'scrollHeight', { configurable: true, value: 224 });
+
+    fireEvent.change(textarea, {
+      target: {
+        value: 'A long review draft\nwith enough text to require extra vertical room\nwhile it is being typed.',
+      },
+    });
+
+    expect(textarea.style.height).toBe('224px');
+    expect(textarea.style.overflowY).toBe('hidden');
+  });
+
+  test('keeps the review controls between the textarea and preview', async () => {
+    mockReviewSectionApi();
+
+    renderReviewSection();
+
+    const textarea = await screen.findByPlaceholderText('Write a review…') as HTMLTextAreaElement;
+    fireEvent.change(textarea, {
+      target: { value: 'Review preview text' },
+    });
+
+    const postButton = screen.getByRole('button', { name: 'Post review' });
+    const previewText = screen.getByText('Review preview text', { selector: 'p' });
+
+    expect(textarea.compareDocumentPosition(postButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(postButton.compareDocumentPosition(previewText) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});
+
 function renderReviewCard(review: MediaReview) {
   const queryClient = new QueryClient({
     defaultOptions: {
@@ -112,6 +157,76 @@ function renderReviewCard(review: MediaReview) {
         <ReviewCard review={review} />
       </MemoryRouter>
     </QueryClientProvider>,
+  );
+}
+
+function renderReviewSection() {
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
+      mutations: { retry: false },
+    },
+  });
+
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter>
+        <ReviewSection
+          mediaType="tv"
+          tmdbId={202}
+          targetType="media"
+          title="Reviews"
+        />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+function mockReviewSectionApi() {
+  fetchMock.mockImplementation(async (input) => {
+    const requestUrl =
+      typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.toString()
+          : input.url;
+    const url = new URL(requestUrl, 'http://localhost');
+
+    if (url.pathname === '/api/auth/me') {
+      return jsonResponse({
+        id: 'viewer-1',
+        email: 'viewer@example.com',
+        username: 'viewer',
+        role: 'user',
+        avatarUrl: null,
+        bio: null,
+        bannerUrl: null,
+      });
+    }
+
+    if (url.pathname === '/api/media/tv/202/reviews') {
+      return jsonResponse({
+        content: [],
+        page: 0,
+        size: 20,
+        totalElements: 0,
+        totalPages: 0,
+        last: true,
+      });
+    }
+
+    throw new Error(`Unhandled request: ${url.pathname}${url.search}`);
+  });
+}
+
+function jsonResponse(data: unknown, status = 200) {
+  return Promise.resolve(
+    new Response(JSON.stringify(data), {
+      status,
+      headers: {
+        'Content-Type': 'application/json',
+      },
+    }),
   );
 }
 
