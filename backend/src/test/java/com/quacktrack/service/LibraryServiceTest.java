@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -19,6 +20,8 @@ import com.quacktrack.dto.request.EpisodeProgressRequest;
 import com.quacktrack.dto.request.LibraryItemRequest;
 import com.quacktrack.dto.request.SeasonEntryRequest;
 import com.quacktrack.dto.response.AiringSoonResponse;
+import com.quacktrack.dto.response.MediaDetailResponse;
+import com.quacktrack.dto.response.MediaSeasonResponse;
 import com.quacktrack.dto.response.SeasonEpisodeResponse;
 import com.quacktrack.entity.LibraryEntryEntity;
 import com.quacktrack.entity.MediaEntity;
@@ -38,9 +41,11 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.ObjectMapper;
 
 class LibraryServiceTest {
@@ -79,6 +84,13 @@ class LibraryServiceTest {
         when(mediaCatalogService.resolveOrCreate(MediaKind.movie, 101)).thenReturn(media);
         when(libraryEntryRepository.findByUserIdAndMediaId(userId, mediaId)).thenReturn(Optional.of(entry));
         when(libraryEntryRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(catalogService.getMediaDetail("movie", 101)).thenReturn(mediaDetail(
+                "movie",
+                "The Quiet Hour",
+                "Released",
+                LocalDate.now().minusDays(1).toString(),
+                List.of()
+        ));
 
         var response = service.upsertLibraryItem(
                 userId,
@@ -125,6 +137,13 @@ class LibraryServiceTest {
         when(mediaCatalogService.resolveOrCreate(MediaKind.tv, 202)).thenReturn(media);
         when(libraryEntryRepository.findByUserIdAndMediaId(userId, mediaId)).thenReturn(Optional.empty());
         when(libraryEntryRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(catalogService.getMediaDetail("tv", 202)).thenReturn(mediaDetail(
+                "tv",
+                "Northwind",
+                "Returning Series",
+                LocalDate.now().minusDays(1).toString(),
+                List.of()
+        ));
 
         var response = service.upsertLibraryItem(
                 userId,
@@ -136,6 +155,69 @@ class LibraryServiceTest {
         assertEquals("tv", response.mediaType());
         assertEquals("watching", response.status());
         assertEquals(7.0, response.score());
+    }
+
+    @Test
+    void movieScoreWritesAreBlockedBeforeReleaseDate() {
+        LibraryHarness harness = libraryHarness(MediaKind.movie, 101, "Future Film");
+        when(harness.catalogService().getMediaDetail("movie", 101))
+                .thenReturn(mediaDetail("movie", "Future Film", "Released", "2099-01-10", List.of()));
+
+        ResponseStatusException exception = assertThrows(ResponseStatusException.class, () ->
+                harness.service().upsertLibraryItem(
+                        harness.userId(),
+                        "movie",
+                        101,
+                        new LibraryItemRequest(null, 8.0, null, null)
+                )
+        );
+
+        assertEquals(HttpStatus.BAD_REQUEST, exception.getStatusCode());
+        assertEquals("Cannot rate this movie before it has been released", exception.getReason());
+    }
+
+    @Test
+    void showScoreWritesAreBlockedBeforePremiereDate() {
+        LibraryHarness harness = libraryHarness(MediaKind.tv, 202, "Future Show");
+        when(harness.catalogService().getMediaDetail("tv", 202))
+                .thenReturn(mediaDetail("tv", "Future Show", "Returning Series", "2099-01-10", List.of()));
+
+        ResponseStatusException exception = assertThrows(ResponseStatusException.class, () ->
+                harness.service().upsertLibraryItem(
+                        harness.userId(),
+                        "tv",
+                        202,
+                        new LibraryItemRequest(null, 7.0, null, null)
+                )
+        );
+
+        assertEquals(HttpStatus.BAD_REQUEST, exception.getStatusCode());
+        assertEquals("Cannot rate this show before it has premiered", exception.getReason());
+    }
+
+    @Test
+    void seasonScoreWritesAreBlockedUntilFirstEpisodeAirs() {
+        LibraryHarness harness = libraryHarness(MediaKind.tv, 202, "Future Show");
+        when(harness.catalogService().getMediaDetail("tv", 202)).thenReturn(mediaDetail(
+                "tv",
+                "Future Show",
+                "Returning Series",
+                "2026-01-10",
+                List.of(new MediaSeasonResponse(1, "Season 1", 2, null, null, null, null, "2099-01-10"))
+        ));
+
+        ResponseStatusException exception = assertThrows(ResponseStatusException.class, () ->
+                harness.service().upsertSeasonEntry(
+                        harness.userId(),
+                        "tv",
+                        202,
+                        1,
+                        new SeasonEntryRequest(null, 7.0, null)
+                )
+        );
+
+        assertEquals(HttpStatus.BAD_REQUEST, exception.getStatusCode());
+        assertEquals("Cannot rate this season before it has premiered", exception.getReason());
     }
 
     @Test
@@ -1503,5 +1585,88 @@ class LibraryServiceTest {
         verify(activityPostService).postEpisodeRewatched(userId, media, entry, 1, 2);
         verify(activityPostService).postSeasonRewatched(userId, media, entry, 1);
         verify(activityPostService).postShowRewatched(userId, media, entry);
+    }
+
+    private LibraryHarness libraryHarness(MediaKind kind, long tmdbId, String title) {
+        MediaCatalogService mediaCatalogService = mock(MediaCatalogService.class);
+        MediaRepository mediaRepository = mock(MediaRepository.class);
+        LibraryEntryRepository libraryEntryRepository = mock(LibraryEntryRepository.class);
+        EpisodeProgressRepository episodeProgressRepository = mock(EpisodeProgressRepository.class);
+        SeasonProgressRepository seasonProgressRepository = mock(SeasonProgressRepository.class);
+        ActivityPostService activityPostService = mock(ActivityPostService.class);
+        CatalogService catalogService = mock(CatalogService.class);
+        TmdbGateway tmdbGateway = mock(TmdbGateway.class);
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+
+        LibraryService service = new LibraryService(
+                mediaCatalogService,
+                mediaRepository,
+                libraryEntryRepository,
+                episodeProgressRepository,
+                seasonProgressRepository,
+                activityPostService,
+                catalogService,
+                tmdbGateway,
+                jdbcTemplate
+        );
+
+        UUID userId = UUID.randomUUID();
+        UUID mediaId = UUID.randomUUID();
+        MediaEntity media = new MediaEntity(kind, tmdbId, title);
+        ReflectionTestUtils.setField(media, "id", mediaId);
+
+        when(mediaCatalogService.resolveOrCreate(kind, tmdbId)).thenReturn(media);
+        when(libraryEntryRepository.findByUserIdAndMediaId(userId, mediaId)).thenReturn(Optional.empty());
+        when(libraryEntryRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(seasonProgressRepository.findByLibraryEntryIdAndSeasonNumber(any(), anyInt())).thenReturn(Optional.empty());
+        when(seasonProgressRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+        return new LibraryHarness(service, catalogService, userId);
+    }
+
+    private MediaDetailResponse mediaDetail(
+            String mediaType,
+            String title,
+            String status,
+            String releaseDate,
+            List<MediaSeasonResponse> seasons
+    ) {
+        return new MediaDetailResponse(
+                101,
+                mediaType,
+                title,
+                title,
+                "Overview",
+                status,
+                releaseDate,
+                List.of(),
+                null,
+                seasons.size(),
+                0,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                List.of(),
+                List.of(),
+                seasons,
+                "main",
+                null,
+                null,
+                null
+        );
+    }
+
+    private record LibraryHarness(
+            LibraryService service,
+            CatalogService catalogService,
+            UUID userId
+    ) {
     }
 }

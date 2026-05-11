@@ -47,6 +47,43 @@ const STATUS_OPTIONS: Array<{ value: LibraryStatus; label: string }> = [
   { value: 'dropped', label: 'Dropped' },
 ];
 
+function parseCatalogDate(value: string | null | undefined): Date | null {
+  if (!value) return null;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return null;
+  const [, year, month, day] = match;
+  const parsed = new Date(Number(year), Number(month) - 1, Number(day));
+  if (
+    Number.isNaN(parsed.getTime()) ||
+    parsed.getFullYear() !== Number(year) ||
+    parsed.getMonth() !== Number(month) - 1 ||
+    parsed.getDate() !== Number(day)
+  ) {
+    return null;
+  }
+  return parsed;
+}
+
+function startOfLocalDay(date: Date): Date {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
+}
+
+function isCatalogDateReleased(value: string | null | undefined, now: Date): boolean {
+  const date = parseCatalogDate(value);
+  return date !== null && date.getTime() <= startOfLocalDay(now).getTime();
+}
+
+function seasonHasPremiered(
+  season: { airDate?: string | null } | null,
+  episodes: Array<{ airDate?: string | null }>,
+  now: Date,
+): boolean {
+  if (season?.airDate) {
+    return isCatalogDateReleased(season.airDate, now);
+  }
+  return episodes.some((episode) => isCatalogDateReleased(episode.airDate, now));
+}
+
 type SeasonSelection = {
   key: string;
   seasonNumber: number;
@@ -255,6 +292,22 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
   const showCompletedAt = libraryItem?.completedAt;
   const showRewatches = libraryItem?.rewatches ?? 0;
   const isFavorite = libraryItem?.favorite ?? false;
+  const mediaHasReleased = isCatalogDateReleased(detail.releaseDate, now);
+  const mediaUnavailableReason = mediaHasReleased
+    ? null
+    : isTv
+      ? 'This show has not premiered yet.'
+      : 'This movie has not been released yet.';
+  const selectedSeasonPremiered = !isTv || selectedSeason === null
+    ? true
+    : seasonHasPremiered(selectedSeasonDetail, episodes, now);
+  const seasonUnavailableReason = selectedSeasonPremiered
+    ? null
+    : isSpecialsPage
+      ? 'These specials have not premiered yet.'
+      : 'This season has not premiered yet.';
+  const mediaRatingDisabledReason = isSpecialsPage ? seasonUnavailableReason : mediaUnavailableReason;
+  const seasonRatingDisabledReason = seasonUnavailableReason;
 
   const handleShowStatusChange = (value: string) => {
     if (!value) return;
@@ -270,6 +323,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
   };
 
   const handleShowScoreChange = (value: number) => {
+    if (mediaRatingDisabledReason) return;
     upsertLibrary.mutate({ score: value });
   };
 
@@ -297,6 +351,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
 
   const handleSeasonScoreChange = (value: number) => {
     if (!isTv || selectedSeason === null) return;
+    if (seasonRatingDisabledReason) return;
     upsertSeason.mutate({ score: value });
   };
 
@@ -634,7 +689,17 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
                 >
                   <div>
                     <StatLabel>{isTv ? 'Show score' : 'Your score'}</StatLabel>
-                    <StarInput value={showScore} onChange={handleShowScoreChange} />
+                    <StarInput
+                      value={showScore}
+                      onChange={handleShowScoreChange}
+                      disabled={Boolean(mediaRatingDisabledReason)}
+                      title={mediaRatingDisabledReason ?? undefined}
+                    />
+                    {mediaRatingDisabledReason && (
+                      <div style={{ marginTop: 6, color: 'var(--text-mute)', fontSize: 11 }}>
+                        {mediaRatingDisabledReason}
+                      </div>
+                    )}
                     {!isTv && detail.nextMovie && (
                       <Link
                         to={buildMediaHref(detail.nextMovie)}
@@ -903,7 +968,17 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
                       </div>
                       <div>
                         <StatLabel>Season score</StatLabel>
-                        <StarInput value={seasonScore} onChange={handleSeasonScoreChange} />
+                        <StarInput
+                          value={seasonScore}
+                          onChange={handleSeasonScoreChange}
+                          disabled={Boolean(seasonRatingDisabledReason)}
+                          title={seasonRatingDisabledReason ?? undefined}
+                        />
+                        {seasonRatingDisabledReason && (
+                          <div style={{ marginTop: 6, color: 'var(--text-mute)', fontSize: 11 }}>
+                            {seasonRatingDisabledReason}
+                          </div>
+                        )}
                       </div>
                       <div>
                         <StatLabel>Started</StatLabel>
@@ -1170,6 +1245,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
                     seasonNumber={isSpecialsPage ? undefined : selectedSeason}
                     title={isSpecialsPage ? 'Specials reviews' : 'Season reviews'}
                     topSpacing={32}
+                    reviewDisabledReason={seasonUnavailableReason}
                   />
                 )}
               </section>
@@ -1228,6 +1304,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
                 mediaVariant={mediaVariant}
                 targetType="media"
                 title={isTv ? 'Show reviews' : 'Movie reviews'}
+                reviewDisabledReason={mediaUnavailableReason}
               />
             )}
           </div>

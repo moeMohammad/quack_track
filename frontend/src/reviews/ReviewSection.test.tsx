@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import type { ComponentProps } from 'react';
 import type { MediaReview } from '../types';
 import { ReviewCard, ReviewSection } from './ReviewSection';
 
@@ -132,6 +133,15 @@ describe('ReviewSection composer', () => {
     expect(textarea.compareDocumentPosition(postButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(postButton.compareDocumentPosition(previewText) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
+
+  test('shows an unavailable composer state for unreleased review targets', async () => {
+    mockReviewSectionApi();
+
+    renderReviewSection({ reviewDisabledReason: 'This show has not premiered yet.' });
+
+    expect(await screen.findByText('This show has not premiered yet.')).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('Write a review…')).not.toBeInTheDocument();
+  });
 });
 
 function renderReviewCard(review: MediaReview) {
@@ -160,7 +170,7 @@ function renderReviewCard(review: MediaReview) {
   );
 }
 
-function renderReviewSection() {
+function renderReviewSection(props: Partial<ComponentProps<typeof ReviewSection>> = {}) {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false },
@@ -176,6 +186,7 @@ function renderReviewSection() {
           tmdbId={202}
           targetType="media"
           title="Reviews"
+          {...props}
         />
       </MemoryRouter>
     </QueryClientProvider>,

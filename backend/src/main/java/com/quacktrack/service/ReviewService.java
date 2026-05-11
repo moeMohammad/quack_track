@@ -13,8 +13,10 @@ import com.quacktrack.repository.UserRepository;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -164,6 +166,7 @@ public class ReviewService {
         seasonNumber = normalizeSeasonForVariant(variant, seasonNumber);
         ReviewTarget reviewTarget = parseTarget(kind, target, seasonNumber, episodeNumber);
         validateTargetExists(mediaType, (int) tmdbId, reviewTarget, variant);
+        requireReviewTargetReleased(kind, (int) tmdbId, reviewTarget, variant);
         String body = normalizeBody(rawBody);
         String sentiment = normalizeSentiment(rawSentiment);
         MediaEntity media = resolveOrCreate(kind, tmdbId, variant);
@@ -466,6 +469,84 @@ public class ReviewService {
             return;
         }
         catalogService.getSeasonEpisode(mediaType, tmdbId, target.seasonNumber(), target.episodeNumber());
+    }
+
+    private void requireReviewTargetReleased(MediaKind kind, int tmdbId, ReviewTarget target, MediaVariant variant) {
+        if ("media".equals(target.targetType())) {
+            if (kind == MediaKind.movie) {
+                requireReleasedDate(
+                        catalogService.getMediaDetail(kind.name(), tmdbId).releaseDate(),
+                        "This movie has not been released yet"
+                );
+                return;
+            }
+            if (variant == MediaVariant.specials) {
+                requireReleasedDate(
+                        catalogService.getSpecialsDetail(tmdbId).releaseDate(),
+                        "These specials have not premiered yet"
+                );
+                return;
+            }
+            requireReleasedDate(
+                    catalogService.getMediaDetail(kind.name(), tmdbId).releaseDate(),
+                    "This show has not premiered yet"
+            );
+            return;
+        }
+
+        if ("season".equals(target.targetType())) {
+            requireSeasonPremiered(tmdbId, target.seasonNumber(), variant);
+        }
+    }
+
+    private void requireSeasonPremiered(int tmdbId, int seasonNumber, MediaVariant variant) {
+        var detail = variant == MediaVariant.specials
+                ? catalogService.getSpecialsDetail(tmdbId)
+                : catalogService.getMediaDetail(MediaKind.tv.name(), tmdbId);
+        var season = detail.seasons() == null
+                ? Optional.<com.quacktrack.dto.response.MediaSeasonResponse>empty()
+                : detail.seasons()
+                        .stream()
+                        .filter(candidate -> candidate.seasonNumber() != null && candidate.seasonNumber() == seasonNumber)
+                        .findFirst();
+        if (season.isPresent() && hasCatalogDate(season.get().airDate())) {
+            requireReleasedDate(season.get().airDate(), "This season has not premiered yet");
+            return;
+        }
+
+        boolean airedEpisodeExists = catalogService.getSeasonEpisodes(MediaKind.tv.name(), tmdbId, seasonNumber)
+                .stream()
+                .map(com.quacktrack.dto.response.SeasonEpisodeResponse::airDate)
+                .anyMatch(this::isReleasedDate);
+        if (!airedEpisodeExists) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "This season has not premiered yet");
+        }
+    }
+
+    private void requireReleasedDate(String rawDate, String message) {
+        if (!isReleasedDate(rawDate)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, message);
+        }
+    }
+
+    private boolean isReleasedDate(String rawDate) {
+        LocalDate date = parseCatalogDate(rawDate);
+        return date != null && !date.isAfter(LocalDate.now());
+    }
+
+    private boolean hasCatalogDate(String rawDate) {
+        return rawDate != null && !rawDate.isBlank() && parseCatalogDate(rawDate) != null;
+    }
+
+    private LocalDate parseCatalogDate(String rawDate) {
+        if (rawDate == null || rawDate.isBlank()) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(rawDate);
+        } catch (DateTimeParseException exception) {
+            return null;
+        }
     }
 
     private MediaVariant parseMediaVariant(String raw) {
