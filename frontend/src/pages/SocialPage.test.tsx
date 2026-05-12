@@ -1,11 +1,15 @@
+/// <reference types="node" />
+
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { readFileSync } from 'node:fs';
 import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { FeedItem } from '../feed/api';
 import { SocialPage } from './SocialPage';
 
+const indexCss = readFileSync('src/index.css', 'utf8');
 const fetchMock = vi.fn<typeof fetch>();
 
 describe('SocialPage', () => {
@@ -94,6 +98,15 @@ describe('SocialPage', () => {
     await waitFor(() => {
       expect(feedRequestUrls()).toContain('/api/feed?scope=global&page=0&size=20&types=review');
     });
+  });
+
+  test('keeps the phone feed filter popover right-anchored on the social page', () => {
+    expect(indexCss).not.toMatch(
+      /@media \(max-width: 640px\)[\s\S]*(?:^|\n)\s*\.feed-filter-popover\s*\{[^}]*right:\s*auto;[^}]*left:\s*0;/,
+    );
+    expect(indexCss).toMatch(
+      /@media \(max-width: 640px\)[\s\S]*(?:^|\n)\s*\.home-feed-controls\s+\.feed-filter-popover\s*\{[^}]*right:\s*auto;[^}]*left:\s*0;/,
+    );
   });
 
   test('searches people and opens the selected profile', async () => {
