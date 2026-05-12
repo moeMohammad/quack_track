@@ -260,7 +260,7 @@ class AuthServiceTest {
         );
 
         UUID userId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
-        OffsetDateTime suspendedUntil = OffsetDateTime.parse("2026-05-12T08:00:00Z");
+        OffsetDateTime suspendedUntil = OffsetDateTime.now().plusDays(1);
         UserEntity user = new UserEntity("duck@example.com", "Duck Fan", "", null, null);
         ReflectionTestUtils.setField(user, "id", userId);
         ReflectionTestUtils.setField(user, "accountStatus", "suspended");
