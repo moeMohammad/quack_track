@@ -419,8 +419,25 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
         </div>
 
         {tab === 'overview' && <OverviewTab onNav={onNav} username={targetUsername} isSelf={isSelf} />}
-        {tab === 'shows' && <ShowListTab onNav={onNav} username={targetUsername} isSelf={isSelf} />}
-        {tab === 'movies' && <ShowListTab onNav={onNav} username={targetUsername} isSelf={isSelf} moviesOnly />}
+        {tab === 'shows' && (
+          <ShowListTab
+            key={`shows:${isSelf ? user?.id ?? 'self' : targetUsername ?? 'profile'}`}
+            onNav={onNav}
+            username={targetUsername}
+            isSelf={isSelf}
+            selfUserId={isSelf ? user?.id ?? null : null}
+          />
+        )}
+        {tab === 'movies' && (
+          <ShowListTab
+            key={`movies:${isSelf ? user?.id ?? 'self' : targetUsername ?? 'profile'}`}
+            onNav={onNav}
+            username={targetUsername}
+            isSelf={isSelf}
+            selfUserId={isSelf ? user?.id ?? null : null}
+            moviesOnly
+          />
+        )}
         {tab === 'collections' && <CollectionsTab onNav={onNav} username={targetUsername} isSelf={isSelf} />}
         {tab === 'stats' && <StatsTab onNav={onNav} username={targetUsername} />}
         {tab === 'social' && <SocialTab username={targetUsername} isSelf={isSelf} />}
@@ -943,20 +960,145 @@ const MOVIE_HIDDEN_STATUSES: ShowListFilter[] = ['watching'];
 const GROUP_ORDER: LibraryStatus[] = ['watching', 'completed', 'planning', 'paused', 'dropped'];
 
 type ShowListView = 'grid' | 'list';
+type ShowListSortField = 'default' | 'release' | 'watched' | 'rating';
+type SortDirection = 'asc' | 'desc';
+type ShowListKind = 'shows' | 'movies';
+
+interface ShowListSort {
+  field: ShowListSortField;
+  direction: SortDirection;
+}
+
+const DEFAULT_SHOW_LIST_SORT: ShowListSort = { field: 'default', direction: 'desc' };
+const PROFILE_LIST_SORT_STORAGE_PREFIX = 'qt-profile-list-sort';
+
+const SORT_FIELD_OPTIONS: Array<{ field: ShowListSortField; label: string }> = [
+  { field: 'default', label: 'Default' },
+  { field: 'release', label: 'Release Date' },
+  { field: 'watched', label: 'Watched Date' },
+  { field: 'rating', label: 'Rating' },
+];
+
+const SORT_DIRECTION_OPTIONS: Array<{ direction: SortDirection; label: string }> = [
+  { direction: 'desc', label: 'Descending' },
+  { direction: 'asc', label: 'Ascending' },
+];
+
+function isDefaultSort(sort: ShowListSort) {
+  return sort.field === DEFAULT_SHOW_LIST_SORT.field && sort.direction === DEFAULT_SHOW_LIST_SORT.direction;
+}
+
+function profileListSortStorageKey(userId: string, listKind: ShowListKind) {
+  return `${PROFILE_LIST_SORT_STORAGE_PREFIX}:${userId}:${listKind}`;
+}
+
+function isShowListSortField(value: unknown): value is ShowListSortField {
+  return value === 'default' || value === 'release' || value === 'watched' || value === 'rating';
+}
+
+function isSortDirection(value: unknown): value is SortDirection {
+  return value === 'asc' || value === 'desc';
+}
+
+function normalizeShowListSort(value: unknown): ShowListSort | null {
+  if (!value || typeof value !== 'object') return null;
+  const candidate = value as Partial<ShowListSort>;
+  if (!isShowListSortField(candidate.field) || !isSortDirection(candidate.direction)) return null;
+  return { field: candidate.field, direction: candidate.direction };
+}
+
+function readStoredShowListSort(userId: string, listKind: ShowListKind): ShowListSort {
+  if (typeof window === 'undefined') return DEFAULT_SHOW_LIST_SORT;
+  try {
+    const raw = window.localStorage.getItem(profileListSortStorageKey(userId, listKind));
+    if (!raw) return DEFAULT_SHOW_LIST_SORT;
+    return normalizeShowListSort(JSON.parse(raw)) ?? DEFAULT_SHOW_LIST_SORT;
+  } catch {
+    return DEFAULT_SHOW_LIST_SORT;
+  }
+}
+
+function writeStoredShowListSort(userId: string, listKind: ShowListKind, sort: ShowListSort) {
+  if (typeof window === 'undefined') return;
+  try {
+    const key = profileListSortStorageKey(userId, listKind);
+    if (isDefaultSort(sort)) {
+      window.localStorage.removeItem(key);
+      return;
+    }
+    window.localStorage.setItem(key, JSON.stringify(sort));
+  } catch {
+    // localStorage can be unavailable in private or restricted browser contexts.
+  }
+}
+
+function numericTimestamp(value: string | null | undefined) {
+  if (!value) return null;
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
+function defaultSortValue(entry: LibraryEntryDetail) {
+  return numericTimestamp(entry.lastInteractedAt);
+}
+
+function releaseSortValue(entry: LibraryEntryDetail) {
+  const exactDate = numericTimestamp(entry.releaseDate);
+  if (exactDate != null) return exactDate;
+  return entry.releaseYear == null ? null : Date.UTC(entry.releaseYear, 0, 1);
+}
+
+function watchedSortValue(entry: LibraryEntryDetail) {
+  if (entry.status === 'completed') return numericTimestamp(entry.completedAt);
+  if (entry.status === 'watching' || entry.status === 'paused' || entry.status === 'dropped') {
+    return numericTimestamp(entry.startedAt);
+  }
+  return null;
+}
+
+function sortValue(entry: LibraryEntryDetail, field: ShowListSortField) {
+  if (field === 'default') return defaultSortValue(entry);
+  if (field === 'release') return releaseSortValue(entry);
+  if (field === 'watched') return watchedSortValue(entry);
+  return entry.score;
+}
+
+function sortLibraryEntries(entries: LibraryEntryDetail[], sort: ShowListSort) {
+  if (isDefaultSort(sort)) return entries;
+  return entries
+    .map((entry, index) => ({ entry, index }))
+    .sort((left, right) => {
+      const leftValue = sortValue(left.entry, sort.field);
+      const rightValue = sortValue(right.entry, sort.field);
+      if (leftValue == null && rightValue == null) return left.index - right.index;
+      if (leftValue == null) return 1;
+      if (rightValue == null) return -1;
+      if (leftValue === rightValue) return left.index - right.index;
+      const primary = leftValue < rightValue ? -1 : 1;
+      return sort.direction === 'asc' ? primary : -primary;
+    })
+    .map(({ entry }) => entry);
+}
 
 export function ShowListTab({
   onNav,
   username,
   isSelf,
+  selfUserId,
   moviesOnly = false,
 }: {
   onNav: NavFn;
   username: string | null;
   isSelf: boolean;
+  selfUserId?: string | null;
   moviesOnly?: boolean;
 }) {
+  const listKind: ShowListKind = moviesOnly ? 'movies' : 'shows';
   const [filter, setFilter] = useState<ShowListFilter>('all');
   const [view, setView] = useState<ShowListView>('grid');
+  const [sort, setSort] = useState<ShowListSort>(() =>
+    isSelf && selfUserId ? readStoredShowListSort(selfUserId, listKind) : DEFAULT_SHOW_LIST_SORT,
+  );
   const [filterPending, startFilterTransition] = useTransition();
   const deferredFilter = useDeferredValue(filter);
   const phoneGridOnly = useMediaQuery('(max-width: 640px)');
@@ -994,6 +1136,12 @@ export function ShowListTab({
   }, [filtered]);
   const changeFilter = (next: ShowListFilter) => {
     startFilterTransition(() => setFilter(next));
+  };
+  const changeSort = (next: ShowListSort) => {
+    setSort(next);
+    if (isSelf && selfUserId) {
+      writeStoredShowListSort(selfUserId, listKind, next);
+    }
   };
 
   if (query.isLoading) {
@@ -1085,12 +1233,16 @@ export function ShowListTab({
             <span style={{ color: 'var(--text)', fontWeight: 600 }}>{filtered.length}</span>{' '}
             {moviesOnly ? 'movies' : 'shows'}
           </div>
-          {!phoneGridOnly && <ViewToggle view={view} onChange={setView} />}
+          <div className="profile-list-controls">
+            <ShowListSortMenu sort={sort} onChange={changeSort} />
+            {!phoneGridOnly && <ViewToggle view={view} onChange={setView} />}
+          </div>
         </div>
 
         {GROUP_ORDER.map((gk) => {
           const group = grouped.get(gk);
           if (!group || group.length === 0) return null;
+          const sortedGroup = sortLibraryEntries(group, sort);
           return (
             <section key={gk} style={{ marginBottom: 36 }}>
               <h3
@@ -1118,10 +1270,10 @@ export function ShowListTab({
                 </span>
               </h3>
               {effectiveView === 'grid' ? (
-                <PosterGrid entries={group} canMarkNext={isSelf} />
+                <PosterGrid entries={sortedGroup} canMarkNext={isSelf} />
               ) : (
                 <LibraryListView
-                  entries={group}
+                  entries={sortedGroup}
                   showsSeasons={!moviesOnly}
                   canMarkNext={isSelf}
                 />
@@ -1131,6 +1283,109 @@ export function ShowListTab({
         })}
       </div>
     </div>
+  );
+}
+
+function ShowListSortMenu({
+  sort,
+  onChange,
+}: {
+  sort: ShowListSort;
+  onChange: (next: ShowListSort) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const wrapperRef = useRef<HTMLDivElement>(null);
+  const active = !isDefaultSort(sort);
+
+  useEffect(() => {
+    if (!open) return undefined;
+
+    const handlePointerDown = (event: PointerEvent) => {
+      if (wrapperRef.current?.contains(event.target as Node)) return;
+      setOpen(false);
+    };
+    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpen(false);
+      }
+    };
+
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [open]);
+
+  return (
+    <div className="profile-list-sort-wrap" ref={wrapperRef}>
+      <button
+        type="button"
+        className="profile-list-sort-button"
+        aria-label="Sort profile list"
+        aria-expanded={open}
+        aria-haspopup="true"
+        title="Sort profile list"
+        onClick={() => setOpen((current) => !current)}
+      >
+        <SortIcon />
+        {active && <span className="profile-list-sort-dot" aria-hidden="true" />}
+      </button>
+      {open && (
+        <div className="profile-list-sort-popover" role="group" aria-label="Profile list sorting">
+          <div className="profile-list-sort-section" role="radiogroup" aria-label="Sort by">
+            <div className="profile-list-sort-label">Sort by</div>
+            {SORT_FIELD_OPTIONS.map((option) => (
+              <label key={option.field} className="profile-list-sort-option">
+                <input
+                  type="radio"
+                  name="profile-list-sort-field"
+                  checked={sort.field === option.field}
+                  onChange={() => onChange({ ...sort, field: option.field })}
+                />
+                <span>{option.label}</span>
+              </label>
+            ))}
+          </div>
+          <div className="profile-list-sort-section" role="radiogroup" aria-label="Direction">
+            <div className="profile-list-sort-label">Direction</div>
+            {SORT_DIRECTION_OPTIONS.map((option) => (
+              <label key={option.direction} className="profile-list-sort-option">
+                <input
+                  type="radio"
+                  name="profile-list-sort-direction"
+                  checked={sort.direction === option.direction}
+                  onChange={() => onChange({ ...sort, direction: option.direction })}
+                />
+                <span>{option.label}</span>
+              </label>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SortIcon() {
+  return (
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M8 3v18" />
+      <path d="m4 7 4-4 4 4" />
+      <path d="M16 21V3" />
+      <path d="m20 17-4 4-4-4" />
+    </svg>
   );
 }
 

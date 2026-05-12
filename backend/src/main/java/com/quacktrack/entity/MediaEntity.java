@@ -12,6 +12,7 @@ import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 import org.hibernate.annotations.JdbcTypeCode;
@@ -57,6 +58,9 @@ public class MediaEntity {
 
     @Column(name = "release_year")
     private Integer releaseYear;
+
+    @Column(name = "release_date")
+    private LocalDate releaseDate;
 
     @Column(name = "poster_path")
     private String posterPath;
@@ -129,6 +133,8 @@ public class MediaEntity {
     public void setOverview(String overview) { this.overview = overview; }
     public Integer getReleaseYear() { return releaseYear; }
     public void setReleaseYear(Integer releaseYear) { this.releaseYear = releaseYear; }
+    public LocalDate getReleaseDate() { return releaseDate; }
+    public void setReleaseDate(LocalDate releaseDate) { this.releaseDate = releaseDate; }
     public String getPosterPath() { return posterPath; }
     public void setPosterPath(String posterPath) { this.posterPath = posterPath; }
     public String getBackdropPath() { return backdropPath; }

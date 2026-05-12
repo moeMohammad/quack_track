@@ -2125,6 +2125,7 @@ public class LibraryService {
                 media.getTmdbId(),
                 media.getTitle(),
                 media.getReleaseYear(),
+                media.getReleaseDate() == null ? null : media.getReleaseDate().toString(),
                 seasonCounts.seasonCount(),
                 seasonCounts.airedSeasonCount(),
                 media.getPosterPath(),

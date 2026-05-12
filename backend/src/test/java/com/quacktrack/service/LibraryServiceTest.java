@@ -550,6 +550,7 @@ class LibraryServiceTest {
         UUID mediaId = UUID.randomUUID();
         UUID entryId = UUID.randomUUID();
         MediaEntity media = new MediaEntity(MediaKind.tv, 202, "Northwind");
+        media.setReleaseDate(LocalDate.parse("2026-01-11"));
         ReflectionTestUtils.setField(media, "id", mediaId);
         LibraryEntryEntity entry = new LibraryEntryEntity(userId, mediaId, LibraryStatus.completed);
         ReflectionTestUtils.setField(entry, "id", entryId);
@@ -573,6 +574,7 @@ class LibraryServiceTest {
         var response = service.listForUser(userId, MediaKind.tv, null);
 
         assertEquals(1, response.size());
+        assertEquals("2026-01-11", response.getFirst().releaseDate());
         var seasonSummary = response.getFirst().seasons().getFirst();
         assertEquals("2026-01-04T10:15:30Z", seasonSummary.startedAt());
         assertEquals("2026-01-18T22:05Z", seasonSummary.completedAt());
