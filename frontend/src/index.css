@@ -2553,7 +2553,7 @@ img {
     height: 32px;
   }
 
-  .feed-filter-popover {
+  .home-feed-controls .feed-filter-popover {
     right: auto;
     left: 0;
   }
