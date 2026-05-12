@@ -4,8 +4,11 @@ import { Link } from 'react-router-dom';
 import { buildUserHref } from '../routing/seoUrls';
 import type { NavFn } from '../types';
 import { ActivityCard } from '../components/ActivityCard';
+import { FeedFilterMenu } from '../components/FeedFilterMenu';
 import { AnnouncementBanner } from '../announcements/AnnouncementBanner';
 import { useMe } from '../auth/queryHooks';
+import { ALL_FEED_TYPES, type FeedType } from '../feed/api';
+import { isAllFeedTypesSelected } from '../feed/filters';
 import { useInfiniteFeed } from '../feed/queryHooks';
 import { useUserSearch } from '../users/queryHooks';
 import type { UserSummary } from '../users/api';
@@ -18,11 +21,26 @@ export function SocialPage({ onNav }: Props) {
   const me = useMe();
   const loggedIn = Boolean(me.data);
   const [peopleQuery, setPeopleQuery] = useState('');
+  const [feedFilters, setFeedFilters] = useState<FeedType[]>([...ALL_FEED_TYPES]);
   const deferredPeopleQuery = useDeferredValue(peopleQuery.trim());
   const userSearch = useUserSearch(deferredPeopleQuery);
-  const feed = useInfiniteFeed('global');
+  const feed = useInfiniteFeed('global', feedFilters);
+  const filtersActive = !isAllFeedTypesSelected(feedFilters);
   const people = userSearch.data ?? [];
   const posts = feed.data?.pages.flatMap((page) => page.content) ?? [];
+
+  const toggleFeedFilter = (type: FeedType) => {
+    setFeedFilters((current) => {
+      const next = current.includes(type)
+        ? current.filter((selected) => selected !== type)
+        : ALL_FEED_TYPES.filter((candidate) => candidate === type || current.includes(candidate));
+      return next;
+    });
+  };
+
+  const resetFeedFilters = () => {
+    setFeedFilters([...ALL_FEED_TYPES]);
+  };
 
   return (
     <main className="container page-shell" style={{ maxWidth: 860 }}>
@@ -94,10 +112,35 @@ export function SocialPage({ onNav }: Props) {
       <section>
         <div className="section-head">
           <h2>Posts</h2>
+          <FeedFilterMenu
+            selectedTypes={feedFilters}
+            active={filtersActive}
+            onToggle={toggleFeedFilter}
+          />
         </div>
         {feed.isLoading ? (
           <div className="card" style={{ padding: 24, color: 'var(--text-dim)', textAlign: 'center', fontSize: 13 }}>
             Loading posts…
+          </div>
+        ) : posts.length === 0 && filtersActive ? (
+          <div className="card" style={{ padding: 24, textAlign: 'center' }}>
+            <h3 style={{ margin: 0, fontSize: 16, fontWeight: 600, letterSpacing: '-0.02em' }}>
+              No activity matches these filters
+            </h3>
+            <p
+              style={{
+                margin: '8px auto 16px',
+                color: 'var(--text-dim)',
+                lineHeight: 1.6,
+                fontSize: 13,
+                maxWidth: 360,
+              }}
+            >
+              Enable more activity types to bring more of the feed back.
+            </p>
+            <button className="btn" type="button" onClick={resetFeedFilters}>
+              Show everything
+            </button>
           </div>
         ) : posts.length === 0 ? (
           <div className="card" style={{ padding: 24, color: 'var(--text-dim)', textAlign: 'center', fontSize: 13 }}>

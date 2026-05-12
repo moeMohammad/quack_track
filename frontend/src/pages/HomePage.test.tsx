@@ -30,7 +30,7 @@ describe('HomePage status composer', () => {
 
     await screen.findByText('No activity from people you follow');
 
-    const textarea = screen.getByPlaceholderText('Write a status…');
+    const textarea = screen.getByPlaceholderText('Write a post…');
     await user.type(textarea, '**hello**');
     await user.click(screen.getByRole('button', { name: 'Post' }));
 
@@ -55,7 +55,7 @@ describe('HomePage status composer', () => {
 
     await screen.findByText('No activity from people you follow');
 
-    const textarea = screen.getByPlaceholderText('Write a status…');
+    const textarea = screen.getByPlaceholderText('Write a post…');
     await user.type(textarea, '**hello**');
     await user.click(screen.getByRole('button', { name: 'Post' }));
 
@@ -77,7 +77,7 @@ describe('HomePage status composer', () => {
       'https://cdn.quacktrack.test/users/user-1/profile/avatar.webp',
     );
 
-    await user.type(screen.getByPlaceholderText('Write a status…'), 'hello');
+    await user.type(screen.getByPlaceholderText('Write a post…'), 'hello');
 
     expect(screen.getAllByAltText('duckfan')).toHaveLength(2);
   });
@@ -89,7 +89,7 @@ describe('HomePage status composer', () => {
 
     await screen.findByText('No activity from people you follow');
 
-    const textarea = screen.getByPlaceholderText('Write a status…') as HTMLTextAreaElement;
+    const textarea = screen.getByPlaceholderText('Write a post…') as HTMLTextAreaElement;
     Object.defineProperty(textarea, 'scrollHeight', { configurable: true, value: 144 });
 
     fireEvent.change(textarea, {
