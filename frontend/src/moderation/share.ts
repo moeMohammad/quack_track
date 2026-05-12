@@ -2,6 +2,8 @@ export function absoluteShareUrl(url: string) {
   return new URL(url, window.location.origin).toString();
 }
 
+export type ShareResult = 'shared' | 'copied' | 'failed';
+
 export async function copyShareUrl(url: string) {
   const absoluteUrl = absoluteShareUrl(url);
   if (navigator.clipboard?.writeText) {
@@ -16,9 +18,30 @@ export async function copyShareUrl(url: string) {
   return copyWithTemporarySelection(absoluteUrl);
 }
 
+export async function nativeShareUrl(title: string, url: string) {
+  if (typeof navigator.share !== 'function') {
+    return false;
+  }
+
+  try {
+    await navigator.share({ title, url: absoluteShareUrl(url) });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function shareOrCopyUrl(title: string, url: string): Promise<ShareResult> {
+  const shared = await nativeShareUrl(title, url);
+  if (shared) {
+    return 'shared';
+  }
+
+  return (await copyShareUrl(url)) ? 'copied' : 'failed';
+}
+
 export async function shareUrl(title: string, url: string) {
-  void title;
-  return copyShareUrl(url);
+  return (await shareOrCopyUrl(title, url)) !== 'failed';
 }
 
 function copyWithTemporarySelection(value: string) {

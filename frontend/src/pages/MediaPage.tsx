@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMediaDetail, useSeasonEpisodes, useSpecialsDetail } from '../catalog/queryHooks';
 import {
@@ -34,7 +34,8 @@ import type { MediaType, MediaVariant } from '../types';
 import { isEndOfSeasonEpisode } from '../catalog/episodeTypes';
 import { CollectionPickerDialog } from '../collections/CollectionPickerDialog';
 import { ConfirmDialog } from '../moderation/ConfirmDialog';
-import { ShareDialog } from '../moderation/ShareDialog';
+import { ShareCopyToast, type ShareCopyToastNotice } from '../moderation/ShareCopyToast';
+import { shareOrCopyUrl } from '../moderation/share';
 import { buildMediaHref, buildMediaHrefFromTmdb, buildSpecialsHref, buildTvEpisodeHref, parseIdSlug } from '../routing/seoUrls';
 import { JsonLd } from '../seo/JsonLdScript';
 import { buildBreadcrumbJsonLd, buildMediaJsonLd } from '../seo/jsonLd';
@@ -112,16 +113,6 @@ function formatDateInputValue(value: string | null | undefined): string {
   return `${year}-${month}-${day}`;
 }
 
-function formatDateDisplayValue(value: string | null | undefined): string {
-  if (!value) return '';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '';
-  const year = String(date.getFullYear()).padStart(4, '0');
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${day}/${month}/${year}`;
-}
-
 function dateInputValueToIso(value: string): string | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
   if (!match) return null;
@@ -161,7 +152,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
   const me = useMe();
   const loggedIn = Boolean(me.data);
   const [collectionsOpen, setCollectionsOpen] = useState(false);
-  const [shareDialogOpen, setShareDialogOpen] = useState(false);
+  const [shareNotice, setShareNotice] = useState<ShareCopyToastNotice | null>(null);
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
   const [clearError, setClearError] = useState<string | null>(null);
 
@@ -282,6 +273,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
   }
 
   const isTv = mediaType === 'tv';
+  const canonicalPath = buildMediaHrefFromTmdb(mediaType, tmdbId, detail.parentTitle ?? detail.title, mediaVariant);
   const selectedSeasonDetail =
     isTv && selectedSeason !== null
       ? detail.seasons.find((season) => season.seasonNumber === selectedSeason) ?? null
@@ -431,8 +423,10 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
     upsertSeason.mutate({ completedAt });
   };
 
-  const handleShare = () => {
-    setShareDialogOpen(true);
+  const handleShare = async () => {
+    if (!detail) return;
+    const result = await shareOrCopyUrl(detail.title, `${canonicalPath}${location.search}${location.hash}`);
+    setShareNotice((current) => (result === 'shared' ? null : { id: (current?.id ?? 0) + 1, result }));
   };
 
   const openClearConfirm = () => {
@@ -467,7 +461,6 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
     `Track ${detail.title} on QuackTrack. View cast, ratings, community reviews, and watchlist details.`,
   );
   const seoImageUrl = posterUrl ?? backdropUrl;
-  const canonicalPath = buildMediaHrefFromTmdb(mediaType, tmdbId, detail.parentTitle ?? detail.title, mediaVariant);
   const mediaJsonLd = buildMediaJsonLd(detail, { canonicalPath, imageUrl: seoImageUrl });
   const breadcrumbJsonLd = buildBreadcrumbJsonLd([
     { name: 'Home', path: '/browse' },
@@ -641,7 +634,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
                 )}
                 <button
                   className="btn"
-                  onClick={handleShare}
+                  onClick={() => void handleShare()}
                   style={
                     loggedIn
                       ? { padding: '9px 10px', width: 42, justifyContent: 'center' }
@@ -1465,14 +1458,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
               onClose={() => setCollectionsOpen(false)}
         />
       )}
-      {shareDialogOpen && (
-        <ShareDialog
-          title={`Share ${detail.title}`}
-          shareTitle={detail.title}
-          url={`${location.pathname}${location.search}${location.hash}`}
-          onClose={() => setShareDialogOpen(false)}
-        />
-      )}
+      <ShareCopyToast notice={shareNotice} onDismiss={() => setShareNotice(null)} />
       {clearConfirmOpen && (
         <ConfirmDialog
           title="Clear from list"
@@ -1520,106 +1506,38 @@ function EditableDateStat({
   inputLabel: string;
   onChange: (value: string) => void;
 }) {
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  const openDatePicker = () => {
-    const input = inputRef.current;
-    if (!input) return;
-    if (typeof input.showPicker === 'function') {
-      try {
-        input.showPicker();
-        return;
-      } catch {
-        // Fall back for browsers that expose showPicker but reject it.
-      }
-    }
-    input.focus();
-    input.click();
-  };
-
   return (
     <div>
       <StatLabel>{label}</StatLabel>
       {editable ? (
-        <div
-          style={{
-            position: 'relative',
-            display: 'inline-block',
-            width: 118,
-            maxWidth: '100%',
+        <input
+          aria-label={inputLabel}
+          type="date"
+          value={formatDateInputValue(value)}
+          onChange={(event) => {
+            if (event.target.value) {
+              onChange(event.target.value);
+            }
           }}
-        >
-          <button
-            type="button"
-            aria-label={`Open ${inputLabel} calendar`}
-            onClick={openDatePicker}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 8,
-              width: '100%',
-              maxWidth: '100%',
-              background: 'transparent',
-              border: '1px solid var(--border-soft)',
-              borderRadius: 6,
-              color: 'var(--text)',
-              cursor: 'pointer',
-              fontFamily: 'var(--font-mono)',
-              fontSize: 14,
-              padding: '4px 6px',
-              colorScheme: 'dark',
-            }}
-          >
-            <CalendarIcon />
-            <span>{formatDateDisplayValue(value)}</span>
-          </button>
-          <input
-            ref={inputRef}
-            aria-label={inputLabel}
-            type="date"
-            value={formatDateInputValue(value)}
-            onChange={(event) => {
-              if (event.target.value) {
-                onChange(event.target.value);
-              }
-            }}
-            style={{
-              position: 'absolute',
-              bottom: 0,
-              left: 0,
-              width: 1,
-              height: 1,
-              opacity: 0,
-              pointerEvents: 'none',
-            }}
-          />
-        </div>
+          style={{
+            width: 138,
+            maxWidth: '100%',
+            border: '1px solid var(--border-soft)',
+            borderRadius: 6,
+            background: 'var(--bg-card)',
+            color: 'var(--text)',
+            colorScheme: 'dark',
+            fontFamily: 'var(--font-mono)',
+            fontSize: 14,
+            padding: '4px 6px',
+          }}
+        />
       ) : (
         <div style={{ fontFamily: 'var(--font-mono)', fontSize: 14 }}>
           {formatStartedDate(value)}
         </div>
       )}
     </div>
-  );
-}
-
-function CalendarIcon() {
-  return (
-    <svg
-      aria-hidden="true"
-      width="13"
-      height="13"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      style={{ flexShrink: 0, color: 'var(--text-mute)' }}
-    >
-      <rect x="3" y="4" width="18" height="18" rx="2" />
-      <path d="M16 2v4M8 2v4M3 10h18" />
-    </svg>
   );
 }
 

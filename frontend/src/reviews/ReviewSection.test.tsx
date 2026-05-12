@@ -17,6 +17,7 @@ describe('ReviewCard moderation actions', () => {
 
   afterEach(() => {
     fetchMock.mockReset();
+    delete (navigator as unknown as Record<string, unknown>).share;
   });
 
   test('keeps the visible review reaction as the rightmost header action', () => {
@@ -74,8 +75,11 @@ describe('ReviewCard moderation actions', () => {
     });
   });
 
-  test('shares reviews with the dedicated review page URL', async () => {
+  test('copies review share URL when native share is unavailable', async () => {
     const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
 
     renderReviewCard(
       review({
@@ -86,8 +90,32 @@ describe('ReviewCard moderation actions', () => {
 
     await user.click(screen.getByRole('button', { name: 'Share review' }));
 
-    const dialog = screen.getByRole('dialog', { name: 'Share review' });
-    expect(within(dialog).getByDisplayValue('http://localhost:3000/reviews/review-share-1')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith('http://localhost:3000/reviews/review-share-1');
+    });
+    expect(screen.getByRole('status')).toHaveTextContent('Link copied');
+    expect(screen.queryByRole('dialog', { name: 'Share review' })).not.toBeInTheDocument();
+  });
+
+  test('uses native share directly for reviews when supported', async () => {
+    const user = userEvent.setup();
+    const share = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'share', { configurable: true, value: share });
+
+    renderReviewCard(
+      review({
+        id: 'review-share-1',
+        ownedByViewer: true,
+      }),
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Share review' }));
+
+    expect(share).toHaveBeenCalledWith({
+      title: 'Review by viewer',
+      url: 'http://localhost:3000/reviews/review-share-1',
+    });
+    expect(screen.queryByRole('dialog', { name: 'Share review' })).not.toBeInTheDocument();
   });
 });
 
