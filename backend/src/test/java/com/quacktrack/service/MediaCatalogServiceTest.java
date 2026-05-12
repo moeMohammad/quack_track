@@ -1,8 +1,11 @@
 package com.quacktrack.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -48,5 +51,46 @@ class MediaCatalogServiceTest {
         verify(mediaRepository).saveAndFlush(mediaCaptor.capture());
         assertEquals("The Quiet Hour", mediaCaptor.getValue().getTitle());
         assertEquals(LocalDate.parse("2026-05-01"), mediaCaptor.getValue().getReleaseDate());
+    }
+
+    @Test
+    void refreshesMissingReleaseMetadataForExistingMedia() throws Exception {
+        MediaRepository mediaRepository = mock(MediaRepository.class);
+        TmdbGateway tmdbGateway = mock(TmdbGateway.class);
+        MediaEntity media = new MediaEntity(MediaKind.movie, 550, "Fight Club");
+
+        when(tmdbGateway.getMediaDetail("movie", 550))
+                .thenReturn(new ObjectMapper().readTree("""
+                        {
+                          "title": "Fight Club",
+                          "release_date": "1999-10-15"
+                        }
+                        """));
+        when(mediaRepository.saveAndFlush(media)).thenReturn(media);
+
+        MediaEntity refreshed = new MediaCatalogService(mediaRepository, tmdbGateway)
+                .refreshMissingReleaseMetadata(media);
+
+        assertSame(media, refreshed);
+        assertEquals(LocalDate.parse("1999-10-15"), refreshed.getReleaseDate());
+        assertEquals(1999, refreshed.getReleaseYear());
+        verify(mediaRepository).saveAndFlush(media);
+    }
+
+    @Test
+    void keepsExistingMediaWhenReleaseMetadataRefreshFails() {
+        MediaRepository mediaRepository = mock(MediaRepository.class);
+        TmdbGateway tmdbGateway = mock(TmdbGateway.class);
+        MediaEntity media = new MediaEntity(MediaKind.movie, 9552, "The Exorcist");
+
+        when(tmdbGateway.getMediaDetail("movie", 9552)).thenThrow(new RuntimeException("TMDB unavailable"));
+
+        MediaEntity refreshed = new MediaCatalogService(mediaRepository, tmdbGateway)
+                .refreshMissingReleaseMetadata(media);
+
+        assertSame(media, refreshed);
+        assertNull(refreshed.getReleaseDate());
+        assertNull(refreshed.getReleaseYear());
+        verify(mediaRepository, never()).saveAndFlush(any(MediaEntity.class));
     }
 }

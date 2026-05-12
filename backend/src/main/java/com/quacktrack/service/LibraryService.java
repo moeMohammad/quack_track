@@ -2075,6 +2075,7 @@ public class LibraryService {
                     MediaEntity m = mediaById.get(e.getMediaId());
                     if (m == null) return null;
                     if (mediaKindFilter != null && m.getMediaType() != mediaKindFilter) return null;
+                    m = withReleaseMetadata(m);
                     return toDetailResponse(
                             e,
                             m,
@@ -2088,6 +2089,18 @@ public class LibraryService {
                         LibraryItemDetailResponse::lastInteractedAt,
                         Comparator.nullsLast(Comparator.reverseOrder())))
                 .toList();
+    }
+
+    private MediaEntity withReleaseMetadata(MediaEntity media) {
+        if (media.getReleaseDate() != null && media.getReleaseYear() != null) {
+            return media;
+        }
+        try {
+            MediaEntity refreshed = mediaCatalogService.refreshMissingReleaseMetadata(media);
+            return refreshed == null ? media : refreshed;
+        } catch (RuntimeException ex) {
+            return media;
+        }
     }
 
     private LibraryItemDetailResponse toDetailResponse(
