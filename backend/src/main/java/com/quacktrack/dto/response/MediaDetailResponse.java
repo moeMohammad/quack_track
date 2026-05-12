@@ -10,6 +10,7 @@ public record MediaDetailResponse(
         String overview,
         String status,
         String releaseDate,
+        Integer releaseYear,
         List<String> genres,
         Integer runtime,
         Integer seasonCount,
@@ -59,6 +60,69 @@ public record MediaDetailResponse(
             List<MediaSeasonResponse> seasons,
             String mediaVariant,
             String parentTitle,
+            MediaSeasonResponse specials,
+            MediaSummaryResponse nextMovie
+    ) {
+        this(
+                id,
+                mediaType,
+                title,
+                originalTitle,
+                overview,
+                status,
+                releaseDate,
+                releaseYearFromDate(releaseDate),
+                genres,
+                runtime,
+                seasonCount,
+                episodeCount,
+                networkOrStudio,
+                country,
+                certification,
+                posterPath,
+                backdropPath,
+                rating10,
+                communityScore100,
+                voteCount,
+                communityRating10,
+                communityRatingCount,
+                cast,
+                tags,
+                seasons,
+                mediaVariant,
+                parentTitle,
+                specials,
+                nextMovie
+        );
+    }
+
+    public MediaDetailResponse(
+            Integer id,
+            String mediaType,
+            String title,
+            String originalTitle,
+            String overview,
+            String status,
+            String releaseDate,
+            List<String> genres,
+            Integer runtime,
+            Integer seasonCount,
+            Integer episodeCount,
+            String networkOrStudio,
+            String country,
+            String certification,
+            String posterPath,
+            String backdropPath,
+            Double rating10,
+            Integer communityScore100,
+            Integer voteCount,
+            Double communityRating10,
+            Long communityRatingCount,
+            List<MediaCastResponse> cast,
+            List<String> tags,
+            List<MediaSeasonResponse> seasons,
+            String mediaVariant,
+            String parentTitle,
             MediaSeasonResponse specials
     ) {
         this(
@@ -69,6 +133,7 @@ public record MediaDetailResponse(
                 overview,
                 status,
                 releaseDate,
+                releaseYearFromDate(releaseDate),
                 genres,
                 runtime,
                 seasonCount,
@@ -129,6 +194,7 @@ public record MediaDetailResponse(
                 overview,
                 status,
                 null,
+                null,
                 genres,
                 runtime,
                 seasonCount,
@@ -187,6 +253,7 @@ public record MediaDetailResponse(
                 overview,
                 status,
                 releaseDate,
+                releaseYearFromDate(releaseDate),
                 genres,
                 runtime,
                 seasonCount,
@@ -244,6 +311,7 @@ public record MediaDetailResponse(
                 overview,
                 status,
                 null,
+                null,
                 genres,
                 runtime,
                 seasonCount,
@@ -266,5 +334,16 @@ public record MediaDetailResponse(
                 null,
                 null
         );
+    }
+
+    private static Integer releaseYearFromDate(String releaseDate) {
+        if (releaseDate == null || releaseDate.length() < 4) {
+            return null;
+        }
+        try {
+            return Integer.parseInt(releaseDate.substring(0, 4));
+        } catch (NumberFormatException exception) {
+            return null;
+        }
     }
 }
