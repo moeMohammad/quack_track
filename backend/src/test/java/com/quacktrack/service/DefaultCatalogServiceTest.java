@@ -186,6 +186,7 @@ class DefaultCatalogServiceTest {
                           "original_title": "The Quiet Hour",
                           "overview": "A haunting mystery.",
                           "status": "Released",
+                          "release_date": "2024-03-01",
                           "genres": [{ "id": 18, "name": "Drama" }],
                           "runtime": 121,
                           "poster_path": "/quiet.jpg",
@@ -224,6 +225,7 @@ class DefaultCatalogServiceTest {
                           "original_name": "Northwind",
                           "overview": "Cold open mystery.",
                           "status": "Returning Series",
+                          "first_air_date": "2025-01-10",
                           "genres": [{ "id": 9648, "name": "Mystery" }],
                           "episode_run_time": [52],
                           "number_of_seasons": 2,
@@ -285,12 +287,14 @@ class DefaultCatalogServiceTest {
         MediaDetailResponse tv = service.getMediaDetail("tv", 202);
 
         assertEquals("movie", movie.mediaType());
+        assertEquals(2024, objectMapper.valueToTree(movie).path("releaseYear").asInt());
         assertEquals("R", movie.certification());
         assertEquals("Fieldline Pictures", movie.networkOrStudio());
         assertEquals("United States of America", movie.country());
         assertEquals(List.of("small town"), movie.tags());
 
         assertEquals("tv", tv.mediaType());
+        assertEquals(2025, objectMapper.valueToTree(tv).path("releaseYear").asInt());
         assertEquals(2, tv.seasonCount());
         assertEquals(16, tv.episodeCount());
         assertEquals(8.4, tv.rating10());
