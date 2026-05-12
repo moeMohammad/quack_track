@@ -273,6 +273,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
   }
 
   const isTv = mediaType === 'tv';
+  const canonicalPath = buildMediaHrefFromTmdb(mediaType, tmdbId, detail.parentTitle ?? detail.title, mediaVariant);
   const selectedSeasonDetail =
     isTv && selectedSeason !== null
       ? detail.seasons.find((season) => season.seasonNumber === selectedSeason) ?? null
@@ -424,7 +425,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
 
   const handleShare = async () => {
     if (!detail) return;
-    const result = await shareOrCopyUrl(detail.title, `${location.pathname}${location.search}${location.hash}`);
+    const result = await shareOrCopyUrl(detail.title, `${canonicalPath}${location.search}${location.hash}`);
     setShareNotice((current) => (result === 'shared' ? null : { id: (current?.id ?? 0) + 1, result }));
   };
 
@@ -460,7 +461,6 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
     `Track ${detail.title} on QuackTrack. View cast, ratings, community reviews, and watchlist details.`,
   );
   const seoImageUrl = posterUrl ?? backdropUrl;
-  const canonicalPath = buildMediaHrefFromTmdb(mediaType, tmdbId, detail.parentTitle ?? detail.title, mediaVariant);
   const mediaJsonLd = buildMediaJsonLd(detail, { canonicalPath, imageUrl: seoImageUrl });
   const breadcrumbJsonLd = buildBreadcrumbJsonLd([
     { name: 'Home', path: '/browse' },
