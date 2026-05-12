@@ -8,6 +8,7 @@ import { ActivityCard } from '../components/ActivityCard';
 import { useAutosizeTextarea } from '../components/useAutosizeTextarea';
 import { AnnouncementBanner } from '../announcements/AnnouncementBanner';
 import { useMe } from '../auth/queryHooks';
+import { ALL_FEED_TYPES, type FeedType } from '../feed/api';
 import { useCreatePost, useInfiniteFeed } from '../feed/queryHooks';
 import {
   useAiringSoon,
@@ -32,6 +33,12 @@ type FeedTab = 'following' | 'global';
 
 const MAX_LEN = 280;
 
+const FEED_FILTER_OPTIONS: Array<{ type: FeedType; label: string }> = [
+  { type: 'status', label: 'Statuses' },
+  { type: 'review', label: 'Reviews' },
+  { type: 'post', label: 'Posts' },
+];
+
 type InProgressMode = 'watch' | 'rewatch';
 
 interface InProgressItem {
@@ -45,6 +52,21 @@ export function HomePage({ onNav }: Props) {
   const username = me.data?.username ?? '';
   const avatarUrl = me.data?.avatarUrl ?? null;
   const [feedTab, setFeedTab] = useState<FeedTab>('following');
+  const [feedFilters, setFeedFilters] = useState<FeedType[]>([...ALL_FEED_TYPES]);
+  const filtersActive = !isAllFeedTypesSelected(feedFilters);
+
+  const toggleFeedFilter = (type: FeedType) => {
+    setFeedFilters((current) => {
+      const next = current.includes(type)
+        ? current.filter((selected) => selected !== type)
+        : ALL_FEED_TYPES.filter((candidate) => candidate === type || current.includes(candidate));
+      return next;
+    });
+  };
+
+  const resetFeedFilters = () => {
+    setFeedFilters([...ALL_FEED_TYPES]);
+  };
 
   return (
     <main className="container page-shell">
@@ -67,36 +89,43 @@ export function HomePage({ onNav }: Props) {
             <h1 style={{ fontSize: 22, fontWeight: 600, margin: 0, letterSpacing: '-0.02em' }}>
               Activity
             </h1>
-            <div
-              style={{
-                display: 'flex',
-                background: 'var(--bg-card)',
-                padding: 3,
-                borderRadius: 8,
-                border: '1px solid var(--border-soft)',
-              }}
-            >
-              {(['following', 'global'] as FeedTab[]).map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  onClick={() => setFeedTab(t)}
-                  style={{
-                    padding: '6px 14px',
-                    fontSize: 12,
-                    fontWeight: 500,
-                    borderRadius: 5,
-                    textTransform: 'capitalize',
-                    color: feedTab === t ? 'var(--text)' : 'var(--text-dim)',
-                    background: feedTab === t ? 'var(--bg-hover)' : 'transparent',
-                    border: 'none',
-                    cursor: 'pointer',
-                    fontFamily: 'inherit',
-                  }}
-                >
-                  {t}
-                </button>
-              ))}
+            <div className="home-feed-controls">
+              <FeedFilterMenu
+                selectedTypes={feedFilters}
+                active={filtersActive}
+                onToggle={toggleFeedFilter}
+              />
+              <div
+                style={{
+                  display: 'flex',
+                  background: 'var(--bg-card)',
+                  padding: 3,
+                  borderRadius: 8,
+                  border: '1px solid var(--border-soft)',
+                }}
+              >
+                {(['following', 'global'] as FeedTab[]).map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => setFeedTab(t)}
+                    style={{
+                      padding: '6px 14px',
+                      fontSize: 12,
+                      fontWeight: 500,
+                      borderRadius: 5,
+                      textTransform: 'capitalize',
+                      color: feedTab === t ? 'var(--text)' : 'var(--text-dim)',
+                      background: feedTab === t ? 'var(--bg-hover)' : 'transparent',
+                      border: 'none',
+                      cursor: 'pointer',
+                      fontFamily: 'inherit',
+                    }}
+                  >
+                    {t}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -104,7 +133,13 @@ export function HomePage({ onNav }: Props) {
             <StatusComposer username={username} avatarUrl={avatarUrl} />
           </div>
 
-          <FeedList tab={feedTab} onNav={onNav} />
+          <FeedList
+            tab={feedTab}
+            filters={feedFilters}
+            filtersActive={filtersActive}
+            onResetFilters={resetFeedFilters}
+            onNav={onNav}
+          />
         </div>
 
         <aside className="home-sidebar">
@@ -117,8 +152,85 @@ export function HomePage({ onNav }: Props) {
   );
 }
 
-function FeedList({ tab, onNav }: { tab: FeedTab; onNav: NavFn }) {
-  const feed = useInfiniteFeed(tab);
+function FeedFilterMenu({
+  selectedTypes,
+  active,
+  onToggle,
+}: {
+  selectedTypes: readonly FeedType[];
+  active: boolean;
+  onToggle: (type: FeedType) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const wrapperRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return undefined;
+
+    const handlePointerDown = (event: PointerEvent) => {
+      if (wrapperRef.current?.contains(event.target as Node)) return;
+      setOpen(false);
+    };
+    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpen(false);
+      }
+    };
+
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [open]);
+
+  return (
+    <div className="feed-filter-wrap" ref={wrapperRef}>
+      <button
+        type="button"
+        className="feed-filter-button"
+        aria-label="Filter feed"
+        aria-expanded={open}
+        aria-haspopup="true"
+        title="Filter feed"
+        onClick={() => setOpen((current) => !current)}
+      >
+        <FilterIcon />
+        {active && <span className="feed-filter-dot" aria-hidden="true" />}
+      </button>
+      {open && (
+        <div className="feed-filter-popover" role="group" aria-label="Feed filters">
+          {FEED_FILTER_OPTIONS.map((option) => (
+            <label key={option.type} className="feed-filter-option">
+              <input
+                type="checkbox"
+                checked={selectedTypes.includes(option.type)}
+                onChange={() => onToggle(option.type)}
+              />
+              <span>{option.label}</span>
+            </label>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function FeedList({
+  tab,
+  filters,
+  filtersActive,
+  onResetFilters,
+  onNav,
+}: {
+  tab: FeedTab;
+  filters: readonly FeedType[];
+  filtersActive: boolean;
+  onResetFilters: () => void;
+  onNav: NavFn;
+}) {
+  const feed = useInfiniteFeed(tab, filters);
   const items = feed.data?.pages.flatMap((page) => page.content) ?? [];
 
   if (feed.isLoading) {
@@ -130,6 +242,29 @@ function FeedList({ tab, onNav }: { tab: FeedTab; onNav: NavFn }) {
   }
 
   if (items.length === 0) {
+    if (filtersActive) {
+      return (
+        <div className="card" style={{ padding: 40, textAlign: 'center' }}>
+          <h2 style={{ margin: 0, fontSize: 18, fontWeight: 600, letterSpacing: '-0.02em' }}>
+            No activity matches these filters
+          </h2>
+          <p
+            style={{
+              margin: '10px auto 20px',
+              color: 'var(--text-dim)',
+              lineHeight: 1.6,
+              fontSize: 13.5,
+              maxWidth: 420,
+            }}
+          >
+            Enable more activity types to bring more of the feed back.
+          </p>
+          <button className="btn" type="button" onClick={onResetFilters}>
+            Show everything
+          </button>
+        </div>
+      );
+    }
     const title = tab === 'following' ? 'No activity from people you follow' : 'No activity yet';
     const body =
       tab === 'following'
@@ -175,6 +310,30 @@ function FeedList({ tab, onNav }: { tab: FeedTab; onNav: NavFn }) {
         </button>
       )}
     </div>
+  );
+}
+
+function isAllFeedTypesSelected(types: readonly FeedType[]) {
+  return ALL_FEED_TYPES.every((type) => types.includes(type)) && types.length === ALL_FEED_TYPES.length;
+}
+
+function FilterIcon() {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M3 5h18" />
+      <path d="M6 12h12" />
+      <path d="M10 19h4" />
+    </svg>
   );
 }
 

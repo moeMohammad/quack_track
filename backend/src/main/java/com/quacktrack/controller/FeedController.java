@@ -35,9 +35,10 @@ public class FeedController {
             @RequestParam(value = "scope", defaultValue = "following") String scope,
             @RequestParam(value = "page", defaultValue = "0") int page,
             @RequestParam(value = "size", defaultValue = "20") int size,
+            @RequestParam(value = "types", required = false) String types,
             Authentication authentication
     ) {
-        return feedService.feed(viewerIdOrNull(authentication), scope, page, size);
+        return feedService.feed(viewerIdOrNull(authentication), scope, page, size, types);
     }
 
     @PostMapping

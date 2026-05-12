@@ -8,13 +8,25 @@ import java.sql.Timestamp;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 @Service
 public class FeedService {
+
+    private enum FeedType {
+        status,
+        review,
+        post
+    }
+
+    private static final EnumSet<FeedType> ALL_FEED_TYPES = EnumSet.allOf(FeedType.class);
 
     private final JdbcTemplate jdbc;
 
@@ -23,10 +35,15 @@ public class FeedService {
     }
 
     public PagedResponse<FeedItemResponse> feed(UUID viewerId, String scope, int page, int size) {
+        return feed(viewerId, scope, page, size, null);
+    }
+
+    public PagedResponse<FeedItemResponse> feed(UUID viewerId, String scope, int page, int size, String rawTypes) {
         boolean following = "following".equalsIgnoreCase(scope);
         int safePage = Math.max(0, page);
         int safeSize = size <= 0 ? 20 : Math.min(size, 100);
         int offset = safePage * safeSize;
+        Set<FeedType> feedTypes = parseFeedTypes(rawTypes);
 
         if (following && viewerId == null) {
             return new PagedResponse<>(List.of(), safePage, 0, 0L, 0, true);
@@ -105,9 +122,8 @@ public class FeedService {
             sql.append(" and (f.actor_id = ? or f.actor_id in (select followee_id from public.follows where follower_id = ?))");
             args.add(viewerId);
             args.add(viewerId);
-        } else {
-            sql.append(" and (f.activity_type is null or f.activity_type::text <> 'review_published')");
         }
+        appendTypeFilter(sql, feedTypes);
         sql.append(" order by f.created_at desc limit ? offset ?");
         args.add(safeSize);
         args.add(offset);
@@ -117,6 +133,60 @@ public class FeedService {
         // We don't compute total here to avoid an extra query. UI paginates until empty.
         boolean last = items.size() < safeSize;
         return new PagedResponse<>(items, safePage, items.size(), (long) items.size(), last ? safePage + 1 : safePage + 2, last);
+    }
+
+    private Set<FeedType> parseFeedTypes(String rawTypes) {
+        if (rawTypes == null) {
+            return EnumSet.copyOf(ALL_FEED_TYPES);
+        }
+        if (rawTypes.isBlank()) {
+            return EnumSet.noneOf(FeedType.class);
+        }
+        EnumSet<FeedType> parsed = EnumSet.noneOf(FeedType.class);
+        Arrays.stream(rawTypes.split(","))
+                .map(String::strip)
+                .filter(token -> !token.isEmpty())
+                .map(token -> token.toLowerCase(Locale.ROOT))
+                .forEach(token -> {
+                    if ("all".equals(token)) {
+                        parsed.addAll(ALL_FEED_TYPES);
+                        return;
+                    }
+                    try {
+                        parsed.add(FeedType.valueOf(token));
+                    } catch (IllegalArgumentException ignored) {
+                        // Ignore unknown values so malformed URLs cannot alter SQL shape.
+                    }
+                });
+        return parsed;
+    }
+
+    private void appendTypeFilter(StringBuilder sql, Set<FeedType> feedTypes) {
+        if (feedTypes.containsAll(ALL_FEED_TYPES)) {
+            return;
+        }
+        if (feedTypes.isEmpty()) {
+            sql.append(" and false");
+            return;
+        }
+
+        List<String> predicates = new ArrayList<>();
+        if (feedTypes.contains(FeedType.post)) {
+            predicates.add("(f.feed_item_type = 'post' and generated_post_activity.activity_type is null)");
+        }
+        if (feedTypes.contains(FeedType.review)) {
+            predicates.add("(coalesce(f.activity_type, generated_post_activity.activity_type)::text = 'review_published')");
+        }
+        if (feedTypes.contains(FeedType.status)) {
+            predicates.add("""
+                    (
+                      coalesce(f.activity_type, generated_post_activity.activity_type)::text is distinct from 'review_published'
+                      and not (f.feed_item_type = 'post' and generated_post_activity.activity_type is null)
+                    )
+                    """);
+        }
+
+        sql.append(" and (").append(String.join(" or ", predicates)).append(")");
     }
 
     private FeedItemResponse mapRow(java.sql.ResultSet rs) throws java.sql.SQLException {

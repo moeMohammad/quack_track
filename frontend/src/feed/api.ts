@@ -3,6 +3,9 @@ import type { MediaType, MediaVariant, PagedResponse } from '../types';
 import type { UserRole } from '../users/roles';
 
 export type FeedScope = 'following' | 'global';
+export type FeedType = 'status' | 'review' | 'post';
+
+export const ALL_FEED_TYPES: readonly FeedType[] = ['status', 'review', 'post'];
 
 export interface FeedActor {
   id: string;
@@ -36,8 +39,22 @@ export interface FeedItem {
   likedByViewer: boolean;
 }
 
-export function listFeed(scope: FeedScope, page = 0, size = 20, init?: RequestInit) {
-  return apiFetch<PagedResponse<FeedItem>>(`/api/feed?scope=${scope}&page=${page}&size=${size}`, init);
+export function listFeed(
+  scope: FeedScope,
+  page = 0,
+  size = 20,
+  types: readonly FeedType[] = ALL_FEED_TYPES,
+  init?: RequestInit,
+) {
+  const params = new URLSearchParams({
+    scope,
+    page: String(page),
+    size: String(size),
+  });
+  if (!isDefaultFeedTypes(types)) {
+    params.set('types', types.join(','));
+  }
+  return apiFetch<PagedResponse<FeedItem>>(`/api/feed?${params.toString()}`, init);
 }
 
 export function createPost(body: string) {
@@ -48,4 +65,8 @@ export function createPost(body: string) {
     },
     body: JSON.stringify({ body }),
   });
+}
+
+function isDefaultFeedTypes(types: readonly FeedType[]) {
+  return ALL_FEED_TYPES.every((type) => types.includes(type)) && types.length === ALL_FEED_TYPES.length;
 }
