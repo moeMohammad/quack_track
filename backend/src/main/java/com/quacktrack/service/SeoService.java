@@ -19,7 +19,9 @@ import java.math.RoundingMode;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.text.Normalizer;
+import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -562,6 +564,8 @@ public class SeoService {
         MediaEntity media = new MediaEntity(kind, tmdbId, detail.title(), variant);
         media.setOriginalTitle(detail.originalTitle());
         media.setOverview(detail.overview());
+        media.setReleaseDate(parseReleaseDate(detail.releaseDate()));
+        media.setReleaseYear(detail.releaseYear());
         media.setPosterPath(detail.posterPath());
         media.setBackdropPath(detail.backdropPath());
         media.setVoteCount(detail.voteCount());
@@ -574,6 +578,15 @@ public class SeoService {
             media.setVariantSeasonNumber(0);
         }
         return media;
+    }
+
+    private LocalDate parseReleaseDate(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        try {
+            return LocalDate.parse(raw);
+        } catch (DateTimeParseException exception) {
+            return null;
+        }
     }
 
     private Map<String, Object> mediaSchema(

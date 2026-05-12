@@ -6,6 +6,8 @@ import com.quacktrack.entity.enums.MediaVariant;
 import com.quacktrack.repository.MediaRepository;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -62,6 +64,7 @@ public class MediaCatalogService {
         media.setOriginalTitle(
                 mediaType == MediaKind.movie ? text(root, "original_title") : text(root, "original_name"));
         media.setOverview(text(root, "overview"));
+        media.setReleaseDate(releaseDate(root, mediaType));
         media.setReleaseYear(releaseYear(root, mediaType));
         media.setPosterPath(text(root, "poster_path"));
         media.setBackdropPath(text(root, "backdrop_path"));
@@ -112,6 +115,7 @@ public class MediaCatalogService {
         media.setVariantSeasonNumber(0);
         media.setOriginalTitle((text(root, "original_name") == null ? parentTitle : text(root, "original_name")) + ": Specials");
         media.setOverview(text(root, "overview"));
+        media.setReleaseDate(parent.getReleaseDate());
         media.setReleaseYear(parent.getReleaseYear());
         String specialPoster = text(specials, "poster_path");
         media.setPosterPath(specialPoster == null || specialPoster.isBlank() ? parent.getPosterPath() : specialPoster);
@@ -165,6 +169,16 @@ public class MediaCatalogService {
         try {
             return Integer.parseInt(raw.substring(0, 4));
         } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
+    private static LocalDate releaseDate(JsonNode node, MediaKind mediaType) {
+        String raw = mediaType == MediaKind.movie ? text(node, "release_date") : text(node, "first_air_date");
+        if (raw == null || raw.isBlank()) return null;
+        try {
+            return LocalDate.parse(raw);
+        } catch (DateTimeParseException ex) {
             return null;
         }
     }

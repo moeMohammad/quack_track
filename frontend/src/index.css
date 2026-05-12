@@ -729,6 +729,99 @@ img {
   gap: 2px;
 }
 
+.profile-list-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.profile-list-sort-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.profile-list-sort-button {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid var(--border-soft);
+  background: var(--bg-card);
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.profile-list-sort-button:hover,
+.profile-list-sort-button:focus-visible,
+.profile-list-sort-button[aria-expanded="true"] {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.profile-list-sort-dot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--bg-card);
+}
+
+.profile-list-sort-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 30;
+  width: 190px;
+  padding: 8px;
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  background: var(--bg-elev);
+  box-shadow: var(--shadow);
+}
+
+.profile-list-sort-section + .profile-list-sort-section {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.profile-list-sort-label {
+  padding: 2px 8px 5px;
+  font-size: 10px;
+  color: var(--text-mute);
+  text-transform: uppercase;
+  letter-spacing: 0;
+}
+
+.profile-list-sort-option {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 34px;
+  padding: 7px 8px;
+  border-radius: 6px;
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.profile-list-sort-option:hover {
+  background: var(--bg-hover);
+}
+
+.profile-list-sort-option input {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+}
+
 .profile-stats-layout {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -2455,9 +2548,18 @@ img {
     height: 32px;
   }
 
+  .profile-list-sort-button {
+    width: 32px;
+    height: 32px;
+  }
+
   .feed-filter-popover {
     right: auto;
     left: 0;
+  }
+
+  .profile-list-sort-popover {
+    right: 0;
   }
 
   .browse-filters {

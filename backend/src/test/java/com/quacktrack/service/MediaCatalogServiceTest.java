@@ -9,6 +9,7 @@ import static org.mockito.Mockito.when;
 import com.quacktrack.entity.MediaEntity;
 import com.quacktrack.entity.enums.MediaKind;
 import com.quacktrack.repository.MediaRepository;
+import java.time.LocalDate;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -46,5 +47,6 @@ class MediaCatalogServiceTest {
         ArgumentCaptor<MediaEntity> mediaCaptor = ArgumentCaptor.forClass(MediaEntity.class);
         verify(mediaRepository).saveAndFlush(mediaCaptor.capture());
         assertEquals("The Quiet Hour", mediaCaptor.getValue().getTitle());
+        assertEquals(LocalDate.parse("2026-05-01"), mediaCaptor.getValue().getReleaseDate());
     }
 }

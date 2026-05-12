@@ -48,6 +48,7 @@ describe('ProfilePage media editing', () => {
     profileApiMocks.uploadProfileMediaBlob.mockReset();
     profileApiMocks.completeProfileMediaUpload.mockReset();
     cropMocks.renderProfileMediaBlob.mockReset();
+    localStorage.clear();
     mockProfileApi();
   });
 
@@ -475,6 +476,255 @@ describe('ProfilePage media editing', () => {
     expect(screen.getByText('2 rewatches')).toBeInTheDocument();
   });
 
+  test('sorts show groups by release date in either direction while keeping status sections', async () => {
+    const user = userEvent.setup();
+    mockProfileApi({
+      library: [
+        showLibraryEntry({
+          tmdbId: 301,
+          title: 'Older Harbor',
+          releaseYear: 2025,
+          releaseDate: '2025-01-03',
+          lastInteractedAt: '2026-04-27T12:00:00Z',
+        }),
+        showLibraryEntry({
+          tmdbId: 302,
+          title: 'Newer Harbor',
+          releaseYear: 2025,
+          releaseDate: '2025-11-19',
+          lastInteractedAt: '2026-03-27T12:00:00Z',
+        }),
+      ],
+    });
+
+    renderProfilePage({ tab: 'shows' });
+
+    expect(await screen.findByText('Older Harbor')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Sort profile list' }));
+    await user.click(screen.getByRole('radio', { name: 'Release Date' }));
+
+    let watchingSection = sectionForHeading(/watching/i);
+    expect(watchingSection).not.toBeNull();
+    expectTitleOrder(watchingSection as HTMLElement, ['Newer Harbor', 'Older Harbor']);
+    expect(screen.getByRole('heading', { name: /watching/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sort profile list' }).querySelector('.profile-list-sort-dot')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('radio', { name: 'Ascending' }));
+
+    watchingSection = sectionForHeading(/watching/i);
+    expectTitleOrder(watchingSection as HTMLElement, ['Older Harbor', 'Newer Harbor']);
+  });
+
+  test('sorts completed by completed date, active statuses by started date, and planning by default order', async () => {
+    const user = userEvent.setup();
+    mockProfileApi({
+      library: [
+        showLibraryEntry({
+          tmdbId: 401,
+          title: 'Completed Earlier Interaction',
+          status: 'completed',
+          completedAt: '2026-01-10T00:00:00Z',
+          lastInteractedAt: '2026-05-01T00:00:00Z',
+        }),
+        showLibraryEntry({
+          tmdbId: 402,
+          title: 'Completed Later Watch',
+          status: 'completed',
+          completedAt: '2026-02-10T00:00:00Z',
+          lastInteractedAt: '2026-04-01T00:00:00Z',
+        }),
+        showLibraryEntry({
+          tmdbId: 403,
+          title: 'Paused Later Start',
+          status: 'paused',
+          startedAt: '2026-03-10T00:00:00Z',
+          lastInteractedAt: '2026-02-01T00:00:00Z',
+        }),
+        showLibraryEntry({
+          tmdbId: 404,
+          title: 'Paused Earlier Start',
+          status: 'paused',
+          startedAt: '2026-01-10T00:00:00Z',
+          lastInteractedAt: '2026-05-01T00:00:00Z',
+        }),
+        showLibraryEntry({
+          tmdbId: 405,
+          title: 'Planning Recent Default',
+          status: 'planning',
+          startedAt: null,
+          completedAt: null,
+          lastInteractedAt: '2026-05-01T00:00:00Z',
+        }),
+        showLibraryEntry({
+          tmdbId: 406,
+          title: 'Planning Older Default',
+          status: 'planning',
+          startedAt: null,
+          completedAt: null,
+          lastInteractedAt: '2026-01-01T00:00:00Z',
+        }),
+      ],
+    });
+
+    renderProfilePage({ tab: 'shows' });
+
+    await screen.findByText('Completed Earlier Interaction');
+    await user.click(screen.getByRole('button', { name: 'Sort profile list' }));
+    await user.click(screen.getByRole('radio', { name: 'Watched Date' }));
+
+    expectTitleOrder(sectionForHeading(/completed/i) as HTMLElement, [
+      'Completed Later Watch',
+      'Completed Earlier Interaction',
+    ]);
+    expectTitleOrder(sectionForHeading(/paused/i) as HTMLElement, [
+      'Paused Later Start',
+      'Paused Earlier Start',
+    ]);
+    expectTitleOrder(sectionForHeading(/planning/i) as HTMLElement, [
+      'Planning Recent Default',
+      'Planning Older Default',
+    ]);
+  });
+
+  test('sorts movies by rating and keeps unrated entries last', async () => {
+    const user = userEvent.setup();
+    mockProfileApi({
+      library: [
+        movieLibraryEntry({
+          tmdbId: 501,
+          title: 'Middle Score',
+          score: 6,
+          lastInteractedAt: '2026-05-01T00:00:00Z',
+        }),
+        movieLibraryEntry({
+          tmdbId: 502,
+          title: 'High Score',
+          score: 9,
+          lastInteractedAt: '2026-04-01T00:00:00Z',
+        }),
+        movieLibraryEntry({
+          tmdbId: 503,
+          title: 'No Score',
+          score: null,
+          lastInteractedAt: '2026-06-01T00:00:00Z',
+        }),
+      ],
+    });
+
+    renderProfilePage({ tab: 'movies' });
+
+    await screen.findByText('Middle Score');
+    await user.click(screen.getByRole('button', { name: 'Sort profile list' }));
+    await user.click(screen.getByRole('radio', { name: 'Rating' }));
+
+    expectTitleOrder(sectionForHeading(/completed/i) as HTMLElement, [
+      'High Score',
+      'Middle Score',
+      'No Score',
+    ]);
+
+    await user.click(screen.getByRole('radio', { name: 'Ascending' }));
+
+    expectTitleOrder(sectionForHeading(/completed/i) as HTMLElement, [
+      'Middle Score',
+      'High Score',
+      'No Score',
+    ]);
+  });
+
+  test('closes the profile list sort menu with Escape and outside clicks', async () => {
+    const user = userEvent.setup();
+    mockProfileApi({
+      library: [showLibraryEntry()],
+    });
+
+    renderProfilePage({ tab: 'shows' });
+
+    await screen.findByText('Northwind');
+    await user.click(screen.getByRole('button', { name: 'Sort profile list' }));
+    expect(screen.getByRole('group', { name: 'Profile list sorting' })).toBeInTheDocument();
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('group', { name: 'Profile list sorting' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Sort profile list' }));
+    expect(screen.getByRole('group', { name: 'Profile list sorting' })).toBeInTheDocument();
+
+    await user.click(document.body);
+    expect(screen.queryByRole('group', { name: 'Profile list sorting' })).not.toBeInTheDocument();
+  });
+
+  test('persists own profile sorting per tab and clears storage after returning to default descending', async () => {
+    const user = userEvent.setup();
+    mockProfileApi({
+      library: [
+        showLibraryEntry({ tmdbId: 601, title: 'Older Show', releaseYear: 2017 }),
+        showLibraryEntry({ tmdbId: 602, title: 'Newer Show', releaseYear: 2024 }),
+        movieLibraryEntry({ tmdbId: 603, title: 'Older Movie', releaseYear: 2016 }),
+        movieLibraryEntry({ tmdbId: 604, title: 'Newer Movie', releaseYear: 2025 }),
+      ],
+    });
+
+    const firstRender = renderProfilePage({ tab: 'shows' });
+
+    await screen.findByText('Older Show');
+    await user.click(screen.getByRole('button', { name: 'Sort profile list' }));
+    await user.click(screen.getByRole('radio', { name: 'Release Date' }));
+    await user.click(screen.getByRole('radio', { name: 'Ascending' }));
+
+    expect(localStorage.getItem('qt-profile-list-sort:user-1:shows')).toContain('"release"');
+    expect(localStorage.getItem('qt-profile-list-sort:user-1:movies')).toBeNull();
+    expectTitleOrder(sectionForHeading(/watching/i) as HTMLElement, ['Older Show', 'Newer Show']);
+
+    firstRender.unmount();
+    renderProfilePage({ tab: 'shows' });
+
+    await screen.findByText('Older Show');
+    expectTitleOrder(sectionForHeading(/watching/i) as HTMLElement, ['Older Show', 'Newer Show']);
+
+    await user.click(screen.getByRole('button', { name: 'Sort profile list' }));
+    await user.click(screen.getByRole('radio', { name: 'Default' }));
+    await user.click(screen.getByRole('radio', { name: 'Descending' }));
+
+    expect(localStorage.getItem('qt-profile-list-sort:user-1:shows')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Sort profile list' }).querySelector('.profile-list-sort-dot')).not.toBeInTheDocument();
+  });
+
+  test('does not persist viewed profile sorting after remounting that profile', async () => {
+    const user = userEvent.setup();
+    mockProfileApi({
+      gooseLibrary: [
+        showLibraryEntry({
+          tmdbId: 701,
+          title: 'Goose Older Show',
+          releaseYear: 2019,
+          lastInteractedAt: '2026-05-01T00:00:00Z',
+        }),
+        showLibraryEntry({
+          tmdbId: 702,
+          title: 'Goose Newer Show',
+          releaseYear: 2025,
+          lastInteractedAt: '2026-04-01T00:00:00Z',
+        }),
+      ],
+    });
+
+    const firstRender = renderProfilePage({ username: 'goosefan', tab: 'shows' });
+
+    await screen.findByText('Goose Older Show');
+    await user.click(screen.getByRole('button', { name: 'Sort profile list' }));
+    await user.click(screen.getByRole('radio', { name: 'Release Date' }));
+
+    expectTitleOrder(sectionForHeading(/watching/i) as HTMLElement, ['Goose Newer Show', 'Goose Older Show']);
+    expect(localStorage.getItem('qt-profile-list-sort:user-2:shows')).toBeNull();
+
+    firstRender.unmount();
+    renderProfilePage({ username: 'goosefan', tab: 'shows' });
+
+    await screen.findByText('Goose Older Show');
+    expectTitleOrder(sectionForHeading(/watching/i) as HTMLElement, ['Goose Older Show', 'Goose Newer Show']);
+  });
+
   test('removes planning shows from your shows list', async () => {
     const user = userEvent.setup();
     mockProfileApi({
@@ -832,12 +1082,14 @@ function renderProfilePage(
 
 function mockProfileApi(options: {
   library?: unknown[];
+  gooseLibrary?: unknown[];
   nextEpisode?: { seasonNumber: number; episodeNumber: number } | null;
   profileRole?: 'user' | 'moderator' | 'admin' | 'owner';
   profileEmailVerified?: boolean;
   profileBio?: string;
 } = {}) {
   let library = [...(options.library ?? [])];
+  const gooseLibrary = [...(options.gooseLibrary ?? [])];
   let selfBio = options.profileBio ?? '';
 
   fetchMock.mockImplementation(async (input, init) => {
@@ -981,7 +1233,7 @@ function mockProfileApi(options: {
     }
 
     if (url.pathname === '/api/users/goosefan/library') {
-      return jsonResponse([]);
+      return jsonResponse(gooseLibrary);
     }
 
     if (url.pathname === '/api/users/goosefan/collections') {
@@ -1171,6 +1423,66 @@ function partiallyCompletedWatchingShow() {
       },
     ],
   };
+}
+
+function showLibraryEntry(overrides: Record<string, unknown> = {}) {
+  return {
+    mediaType: 'tv',
+    tmdbId: 202,
+    title: 'Northwind',
+    releaseYear: 2026,
+    posterPath: '/northwind.jpg',
+    backdropPath: null,
+    rating10: null,
+    status: 'watching',
+    favorite: false,
+    score: null,
+    startedAt: '2026-01-04T10:15:30Z',
+    completedAt: null,
+    lastInteractedAt: '2026-04-27T12:00:00Z',
+    watchedEpisodeCount: 3,
+    rewatches: 0,
+    activeRewatch: null,
+    genres: [],
+    seasons: [],
+    ...overrides,
+  };
+}
+
+function movieLibraryEntry(overrides: Record<string, unknown> = {}) {
+  return {
+    mediaType: 'movie',
+    tmdbId: 101,
+    title: 'The Quiet Hour',
+    releaseYear: 2024,
+    posterPath: '/quiet.jpg',
+    backdropPath: null,
+    rating10: null,
+    status: 'completed',
+    favorite: false,
+    score: 8,
+    startedAt: '2026-01-18T22:05:00Z',
+    completedAt: '2026-01-18T22:05:00Z',
+    lastInteractedAt: '2026-01-18T22:05:00Z',
+    watchedEpisodeCount: 0,
+    rewatches: 0,
+    activeRewatch: null,
+    genres: [],
+    seasons: [],
+    ...overrides,
+  };
+}
+
+function sectionForHeading(name: RegExp) {
+  return screen.getByRole('heading', { name }).closest('section');
+}
+
+function expectTitleOrder(section: HTMLElement, titles: string[]) {
+  for (let index = 0; index < titles.length - 1; index += 1) {
+    const current = within(section).getByText(titles[index]);
+    const next = within(section).getByText(titles[index + 1]);
+    expect(Boolean(current.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+  }
 }
 
 function formatTestDate(value: string) {
