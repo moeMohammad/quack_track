@@ -1,12 +1,14 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { readFileSync } from 'node:fs';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import App from '../App';
 
 const fetchMock = vi.fn<typeof fetch>();
 const completedFixtureAt = '2026-01-18T22:05:00Z';
+const indexCss = readFileSync('src/index.css', 'utf8');
 
 describe('catalog routes', () => {
   beforeEach(() => {
@@ -368,17 +370,77 @@ describe('catalog routes', () => {
     expect(screen.queryByLabelText('Movie watched date')).not.toBeInTheDocument();
   });
 
-  test('media route places share next to favorite before collections', async () => {
+  test('media route places favorite share and icon-only clear before collections', async () => {
     mockApi({ authenticated: true });
 
     renderAt('/media/movie/101');
 
     const favorite = await screen.findByRole('button', { name: 'Favorite' });
+    const clear = screen.getByRole('button', { name: 'Clear' });
     const share = screen.getByRole('button', { name: 'Share' });
     const collections = screen.getByRole('button', { name: 'Collections' });
+    const actionRow = favorite.parentElement;
 
+    expect(actionRow).toHaveStyle({
+      display: 'grid',
+      gridTemplateColumns: 'minmax(0, 1fr) 42px 42px',
+    });
+    expect(collections).toHaveStyle({ gridColumn: '1 / -1' });
     expect(favorite.compareDocumentPosition(share)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(share.compareDocumentPosition(clear)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(share.compareDocumentPosition(collections)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(clear).toHaveClass('media-clear-button');
+    expect(clear).toHaveTextContent('');
+    expect(clear).toHaveAttribute('title', 'Clear');
+    expect(indexCss).toMatch(/\.media-clear-button:hover:not\(:disabled\)\s*\{[\s\S]*background:\s*#ef4444;/);
+  });
+
+  test('media route confirms before clearing a title from the library', async () => {
+    mockApi({ authenticated: true });
+    const user = userEvent.setup();
+
+    renderAt('/media/movie/101');
+
+    await user.click(await screen.findByRole('button', { name: 'Clear' }));
+
+    const dialog = screen.getByRole('dialog', { name: 'Clear from list' });
+    expect(
+      within(dialog).getByText(
+        'This will remove this movie from your list and delete all progress, including watched episodes, completed seasons, scores, dates, favorites, and rewatches.',
+      ),
+    ).toBeInTheDocument();
+    expect(
+      fetchMock.mock.calls.some(([input, init]) => requestPath(input) === '/api/library/movie/101' && init?.method === 'DELETE'),
+    ).toBe(false);
+
+    await user.click(within(dialog).getByRole('button', { name: 'Clear' }));
+
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(([input, init]) => requestPath(input) === '/api/library/movie/101' && init?.method === 'DELETE'),
+      ).toBe(true);
+    });
+  });
+
+  test('media route refreshes episode progress after clearing a show', async () => {
+    mockApi({ authenticated: true });
+    const user = userEvent.setup();
+
+    renderAt('/media/tv/202');
+
+    const seasonProgress = await screen.findByText('Season progress');
+    const progressSection = seasonProgress.closest('section');
+    expect(progressSection).not.toBeNull();
+    await waitFor(() => {
+      expect(progressSection).toHaveTextContent('1 / 1');
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Clear' }));
+    await user.click(within(screen.getByRole('dialog', { name: 'Clear from list' })).getByRole('button', { name: 'Clear' }));
+
+    await waitFor(() => {
+      expect(progressSection).toHaveTextContent('0 / 1');
+    });
   });
 
   test('media route opens the shared share dialog', async () => {
@@ -951,6 +1013,7 @@ function mockApi(options: {
   showStatus?: 'watching' | 'completed' | 'planning';
   completedShow?: boolean;
 } = {}) {
+  let tvLibraryCleared = false;
   let collections = [
     {
       id: 'collection-1',
@@ -1648,6 +1711,9 @@ function mockApi(options: {
     }
 
     if (url.pathname === '/api/library/movie/101') {
+      if (init?.method === 'DELETE') {
+        return new Response(null, { status: 204 });
+      }
       return jsonResponse({
         mediaType: 'movie',
         tmdbId: 101,
@@ -1675,6 +1741,22 @@ function mockApi(options: {
     }
 
     if (url.pathname === '/api/library/tv/202') {
+      if (init?.method === 'DELETE') {
+        tvLibraryCleared = true;
+        return new Response(null, { status: 204 });
+      }
+      if (tvLibraryCleared) {
+        return jsonResponse({
+          mediaType: 'tv',
+          tmdbId: 202,
+          status: null,
+          favorite: false,
+          score: null,
+          startedAt: null,
+          completedAt: null,
+          rewatches: 0,
+        });
+      }
       const showStatus = options.completedShow ? 'completed' : options.showStatus ?? 'watching';
       return jsonResponse({
         mediaType: 'tv',
@@ -1765,11 +1847,26 @@ function mockApi(options: {
         mediaType: 'tv',
         tmdbId: 202,
         seasonNumber: Number(url.searchParams.get('season') || 1),
-        episodes: [{ episodeNumber: 1, watched: true }],
+        episodes: tvLibraryCleared ? [] : [{ episodeNumber: 1, watched: true }],
       });
     }
 
     if (url.pathname === '/api/library/tv/202/seasons/1') {
+      if (tvLibraryCleared) {
+        return jsonResponse({
+          mediaType: 'tv',
+          tmdbId: 202,
+          seasonNumber: 1,
+          status: null,
+          score: null,
+          watchedEpisodeCount: 0,
+          totalEpisodeCount: null,
+          isCompleted: false,
+          startedAt: null,
+          completedAt: null,
+          rewatches: 0,
+        });
+      }
       return jsonResponse({
         mediaType: 'tv',
         tmdbId: 202,

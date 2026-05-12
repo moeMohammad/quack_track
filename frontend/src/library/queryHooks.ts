@@ -250,6 +250,10 @@ export function useRemoveLibraryItem(mediaType: MediaType, tmdbId: number, media
         });
       }
       qc.invalidateQueries({ queryKey: ['catalog', 'detail', mediaType, tmdbId] });
+      qc.invalidateQueries({ queryKey: ['library-episodes', mediaType, tmdbId] });
+      qc.invalidateQueries({ queryKey: ['library-season', mediaType, tmdbId] });
+      qc.invalidateQueries({ queryKey: ['library-season-rewatch', mediaType, tmdbId] });
+      qc.invalidateQueries({ queryKey: nextEpisodeKey(mediaType, tmdbId, mediaVariant) });
       invalidateUserDerived(qc, me.data?.username ?? null);
     },
   });

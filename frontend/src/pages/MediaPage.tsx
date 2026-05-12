@@ -25,6 +25,7 @@ import {
   useToggleFavorite,
   useUpsertLibraryItem,
   useUpsertSeasonEntry,
+  useRemoveLibraryItem,
 } from '../library/queryHooks';
 import { isEpisodeUnaired } from '../library/airDates';
 import { ReviewSection } from '../reviews/ReviewSection';
@@ -32,6 +33,7 @@ import type { LibraryStatus } from '../library/api';
 import type { MediaType, MediaVariant } from '../types';
 import { isEndOfSeasonEpisode } from '../catalog/episodeTypes';
 import { CollectionPickerDialog } from '../collections/CollectionPickerDialog';
+import { ConfirmDialog } from '../moderation/ConfirmDialog';
 import { ShareDialog } from '../moderation/ShareDialog';
 import { buildMediaHref, buildMediaHrefFromTmdb, buildSpecialsHref, buildTvEpisodeHref, parseIdSlug } from '../routing/seoUrls';
 import { JsonLd } from '../seo/JsonLdScript';
@@ -160,6 +162,8 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
   const loggedIn = Boolean(me.data);
   const [collectionsOpen, setCollectionsOpen] = useState(false);
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
+  const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
+  const [clearError, setClearError] = useState<string | null>(null);
 
   const mainDetailQuery = useMediaDetail(mediaType, tmdbId);
   const specialsDetailQuery = useSpecialsDetail(isSpecialsPage ? tmdbId : null);
@@ -195,6 +199,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
   const libraryItem = libraryQuery.data;
   const upsertLibrary = useUpsertLibraryItem(mediaType as MediaType, tmdbId as number, mediaVariant);
   const favoriteMutation = useToggleFavorite(mediaType as MediaType, tmdbId as number, mediaVariant);
+  const clearLibraryMutation = useRemoveLibraryItem(mediaType as MediaType, tmdbId as number, mediaVariant);
   const logMovieRewatch = useLogMovieRewatch(mediaType as MediaType, tmdbId as number);
   const progressQuery = useEpisodeProgress(mediaType, tmdbId, selectedSeason, mediaVariant);
   const setEpisodeWatched = useSetEpisodeWatched(
@@ -429,6 +434,31 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
   const handleShare = () => {
     setShareDialogOpen(true);
   };
+
+  const openClearConfirm = () => {
+    setClearError(null);
+    setClearConfirmOpen(true);
+  };
+
+  const closeClearConfirm = () => {
+    if (clearLibraryMutation.isPending) return;
+    setClearConfirmOpen(false);
+    setClearError(null);
+  };
+
+  const confirmClear = () => {
+    setClearError(null);
+    clearLibraryMutation.mutate(undefined, {
+      onSuccess: () => {
+        setClearConfirmOpen(false);
+      },
+      onError: (err) => {
+        setClearError(err instanceof Error ? err.message : 'Could not clear this title');
+      },
+    });
+  };
+
+  const clearConfirmMessage = `This will remove this ${isTv ? 'show' : 'movie'} from your list and delete all progress, including watched episodes, completed seasons, scores, dates, favorites, and rewatches.`;
   const seoTitle = isSpecialsPage
     ? `${detail.parentTitle ?? detail.title}: Specials - Reviews & Watchlist | QuackTrack`
     : mediaSeoTitle(detail.title, detail.releaseYear);
@@ -588,7 +618,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
               <div
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: loggedIn ? 'minmax(0, 1fr) 42px' : '1fr',
+                  gridTemplateColumns: loggedIn ? 'minmax(0, 1fr) 42px 42px' : '1fr',
                   gap: 6,
                   marginTop: loggedIn ? 8 : 0,
                 }}
@@ -624,6 +654,25 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
                   </svg>
                   {!loggedIn && <span style={{ marginLeft: 6 }}>Share</span>}
                 </button>
+                {loggedIn && (
+                  <button
+                    className="btn media-clear-button"
+                    type="button"
+                    onClick={openClearConfirm}
+                    disabled={clearLibraryMutation.isPending}
+                    aria-label="Clear"
+                    title="Clear"
+                    style={{
+                      minWidth: 0,
+                      width: 42,
+                      justifyContent: 'center',
+                      padding: '9px 10px',
+                      color: 'var(--text-dim)',
+                    }}
+                  >
+                    <ClearIcon />
+                  </button>
+                )}
                 {loggedIn && (
                   <button
                     className="btn"
@@ -1424,7 +1473,29 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
           onClose={() => setShareDialogOpen(false)}
         />
       )}
+      {clearConfirmOpen && (
+        <ConfirmDialog
+          title="Clear from list"
+          message={clearConfirmMessage}
+          confirmLabel="Clear"
+          pending={clearLibraryMutation.isPending}
+          error={clearError}
+          onCancel={closeClearConfirm}
+          onConfirm={confirmClear}
+        />
+      )}
     </main>
+  );
+}
+
+function ClearIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <path d="M3 6h18" />
+      <path d="M8 6V4h8v2" />
+      <path d="M6 6l1 15h10l1-15" />
+      <path d="M10 11v6M14 11v6" />
+    </svg>
   );
 }
 
