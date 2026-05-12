@@ -1292,6 +1292,11 @@ img {
 .btn:hover {
   background: var(--bg-hover);
 }
+.media-clear-button:hover:not(:disabled) {
+  background: #ef4444;
+  border-color: #ef4444;
+  color: #fff !important;
+}
 .btn-primary {
   background: var(--accent);
   color: #1a1409;
