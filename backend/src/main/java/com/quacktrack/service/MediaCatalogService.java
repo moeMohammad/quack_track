@@ -10,6 +10,7 @@ import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.JsonNode;
@@ -42,6 +43,41 @@ public class MediaCatalogService {
                 .orElseGet(() -> effectiveVariant == MediaVariant.specials
                         ? fetchAndStoreSpecials(mediaType, tmdbId)
                         : fetchAndStore(mediaType, tmdbId));
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public MediaEntity refreshMissingReleaseMetadata(MediaEntity media) {
+        if (media == null || (media.getReleaseDate() != null && media.getReleaseYear() != null)) {
+            return media;
+        }
+
+        JsonNode root;
+        try {
+            root = tmdbGateway.getMediaDetail(media.getMediaType().name(), (int) media.getTmdbId());
+        } catch (Exception ex) {
+            return media;
+        }
+        if (root == null || root.isMissingNode() || root.isNull()) {
+            return media;
+        }
+
+        boolean changed = false;
+        if (media.getReleaseDate() == null) {
+            LocalDate refreshedReleaseDate = releaseDate(root, media.getMediaType());
+            if (refreshedReleaseDate != null) {
+                media.setReleaseDate(refreshedReleaseDate);
+                changed = true;
+            }
+        }
+        if (media.getReleaseYear() == null) {
+            Integer refreshedReleaseYear = releaseYear(root, media.getMediaType());
+            if (refreshedReleaseYear != null) {
+                media.setReleaseYear(refreshedReleaseYear);
+                changed = true;
+            }
+        }
+
+        return changed ? mediaRepository.saveAndFlush(media) : media;
     }
 
     private MediaEntity fetchAndStore(MediaKind mediaType, long tmdbId) {

@@ -515,6 +515,46 @@ describe('ProfilePage media editing', () => {
     expectTitleOrder(watchingSection as HTMLElement, ['Older Harbor', 'Newer Harbor']);
   });
 
+  test('sorts same-year movies by exact release date descending', async () => {
+    const user = userEvent.setup();
+    mockProfileApi({
+      library: [
+        movieLibraryEntry({
+          tmdbId: 801,
+          title: 'Shelter',
+          releaseYear: 2026,
+          releaseDate: '2026-02-12',
+          lastInteractedAt: '2026-05-01T00:00:00Z',
+        }),
+        movieLibraryEntry({
+          tmdbId: 802,
+          title: 'Devil Wears Prada',
+          releaseYear: 2026,
+          releaseDate: '2026-05-01',
+          lastInteractedAt: '2026-04-01T00:00:00Z',
+        }),
+      ],
+    });
+
+    renderProfilePage({ tab: 'movies' });
+
+    await screen.findByText('Shelter');
+    await user.click(screen.getByRole('button', { name: 'Sort profile list' }));
+    await user.click(screen.getByRole('radio', { name: 'Release Date' }));
+
+    expectTitleOrder(sectionForHeading(/completed/i) as HTMLElement, [
+      'Devil Wears Prada',
+      'Shelter',
+    ]);
+
+    await user.click(screen.getByRole('radio', { name: 'Ascending' }));
+
+    expectTitleOrder(sectionForHeading(/completed/i) as HTMLElement, [
+      'Shelter',
+      'Devil Wears Prada',
+    ]);
+  });
+
   test('sorts completed by completed date, active statuses by started date, and planning by default order', async () => {
     const user = userEvent.setup();
     mockProfileApi({

@@ -581,6 +581,109 @@ class LibraryServiceTest {
     }
 
     @Test
+    void listForUserRefreshesMissingReleaseMetadataBeforeMapping() {
+        MediaCatalogService mediaCatalogService = mock(MediaCatalogService.class);
+        MediaRepository mediaRepository = mock(MediaRepository.class);
+        LibraryEntryRepository libraryEntryRepository = mock(LibraryEntryRepository.class);
+        EpisodeProgressRepository episodeProgressRepository = mock(EpisodeProgressRepository.class);
+        SeasonProgressRepository seasonProgressRepository = mock(SeasonProgressRepository.class);
+        ActivityPostService activityPostService = mock(ActivityPostService.class);
+        CatalogService catalogService = mock(CatalogService.class);
+        TmdbGateway tmdbGateway = mock(TmdbGateway.class);
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+
+        LibraryService service = new LibraryService(
+                mediaCatalogService,
+                mediaRepository,
+                libraryEntryRepository,
+                episodeProgressRepository,
+                seasonProgressRepository,
+                activityPostService,
+                catalogService,
+                tmdbGateway,
+                jdbcTemplate
+        );
+
+        UUID userId = UUID.randomUUID();
+        UUID mediaId = UUID.randomUUID();
+        UUID entryId = UUID.randomUUID();
+        MediaEntity media = new MediaEntity(MediaKind.movie, 550, "Fight Club");
+        ReflectionTestUtils.setField(media, "id", mediaId);
+        LibraryEntryEntity entry = new LibraryEntryEntity(userId, mediaId, LibraryStatus.completed);
+        ReflectionTestUtils.setField(entry, "id", entryId);
+        entry.setLastInteractedAt(OffsetDateTime.parse("2026-02-01T00:00:00Z"));
+
+        when(libraryEntryRepository.findByUserId(userId)).thenReturn(List.of(entry));
+        when(mediaRepository.findAllById(List.of(mediaId))).thenReturn(List.of(media));
+        when(seasonProgressRepository.findByLibraryEntryIdInOrderBySeasonNumberAsc(List.of(entryId)))
+                .thenReturn(List.of());
+        when(episodeProgressRepository.countWatchedByLibraryEntryIds(List.of(entryId)))
+                .thenReturn(List.of());
+        when(mediaCatalogService.refreshMissingReleaseMetadata(media)).thenAnswer(invocation -> {
+            media.setReleaseDate(LocalDate.parse("1999-10-15"));
+            media.setReleaseYear(1999);
+            return media;
+        });
+
+        var response = service.listForUser(userId, MediaKind.movie, null);
+
+        assertEquals(1, response.size());
+        assertEquals(1999, response.getFirst().releaseYear());
+        assertEquals("1999-10-15", response.getFirst().releaseDate());
+        verify(mediaCatalogService).refreshMissingReleaseMetadata(media);
+    }
+
+    @Test
+    void listForUserKeepsReturningLibraryWhenReleaseMetadataRefreshFails() {
+        MediaCatalogService mediaCatalogService = mock(MediaCatalogService.class);
+        MediaRepository mediaRepository = mock(MediaRepository.class);
+        LibraryEntryRepository libraryEntryRepository = mock(LibraryEntryRepository.class);
+        EpisodeProgressRepository episodeProgressRepository = mock(EpisodeProgressRepository.class);
+        SeasonProgressRepository seasonProgressRepository = mock(SeasonProgressRepository.class);
+        ActivityPostService activityPostService = mock(ActivityPostService.class);
+        CatalogService catalogService = mock(CatalogService.class);
+        TmdbGateway tmdbGateway = mock(TmdbGateway.class);
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+
+        LibraryService service = new LibraryService(
+                mediaCatalogService,
+                mediaRepository,
+                libraryEntryRepository,
+                episodeProgressRepository,
+                seasonProgressRepository,
+                activityPostService,
+                catalogService,
+                tmdbGateway,
+                jdbcTemplate
+        );
+
+        UUID userId = UUID.randomUUID();
+        UUID mediaId = UUID.randomUUID();
+        UUID entryId = UUID.randomUUID();
+        MediaEntity media = new MediaEntity(MediaKind.movie, 9552, "The Exorcist");
+        media.setReleaseYear(1973);
+        ReflectionTestUtils.setField(media, "id", mediaId);
+        LibraryEntryEntity entry = new LibraryEntryEntity(userId, mediaId, LibraryStatus.completed);
+        ReflectionTestUtils.setField(entry, "id", entryId);
+        entry.setLastInteractedAt(OffsetDateTime.parse("2026-02-01T00:00:00Z"));
+
+        when(libraryEntryRepository.findByUserId(userId)).thenReturn(List.of(entry));
+        when(mediaRepository.findAllById(List.of(mediaId))).thenReturn(List.of(media));
+        when(seasonProgressRepository.findByLibraryEntryIdInOrderBySeasonNumberAsc(List.of(entryId)))
+                .thenReturn(List.of());
+        when(episodeProgressRepository.countWatchedByLibraryEntryIds(List.of(entryId)))
+                .thenReturn(List.of());
+        when(mediaCatalogService.refreshMissingReleaseMetadata(media)).thenThrow(new RuntimeException("TMDB unavailable"));
+
+        var response = assertDoesNotThrow(() -> service.listForUser(userId, MediaKind.movie, null));
+
+        assertEquals(1, response.size());
+        assertEquals(1973, response.getFirst().releaseYear());
+        assertNull(response.getFirst().releaseDate());
+        verify(mediaCatalogService).refreshMissingReleaseMetadata(media);
+    }
+
+    @Test
     void getSeasonEntryIncludesCompletedAt() {
         MediaCatalogService mediaCatalogService = mock(MediaCatalogService.class);
         MediaRepository mediaRepository = mock(MediaRepository.class);
