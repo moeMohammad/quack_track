@@ -6,6 +6,7 @@ import userEvent from '@testing-library/user-event';
 import { readFileSync } from 'node:fs';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import type { FeedItem } from '../feed/api';
 import { HomePage } from './HomePage';
 
 const indexCss = readFileSync('src/index.css', 'utf8');
@@ -129,6 +130,67 @@ describe('HomePage status composer', () => {
 
     expect(await screen.findByRole('button', { name: 'Unlike post' })).toBeInTheDocument();
     expect(screen.getByText('5')).toBeInTheDocument();
+  });
+
+  test('filters feed items by checked categories and marks the active filter', async () => {
+    const user = userEvent.setup();
+    const items = feedFilterItems();
+    mockHomeApi({ feedItems: items });
+
+    const { container } = renderHomePage();
+
+    expect(await screen.findByText('Written update')).toBeInTheDocument();
+    expect(screen.getByText('Watched Northwind')).toBeInTheDocument();
+    expect(screen.getByText('Review Harbor')).toBeInTheDocument();
+    expect(container.querySelector('.feed-filter-dot')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Filter feed' }));
+
+    const statuses = screen.getByRole('checkbox', { name: 'Statuses' });
+    const reviews = screen.getByRole('checkbox', { name: 'Reviews' });
+    const posts = screen.getByRole('checkbox', { name: 'Posts' });
+    expect(statuses).toBeChecked();
+    expect(reviews).toBeChecked();
+    expect(posts).toBeChecked();
+
+    await user.click(statuses);
+    await user.click(posts);
+
+    await waitFor(() => {
+      expect(screen.queryByText('Written update')).not.toBeInTheDocument();
+      expect(screen.queryByText('Watched Northwind')).not.toBeInTheDocument();
+      expect(screen.getByText('Review Harbor')).toBeInTheDocument();
+    });
+    expect(container.querySelector('.feed-filter-dot')).toBeInTheDocument();
+
+    await waitFor(() => {
+      expect(feedRequestUrls()).toContain('/api/feed?scope=following&page=0&size=20&types=review');
+    });
+  });
+
+  test('allows an empty filter selection and resets back to everything', async () => {
+    const user = userEvent.setup();
+    mockHomeApi({ feedItems: feedFilterItems() });
+
+    const { container } = renderHomePage();
+
+    expect(await screen.findByText('Written update')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Filter feed' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Statuses' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Reviews' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Posts' }));
+
+    expect(await screen.findByText('No activity matches these filters')).toBeInTheDocument();
+    expect(container.querySelector('.feed-filter-dot')).toBeInTheDocument();
+    expect(feedRequestUrls()).toContain('/api/feed?scope=following&page=0&size=20&types=');
+
+    await user.click(screen.getByRole('button', { name: 'Show everything' }));
+
+    expect(await screen.findByText('Written update')).toBeInTheDocument();
+    expect(screen.getByText('Watched Northwind')).toBeInTheDocument();
+    expect(screen.getByText('Review Harbor')).toBeInTheDocument();
+    expect(container.querySelector('.feed-filter-dot')).not.toBeInTheDocument();
   });
 
   test('renders active home announcements above Airing soon', async () => {
@@ -627,20 +689,7 @@ function renderHomePage() {
 function mockHomeApi(options: {
   failPostMessage?: string;
   avatarUrl?: string | null;
-  feedItems?: Array<{
-    id: string;
-    feedItemType: 'post';
-    actor: { id: string; username: string; avatarUrl: string | null };
-    media: null;
-    body: string;
-    activityType: null;
-    seasonNumber: null;
-    episodeNumber: null;
-    createdAt: string;
-    likeCount: number;
-    commentCount: number;
-    likedByViewer: boolean;
-  }>;
+  feedItems?: FeedItem[];
   library?: unknown[];
   completedRewatchEpisode?: number;
   nextEpisode?: { seasonNumber: number; episodeNumber: number } | null;
@@ -673,12 +722,13 @@ function mockHomeApi(options: {
     }
 
     if (url.pathname === '/api/feed' && url.searchParams.get('scope') === 'following') {
+      const filteredFeedItems = filterFeedItemsForRequest(feedItems, url.searchParams.get('types'));
       return jsonResponse({
-        content: feedItems,
+        content: filteredFeedItems,
         page: 0,
-        size: feedItems.length,
-        totalElements: feedItems.length,
-        totalPages: feedItems.length === 0 ? 0 : 1,
+        size: filteredFeedItems.length,
+        totalElements: filteredFeedItems.length,
+        totalPages: filteredFeedItems.length === 0 ? 0 : 1,
         last: true,
       });
     }
@@ -819,6 +869,89 @@ function mockHomeApi(options: {
 
     throw new Error(`Unhandled request: ${url.pathname}${url.search}`);
   });
+}
+
+function feedFilterItems(): FeedItem[] {
+  return [
+    {
+      id: 'status-1',
+      feedItemType: 'post',
+      actor: { id: 'user-2', username: 'goosefan', avatarUrl: null },
+      media: {
+        mediaType: 'tv',
+        tmdbId: 202,
+        title: 'Northwind',
+        posterPath: '/northwind.jpg',
+      },
+      body: 'Watched Northwind',
+      activityType: 'episode_watched',
+      reviewId: null,
+      seasonNumber: 1,
+      episodeNumber: 1,
+      createdAt: '2026-04-22T18:00:00Z',
+      likeCount: 0,
+      commentCount: 0,
+      likedByViewer: false,
+    },
+    {
+      id: 'review-1',
+      feedItemType: 'activity_event',
+      actor: { id: 'user-3', username: 'reviewfan', avatarUrl: null },
+      media: {
+        mediaType: 'movie',
+        tmdbId: 303,
+        title: 'Review Harbor',
+        posterPath: '/review-harbor.jpg',
+      },
+      body: null,
+      activityType: 'review_published',
+      reviewId: 'review-1',
+      seasonNumber: null,
+      episodeNumber: null,
+      createdAt: '2026-04-22T17:00:00Z',
+      likeCount: 0,
+      commentCount: 0,
+      likedByViewer: false,
+    },
+    {
+      id: 'post-plain',
+      feedItemType: 'post',
+      actor: { id: 'user-4', username: 'postfan', avatarUrl: null },
+      media: null,
+      body: 'Written update',
+      activityType: null,
+      reviewId: null,
+      seasonNumber: null,
+      episodeNumber: null,
+      createdAt: '2026-04-22T16:00:00Z',
+      likeCount: 0,
+      commentCount: 0,
+      likedByViewer: false,
+    },
+  ];
+}
+
+function filterFeedItemsForRequest(items: FeedItem[], rawTypes: string | null): FeedItem[] {
+  if (rawTypes == null) return items;
+  const selected = rawTypes.split(',').filter(Boolean);
+  if (selected.length === 0) return [];
+  return items.filter((item) => selected.includes(feedCategoryForItem(item)));
+}
+
+function feedCategoryForItem(item: FeedItem): 'status' | 'review' | 'post' {
+  if (item.activityType === 'review_published') return 'review';
+  if (item.feedItemType === 'post' && item.activityType == null) return 'post';
+  return 'status';
+}
+
+function feedRequestUrls() {
+  return fetchMock.mock.calls
+    .map(([input]) => {
+      const raw = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const url = new URL(raw, 'http://localhost');
+      return `${url.pathname}${url.search}`;
+    })
+    .filter((url) => url.includes('/api/feed'));
 }
 
 function createMatchMedia(matches: boolean) {

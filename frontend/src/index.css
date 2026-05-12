@@ -366,6 +366,85 @@ img {
   align-items: start;
 }
 
+.home-feed-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.feed-filter-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.feed-filter-button {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid var(--border-soft);
+  background: var(--bg-card);
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.feed-filter-button:hover,
+.feed-filter-button:focus-visible,
+.feed-filter-button[aria-expanded="true"] {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.feed-filter-dot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--bg-card);
+}
+
+.feed-filter-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 30;
+  min-width: 160px;
+  padding: 8px;
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  background: var(--bg-elev);
+  box-shadow: var(--shadow);
+}
+
+.feed-filter-option {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 34px;
+  padding: 7px 8px;
+  border-radius: 6px;
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.feed-filter-option:hover {
+  background: var(--bg-hover);
+}
+
+.feed-filter-option input {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+}
+
 .home-sidebar {
   display: flex;
   flex-direction: column;
@@ -2324,6 +2403,20 @@ img {
 
   .home-layout {
     gap: 24px;
+  }
+
+  .home-feed-controls {
+    gap: 6px;
+  }
+
+  .feed-filter-button {
+    width: 32px;
+    height: 32px;
+  }
+
+  .feed-filter-popover {
+    right: auto;
+    left: 0;
   }
 
   .browse-filters {
