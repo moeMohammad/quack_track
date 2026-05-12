@@ -17,6 +17,7 @@ describe('catalog routes', () => {
 
   afterEach(() => {
     fetchMock.mockReset();
+    delete (navigator as unknown as Record<string, unknown>).share;
   });
 
   test('browse route renders live catalog sections', async () => {
@@ -303,9 +304,10 @@ describe('catalog routes', () => {
 
     expect(await screen.findByRole('heading', { name: 'The Quiet Hour' })).toBeInTheDocument();
     expect(await screen.findByText('Watched at')).toBeInTheDocument();
-    expect(screen.getByText(formatLocalDateDisplayValue(completedFixtureAt))).toBeInTheDocument();
-    expect(screen.getByLabelText('Movie watched date')).toHaveAttribute('type', 'date');
-    expect(screen.getByLabelText('Movie watched date')).toHaveValue(formatLocalDateInputValue(completedFixtureAt));
+    const watchedDateInput = screen.getByLabelText('Movie watched date');
+    expect(watchedDateInput).toHaveAttribute('type', 'date');
+    expect(watchedDateInput).toHaveValue(formatLocalDateInputValue(completedFixtureAt));
+    expect(watchedDateInput).toBeVisible();
     expect(screen.queryByText('Started')).not.toBeInTheDocument();
   });
 
@@ -317,7 +319,8 @@ describe('catalog routes', () => {
     const input = await screen.findByLabelText('Movie watched date');
     expect(input).toHaveAttribute('type', 'date');
     expect(input).toHaveValue(formatLocalDateInputValue(completedFixtureAt));
-    expect(screen.getByText(formatLocalDateDisplayValue(completedFixtureAt))).toBeInTheDocument();
+    expect(input).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Open Movie watched date calendar' })).not.toBeInTheDocument();
 
     fireEvent.change(input, { target: { value: '2026-01-10' } });
 
@@ -326,36 +329,6 @@ describe('catalog routes', () => {
       expect(body).not.toBeNull();
       expectLocalDate(body?.completedAt, 2026, 1, 10);
     });
-  });
-
-  test('completed movie media route opens the native calendar picker from the visible date', async () => {
-    mockApi({ authenticated: true });
-    const user = userEvent.setup();
-    const showPicker = vi.fn();
-    const inputPrototype = HTMLInputElement.prototype as unknown as { showPicker?: () => void };
-    const originalShowPicker = inputPrototype.showPicker;
-    Object.defineProperty(inputPrototype, 'showPicker', {
-      configurable: true,
-      value: showPicker,
-    });
-
-    try {
-      renderAt('/media/movie/101');
-
-      await screen.findByLabelText('Movie watched date');
-      await user.click(screen.getByRole('button', { name: 'Open Movie watched date calendar' }));
-
-      expect(showPicker).toHaveBeenCalledTimes(1);
-    } finally {
-      if (originalShowPicker) {
-        Object.defineProperty(inputPrototype, 'showPicker', {
-          configurable: true,
-          value: originalShowPicker,
-        });
-      } else {
-        delete inputPrototype.showPicker;
-      }
-    }
   });
 
   test('non-completed movie media route keeps watched at read-only', async () => {
@@ -443,19 +416,39 @@ describe('catalog routes', () => {
     });
   });
 
-  test('media route opens the shared share dialog', async () => {
+  test('media route copies the share URL when native share is unavailable', async () => {
     mockApi({ authenticated: true });
     const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
 
     renderAt('/media/movie/101');
 
     await user.click(await screen.findByRole('button', { name: 'Share' }));
 
-    const dialog = screen.getByRole('dialog', { name: 'Share The Quiet Hour' });
-    expect(within(dialog).getByDisplayValue('http://localhost:3000/movie/101-the-quiet-hour')).toBeInTheDocument();
-    expect(within(dialog).getByRole('link', { name: 'Email' })).toBeInTheDocument();
-    expect(within(dialog).getByRole('link', { name: 'WhatsApp' })).toBeInTheDocument();
-    expect(within(dialog).getByRole('button', { name: 'Copy link' })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith('http://localhost:3000/movie/101-the-quiet-hour');
+    });
+    expect(screen.getByRole('status')).toHaveTextContent('Link copied');
+    expect(screen.queryByRole('dialog', { name: 'Share The Quiet Hour' })).not.toBeInTheDocument();
+  });
+
+  test('media route uses native share directly when supported', async () => {
+    mockApi({ authenticated: true });
+    const user = userEvent.setup();
+    const share = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'share', { configurable: true, value: share });
+
+    renderAt('/media/movie/101');
+
+    await user.click(await screen.findByRole('button', { name: 'Share' }));
+
+    expect(share).toHaveBeenCalledWith({
+      title: 'The Quiet Hour',
+      url: 'http://localhost:3000/movie/101-the-quiet-hour',
+    });
+    expect(screen.queryByRole('dialog', { name: 'Share The Quiet Hour' })).not.toBeInTheDocument();
   });
 
   test('movie media route can log a completed rewatch', async () => {
@@ -500,9 +493,10 @@ describe('catalog routes', () => {
     const showScore = await screen.findByText('Show score');
     const showCard = showScore.closest('section');
     expect(showCard).not.toBeNull();
-    expect(within(showCard as HTMLElement).getByText('01/02/2026')).toBeInTheDocument();
-    expect(within(showCard as HTMLElement).getByLabelText('Show started date')).toHaveAttribute('type', 'date');
-    expect(within(showCard as HTMLElement).getByLabelText('Show started date')).toHaveValue('2026-02-01');
+    const startedInput = within(showCard as HTMLElement).getByLabelText('Show started date');
+    expect(startedInput).toHaveAttribute('type', 'date');
+    expect(startedInput).toHaveValue('2026-02-01');
+    expect(startedInput).toBeVisible();
     expect(screen.getByText('Season score')).toBeInTheDocument();
   });
 
@@ -514,7 +508,7 @@ describe('catalog routes', () => {
     const startedInput = await screen.findByLabelText('Show started date');
     expect(startedInput).toHaveAttribute('type', 'date');
     expect(startedInput).toHaveValue('2026-02-01');
-    expect(within(startedInput.parentElement as HTMLElement).getByText('01/02/2026')).toBeInTheDocument();
+    expect(startedInput).toBeVisible();
     const showCard = screen.getByText('Show score').closest('section');
     expect(showCard).not.toBeNull();
     expect(within(showCard as HTMLElement).getByText('Completed')).toBeInTheDocument();
@@ -547,7 +541,7 @@ describe('catalog routes', () => {
     const completedInput = await screen.findByLabelText('Show completed date');
     expect(completedInput).toHaveAttribute('type', 'date');
     expect(completedInput).toHaveValue(formatLocalDateInputValue(completedFixtureAt));
-    expect(screen.getByText(formatLocalDateDisplayValue(completedFixtureAt))).toBeInTheDocument();
+    expect(completedInput).toBeVisible();
 
     fireEvent.change(completedInput, { target: { value: '2026-01-10' } });
 
@@ -566,7 +560,7 @@ describe('catalog routes', () => {
     const startedInput = await screen.findByLabelText('Season started date');
     expect(startedInput).toHaveAttribute('type', 'date');
     expect(startedInput).toHaveValue('2026-02-01');
-    expect(within(startedInput.parentElement as HTMLElement).getByText('01/02/2026')).toBeInTheDocument();
+    expect(startedInput).toBeVisible();
     expect(screen.queryByLabelText('Season completed date')).not.toBeInTheDocument();
   });
 
@@ -578,7 +572,7 @@ describe('catalog routes', () => {
     const completedInput = await screen.findByLabelText('Season completed date');
     expect(completedInput).toHaveAttribute('type', 'date');
     expect(completedInput).toHaveValue('2026-02-10');
-    expect(screen.getByText('10/02/2026')).toBeInTheDocument();
+    expect(completedInput).toBeVisible();
     expect(screen.queryByLabelText('Season started date')).not.toBeInTheDocument();
 
     fireEvent.change(completedInput, { target: { value: '2026-02-05' } });
@@ -2028,14 +2022,6 @@ function formatLocalDateInputValue(value: string) {
   const month = String(date.getMonth() + 1).padStart(2, '0');
   const day = String(date.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
-}
-
-function formatLocalDateDisplayValue(value: string) {
-  const date = new Date(value);
-  const year = String(date.getFullYear()).padStart(4, '0');
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${day}/${month}/${year}`;
 }
 
 function reviewPage() {

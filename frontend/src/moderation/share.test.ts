@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { shareUrl } from './share';
+import { shareOrCopyUrl, nativeShareUrl, shareUrl } from './share';
 
 describe('shareUrl', () => {
   afterEach(() => {
@@ -16,6 +16,34 @@ describe('shareUrl', () => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
 
     await shareUrl('Post by reviewer', '/posts/post-1');
+
+    expect(writeText).toHaveBeenCalledWith('http://localhost:3000/posts/post-1');
+  });
+
+  test('uses native share when available', async () => {
+    const share = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'share', { configurable: true, value: share });
+
+    await expect(shareUrl('Post by reviewer', '/posts/post-1')).resolves.toBe(true);
+
+    expect(share).toHaveBeenCalledWith({
+      title: 'Post by reviewer',
+      url: 'http://localhost:3000/posts/post-1',
+    });
+  });
+
+  test('reports native share as unavailable when unsupported', async () => {
+    Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
+
+    await expect(nativeShareUrl('Post by reviewer', '/posts/post-1')).resolves.toBe(false);
+  });
+
+  test('reports copied when falling back to clipboard', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+
+    await expect(shareOrCopyUrl('Post by reviewer', '/posts/post-1')).resolves.toBe('copied');
 
     expect(writeText).toHaveBeenCalledWith('http://localhost:3000/posts/post-1');
   });

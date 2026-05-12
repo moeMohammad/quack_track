@@ -18,7 +18,8 @@ import { UserRoleTag } from '../components/UserRoleTag';
 import { useAutosizeTextarea } from '../components/useAutosizeTextarea';
 import { ConfirmDialog } from '../moderation/ConfirmDialog';
 import { ReasonDialog } from '../moderation/ReasonDialog';
-import { ShareDialog } from '../moderation/ShareDialog';
+import { ShareCopyToast, type ShareCopyToastNotice } from '../moderation/ShareCopyToast';
+import { shareOrCopyUrl } from '../moderation/share';
 import { useCreateReport } from '../moderation/queryHooks';
 import { isPrivilegedUserRole } from '../users/roles';
 import {
@@ -363,7 +364,7 @@ export function ReviewCard({
   const createReport = useCreateReport();
   const [reasonDialog, setReasonDialog] = useState<null | 'report' | 'delete'>(null);
   const [confirmOwnDelete, setConfirmOwnDelete] = useState(false);
-  const [shareDialogOpen, setShareDialogOpen] = useState(false);
+  const [shareNotice, setShareNotice] = useState<ShareCopyToastNotice | null>(null);
   const [warnUser, setWarnUser] = useState(false);
   const detailHref = reviewDetailHref(review);
   const shareHref = `/reviews/${review.id}`;
@@ -373,6 +374,11 @@ export function ReviewCard({
   const canDeleteReview = Boolean(viewer && (review.ownedByViewer || viewerIsStaff));
   const canReportReview = Boolean(viewer && !review.ownedByViewer && !viewerIsStaff);
   const canWarnOnDelete = canDeleteReview && Boolean(viewer && viewerIsStaff && !review.ownedByViewer);
+
+  const handleShare = async () => {
+    const result = await shareOrCopyUrl(`Review by ${review.author.username}`, shareHref);
+    setShareNotice((current) => (result === 'shared' ? null : { id: (current?.id ?? 0) + 1, result }));
+  };
 
   const stopCardNavigation = (event: KeyboardEvent<HTMLElement> | MouseEvent<HTMLElement>) => {
     event.stopPropagation();
@@ -504,7 +510,7 @@ export function ReviewCard({
             <button
               type="button"
               className="activity-card-icon-action"
-              onClick={() => setShareDialogOpen(true)}
+              onClick={() => void handleShare()}
               aria-label="Share review"
               title="Share"
             >
@@ -593,6 +599,7 @@ export function ReviewCard({
           onSubmit={submitReason}
         />
       )}
+      <ShareCopyToast notice={shareNotice} onDismiss={() => setShareNotice(null)} />
       {confirmOwnDelete && (
         <ConfirmDialog
           title="Delete review"
@@ -602,14 +609,6 @@ export function ReviewCard({
           error={deleteReview.error?.message ?? null}
           onCancel={closeOwnDeleteDialog}
           onConfirm={confirmOwnReviewDelete}
-        />
-      )}
-      {shareDialogOpen && (
-        <ShareDialog
-          title="Share review"
-          shareTitle={`Review by ${review.author.username}`}
-          url={shareHref}
-          onClose={() => setShareDialogOpen(false)}
         />
       )}
     </article>

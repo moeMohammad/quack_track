@@ -9,7 +9,8 @@ import { useDeletePost, useLikePost, useUnlikePost } from '../posts/queryHooks';
 import { useCreateReport } from '../moderation/queryHooks';
 import { ReasonDialog } from '../moderation/ReasonDialog';
 import { ConfirmDialog } from '../moderation/ConfirmDialog';
-import { ShareDialog } from '../moderation/ShareDialog';
+import { ShareCopyToast, type ShareCopyToastNotice } from '../moderation/ShareCopyToast';
+import { shareOrCopyUrl } from '../moderation/share';
 import { isPrivilegedUserRole } from '../users/roles';
 import { Avatar } from './Avatar';
 import { MarkdownContent } from './MarkdownContent';
@@ -52,7 +53,7 @@ export function ActivityCard({
   const [commentsOpen, setCommentsOpen] = useState(defaultCommentsOpen);
   const [reasonDialog, setReasonDialog] = useState<null | 'report' | 'delete'>(null);
   const [confirmOwnDelete, setConfirmOwnDelete] = useState(false);
-  const [shareDialogOpen, setShareDialogOpen] = useState(false);
+  const [shareNotice, setShareNotice] = useState<ShareCopyToastNotice | null>(null);
   const [warnUser, setWarnUser] = useState(false);
   const me = useMe();
   const likePost = useLikePost();
@@ -167,8 +168,9 @@ export function ActivityCard({
     }
   };
 
-  const handleShare = () => {
-    setShareDialogOpen(true);
+  const handleShare = async () => {
+    const result = await shareOrCopyUrl(`Post by ${item.actor.username}`, postHref);
+    setShareNotice((current) => (result === 'shared' ? null : { id: (current?.id ?? 0) + 1, result }));
   };
 
   return (
@@ -274,7 +276,7 @@ export function ActivityCard({
                 <button
                   type="button"
                   className="activity-card-icon-action"
-                  onClick={handleShare}
+                  onClick={() => void handleShare()}
                   aria-label="Share post"
                   title="Share"
                 >
@@ -383,6 +385,7 @@ export function ActivityCard({
           onSubmit={submitReason}
         />
       )}
+      <ShareCopyToast notice={shareNotice} onDismiss={() => setShareNotice(null)} />
       {confirmOwnDelete && (
         <ConfirmDialog
           title="Delete post"
@@ -392,14 +395,6 @@ export function ActivityCard({
           error={deletePost.error?.message ?? null}
           onCancel={closeOwnDeleteDialog}
           onConfirm={confirmOwnPostDelete}
-        />
-      )}
-      {shareDialogOpen && (
-        <ShareDialog
-          title="Share post"
-          shareTitle={`Post by ${item.actor.username}`}
-          url={postHref}
-          onClose={() => setShareDialogOpen(false)}
         />
       )}
     </article>

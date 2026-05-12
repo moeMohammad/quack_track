@@ -19,6 +19,8 @@ describe('ActivityCard', () => {
 
   afterEach(() => {
     fetchMock.mockReset();
+    vi.useRealTimers();
+    delete (navigator as unknown as Record<string, unknown>).share;
   });
 
   test('renders post bodies as markdown content', () => {
@@ -186,8 +188,11 @@ describe('ActivityCard', () => {
     expect(screen.queryByRole('button', { name: 'Delete post' })).not.toBeInTheDocument();
   });
 
-  test('opens a share dialog for written posts', async () => {
+  test('copies the share URL for written posts when native share is unavailable', async () => {
     const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
 
     renderCardAsUser({
       id: 'post-share-1',
@@ -211,11 +216,54 @@ describe('ActivityCard', () => {
 
     await user.click(screen.getByRole('button', { name: 'Share post' }));
 
-    const dialog = screen.getByRole('dialog', { name: 'Share post' });
-    expect(within(dialog).getByDisplayValue('http://localhost:3000/posts/post-share-1')).toBeInTheDocument();
-    expect(within(dialog).getByRole('link', { name: 'Email' })).toBeInTheDocument();
-    expect(within(dialog).getByRole('link', { name: 'WhatsApp' })).toBeInTheDocument();
-    expect(within(dialog).getByRole('button', { name: 'Copy link' })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith('http://localhost:3000/posts/post-share-1');
+    });
+    const toast = screen.getByRole('status');
+    const actionStrip = screen.getByRole('button', { name: 'Share post' }).closest('.activity-card-action-strip');
+
+    expect(toast).toHaveClass('share-copy-toast');
+    expect(toast).toHaveTextContent('Link copied');
+    expect(actionStrip).not.toHaveTextContent('Link copied');
+    expect(screen.queryByRole('dialog', { name: 'Share post' })).not.toBeInTheDocument();
+
+    await waitFor(() => {
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    }, { timeout: 1200 });
+  });
+
+  test('uses native share directly for written posts when supported', async () => {
+    const user = userEvent.setup();
+    const share = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'share', { configurable: true, value: share });
+
+    renderCardAsUser({
+      id: 'post-share-1',
+      feedItemType: 'post',
+      actor: {
+        id: 'author-share',
+        username: 'regularfan',
+        avatarUrl: null,
+        role: 'user',
+      },
+      media: null,
+      body: 'Written post share check',
+      activityType: null,
+      seasonNumber: null,
+      episodeNumber: null,
+      createdAt: '2026-04-22T18:00:00Z',
+      likeCount: 0,
+      commentCount: 0,
+      likedByViewer: false,
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Share post' }));
+
+    expect(share).toHaveBeenCalledWith({
+      title: 'Post by regularfan',
+      url: 'http://localhost:3000/posts/post-share-1',
+    });
+    expect(screen.queryByRole('dialog', { name: 'Share post' })).not.toBeInTheDocument();
   });
 
   test('shows delete instead of report to privileged users on another user written post', () => {

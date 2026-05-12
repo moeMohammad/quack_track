@@ -1158,6 +1158,47 @@ img {
   background: var(--bg-hover);
 }
 
+.share-copy-toast {
+  position: fixed;
+  left: 50%;
+  bottom: max(20px, calc(env(safe-area-inset-bottom) + 16px));
+  z-index: 80;
+  transform: translateX(-50%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  background: rgba(13, 17, 23, 0.9);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.24);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 9px 13px;
+  pointer-events: none;
+  white-space: nowrap;
+  animation: share-copy-toast 850ms ease-out forwards;
+}
+
+.share-copy-toast-error {
+  border-color: rgba(252, 165, 165, 0.24);
+  color: #fca5a5;
+}
+
+@keyframes share-copy-toast {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 6px) scale(0.98);
+  }
+  14%,
+  72% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, 2px) scale(0.99);
+  }
+}
+
 @media (hover: none), (pointer: coarse) {
   .activity-card-action-strip {
     opacity: 1;
