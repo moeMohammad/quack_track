@@ -303,6 +303,16 @@ describe('ProfilePage media editing', () => {
     expect(screen.queryByRole('button', { name: 'Message' })).not.toBeInTheDocument();
   });
 
+  test('hides follow and report actions from signed-out visitors on another user profile', async () => {
+    mockProfileApi({ authenticated: false });
+
+    renderProfilePage({ username: 'goosefan' });
+
+    expect(await screen.findByRole('heading', { name: 'goosefan' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Follow' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Report' })).not.toBeInTheDocument();
+  });
+
   test('profile collections tab renders folder cards with collection links', async () => {
     renderProfilePage({ tab: 'collections' });
 
@@ -1247,6 +1257,7 @@ function renderProfilePage(
 }
 
 function mockProfileApi(options: {
+  authenticated?: boolean;
   library?: unknown[];
   gooseLibrary?: unknown[];
   nextEpisode?: { seasonNumber: number; episodeNumber: number } | null;
@@ -1271,6 +1282,9 @@ function mockProfileApi(options: {
       (typeof input === 'object' && input !== null && 'method' in input ? input.method : 'GET');
 
     if (url.pathname === '/api/auth/me') {
+      if (options.authenticated === false) {
+        return jsonResponse({ message: 'Unauthorized' }, 401);
+      }
       if (requestMethod === 'PATCH') {
         const body = JSON.parse(String(init?.body ?? '{}')) as { bio?: string };
         selfBio = body.bio ?? selfBio;
