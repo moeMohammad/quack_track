@@ -682,9 +682,6 @@ function OverviewTab({
     .filter((e) => e.status === 'completed')
     .slice(0, 6);
 
-  const scoreDistribution = useMemo(() => buildScoreDistribution(entries), [entries]);
-  const genreBreakdown = useMemo(() => buildGenreBreakdown(entries), [entries]);
-
   if (query.isLoading) {
     return (
       <div style={{ paddingBottom: 80, color: 'var(--text-dim)', fontSize: 14 }}>
@@ -731,23 +728,6 @@ function OverviewTab({
           </section>
         )}
       </div>
-
-      <aside style={{ display: 'flex', flexDirection: 'column', gap: 28 }}>
-        {genreBreakdown.length > 0 && (
-          <section>
-            <div className="section-head"><h2>Genre breakdown</h2></div>
-            <div className="card" style={{ padding: 20 }}>
-              <GenreBreakdownChart genres={genreBreakdown} />
-            </div>
-          </section>
-        )}
-        <section>
-          <div className="section-head"><h2>Score distribution</h2></div>
-          <div className="card" style={{ padding: 20 }}>
-            <ScoreDistributionChart buckets={scoreDistribution} />
-          </div>
-        </section>
-      </aside>
     </div>
   );
 }
