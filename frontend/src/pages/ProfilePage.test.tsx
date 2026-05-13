@@ -1,9 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { ComponentProps } from 'react';
+import { useState, type ComponentProps } from 'react';
 import { readFileSync } from 'node:fs';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { ProfilePage } from './ProfilePage';
 import type { ProfileMediaUploadTarget } from '../profile/api';
@@ -217,6 +217,116 @@ describe('ProfilePage media editing', () => {
 
     const followerTile = await screen.findByTitle('Heron Fan');
     expect(followerTile).toHaveAttribute('href', '/user/Heron%20Fan');
+  });
+
+  test('profile following and follower counts link to their social sections', async () => {
+    const user = userEvent.setup();
+
+    renderProfilePageWithLocation();
+
+    expect(await screen.findByRole('heading', { name: 'duckfan' })).toBeInTheDocument();
+    const followingLink = await screen.findByRole('link', { name: '4 following' });
+    const followersLink = await screen.findByRole('link', { name: '3 followers' });
+
+    expect(followingLink).toHaveAttribute('href', '/profile/social?section=following');
+    expect(followersLink).toHaveAttribute('href', '/profile/social?section=followers');
+
+    await user.click(followersLink);
+
+    expect(screen.getByTestId('current-location')).toHaveTextContent('/profile/social?section=followers');
+  });
+
+  test('social tab opens the followers section from the section query param', async () => {
+    renderProfilePage({ tab: 'social' }, undefined, ['/profile/social?section=followers']);
+
+    const followerTile = await screen.findByTitle('Heron Fan');
+    expect(followerTile).toHaveAttribute('href', '/user/Heron%20Fan');
+    expect(screen.getByRole('button', { name: 'followers' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByTitle('Goose Fan')).not.toBeInTheDocument();
+  });
+
+  test('shows a profile skeleton instead of the signed-in profile while another profile loads', async () => {
+    const user = userEvent.setup();
+    const queryClient = createTestQueryClient();
+
+    mockProfileApi({ pendingGooseProfile: true });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <ProfileSwitchHarness />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByRole('heading', { name: 'duckfan' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Open Goose profile' }));
+
+    expect(screen.getByLabelText('Loading profile')).toBeInTheDocument();
+    expect(screen.getByLabelText('Loading profile stats')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'duckfan' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Total Shows')).not.toBeInTheDocument();
+  });
+
+  test('uses skeletons for the overview loading state', async () => {
+    mockProfileApi({ pendingLibrary: true });
+
+    renderProfilePage();
+
+    expect(await screen.findByRole('heading', { name: 'duckfan' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Loading overview')).toBeInTheDocument();
+    expect(screen.queryByText('Loading overview…')).not.toBeInTheDocument();
+  });
+
+  test('uses skeletons for the show list loading state', async () => {
+    mockProfileApi({ pendingCounts: true });
+
+    renderProfilePage({ tab: 'shows' });
+
+    expect(await screen.findByRole('heading', { name: 'duckfan' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Loading profile list')).toBeInTheDocument();
+    expect(screen.queryByText('Loading your list…')).not.toBeInTheDocument();
+  });
+
+  test('uses skeletons for the social loading state', async () => {
+    mockProfileApi({ pendingFollowing: true });
+
+    renderProfilePage({ tab: 'social' });
+
+    expect(await screen.findByRole('heading', { name: 'duckfan' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Loading social list')).toBeInTheDocument();
+    expect(screen.queryByText('Loading following…')).not.toBeInTheDocument();
+  });
+
+  test('uses skeletons for the stats loading state', async () => {
+    mockProfileApi({ pendingLibrary: true });
+
+    renderProfilePage({ tab: 'stats' });
+
+    expect(await screen.findByRole('heading', { name: 'duckfan' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Loading stats')).toBeInTheDocument();
+    expect(screen.queryByText('Loading stats…')).not.toBeInTheDocument();
+  });
+
+  test('uses skeletons for the reviews loading state', async () => {
+    mockProfileApi({ pendingReviews: true });
+
+    renderProfilePage({ tab: 'reviews' });
+
+    expect(await screen.findByRole('heading', { name: 'duckfan' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Loading reviews')).toBeInTheDocument();
+    expect(screen.queryByText('Loading reviews…')).not.toBeInTheDocument();
+  });
+
+  test('uses skeletons for the collections loading state', async () => {
+    mockProfileApi({ pendingCollections: true });
+
+    renderProfilePage({ tab: 'collections' });
+
+    expect(await screen.findByRole('heading', { name: 'duckfan' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Loading collections')).toBeInTheDocument();
+    expect(screen.queryByText('Loading collections...')).not.toBeInTheDocument();
   });
 
   test('shows owner role tag beside the profile name', async () => {
@@ -1241,13 +1351,47 @@ function createTestQueryClient() {
 function renderProfilePage(
   props: Partial<ComponentProps<typeof ProfilePage>> = {},
   queryClient = createTestQueryClient(),
+  initialEntries = ['/profile'],
 ) {
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={initialEntries}>
         <ProfilePage onNav={() => {}} {...props} />
       </MemoryRouter>
     </QueryClientProvider>,
+  );
+}
+
+function renderProfilePageWithLocation(
+  props: Partial<ComponentProps<typeof ProfilePage>> = {},
+  queryClient = createTestQueryClient(),
+  initialEntries = ['/profile'],
+) {
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={initialEntries}>
+        <ProfilePage onNav={() => {}} {...props} />
+        <LocationProbe />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+function LocationProbe() {
+  const location = useLocation();
+  return <output data-testid="current-location">{`${location.pathname}${location.search}`}</output>;
+}
+
+function ProfileSwitchHarness() {
+  const [username, setUsername] = useState<string | undefined>(undefined);
+
+  return (
+    <>
+      <button type="button" onClick={() => setUsername('goosefan')}>
+        Open Goose profile
+      </button>
+      <ProfilePage onNav={() => {}} username={username} />
+    </>
   );
 }
 
@@ -1259,6 +1403,12 @@ function mockProfileApi(options: {
   profileRole?: 'user' | 'moderator' | 'admin' | 'owner';
   profileEmailVerified?: boolean;
   profileBio?: string;
+  pendingGooseProfile?: boolean;
+  pendingLibrary?: boolean;
+  pendingCounts?: boolean;
+  pendingFollowing?: boolean;
+  pendingCollections?: boolean;
+  pendingReviews?: boolean;
 } = {}) {
   let library = [...(options.library ?? [])];
   const gooseLibrary = [...(options.gooseLibrary ?? [])];
@@ -1338,6 +1488,9 @@ function mockProfileApi(options: {
     }
 
     if (url.pathname === '/api/users/goosefan') {
+      if (options.pendingGooseProfile) {
+        return new Promise<Response>(() => {});
+      }
       return jsonResponse({
         id: 'user-2',
         username: 'goosefan',
@@ -1369,6 +1522,9 @@ function mockProfileApi(options: {
     }
 
     if (url.pathname === '/api/users/duckfan/library/counts') {
+      if (options.pendingCounts) {
+        return new Promise<Response>(() => {});
+      }
       return jsonResponse(libraryStatusCounts(library, url.searchParams.get('mediaType')));
     }
 
@@ -1377,10 +1533,16 @@ function mockProfileApi(options: {
     }
 
     if (url.pathname === '/api/users/duckfan/library') {
+      if (options.pendingLibrary) {
+        return new Promise<Response>(() => {});
+      }
       return jsonResponse(library);
     }
 
     if (url.pathname === '/api/users/duckfan/collections') {
+      if (options.pendingCollections) {
+        return new Promise<Response>(() => {});
+      }
       return jsonResponse([
         {
           id: 'collection-1',
@@ -1432,6 +1594,9 @@ function mockProfileApi(options: {
     }
 
     if (url.pathname === '/api/users/duckfan/following') {
+      if (options.pendingFollowing) {
+        return new Promise<Response>(() => {});
+      }
       return jsonResponse([
         {
           id: 'user-2',
@@ -1449,6 +1614,20 @@ function mockProfileApi(options: {
           avatarUrl: null,
         },
       ]);
+    }
+
+    if (url.pathname === '/api/users/duckfan/reviews') {
+      if (options.pendingReviews) {
+        return new Promise<Response>(() => {});
+      }
+      return jsonResponse({
+        content: [],
+        page: 0,
+        size: 20,
+        totalElements: 0,
+        totalPages: 0,
+        last: true,
+      });
     }
 
     if (url.pathname === '/api/library/tv/202/next-episode') {

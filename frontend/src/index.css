@@ -552,6 +552,80 @@ img {
   font-weight: 600;
 }
 
+.skeleton {
+  display: block;
+  position: relative;
+  overflow: hidden;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--bg-hover) 76%, var(--border-soft));
+}
+
+.skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--text) 8%, transparent) 48%,
+    transparent 100%
+  );
+  animation: skeleton-shimmer 1.45s ease-in-out infinite;
+}
+
+.skeleton-circle {
+  border-radius: 999px;
+}
+
+.profile-banner-skeleton {
+  position: absolute;
+  inset: 0;
+  border-radius: 0;
+}
+
+.profile-header-skeleton-copy {
+  flex: 1;
+  display: grid;
+  gap: 10px;
+  padding-bottom: 12px;
+  max-width: 560px;
+}
+
+.profile-tab-skeleton {
+  padding-bottom: 80px;
+}
+
+.profile-skeleton-section {
+  display: grid;
+  gap: 14px;
+}
+
+.profile-list-skeleton-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.profile-social-skeleton-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+@keyframes skeleton-shimmer {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton::after {
+    animation: none;
+    display: none;
+  }
+}
+
 .profile-avatar-editable {
   cursor: pointer;
   transition:
@@ -597,6 +671,19 @@ img {
   flex-wrap: wrap;
   font-size: 12px;
   color: var(--text-mute);
+}
+
+.profile-meta-link {
+  color: inherit;
+  cursor: pointer;
+  text-decoration: none;
+  text-underline-offset: 3px;
+}
+
+.profile-meta-link:hover,
+.profile-meta-link:focus-visible {
+  color: var(--text);
+  text-decoration: underline;
 }
 
 .profile-title-row {
@@ -2414,6 +2501,10 @@ img {
     grid-template-columns: repeat(5, minmax(0, 1fr));
   }
 
+  .profile-list-skeleton-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
   .profile-stats-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
@@ -2597,6 +2688,11 @@ img {
 
   .poster-grid-compact {
     grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .profile-list-skeleton-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
   }
 
   .profile-header {
