@@ -2389,6 +2389,17 @@ public class LibraryService {
         }
         SeasonCountSummary cachedCounts = metadataSeasonCounts(media);
         if (cachedCounts != null) {
+            if (cachedCounts.airedSeasonCount() == null) {
+                SeasonCountSummary refreshedCounts = catalogSeasonCounts(media);
+                if (hasSeasonCounts(refreshedCounts)) {
+                    return new SeasonCountSummary(
+                            refreshedCounts.seasonCount() == null
+                                    ? cachedCounts.seasonCount()
+                                    : refreshedCounts.seasonCount(),
+                            refreshedCounts.airedSeasonCount()
+                    );
+                }
+            }
             return cachedCounts;
         }
         int knownNormalSeasons = (int) seasons.stream()
@@ -2399,6 +2410,10 @@ public class LibraryService {
         return knownNormalSeasons <= 0
                 ? new SeasonCountSummary(null, null)
                 : new SeasonCountSummary(knownNormalSeasons, knownNormalSeasons);
+    }
+
+    private boolean hasSeasonCounts(SeasonCountSummary counts) {
+        return counts != null && (counts.seasonCount() != null || counts.airedSeasonCount() != null);
     }
 
     private SeasonCountSummary metadataSeasonCounts(MediaEntity media) {
