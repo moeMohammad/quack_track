@@ -1512,9 +1512,7 @@ function createMatchMedia(matches: boolean) {
   });
 }
 
-const TEST_LIBRARY_STATUSES = ['watching', 'completed', 'planning', 'paused', 'dropped'] as const;
-
-type TestLibraryStatus = (typeof TEST_LIBRARY_STATUSES)[number];
+type TestLibraryStatus = 'watching' | 'completed' | 'planning' | 'paused' | 'dropped';
 
 interface TestLibraryEntry {
   mediaType?: string;
