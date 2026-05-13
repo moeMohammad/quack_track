@@ -3,6 +3,7 @@ package com.quacktrack.controller;
 import com.quacktrack.dto.response.LibraryItemDetailResponse;
 import com.quacktrack.dto.response.CollectionDetailResponse;
 import com.quacktrack.dto.response.CollectionSummaryResponse;
+import com.quacktrack.dto.response.LibraryStatusCountsResponse;
 import com.quacktrack.dto.response.PagedResponse;
 import com.quacktrack.dto.response.ReviewResponse;
 import com.quacktrack.dto.response.UserProfileResponse;
@@ -116,14 +117,66 @@ public class UserController {
             @RequestParam(value = "mediaType", required = false) String mediaType,
             @RequestParam(value = "status", required = false) String status
     ) {
+        UserEntity user = findActiveUser(username);
+        MediaKind kind = parseMediaKind(mediaType);
+        LibraryStatus libraryStatus = parseLibraryStatus(status);
+        return libraryService.listForUser(user.getId(), kind, libraryStatus);
+    }
+
+    @GetMapping("/{username}/library/counts")
+    public LibraryStatusCountsResponse getUserLibraryCounts(
+            @PathVariable String username,
+            @RequestParam("mediaType") String mediaType
+    ) {
+        UserEntity user = findActiveUser(username);
+        return libraryService.countsForUser(user.getId(), parseRequiredMediaKind(mediaType));
+    }
+
+    @GetMapping("/{username}/library/page")
+    public PagedResponse<LibraryItemDetailResponse> getUserLibraryPage(
+            @PathVariable String username,
+            @RequestParam("mediaType") String mediaType,
+            @RequestParam("status") String status,
+            @RequestParam(value = "page", defaultValue = "0") int page,
+            @RequestParam(value = "size", defaultValue = "50") int size,
+            @RequestParam(value = "sort", defaultValue = "default") String sort,
+            @RequestParam(value = "direction", defaultValue = "desc") String direction
+    ) {
+        UserEntity user = findActiveUser(username);
+        return libraryService.pageForUser(
+                user.getId(),
+                parseRequiredMediaKind(mediaType),
+                parseRequiredLibraryStatus(status),
+                sort,
+                direction,
+                page,
+                size
+        );
+    }
+
+    private UserEntity findActiveUser(String username) {
         UserEntity user = userRepository.findByUsernameIgnoreCase(username)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
         if (!user.isActive()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found");
         }
-        MediaKind kind = parseMediaKind(mediaType);
-        LibraryStatus libraryStatus = parseLibraryStatus(status);
-        return libraryService.listForUser(user.getId(), kind, libraryStatus);
+        return user;
+    }
+
+    private MediaKind parseRequiredMediaKind(String raw) {
+        MediaKind kind = parseMediaKind(raw);
+        if (kind == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "mediaType is required");
+        }
+        return kind;
+    }
+
+    private LibraryStatus parseRequiredLibraryStatus(String raw) {
+        LibraryStatus status = parseLibraryStatus(raw);
+        if (status == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "status is required");
+        }
+        return status;
     }
 
     private MediaKind parseMediaKind(String raw) {

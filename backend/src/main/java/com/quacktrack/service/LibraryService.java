@@ -11,7 +11,9 @@ import com.quacktrack.dto.response.EpisodeProgressResponse;
 import com.quacktrack.dto.response.FavoriteResponse;
 import com.quacktrack.dto.response.LibraryItemDetailResponse;
 import com.quacktrack.dto.response.LibraryItemResponse;
+import com.quacktrack.dto.response.LibraryStatusCountsResponse;
 import com.quacktrack.dto.response.MediaSeasonResponse;
+import com.quacktrack.dto.response.PagedResponse;
 import com.quacktrack.dto.response.RewatchEpisodeProgressBatchResponse;
 import com.quacktrack.dto.response.RewatchEpisodeProgressEntry;
 import com.quacktrack.dto.response.RewatchPassResponse;
@@ -50,6 +52,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -2039,6 +2042,171 @@ public class LibraryService {
         List<LibraryEntryEntity> entries = statusFilter == null
                 ? libraryEntryRepository.findByUserId(userId)
                 : libraryEntryRepository.findByUserIdAndStatus(userId, statusFilter);
+        return toDetailResponses(entries, mediaKindFilter, true);
+    }
+
+    @Transactional(readOnly = true)
+    public LibraryStatusCountsResponse countsForUser(UUID userId, MediaKind mediaKind) {
+        if (mediaKind == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "mediaType is required");
+        }
+        List<Object[]> rows = jdbcTemplate.query(
+                """
+                select le.status::text as status, count(*) as count
+                from public.library_entries le
+                join public.media m on m.id = le.media_id
+                where le.user_id = ?
+                  and m.media_type = ?::public.media_type
+                group by le.status
+                """,
+                (rs, rowNum) -> new Object[] { rs.getString("status"), rs.getLong("count") },
+                userId,
+                mediaKind.name()
+        );
+        Map<LibraryStatus, Long> counts = new java.util.EnumMap<>(LibraryStatus.class);
+        for (Object[] row : rows) {
+            LibraryStatus status = LibraryStatus.fromString((String) row[0]);
+            counts.put(status, ((Number) row[1]).longValue());
+        }
+        long watching = counts.getOrDefault(LibraryStatus.watching, 0L);
+        long completed = counts.getOrDefault(LibraryStatus.completed, 0L);
+        long planning = counts.getOrDefault(LibraryStatus.planning, 0L);
+        long paused = counts.getOrDefault(LibraryStatus.paused, 0L);
+        long dropped = counts.getOrDefault(LibraryStatus.dropped, 0L);
+        return new LibraryStatusCountsResponse(
+                watching + completed + planning + paused + dropped,
+                watching,
+                completed,
+                planning,
+                paused,
+                dropped
+        );
+    }
+
+    @Transactional(readOnly = true)
+    public PagedResponse<LibraryItemDetailResponse> pageForUser(
+            UUID userId,
+            MediaKind mediaKind,
+            LibraryStatus status,
+            String sort,
+            String direction,
+            int page,
+            int size
+    ) {
+        if (mediaKind == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "mediaType is required");
+        }
+        if (status == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "status is required");
+        }
+        int safePage = Math.max(0, page);
+        int safeSize = Math.min(50, Math.max(1, size));
+        long total = countPageRows(userId, mediaKind, status);
+        int totalPages = (int) Math.ceil(total / (double) safeSize);
+        if (total == 0) {
+            return new PagedResponse<>(List.of(), safePage, safeSize, 0L, 0, true);
+        }
+
+        String orderExpression = profileLibrarySortExpression(sort);
+        String orderDirection = profileLibrarySortDirection(direction);
+        String pageSql = """
+                select le.id
+                from public.library_entries le
+                join public.media m on m.id = le.media_id
+                where le.user_id = ?
+                  and le.status = ?::public.library_status
+                  and m.media_type = ?::public.media_type
+                order by %s %s nulls last, le.last_interacted_at desc, le.id desc
+                limit ? offset ?
+                """.formatted(orderExpression, orderDirection);
+        List<UUID> entryIds = jdbcTemplate.query(
+                pageSql,
+                (rs, rowNum) -> rs.getObject("id", UUID.class),
+                userId,
+                status.name(),
+                mediaKind.name(),
+                safeSize,
+                safePage * safeSize
+        );
+        List<LibraryItemDetailResponse> content = toDetailResponses(entriesInIdOrder(entryIds), mediaKind, false);
+        return new PagedResponse<>(
+                content,
+                safePage,
+                safeSize,
+                total,
+                totalPages,
+                safePage + 1 >= totalPages
+        );
+    }
+
+    private long countPageRows(UUID userId, MediaKind mediaKind, LibraryStatus status) {
+        Long total = jdbcTemplate.queryForObject(
+                """
+                select count(*)
+                from public.library_entries le
+                join public.media m on m.id = le.media_id
+                where le.user_id = ?
+                  and le.status = ?::public.library_status
+                  and m.media_type = ?::public.media_type
+                """,
+                Long.class,
+                userId,
+                status.name(),
+                mediaKind.name()
+        );
+        return total == null ? 0L : total;
+    }
+
+    private List<LibraryEntryEntity> entriesInIdOrder(List<UUID> entryIds) {
+        if (entryIds.isEmpty()) {
+            return List.of();
+        }
+        Map<UUID, LibraryEntryEntity> byId = libraryEntryRepository.findAllById(entryIds)
+                .stream()
+                .collect(Collectors.toMap(LibraryEntryEntity::getId, e -> e, (a, b) -> a, HashMap::new));
+        return entryIds.stream()
+                .map(byId::get)
+                .filter(Objects::nonNull)
+                .toList();
+    }
+
+    private String profileLibrarySortExpression(String raw) {
+        String normalized = raw == null || raw.isBlank() ? "default" : raw.trim().toLowerCase();
+        return switch (normalized) {
+            case "default" -> "le.last_interacted_at";
+            case "release" -> "coalesce(m.release_date, make_date(m.release_year, 1, 1))";
+            case "watched" -> """
+                    case
+                        when le.status = 'completed' then le.completed_at
+                        when le.status in ('watching', 'paused', 'dropped') then le.started_at
+                        else null
+                    end""";
+            case "rating" -> "le.score";
+            default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported sort: " + raw);
+        };
+    }
+
+    private String profileLibrarySortDirection(String raw) {
+        String normalized = raw == null || raw.isBlank() ? "desc" : raw.trim().toLowerCase();
+        return switch (normalized) {
+            case "asc" -> "asc";
+            case "desc" -> "desc";
+            default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported direction: " + raw);
+        };
+    }
+
+    private List<LibraryItemDetailResponse> toDetailResponses(
+            List<LibraryEntryEntity> entries,
+            MediaKind mediaKindFilter
+    ) {
+        return toDetailResponses(entries, mediaKindFilter, true);
+    }
+
+    private List<LibraryItemDetailResponse> toDetailResponses(
+            List<LibraryEntryEntity> entries,
+            MediaKind mediaKindFilter,
+            boolean sortByLastInteracted
+    ) {
         if (entries.isEmpty()) return List.of();
 
         List<UUID> mediaIds = entries.stream().map(LibraryEntryEntity::getMediaId).toList();
@@ -2070,7 +2238,7 @@ public class LibraryService {
             }
         }
 
-        return entries.stream()
+        var responses = entries.stream()
                 .map(e -> {
                     MediaEntity m = mediaById.get(e.getMediaId());
                     if (m == null) return null;
@@ -2085,6 +2253,11 @@ public class LibraryService {
                     );
                 })
                 .filter(r -> r != null)
+                .toList();
+        if (!sortByLastInteracted) {
+            return responses;
+        }
+        return responses.stream()
                 .sorted(Comparator.comparing(
                         LibraryItemDetailResponse::lastInteractedAt,
                         Comparator.nullsLast(Comparator.reverseOrder())))

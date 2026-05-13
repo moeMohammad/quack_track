@@ -672,6 +672,132 @@ describe('ProfilePage media editing', () => {
     ]);
   });
 
+  test('shows tab requests status counts and first status pages with size 50', async () => {
+    mockProfileApi({
+      library: [
+        showLibraryEntry({ tmdbId: 701, title: 'Watching Page Seed', status: 'watching' }),
+        showLibraryEntry({ tmdbId: 702, title: 'Completed Page Seed', status: 'completed' }),
+        showLibraryEntry({ tmdbId: 703, title: 'Planning Page Seed', status: 'planning' }),
+      ],
+    });
+
+    renderProfilePage({ tab: 'shows' });
+
+    expect(await screen.findByText('Watching Page Seed')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(requestUrls()).toContain('/api/users/duckfan/library/counts?mediaType=tv');
+      expect(requestUrls()).toContain(
+        '/api/users/duckfan/library/page?mediaType=tv&status=watching&page=0&size=50&sort=default&direction=desc',
+      );
+      expect(requestUrls()).toContain(
+        '/api/users/duckfan/library/page?mediaType=tv&status=completed&page=0&size=50&sort=default&direction=desc',
+      );
+      expect(requestUrls()).toContain(
+        '/api/users/duckfan/library/page?mediaType=tv&status=planning&page=0&size=50&sort=default&direction=desc',
+      );
+    });
+  });
+
+  test('loads more items for a single completed status section', async () => {
+    const user = userEvent.setup();
+    mockProfileApi({
+      library: Array.from({ length: 51 }, (_, index) =>
+        showLibraryEntry({
+          tmdbId: 800 + index,
+          title: `Completed Show ${index + 1}`,
+          status: 'completed',
+          lastInteractedAt: new Date(Date.UTC(2026, 0, 1, 0, 0, 51 - index)).toISOString(),
+        }),
+      ),
+    });
+
+    renderProfilePage({ tab: 'shows' });
+
+    expect(await screen.findByText('Completed Show 1')).toBeInTheDocument();
+    expect(screen.queryByText('Completed Show 51')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Load more completed' }));
+
+    expect(await screen.findByText('Completed Show 51')).toBeInTheDocument();
+    expect(requestUrls()).toContain(
+      '/api/users/duckfan/library/page?mediaType=tv&status=completed&page=1&size=50&sort=default&direction=desc',
+    );
+  });
+
+  test('sort changes request server sorted page zero and reset visible status results', async () => {
+    const user = userEvent.setup();
+    mockProfileApi({
+      library: [
+        showLibraryEntry({
+          tmdbId: 901,
+          title: 'Older Release Server Page',
+          releaseDate: '2020-01-01',
+          lastInteractedAt: '2026-05-01T00:00:00Z',
+        }),
+        showLibraryEntry({
+          tmdbId: 902,
+          title: 'Newer Release Server Page',
+          releaseDate: '2026-01-01',
+          lastInteractedAt: '2026-04-01T00:00:00Z',
+        }),
+      ],
+    });
+
+    renderProfilePage({ tab: 'shows' });
+
+    expect(await screen.findByText('Older Release Server Page')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Sort profile list' }));
+    await user.click(screen.getByRole('radio', { name: 'Release Date' }));
+
+    await waitFor(() => {
+      expect(requestUrls()).toContain(
+        '/api/users/duckfan/library/page?mediaType=tv&status=watching&page=0&size=50&sort=release&direction=desc',
+      );
+    });
+    expectTitleOrder(sectionForHeading(/watching/i) as HTMLElement, [
+      'Newer Release Server Page',
+      'Older Release Server Page',
+    ]);
+  });
+
+  test('load more paginates each status independently', async () => {
+    const user = userEvent.setup();
+    mockProfileApi({
+      library: [
+        ...Array.from({ length: 51 }, (_, index) =>
+          showLibraryEntry({
+            tmdbId: 1000 + index,
+            title: `Watching Independent ${index + 1}`,
+            status: 'watching',
+            lastInteractedAt: new Date(Date.UTC(2026, 0, 1, 0, 0, 51 - index)).toISOString(),
+          }),
+        ),
+        ...Array.from({ length: 51 }, (_, index) =>
+          showLibraryEntry({
+            tmdbId: 1100 + index,
+            title: `Completed Independent ${index + 1}`,
+            status: 'completed',
+            lastInteractedAt: new Date(Date.UTC(2026, 0, 2, 0, 0, 51 - index)).toISOString(),
+          }),
+        ),
+      ],
+    });
+
+    renderProfilePage({ tab: 'shows' });
+
+    expect(await screen.findByText('Watching Independent 1')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Load more completed' }));
+
+    expect(await screen.findByText('Completed Independent 51')).toBeInTheDocument();
+    expect(screen.queryByText('Watching Independent 51')).not.toBeInTheDocument();
+    expect(requestUrls()).toContain(
+      '/api/users/duckfan/library/page?mediaType=tv&status=completed&page=1&size=50&sort=default&direction=desc',
+    );
+    expect(requestUrls()).not.toContain(
+      '/api/users/duckfan/library/page?mediaType=tv&status=watching&page=1&size=50&sort=default&direction=desc',
+    );
+  });
+
   test('closes the profile list sort menu with Escape and outside clicks', async () => {
     const user = userEvent.setup();
     mockProfileApi({
@@ -1233,6 +1359,14 @@ function mockProfileApi(options: {
       });
     }
 
+    if (url.pathname === '/api/users/duckfan/library/counts') {
+      return jsonResponse(libraryStatusCounts(library, url.searchParams.get('mediaType')));
+    }
+
+    if (url.pathname === '/api/users/duckfan/library/page') {
+      return jsonResponse(pagedLibrary(library, url));
+    }
+
     if (url.pathname === '/api/users/duckfan/library') {
       return jsonResponse(library);
     }
@@ -1270,6 +1404,14 @@ function mockProfileApi(options: {
           visibility: 'public',
         },
       ]);
+    }
+
+    if (url.pathname === '/api/users/goosefan/library/counts') {
+      return jsonResponse(libraryStatusCounts(gooseLibrary, url.searchParams.get('mediaType')));
+    }
+
+    if (url.pathname === '/api/users/goosefan/library/page') {
+      return jsonResponse(pagedLibrary(gooseLibrary, url));
     }
 
     if (url.pathname === '/api/users/goosefan/library') {
@@ -1368,6 +1510,143 @@ function createMatchMedia(matches: boolean) {
     removeEventListener: vi.fn(),
     dispatchEvent: vi.fn(),
   });
+}
+
+const TEST_LIBRARY_STATUSES = ['watching', 'completed', 'planning', 'paused', 'dropped'] as const;
+
+type TestLibraryStatus = (typeof TEST_LIBRARY_STATUSES)[number];
+
+interface TestLibraryEntry {
+  mediaType?: string;
+  tmdbId?: number;
+  status?: TestLibraryStatus;
+  title?: string;
+  releaseDate?: string | null;
+  releaseYear?: number | null;
+  score?: number | null;
+  startedAt?: string | null;
+  completedAt?: string | null;
+  lastInteractedAt?: string | null;
+}
+
+function requestUrls() {
+  return fetchMock.mock.calls.map(([input]) => {
+    const requestUrl =
+      typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.toString()
+          : input.url;
+    const url = new URL(requestUrl, 'http://localhost');
+    return `${url.pathname}${url.search}`;
+  });
+}
+
+function libraryStatusCounts(entries: unknown[], mediaType: string | null) {
+  const counts: Record<TestLibraryStatus | 'all', number> = {
+    all: 0,
+    watching: 0,
+    completed: 0,
+    planning: 0,
+    paused: 0,
+    dropped: 0,
+  };
+  for (const entry of entries.map(asTestLibraryEntry)) {
+    if (entry.mediaType !== mediaType || !entry.status) continue;
+    counts[entry.status] += 1;
+    counts.all += 1;
+  }
+  return counts;
+}
+
+function pagedLibrary(entries: unknown[], url: URL) {
+  const mediaType = url.searchParams.get('mediaType');
+  const status = url.searchParams.get('status') as TestLibraryStatus | null;
+  const page = Math.max(0, Number.parseInt(url.searchParams.get('page') ?? '0', 10) || 0);
+  const size = Math.min(50, Math.max(1, Number.parseInt(url.searchParams.get('size') ?? '50', 10) || 50));
+  const sort = url.searchParams.get('sort') ?? 'default';
+  const direction = url.searchParams.get('direction') === 'asc' ? 'asc' : 'desc';
+  const filtered = entries
+    .map(asTestLibraryEntry)
+    .filter((entry) => entry.mediaType === mediaType && entry.status === status);
+  const sorted = sortTestLibraryEntries(filtered, sort, direction);
+  const start = page * size;
+  const totalPages = filtered.length === 0 ? 0 : Math.ceil(filtered.length / size);
+  return {
+    content: sorted.slice(start, start + size),
+    page,
+    size,
+    totalElements: filtered.length,
+    totalPages,
+    last: page + 1 >= totalPages,
+  };
+}
+
+function asTestLibraryEntry(entry: unknown): TestLibraryEntry {
+  return entry as TestLibraryEntry;
+}
+
+function sortTestLibraryEntries(
+  entries: TestLibraryEntry[],
+  sort: string,
+  direction: 'asc' | 'desc',
+) {
+  return entries
+    .map((entry, index) => ({ entry, index }))
+    .sort((left, right) => {
+      const primary = compareNullableNumber(
+        testSortValue(left.entry, sort),
+        testSortValue(right.entry, sort),
+        direction,
+      );
+      if (primary !== 0) return primary;
+      const fallback = compareNullableNumber(
+        numericTimestamp(right.entry.lastInteractedAt),
+        numericTimestamp(left.entry.lastInteractedAt),
+        'asc',
+      );
+      if (fallback !== 0) return fallback;
+      return left.index - right.index;
+    })
+    .map(({ entry }) => entry);
+}
+
+function testSortValue(entry: TestLibraryEntry, sort: string) {
+  if (sort === 'release') {
+    const releaseDate = numericTimestamp(entry.releaseDate);
+    if (releaseDate != null) return releaseDate;
+    return entry.releaseYear == null ? null : Date.UTC(entry.releaseYear, 0, 1);
+  }
+  if (sort === 'watched') {
+    if (entry.status === 'completed') return numericTimestamp(entry.completedAt);
+    if (entry.status === 'watching' || entry.status === 'paused' || entry.status === 'dropped') {
+      return numericTimestamp(entry.startedAt);
+    }
+    return null;
+  }
+  if (sort === 'rating') {
+    return entry.score ?? null;
+  }
+  return numericTimestamp(entry.lastInteractedAt);
+}
+
+function compareNullableNumber(
+  left: number | null,
+  right: number | null,
+  direction: 'asc' | 'desc',
+) {
+  if (left == null && right == null) return 0;
+  if (left == null) return 1;
+  if (right == null) return -1;
+  if (left === right) return 0;
+  const primary = left < right ? -1 : 1;
+  return direction === 'asc' ? primary : -primary;
+}
+
+function numericTimestamp(value: string | null | undefined) {
+  if (!value) return null;
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? null : parsed;
 }
 
 function showWithSeasonAndTitleRatings() {
