@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { HelmetProvider } from 'react-helmet-async';
@@ -10,11 +11,21 @@ import { ProfilePage } from '../pages/ProfilePage';
 import { ReviewPage } from '../pages/ReviewPage';
 
 const fetchMock = vi.fn<typeof fetch>();
+const HOMEPAGE_TITLE = 'QuackTrack | Track Movies, TV Shows & Discover What to Watch';
+const HOMEPAGE_DESCRIPTION =
+  'Track movies and TV shows on QuackTrack, discover what to watch next, follow community reviews, and keep your watchlist in one place.';
 
 describe('route metadata', () => {
   afterEach(() => {
     fetchMock.mockReset();
     vi.unstubAllGlobals();
+  });
+
+  test('static app shell includes crawlable homepage metadata before JavaScript runs', () => {
+    const html = readFileSync('index.html', 'utf8');
+
+    expect(html).toContain(`<title>${HOMEPAGE_TITLE}</title>`);
+    expect(html).toContain(`<meta name="description" content="${HOMEPAGE_DESCRIPTION}" />`);
   });
 
   test('browse page sets homepage title and social metadata', async () => {
@@ -23,11 +34,23 @@ describe('route metadata', () => {
 
     expect(await screen.findByText('The Quiet Hour')).toBeInTheDocument();
     expect(screen.getByRole('main')).toHaveAttribute('aria-busy', 'false');
-    expect(document.title).toBe('QuackTrack | Track Movies, TV Shows & Discover What to Watch');
-    expect(meta('description')).toBe('Track movies and TV shows, discover what to watch next, and follow community reviews on QuackTrack.');
+    expect(document.title).toBe(HOMEPAGE_TITLE);
+    expect(meta('description')).toBe(HOMEPAGE_DESCRIPTION);
     expect(meta('robots')).toBe('index,follow');
-    expect(property('og:title')).toBe('QuackTrack | Track Movies, TV Shows & Discover What to Watch');
+    expect(property('og:title')).toBe(HOMEPAGE_TITLE);
     expect(meta('twitter:card')).toBe('summary');
+  });
+
+  test('catalog fallback states are excluded from Google snippets', async () => {
+    mockApiWithCatalogFailures();
+    renderAt('/browse', <Route path="/browse" element={<BrowsePage />} />);
+
+    const states = await screen.findAllByText('Live catalog results are temporarily unavailable.');
+
+    expect(states.length).toBeGreaterThan(0);
+    for (const state of states) {
+      expect(state.closest('[data-nosnippet]')).not.toBeNull();
+    }
   });
 
   test('media detail page sets title, description, image, and twitter metadata', async () => {
@@ -339,6 +362,20 @@ function mockApi() {
       return new Response('', { status: 401 });
     }
     return new Response('Not found', { status: 404 });
+  });
+}
+
+function mockApiWithCatalogFailures() {
+  vi.stubGlobal('fetch', fetchMock);
+  fetchMock.mockImplementation(async (input) => {
+    const url = new URL(String(input), 'http://localhost:3000');
+    if (url.pathname === '/api/recommendations/browse') {
+      return json({ recommendedForYou: [], peopleYouFollowWatched: [] });
+    }
+    if (url.pathname === '/api/media/trending' || url.pathname === '/api/media/discover') {
+      return new Response('', { status: 503 });
+    }
+    return json({});
   });
 }
 
