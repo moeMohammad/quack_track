@@ -105,6 +105,7 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
   const profileQuery = useUserProfile(targetUsername);
   const profile = profileQuery.data;
   const user = profile ?? me.data ?? null;
+  const isAuthenticated = Boolean(me.data);
   const isSelf = profile?.isSelf ?? (!username || username.toLowerCase() === viewerUsername?.toLowerCase());
   const displayName = user?.username || '—';
   const avatarInitials = user?.username ? user.username.slice(0, 2).toUpperCase() : '··';
@@ -399,7 +400,7 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
               </div>
             )}
           </div>
-          {profile && !isSelf && (
+          {profile && !isSelf && isAuthenticated && (
             <ProfileActions userId={profile.id} username={profile.username} isFollowing={profile.isFollowing} />
           )}
         </div>
