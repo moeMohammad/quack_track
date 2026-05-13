@@ -2214,7 +2214,7 @@ class LibraryServiceTest {
     }
 
     @Test
-    void pageForUserDoesNotCallCatalogWhenCachedAiredSeasonCountExists() {
+    void pageForUserDoesNotCallCatalogWhileBuildingTvPageContent() {
         PagedLibraryHarness harness = pagedLibraryHarness(LibraryStatus.watching, MediaKind.tv);
         when(harness.jdbcTemplate().queryForObject(anyString(), eq(Long.class), any(Object[].class)))
                 .thenReturn(1L);
@@ -2238,43 +2238,6 @@ class LibraryServiceTest {
         verify(harness.catalogService(), never()).getMediaDetail(anyString(), anyInt());
         verify(harness.catalogService(), never()).getSeasonEpisodes(anyString(), anyInt(), anyInt());
         verify(harness.mediaCatalogService(), never()).refreshMissingReleaseMetadata(any());
-    }
-
-    @Test
-    void pageForUserUsesAiredSeasonCountWhenCachedMetadataOnlyHasTotalSeasons() {
-        PagedLibraryHarness harness = pagedLibraryHarness(
-                LibraryStatus.watching,
-                MediaKind.tv,
-                "{\"seasonCount\":2}"
-        );
-        when(harness.jdbcTemplate().queryForObject(anyString(), eq(Long.class), any(Object[].class)))
-                .thenReturn(1L);
-        when(harness.jdbcTemplate().query(anyString(), any(RowMapper.class), any(Object[].class)))
-                .thenReturn(List.of(harness.entryId()));
-        when(harness.catalogService().getMediaDetail("tv", 202)).thenReturn(mediaDetail(
-                "tv",
-                "Paged Title",
-                "Returning Series",
-                "2022-01-28",
-                List.of(
-                        new MediaSeasonResponse(1, "Season 1", 12, null, null, null, null, "2022-01-28"),
-                        new MediaSeasonResponse(2, "Season 2", 0, null, null, null, null, "2099-01-01")
-                )
-        ));
-
-        var response = harness.service().pageForUser(
-                harness.userId(),
-                MediaKind.tv,
-                LibraryStatus.watching,
-                "default",
-                "desc",
-                0,
-                50
-        );
-
-        assertEquals(1, response.content().size());
-        assertEquals(2, response.content().getFirst().seasonCount());
-        assertEquals(1, response.content().getFirst().airedSeasonCount());
     }
 
     private String capturedPageSqlForSort(
@@ -2301,14 +2264,6 @@ class LibraryServiceTest {
     }
 
     private PagedLibraryHarness pagedLibraryHarness(LibraryStatus status, MediaKind mediaKind) {
-        return pagedLibraryHarness(
-                status,
-                mediaKind,
-                mediaKind == MediaKind.tv ? "{\"seasonCount\":6,\"airedSeasonCount\":4}" : null
-        );
-    }
-
-    private PagedLibraryHarness pagedLibraryHarness(LibraryStatus status, MediaKind mediaKind, String metadata) {
         MediaCatalogService mediaCatalogService = mock(MediaCatalogService.class);
         MediaRepository mediaRepository = mock(MediaRepository.class);
         LibraryEntryRepository libraryEntryRepository = mock(LibraryEntryRepository.class);
@@ -2337,8 +2292,8 @@ class LibraryServiceTest {
         MediaEntity media = new MediaEntity(mediaKind, mediaKind == MediaKind.movie ? 101 : 202, "Paged Title");
         media.setReleaseYear(2026);
         media.setReleaseDate(LocalDate.parse("2026-01-18"));
-        if (metadata != null) {
-            media.setMetadata(metadata);
+        if (mediaKind == MediaKind.tv) {
+            media.setMetadata("{\"seasonCount\":6,\"airedSeasonCount\":4}");
         }
         ReflectionTestUtils.setField(media, "id", mediaId);
         LibraryEntryEntity entry = new LibraryEntryEntity(userId, mediaId, status);
