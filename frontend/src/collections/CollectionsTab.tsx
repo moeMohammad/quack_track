@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { NavFn } from '../types';
+import { Skeleton } from '../components/Skeleton';
 import { CollectionFolderCard } from './CollectionFolderCard';
 import { useCreateCollection, useUserCollections } from './queryHooks';
 
@@ -37,9 +38,7 @@ export function CollectionsTab({ username, isSelf, onNav }: Props) {
         />
       )}
 
-      {query.isLoading && (
-        <div style={{ color: 'var(--text-dim)', fontSize: 14 }}>Loading collections...</div>
-      )}
+      {query.isLoading && <CollectionsLoadingSkeleton />}
 
       {!query.isLoading && collections.length === 0 && (
         <EmptyCollections
@@ -55,6 +54,20 @@ export function CollectionsTab({ username, isSelf, onNav }: Props) {
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+function CollectionsLoadingSkeleton() {
+  return (
+    <div className="collection-folder-grid" aria-label="Loading collections" aria-busy="true">
+      {Array.from({ length: 3 }, (_, index) => (
+        <div key={index} className="card" style={{ padding: 18 }}>
+          <Skeleton style={{ width: '100%', height: 80, marginBottom: 14 }} />
+          <Skeleton style={{ width: '70%', height: 16, marginBottom: 10 }} />
+          <Skeleton style={{ width: '46%', height: 12 }} />
+        </div>
+      ))}
     </div>
   );
 }

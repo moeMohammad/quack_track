@@ -5,6 +5,7 @@ import type { NavFn } from '../types';
 import type { PagedResponse, MediaReview } from '../types';
 import { MarkdownContent } from '../components/MarkdownContent';
 import { MarkdownToolbar } from '../components/MarkdownToolbar';
+import { Skeleton } from '../components/Skeleton';
 import { UserRoleTag } from '../components/UserRoleTag';
 import { VerifiedBadge } from '../components/VerifiedBadge';
 import { useMe, useUpdateMe } from '../auth/queryHooks';
@@ -58,6 +59,7 @@ const ACCEPTED_PROFILE_MEDIA_TYPES = new Set(['image/jpeg', 'image/png', 'image/
 const EMPTY_LIBRARY_ENTRIES: LibraryEntryDetail[] = [];
 
 export type ProfileTab = 'overview' | 'shows' | 'movies' | 'collections' | 'stats' | 'social' | 'reviews';
+type SocialListTab = 'following' | 'followers';
 
 const PROFILE_TABS: ProfileTab[] = ['overview', 'shows', 'movies', 'collections', 'stats', 'social', 'reviews'];
 
@@ -77,6 +79,15 @@ function formatShortDate(iso: string | null | undefined): string {
   if (!iso) return '—';
   const date = new Date(iso);
   return Number.isNaN(date.getTime()) ? '—' : SHORT_DATE_FORMAT.format(date);
+}
+
+function socialListTabFromParam(value: string | null): SocialListTab {
+  return value === 'followers' ? 'followers' : 'following';
+}
+
+function profileSocialHref(profile: UserProfile, routedUsername: string | undefined, section: SocialListTab) {
+  const base = routedUsername ? buildUserHref(profile.username) : '/profile';
+  return `${base}/social?section=${section}`;
 }
 
 interface ProfileMediaEditorState {
@@ -104,9 +115,14 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
   const targetUsername = username ?? viewerUsername;
   const profileQuery = useUserProfile(targetUsername);
   const profile = profileQuery.data;
-  const user = profile ?? me.data ?? null;
+  const showingExternalProfile = Boolean(username);
+  const user = showingExternalProfile ? profile ?? null : profile ?? me.data ?? null;
   const isAuthenticated = Boolean(me.data);
   const isSelf = profile?.isSelf ?? (!username || username.toLowerCase() === viewerUsername?.toLowerCase());
+  const profileIdentityLoading = showingExternalProfile && !profile && profileQuery.isLoading;
+  const profileStatsLoading = !profile && (me.isLoading || profileQuery.isLoading);
+  const profileContentLoading = !profile && (profileQuery.isLoading || (!targetUsername && me.isLoading));
+  const profileContentKey = targetUsername?.toLowerCase() ?? 'none';
   const displayName = user?.username || '—';
   const avatarInitials = user?.username ? user.username.slice(0, 2).toUpperCase() : '··';
   const avatarInputRef = useRef<HTMLInputElement>(null);
@@ -268,6 +284,36 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
   const robots = profile ? reviewPageRobots(tab === 'reviews' ? reviewPageNumber : 1, profileRobots(profile)) : undefined;
   const profileBasePath = username && user ? buildUserHref(user.username) : '/profile';
   const canonicalPath = username && tab !== 'overview' ? `${profileBasePath}/${tab}` : profileBasePath;
+  const profileTabContent = profileContentLoading ? (
+    <ProfileTabLoadingSkeleton key={`loading:${tab}:${profileContentKey}`} tab={tab} />
+  ) : tab === 'overview' ? (
+    <OverviewTab key={`overview:${profileContentKey}`} onNav={onNav} username={targetUsername} isSelf={isSelf} />
+  ) : tab === 'shows' ? (
+    <ShowListTab
+      key={`shows:${profileContentKey}`}
+      onNav={onNav}
+      username={targetUsername}
+      isSelf={isSelf}
+      selfUserId={isSelf ? profile?.id ?? null : null}
+    />
+  ) : tab === 'movies' ? (
+    <ShowListTab
+      key={`movies:${profileContentKey}`}
+      onNav={onNav}
+      username={targetUsername}
+      isSelf={isSelf}
+      selfUserId={isSelf ? profile?.id ?? null : null}
+      moviesOnly
+    />
+  ) : tab === 'collections' ? (
+    <CollectionsTab key={`collections:${profileContentKey}`} onNav={onNav} username={targetUsername} isSelf={isSelf} />
+  ) : tab === 'stats' ? (
+    <StatsTab key={`stats:${profileContentKey}`} onNav={onNav} username={targetUsername} />
+  ) : tab === 'social' ? (
+    <SocialTab key={`social:${profileContentKey}`} username={targetUsername} isSelf={isSelf} />
+  ) : (
+    <ReviewsTab key={`reviews:${profileContentKey}`} username={targetUsername} />
+  );
 
   return (
     <main>
@@ -289,7 +335,9 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
           overflow: 'hidden',
         }}
       >
-        {!user?.bannerUrl && (
+        {profileIdentityLoading ? (
+          <Skeleton className="profile-banner-skeleton" />
+        ) : !user?.bannerUrl ? (
           <div
             style={{
               position: 'absolute',
@@ -298,7 +346,7 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
                 'linear-gradient(135deg, oklch(28% 0.03 240) 0%, oklch(34% 0.05 75) 100%)',
             }}
           />
-        )}
+        ) : null}
         {user?.bannerUrl && (
           <img
             src={user.bannerUrl}
@@ -345,67 +393,71 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
       </div>
 
       <div className="container" style={{ marginTop: -72, position: 'relative', zIndex: 10 }}>
-        <div className="profile-header">
-          {isSelf && (
-            <input
-              ref={avatarInputRef}
-              aria-label="Choose avatar image"
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              onChange={onAvatarFileChange}
-              style={{ display: 'none' }}
-            />
-          )}
-          {isSelf ? (
-            <button
-              type="button"
-              className="profile-avatar profile-avatar-editable"
-              aria-label="Change avatar image"
-              onClick={() => avatarInputRef.current?.click()}
-            >
-              {avatarContent}
-            </button>
-          ) : (
-            <div className="profile-avatar">{avatarContent}</div>
-          )}
-          <div style={{ flex: 1, paddingBottom: 8 }}>
-            <div className="profile-title-row">
-              <h1 style={{ margin: 0, fontSize: 30, fontWeight: 700, letterSpacing: 0 }}>
-                {displayName}
-              </h1>
-              <UserRoleTag role={user?.role} />
-            </div>
-            {user && (isSelf ? <EditableBio bio={user.bio} /> : <ReadOnlyBio bio={user.bio} />)}
-            {isSelf && mediaError && !editor && (
-              <div style={{ margin: '0 0 10px', fontSize: 12, color: 'salmon' }}>
-                {mediaError}
-              </div>
+        {profileIdentityLoading ? (
+          <ProfileHeaderSkeleton />
+        ) : (
+          <div className="profile-header">
+            {isSelf && (
+              <input
+                ref={avatarInputRef}
+                aria-label="Choose avatar image"
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                onChange={onAvatarFileChange}
+                style={{ display: 'none' }}
+              />
             )}
-            {profile && (
-              <div className="profile-meta">
-                <span>Joined {formatJoinedDate(profile.createdAt)}</span>
-                <span>·</span>
-                <span>
-                  <strong style={{ color: 'var(--text)', fontVariantNumeric: 'tabular-nums' }}>
-                    {profile.followingCount.toLocaleString()}
-                  </strong>{' '}
-                  following
-                </span>
-                <span>
-                  <strong style={{ color: 'var(--text)', fontVariantNumeric: 'tabular-nums' }}>
-                    {profile.followersCount.toLocaleString()}
-                  </strong>{' '}
-                  {profile.followersCount === 1 ? 'follower' : 'followers'}
-                </span>
+            {isSelf ? (
+              <button
+                type="button"
+                className="profile-avatar profile-avatar-editable"
+                aria-label="Change avatar image"
+                onClick={() => avatarInputRef.current?.click()}
+              >
+                {avatarContent}
+              </button>
+            ) : (
+              <div className="profile-avatar">{avatarContent}</div>
+            )}
+            <div style={{ flex: 1, paddingBottom: 8 }}>
+              <div className="profile-title-row">
+                <h1 style={{ margin: 0, fontSize: 30, fontWeight: 700, letterSpacing: 0 }}>
+                  {displayName}
+                </h1>
+                <UserRoleTag role={user?.role} />
               </div>
+              {user && (isSelf ? <EditableBio bio={user.bio} /> : <ReadOnlyBio bio={user.bio} />)}
+              {isSelf && mediaError && !editor && (
+                <div style={{ margin: '0 0 10px', fontSize: 12, color: 'salmon' }}>
+                  {mediaError}
+                </div>
+              )}
+              {profile && (
+                <div className="profile-meta">
+                  <span>Joined {formatJoinedDate(profile.createdAt)}</span>
+                  <span>·</span>
+                  <Link className="profile-meta-link" to={profileSocialHref(profile, username, 'following')}>
+                    <strong style={{ color: 'var(--text)', fontVariantNumeric: 'tabular-nums' }}>
+                      {profile.followingCount.toLocaleString()}
+                    </strong>{' '}
+                    following
+                  </Link>
+                  <Link className="profile-meta-link" to={profileSocialHref(profile, username, 'followers')}>
+                    <strong style={{ color: 'var(--text)', fontVariantNumeric: 'tabular-nums' }}>
+                      {profile.followersCount.toLocaleString()}
+                    </strong>{' '}
+                    {profile.followersCount === 1 ? 'follower' : 'followers'}
+                  </Link>
+                </div>
+              )}
+            </div>
+            {profile && !isSelf && isAuthenticated && (
+              <ProfileActions userId={profile.id} username={profile.username} isFollowing={profile.isFollowing} />
             )}
           </div>
-          {profile && !isSelf && isAuthenticated && (
-            <ProfileActions userId={profile.id} username={profile.username} isFollowing={profile.isFollowing} />
-          )}
-        </div>
+        )}
 
-        <StatsBar stats={profile?.stats ?? null} />
+        <StatsBar stats={profile?.stats ?? null} loading={profileStatsLoading} />
 
         <div className="profile-tabs scroll-tabs">
           {PROFILE_TABS.map((t) => (
@@ -427,30 +479,7 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
           ))}
         </div>
 
-        {tab === 'overview' && <OverviewTab onNav={onNav} username={targetUsername} isSelf={isSelf} />}
-        {tab === 'shows' && (
-          <ShowListTab
-            key={`shows:${isSelf ? user?.id ?? 'self' : targetUsername ?? 'profile'}`}
-            onNav={onNav}
-            username={targetUsername}
-            isSelf={isSelf}
-            selfUserId={isSelf ? user?.id ?? null : null}
-          />
-        )}
-        {tab === 'movies' && (
-          <ShowListTab
-            key={`movies:${isSelf ? user?.id ?? 'self' : targetUsername ?? 'profile'}`}
-            onNav={onNav}
-            username={targetUsername}
-            isSelf={isSelf}
-            selfUserId={isSelf ? user?.id ?? null : null}
-            moviesOnly
-          />
-        )}
-        {tab === 'collections' && <CollectionsTab onNav={onNav} username={targetUsername} isSelf={isSelf} />}
-        {tab === 'stats' && <StatsTab onNav={onNav} username={targetUsername} />}
-        {tab === 'social' && <SocialTab username={targetUsername} isSelf={isSelf} />}
-        {tab === 'reviews' && <ReviewsTab username={targetUsername} />}
+        {profileTabContent}
       </div>
 
       {editor && (
@@ -597,6 +626,192 @@ function ReadOnlyBio({ bio }: { bio: string | null }) {
   );
 }
 
+function ProfileHeaderSkeleton() {
+  return (
+    <div className="profile-header" aria-label="Loading profile" aria-busy="true">
+      <Skeleton className="skeleton-circle" style={{ width: 132, height: 132, border: '4px solid var(--bg)' }} />
+      <div className="profile-header-skeleton-copy">
+        <Skeleton style={{ width: 180, height: 34 }} />
+        <Skeleton style={{ width: '80%', maxWidth: 420, height: 16 }} />
+        <Skeleton style={{ width: '64%', maxWidth: 300, height: 13 }} />
+      </div>
+    </div>
+  );
+}
+
+function ProfileTabLoadingSkeleton({ tab }: { tab: ProfileTab }) {
+  if (tab === 'shows' || tab === 'movies') {
+    return <ShowListSkeleton moviesOnly={tab === 'movies'} />;
+  }
+  if (tab === 'stats') {
+    return <StatsTabSkeleton />;
+  }
+  if (tab === 'social') {
+    return <SocialListSkeleton />;
+  }
+  if (tab === 'reviews') {
+    return <ReviewsSkeleton />;
+  }
+  if (tab === 'collections') {
+    return <CollectionsSkeleton />;
+  }
+  return <OverviewSkeleton />;
+}
+
+function SectionTitleSkeleton({ width = 180 }: { width?: number }) {
+  return <Skeleton style={{ width, height: 22, marginBottom: 14 }} />;
+}
+
+function PosterSkeletonGrid({ count = 6, compact = false }: { count?: number; compact?: boolean }) {
+  return (
+    <div className={compact ? 'poster-grid poster-grid-compact' : 'profile-list-skeleton-grid'}>
+      {Array.from({ length: count }, (_, index) => (
+        <div key={index}>
+          <Skeleton style={{ aspectRatio: '2 / 3', width: '100%' }} />
+          <Skeleton style={{ width: '82%', height: 12, marginTop: 8 }} />
+          <Skeleton style={{ width: '46%', height: 10, marginTop: 6 }} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function OverviewSkeleton() {
+  return (
+    <div className="profile-overview-layout profile-tab-skeleton" aria-label="Loading overview" aria-busy="true">
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 32 }}>
+        <section>
+          <SectionTitleSkeleton width={160} />
+          <PosterSkeletonGrid count={8} compact />
+        </section>
+        <section>
+          <SectionTitleSkeleton width={190} />
+          <PosterSkeletonGrid count={8} compact />
+        </section>
+      </div>
+    </div>
+  );
+}
+
+function ShowListSkeleton({ moviesOnly = false }: { moviesOnly?: boolean }) {
+  return (
+    <div className="profile-split-layout" aria-label="Loading profile list" aria-busy="true">
+      <aside aria-label={moviesOnly ? 'Movie list filters loading' : 'Show list filters loading'}>
+        <div className="profile-side-nav">
+          <Skeleton style={{ width: 54, height: 10, marginBottom: 10 }} />
+          <div className="profile-side-nav-list">
+            {Array.from({ length: moviesOnly ? 3 : 5 }, (_, index) => (
+              <Skeleton key={index} style={{ width: index === 0 ? 88 : 120, height: 32 }} />
+            ))}
+          </div>
+        </div>
+      </aside>
+      <div>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 18 }}>
+          <Skeleton style={{ width: 90, height: 14 }} />
+          <div style={{ display: 'inline-flex', gap: 8 }}>
+            <Skeleton style={{ width: 34, height: 34 }} />
+            <Skeleton style={{ width: 70, height: 34 }} />
+          </div>
+        </div>
+        <SectionTitleSkeleton width={130} />
+        <PosterSkeletonGrid count={6} />
+      </div>
+    </div>
+  );
+}
+
+function StatsTabSkeleton() {
+  return (
+    <div className="profile-stats-layout" aria-label="Loading stats" aria-busy="true">
+      {Array.from({ length: 3 }, (_, index) => (
+        <section key={index} style={index === 2 ? { gridColumn: '1 / -1' } : undefined}>
+          <SectionTitleSkeleton width={index === 2 ? 180 : 160} />
+          <div className="card" style={{ padding: 24 }}>
+            <div className="profile-skeleton-section">
+              {Array.from({ length: index === 2 ? 5 : 6 }, (_, row) => (
+                <Skeleton key={row} style={{ width: `${92 - row * 8}%`, height: index === 2 ? 18 : 13 }} />
+              ))}
+            </div>
+          </div>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+function SocialListSkeleton() {
+  return (
+    <div className="profile-split-layout" aria-label="Loading social list" aria-busy="true">
+      <aside>
+        <div className="profile-side-nav">
+          <Skeleton style={{ width: 48, height: 10, marginBottom: 10 }} />
+          <div className="profile-side-nav-list">
+            <Skeleton style={{ width: 90, height: 32 }} />
+            <Skeleton style={{ width: 90, height: 32 }} />
+          </div>
+        </div>
+      </aside>
+      <div className="profile-social-skeleton-grid">
+        <SocialPeopleSkeletonTiles />
+      </div>
+    </div>
+  );
+}
+
+function SocialPeopleSkeleton() {
+  return (
+    <div className="profile-social-skeleton-grid" aria-label="Loading social list" aria-busy="true">
+      <SocialPeopleSkeletonTiles />
+    </div>
+  );
+}
+
+function SocialPeopleSkeletonTiles() {
+  return (
+    <>
+      {Array.from({ length: 6 }, (_, index) => (
+        <Skeleton key={index} style={{ width: 100, height: 100 }} />
+      ))}
+    </>
+  );
+}
+
+function ReviewsSkeleton() {
+  return (
+    <div className="profile-tab-skeleton" aria-label="Loading reviews" aria-busy="true">
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        {Array.from({ length: 3 }, (_, index) => (
+          <div key={index} className="card" style={{ padding: 18 }}>
+            <Skeleton style={{ width: '42%', height: 18, marginBottom: 14 }} />
+            <Skeleton style={{ width: '94%', height: 12, marginBottom: 8 }} />
+            <Skeleton style={{ width: '78%', height: 12 }} />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function CollectionsSkeleton() {
+  return (
+    <div style={{ paddingBottom: 80 }} aria-label="Loading collections" aria-busy="true">
+      <div className="section-head">
+        <SectionTitleSkeleton width={130} />
+      </div>
+      <div className="collection-folder-grid">
+        {Array.from({ length: 3 }, (_, index) => (
+          <div key={index} className="card" style={{ padding: 18 }}>
+            <Skeleton style={{ width: '100%', height: 80, marginBottom: 14 }} />
+            <Skeleton style={{ width: '70%', height: 16, marginBottom: 10 }} />
+            <Skeleton style={{ width: '46%', height: 12 }} />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 interface Stat {
   label: string;
   val: string | number;
@@ -604,7 +819,26 @@ interface Stat {
   accent?: boolean;
 }
 
-function StatsBar({ stats: data }: { stats: ProfileStats | null }) {
+function StatsBar({ stats: data, loading = false }: { stats: ProfileStats | null; loading?: boolean }) {
+  if (loading || !data) {
+    return (
+      <div className="card profile-stats-grid" aria-label="Loading profile stats" aria-busy="true">
+        {Array.from({ length: 5 }, (_, index) => (
+          <div
+            key={index}
+            style={{
+              padding: '18px 20px',
+              borderLeft: index === 0 ? 'none' : '1px solid var(--border-soft)',
+            }}
+          >
+            <Skeleton style={{ width: '68%', height: 10, marginBottom: 10 }} />
+            <Skeleton style={{ width: index === 4 ? 38 : 58, height: 26 }} />
+          </div>
+        ))}
+      </div>
+    );
+  }
+
   const mean = data?.meanScore;
   const stats: Stat[] = [
     { label: 'Total Shows', val: data?.totalShows ?? 0 },
@@ -683,11 +917,7 @@ function OverviewTab({
     .slice(0, 6);
 
   if (query.isLoading) {
-    return (
-      <div style={{ paddingBottom: 80, color: 'var(--text-dim)', fontSize: 14 }}>
-        Loading overview…
-      </div>
-    );
+    return <OverviewSkeleton />;
   }
 
   if (entries.length === 0) {
@@ -1072,9 +1302,7 @@ export function ShowListTab({
   };
 
   if (countsQuery.isLoading) {
-    return (
-      <div style={{ paddingBottom: 80, color: 'var(--text-dim)', fontSize: 14 }}>Loading your list…</div>
-    );
+    return <ShowListSkeleton moviesOnly={moviesOnly} />;
   }
 
   if ((counts.get('all') ?? 0) === 0) {
@@ -1243,7 +1471,11 @@ function LibraryStatusSection({
         </span>
       </h3>
       {query.isLoading ? (
-        <div style={{ color: 'var(--text-dim)', fontSize: 13 }}>Loading {status}…</div>
+        effectiveView === 'grid' ? (
+          <PosterSkeletonGrid count={Math.min(Math.max(count, 3), 6)} />
+        ) : (
+          <LibraryListSkeleton showsSeasons={showsSeasons} />
+        )
       ) : effectiveView === 'grid' ? (
         <PosterGrid entries={entries} canMarkNext={canMarkNext} />
       ) : (
@@ -1427,6 +1659,36 @@ function ViewToggle({
           )}
         </button>
       ))}
+    </div>
+  );
+}
+
+function LibraryListSkeleton({ showsSeasons }: { showsSeasons: boolean }) {
+  const columns = showsSeasons ? 5 : 6;
+  return (
+    <div className="card table-scroll" aria-hidden="true">
+      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+        <thead>
+          <tr style={{ borderBottom: '1px solid var(--border-soft)' }}>
+            {Array.from({ length: columns }, (_, index) => (
+              <HeaderCell key={index}>
+                <Skeleton style={{ width: index === 0 ? 48 : 62, height: 10 }} />
+              </HeaderCell>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {Array.from({ length: 5 }, (_, row) => (
+            <tr key={row} style={{ borderBottom: '1px solid var(--border-soft)' }}>
+              {Array.from({ length: columns }, (_, column) => (
+                <td key={column} style={{ padding: '10px 14px' }}>
+                  <Skeleton style={{ width: column === 0 ? 180 : 70, height: column === 0 ? 36 : 14 }} />
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
@@ -2134,11 +2396,7 @@ function StatsTab({ onNav, username }: { onNav: NavFn; username: string | null }
   const heatmap = useMemo(() => buildActivityHeatmap(entries), [entries]);
 
   if (query.isLoading) {
-    return (
-      <div style={{ paddingBottom: 80, color: 'var(--text-dim)', fontSize: 14 }}>
-        Loading stats…
-      </div>
-    );
+    return <StatsTabSkeleton />;
   }
 
   if (entries.length === 0) {
@@ -2299,15 +2557,20 @@ function ActivityHeatmap({ days, endDate }: ActivityHeatmapData) {
   );
 }
 
-type SocialListTab = 'following' | 'followers';
-
 function SocialTab({ username, isSelf }: { username: string | null; isSelf: boolean }) {
-  const [active, setActive] = useState<SocialListTab>('following');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const active = socialListTabFromParam(searchParams.get('section'));
   const following = useUserFollowing(username);
   const followers = useUserFollowers(username);
   const activeQuery = active === 'following' ? following : followers;
   const people = activeQuery.data ?? [];
   const loading = activeQuery.isLoading;
+
+  const setActive = (item: SocialListTab) => {
+    const next = new URLSearchParams(searchParams);
+    next.set('section', item);
+    setSearchParams(next, { replace: true });
+  };
 
   return (
     <div className="profile-split-layout">
@@ -2329,6 +2592,7 @@ function SocialTab({ username, isSelf }: { username: string | null; isSelf: bool
               <button
                 key={item}
                 type="button"
+                aria-pressed={active === item}
                 onClick={() => setActive(item)}
                 style={{
                   padding: '8px 12px',
@@ -2352,7 +2616,7 @@ function SocialTab({ username, isSelf }: { username: string | null; isSelf: bool
 
       <div>
         {loading ? (
-          <div style={{ color: 'var(--text-dim)', fontSize: 14 }}>Loading {active}…</div>
+          <SocialPeopleSkeleton />
         ) : people.length === 0 ? (
           <div style={{ color: 'var(--text-dim)', fontSize: 14 }}>
             {emptySocialMessage(active, username, isSelf)}
@@ -2446,11 +2710,7 @@ function ReviewsTab({ username }: { username: string | null }) {
   const reviews = reviewsQuery.data?.content ?? [];
 
   if (reviewsQuery.isLoading) {
-    return (
-      <div style={{ paddingBottom: 80, color: 'var(--text-dim)', fontSize: 14 }}>
-        Loading reviews…
-      </div>
-    );
+    return <ReviewsSkeleton />;
   }
 
   if (reviewsQuery.isError) {
