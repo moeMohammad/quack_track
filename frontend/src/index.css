@@ -703,11 +703,8 @@ img {
 }
 
 .profile-overview-layout {
-  display: grid;
-  grid-template-columns: 2fr 1fr;
-  gap: 32px;
+  display: block;
   padding-bottom: 80px;
-  align-items: start;
 }
 
 .profile-split-layout {

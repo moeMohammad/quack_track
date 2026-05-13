@@ -1194,23 +1194,17 @@ describe('ProfilePage media editing', () => {
     expect(indexCss).not.toMatch(/\.media-sidebar-scroll\s*\{[\s\S]*overflow-y:\s*auto;/);
   });
 
-  test('overview score distribution counts whole-title ratings and shows hover count', async () => {
-    const user = userEvent.setup();
+  test('overview omits stats charts while keeping library sections', async () => {
     mockProfileApi({
-      library: [showWithSeasonAndTitleRatings()],
+      library: [{ ...showWithSeasonAndTitleRatings(), genres: ['Drama'] }],
     });
 
     renderProfilePage();
 
-    expect(await screen.findByText('Score distribution')).toBeInTheDocument();
-    const ratedBucket = await screen.findByLabelText('Score 8: 1 rating');
-    expect(ratedBucket.parentElement).toHaveStyle({ height: '100%' });
-    expect(ratedBucket).toHaveStyle({ height: '100%' });
-    expect(screen.getByLabelText('Score 9: 0 ratings')).toHaveStyle({ height: '0%' });
-
-    expect(screen.queryByText('1 rating')).not.toBeInTheDocument();
-    await user.hover(ratedBucket);
-    expect(await screen.findByText('1 rating')).toHaveStyle({ top: '0px' });
+    expect(await screen.findByText('Currently watching')).toBeInTheDocument();
+    expect(screen.getByText('Northwind')).toBeInTheDocument();
+    expect(screen.queryByText('Genre breakdown')).not.toBeInTheDocument();
+    expect(screen.queryByText('Score distribution')).not.toBeInTheDocument();
   });
 
   test('stats score distribution counts whole-title ratings and shows hover count', async () => {
