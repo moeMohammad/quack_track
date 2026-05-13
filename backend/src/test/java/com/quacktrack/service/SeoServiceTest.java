@@ -46,6 +46,7 @@ class SeoServiceTest {
         SeoRenderResponse response = service.renderForPath("/browse");
 
         assertEquals("QuackTrack | Track Movies, TV Shows & Discover What to Watch", response.title());
+        assertEquals("Track movies and TV shows on QuackTrack, discover what to watch next, follow community reviews, and keep your watchlist in one place.", response.description());
         assertEquals("/browse", response.canonicalPath());
         assertEquals("index,follow", response.robots());
         assertEquals("website", response.snapshot().kind());

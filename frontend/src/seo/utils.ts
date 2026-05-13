@@ -1,6 +1,6 @@
 const SITE_NAME = 'QuackTrack';
 export const DEFAULT_SEO_DESCRIPTION =
-  'Track movies and TV shows, discover what to watch next, and follow community reviews on QuackTrack.';
+  'Track movies and TV shows on QuackTrack, discover what to watch next, follow community reviews, and keep your watchlist in one place.';
 
 export function mediaSeoTitle(title: string, year: number | null | undefined) {
   const titleWithYear = year ? `${title} (${year})` : title;

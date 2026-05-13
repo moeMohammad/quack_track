@@ -88,7 +88,7 @@ export function BrowsePage() {
     <main className="container page-shell" aria-busy={filtersPending}>
       <Seo
         title="QuackTrack | Track Movies, TV Shows & Discover What to Watch"
-        description="Track movies and TV shows, discover what to watch next, and follow community reviews on QuackTrack."
+        description="Track movies and TV shows on QuackTrack, discover what to watch next, follow community reviews, and keep your watchlist in one place."
         canonicalPath="/browse"
         type="website"
       />
@@ -222,6 +222,9 @@ function BrowseToolbar({
     <section style={{ marginBottom: 42 }}>
       <div style={{ marginBottom: 14 }}>
         <h1 style={{ margin: 0, fontSize: 34, lineHeight: 1.08, letterSpacing: '-0.03em' }}>Discover movies and TV</h1>
+        <p style={{ margin: '10px 0 0', maxWidth: 620, color: 'var(--text-dim)', fontSize: 14, lineHeight: 1.6 }}>
+          Track what you watch, keep a focused watchlist, and use community reviews to find your next movie or show.
+        </p>
       </div>
 
       <div className="browse-filters">
@@ -363,7 +366,7 @@ function CatalogGrid({
   isLoading,
   isError,
   loadingLabel = 'Loading live catalog cards…',
-  errorLabel = 'That TMDB section failed to load.',
+  errorLabel = 'Live catalog results are temporarily unavailable.',
   emptyLabel,
   ranked = false,
 }: {
@@ -403,7 +406,7 @@ function CatalogGrid({
 
 function CatalogState({ label }: { label: string }) {
   return (
-    <div className="card" style={{ padding: 20, color: 'var(--text-dim)' }}>
+    <div className="card" data-nosnippet="" style={{ padding: 20, color: 'var(--text-dim)' }}>
       {label}
     </div>
   );

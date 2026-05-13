@@ -150,7 +150,7 @@ public class SeoService {
 
     private SeoRenderResponse browse(String canonicalPath) {
         String title = "QuackTrack | Track Movies, TV Shows & Discover What to Watch";
-        String description = "Track movies and TV shows, discover what to watch next, and follow community reviews on QuackTrack.";
+        String description = "Track movies and TV shows on QuackTrack, discover what to watch next, follow community reviews, and keep your watchlist in one place.";
         Map<String, Object> website = orderedMap();
         website.put("@context", "https://schema.org");
         website.put("@type", "WebSite");
