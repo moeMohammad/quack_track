@@ -1203,6 +1203,7 @@ describe('ProfilePage media editing', () => {
 
     expect(await screen.findByText('Currently watching')).toBeInTheDocument();
     expect(screen.getByText('Northwind')).toBeInTheDocument();
+    expect(screen.getByText('Northwind').closest('.poster-grid')).toHaveClass('poster-grid-compact');
     expect(screen.queryByText('Genre breakdown')).not.toBeInTheDocument();
     expect(screen.queryByText('Score distribution')).not.toBeInTheDocument();
   });

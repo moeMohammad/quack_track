@@ -700,31 +700,31 @@ function OverviewTab({
         {favoriteShows.length > 0 && (
           <section>
             <div className="section-head"><h2>Favorite Shows</h2></div>
-            <PosterGrid entries={favoriteShows} />
+            <PosterGrid entries={favoriteShows} compact />
           </section>
         )}
         {favoriteMovies.length > 0 && (
           <section>
             <div className="section-head"><h2>Favorite Movies</h2></div>
-            <PosterGrid entries={favoriteMovies} />
+            <PosterGrid entries={favoriteMovies} compact />
           </section>
         )}
         {watching.length > 0 && (
           <section>
             <div className="section-head"><h2>Currently watching</h2></div>
-            <PosterGrid entries={watching} canMarkNext={isSelf} />
+            <PosterGrid entries={watching} canMarkNext={isSelf} compact />
           </section>
         )}
         {activeRewatches.length > 0 && (
           <section>
             <div className="section-head"><h2>Rewatching</h2></div>
-            <PosterGrid entries={activeRewatches} />
+            <PosterGrid entries={activeRewatches} compact />
           </section>
         )}
         {recentlyCompleted.length > 0 && (
           <section>
             <div className="section-head"><h2>Recently completed</h2></div>
-            <PosterGrid entries={recentlyCompleted} />
+            <PosterGrid entries={recentlyCompleted} compact />
           </section>
         )}
       </div>
@@ -1845,12 +1845,14 @@ function PosterThumb({ entry }: { entry: LibraryEntryDetail }) {
 function PosterGrid({
   entries,
   canMarkNext = false,
+  compact = false,
 }: {
   entries: LibraryEntryDetail[];
   canMarkNext?: boolean;
+  compact?: boolean;
 }) {
   return (
-    <div className="poster-grid">
+    <div className={`poster-grid${compact ? ' poster-grid-compact' : ''}`}>
       {entries.map((entry) => (
         <LibraryPoster
           key={`${entry.mediaType}-${entry.tmdbId}`}
