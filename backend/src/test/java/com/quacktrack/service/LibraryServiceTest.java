@@ -2213,6 +2213,33 @@ class LibraryServiceTest {
         assertEquals(1, counts.dropped());
     }
 
+    @Test
+    void pageForUserDoesNotCallCatalogWhileBuildingTvPageContent() {
+        PagedLibraryHarness harness = pagedLibraryHarness(LibraryStatus.watching, MediaKind.tv);
+        when(harness.jdbcTemplate().queryForObject(anyString(), eq(Long.class), any(Object[].class)))
+                .thenReturn(1L);
+        when(harness.jdbcTemplate().query(anyString(), any(RowMapper.class), any(Object[].class)))
+                .thenReturn(List.of(harness.entryId()));
+
+        var response = harness.service().pageForUser(
+                harness.userId(),
+                MediaKind.tv,
+                LibraryStatus.watching,
+                "default",
+                "desc",
+                0,
+                50
+        );
+
+        assertEquals(1, response.content().size());
+        assertEquals(6, response.content().getFirst().seasonCount());
+        assertEquals(4, response.content().getFirst().airedSeasonCount());
+        assertNull(response.content().getFirst().hasUnwatchedAiredEpisode());
+        verify(harness.catalogService(), never()).getMediaDetail(anyString(), anyInt());
+        verify(harness.catalogService(), never()).getSeasonEpisodes(anyString(), anyInt(), anyInt());
+        verify(harness.mediaCatalogService(), never()).refreshMissingReleaseMetadata(any());
+    }
+
     private String capturedPageSqlForSort(
             String sort,
             String direction,
@@ -2265,6 +2292,9 @@ class LibraryServiceTest {
         MediaEntity media = new MediaEntity(mediaKind, mediaKind == MediaKind.movie ? 101 : 202, "Paged Title");
         media.setReleaseYear(2026);
         media.setReleaseDate(LocalDate.parse("2026-01-18"));
+        if (mediaKind == MediaKind.tv) {
+            media.setMetadata("{\"seasonCount\":6,\"airedSeasonCount\":4}");
+        }
         ReflectionTestUtils.setField(media, "id", mediaId);
         LibraryEntryEntity entry = new LibraryEntryEntity(userId, mediaId, status);
         ReflectionTestUtils.setField(entry, "id", entryId);
@@ -2280,7 +2310,14 @@ class LibraryServiceTest {
         when(episodeProgressRepository.countWatchedByLibraryEntryIds(List.of(entryId)))
                 .thenReturn(List.of());
 
-        return new PagedLibraryHarness(service, jdbcTemplate, userId, entryId);
+        return new PagedLibraryHarness(
+                service,
+                mediaCatalogService,
+                catalogService,
+                jdbcTemplate,
+                userId,
+                entryId
+        );
     }
 
     private LibraryHarness libraryHarness(MediaKind kind, long tmdbId, String title) {
@@ -2368,6 +2405,8 @@ class LibraryServiceTest {
 
     private record PagedLibraryHarness(
             LibraryService service,
+            MediaCatalogService mediaCatalogService,
+            CatalogService catalogService,
             JdbcTemplate jdbcTemplate,
             UUID userId,
             UUID entryId

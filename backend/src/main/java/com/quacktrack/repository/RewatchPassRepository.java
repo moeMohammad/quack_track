@@ -46,4 +46,15 @@ public interface RewatchPassRepository extends JpaRepository<RewatchPassEntity, 
             """, nativeQuery = true)
     List<Object[]> countCompletedSeasonRewatchesByLibraryEntryIds(
             @Param("entryIds") Collection<UUID> entryIds);
+
+    @Query(value = """
+            select rp.library_entry_id, count(rp.id)
+            from public.rewatch_passes rp
+            where rp.library_entry_id in (:entryIds)
+              and rp.scope = 'movie'::public.rewatch_scope
+              and rp.status = 'completed'::public.rewatch_status
+            group by rp.library_entry_id
+            """, nativeQuery = true)
+    List<Object[]> countCompletedMovieRewatchesByLibraryEntryIds(
+            @Param("entryIds") Collection<UUID> entryIds);
 }

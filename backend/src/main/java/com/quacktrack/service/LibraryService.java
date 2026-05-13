@@ -62,9 +62,13 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 @Service
 public class LibraryService {
+
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     private final MediaCatalogService mediaCatalogService;
     private final MediaRepository mediaRepository;
@@ -2128,7 +2132,12 @@ public class LibraryService {
                 safeSize,
                 safePage * safeSize
         );
-        List<LibraryItemDetailResponse> content = toDetailResponses(entriesInIdOrder(entryIds), mediaKind, false);
+        List<LibraryItemDetailResponse> content = toDetailResponses(
+                entriesInIdOrder(entryIds),
+                mediaKind,
+                false,
+                false
+        );
         return new PagedResponse<>(
                 content,
                 safePage,
@@ -2207,6 +2216,15 @@ public class LibraryService {
             MediaKind mediaKindFilter,
             boolean sortByLastInteracted
     ) {
+        return toDetailResponses(entries, mediaKindFilter, sortByLastInteracted, true);
+    }
+
+    private List<LibraryItemDetailResponse> toDetailResponses(
+            List<LibraryEntryEntity> entries,
+            MediaKind mediaKindFilter,
+            boolean sortByLastInteracted,
+            boolean includeCatalogEnrichment
+    ) {
         if (entries.isEmpty()) return List.of();
 
         List<UUID> mediaIds = entries.stream().map(LibraryEntryEntity::getMediaId).toList();
@@ -2237,19 +2255,33 @@ public class LibraryService {
                         .merge(seasonNumber, count, Math::max);
             }
         }
+        Map<UUID, Integer> movieRewatchesByEntry = new HashMap<>();
+        if (rewatchPassRepository != null && !includeCatalogEnrichment) {
+            List<Object[]> rows = rewatchPassRepository.countCompletedMovieRewatchesByLibraryEntryIds(entryIds);
+            if (rows == null) {
+                rows = List.of();
+            }
+            for (Object[] row : rows) {
+                movieRewatchesByEntry.put((UUID) row[0], ((Number) row[1]).intValue());
+            }
+        }
 
         var responses = entries.stream()
                 .map(e -> {
                     MediaEntity m = mediaById.get(e.getMediaId());
                     if (m == null) return null;
                     if (mediaKindFilter != null && m.getMediaType() != mediaKindFilter) return null;
-                    m = withReleaseMetadata(m);
+                    if (includeCatalogEnrichment) {
+                        m = withReleaseMetadata(m);
+                    }
                     return toDetailResponse(
                             e,
                             m,
                             seasonsByEntry.getOrDefault(e.getId(), List.of()),
                             watchedByEntry.getOrDefault(e.getId(), 0),
-                            seasonRewatchesByEntry.getOrDefault(e.getId(), Map.of())
+                            seasonRewatchesByEntry.getOrDefault(e.getId(), Map.of()),
+                            movieRewatchesByEntry.getOrDefault(e.getId(), 0),
+                            includeCatalogEnrichment
                     );
                 })
                 .filter(r -> r != null)
@@ -2281,9 +2313,13 @@ public class LibraryService {
             MediaEntity media,
             List<com.quacktrack.entity.SeasonProgressEntity> seasons,
             int watchedEpisodes,
-            Map<Integer, Integer> seasonRewatchCounts
+            Map<Integer, Integer> seasonRewatchCounts,
+            int movieRewatchCount,
+            boolean includeCatalogEnrichment
     ) {
-        SeasonCountSummary seasonCounts = catalogSeasonCounts(media);
+        SeasonCountSummary seasonCounts = includeCatalogEnrichment
+                ? catalogSeasonCounts(media)
+                : localSeasonCounts(media, seasons);
         List<LibraryItemDetailResponse.SeasonSummary> seasonSummaries = seasons.stream()
                 .map(s -> new LibraryItemDetailResponse.SeasonSummary(
                         s.getSeasonNumber(),
@@ -2302,10 +2338,15 @@ public class LibraryService {
         String[] genres = media.getGenres();
         List<String> genreList = genres == null ? List.of() : java.util.Arrays.asList(genres);
         Boolean hasUnwatchedAiredEpisode = null;
-        if (media.getMediaType() == MediaKind.tv && entry.getStatus() == LibraryStatus.watching) {
+        if (includeCatalogEnrichment
+                && media.getMediaType() == MediaKind.tv
+                && entry.getStatus() == LibraryStatus.watching) {
             hasUnwatchedAiredEpisode =
                     findNextAiredEpisode(entry.getId(), (int) media.getTmdbId(), media.getMediaVariant()) != null;
         }
+        LibraryItemDetailResponse.ActiveRewatchSummary activeRewatch = includeCatalogEnrichment
+                ? activeRewatchSummary(entry.getId(), (int) media.getTmdbId(), seasons)
+                : null;
         return new LibraryItemDetailResponse(
                 media.getMediaType().name(),
                 media.getTmdbId(),
@@ -2325,8 +2366,10 @@ public class LibraryService {
                 entry.getLastInteractedAt() == null ? null : entry.getLastInteractedAt().toString(),
                 seasonSummaries,
                 watchedEpisodes,
-                rewatchCountForMedia(entry, media),
-                activeRewatchSummary(entry.getId(), (int) media.getTmdbId(), seasons),
+                includeCatalogEnrichment
+                        ? rewatchCountForMedia(entry, media)
+                        : localRewatchCountForMedia(entry, media, seasons, seasonRewatchCounts, movieRewatchCount),
+                activeRewatch,
                 genreList,
                 hasUnwatchedAiredEpisode,
                 media.getMediaVariant().name(),
@@ -2335,6 +2378,58 @@ public class LibraryService {
     }
 
     private record SeasonCountSummary(Integer seasonCount, Integer airedSeasonCount) {
+    }
+
+    private SeasonCountSummary localSeasonCounts(
+            MediaEntity media,
+            List<com.quacktrack.entity.SeasonProgressEntity> seasons
+    ) {
+        if (media == null || media.getMediaType() != MediaKind.tv || media.getMediaVariant() == MediaVariant.specials) {
+            return new SeasonCountSummary(null, null);
+        }
+        SeasonCountSummary cachedCounts = metadataSeasonCounts(media);
+        if (cachedCounts != null) {
+            return cachedCounts;
+        }
+        int knownNormalSeasons = (int) seasons.stream()
+                .filter(s -> s.getSeasonNumber() > 0)
+                .map(com.quacktrack.entity.SeasonProgressEntity::getSeasonNumber)
+                .distinct()
+                .count();
+        return knownNormalSeasons <= 0
+                ? new SeasonCountSummary(null, null)
+                : new SeasonCountSummary(knownNormalSeasons, knownNormalSeasons);
+    }
+
+    private SeasonCountSummary metadataSeasonCounts(MediaEntity media) {
+        String metadata = media.getMetadata();
+        if (metadata == null || metadata.isBlank()) {
+            return null;
+        }
+        try {
+            JsonNode root = JSON.readTree(metadata);
+            Integer seasonCount = metadataInt(root, "seasonCount", "season_count", "number_of_seasons");
+            Integer airedSeasonCount = metadataInt(root, "airedSeasonCount", "aired_season_count");
+            if (seasonCount == null && airedSeasonCount == null) {
+                return null;
+            }
+            return new SeasonCountSummary(seasonCount, airedSeasonCount);
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    private Integer metadataInt(JsonNode root, String... fields) {
+        if (root == null || root.isMissingNode() || root.isNull()) {
+            return null;
+        }
+        for (String field : fields) {
+            JsonNode value = root.path(field);
+            if (value.isNumber() && value.asInt() > 0) {
+                return value.asInt();
+            }
+        }
+        return null;
     }
 
     private SeasonCountSummary catalogSeasonCounts(MediaEntity media) {
@@ -2350,6 +2445,33 @@ public class LibraryService {
         } catch (RuntimeException ex) {
             return new SeasonCountSummary(null, null);
         }
+    }
+
+    private int localRewatchCountForMedia(
+            LibraryEntryEntity entry,
+            MediaEntity media,
+            List<com.quacktrack.entity.SeasonProgressEntity> seasons,
+            Map<Integer, Integer> seasonRewatchCounts,
+            int movieRewatchCount
+    ) {
+        if (entry == null || media == null) return 0;
+        if (media.getMediaType() == MediaKind.movie) {
+            return movieRewatchCount;
+        }
+        if (media.getMediaVariant() == MediaVariant.specials) {
+            return seasonRewatchCounts.getOrDefault(0, 0);
+        }
+        List<Integer> knownNormalSeasons = seasons.stream()
+                .map(com.quacktrack.entity.SeasonProgressEntity::getSeasonNumber)
+                .filter(seasonNumber -> seasonNumber > 0)
+                .distinct()
+                .toList();
+        if (knownNormalSeasons.isEmpty()) return 0;
+        int min = Integer.MAX_VALUE;
+        for (Integer seasonNumber : knownNormalSeasons) {
+            min = Math.min(min, seasonRewatchCounts.getOrDefault(seasonNumber, 0));
+        }
+        return min == Integer.MAX_VALUE ? 0 : min;
     }
 
     private Integer airedSeasonCount(List<com.quacktrack.dto.response.MediaSeasonResponse> seasons) {
