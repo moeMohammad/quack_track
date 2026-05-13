@@ -735,6 +735,12 @@ img {
   gap: 8px;
 }
 
+.profile-list-load-more {
+  display: flex;
+  justify-content: center;
+  margin-top: 18px;
+}
+
 .profile-list-sort-wrap {
   position: relative;
   display: inline-flex;

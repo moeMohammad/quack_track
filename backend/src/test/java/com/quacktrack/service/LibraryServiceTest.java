@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -44,8 +45,10 @@ import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
+import org.mockito.ArgumentCaptor;
 import tools.jackson.databind.ObjectMapper;
 
 class LibraryServiceTest {
@@ -2121,6 +2124,202 @@ class LibraryServiceTest {
         verify(activityPostService).postShowRewatched(userId, media, entry);
     }
 
+    @Test
+    void pageForUserCapsPageSizeAtFiftyAndReturnsPagedMetadata() {
+        PagedLibraryHarness harness = pagedLibraryHarness(LibraryStatus.completed, MediaKind.movie);
+        when(harness.jdbcTemplate().queryForObject(anyString(), eq(Long.class), any(Object[].class)))
+                .thenReturn(120L);
+        when(harness.jdbcTemplate().query(anyString(), any(RowMapper.class), any(Object[].class)))
+                .thenReturn(List.of(harness.entryId()));
+
+        var response = harness.service().pageForUser(
+                harness.userId(),
+                MediaKind.movie,
+                LibraryStatus.completed,
+                "default",
+                "desc",
+                0,
+                100
+        );
+
+        assertEquals(0, response.page());
+        assertEquals(50, response.size());
+        assertEquals(120, response.totalElements());
+        assertEquals(3, response.totalPages());
+        assertFalse(response.last());
+        assertEquals(1, response.content().size());
+
+        ArgumentCaptor<Object[]> argsCaptor = ArgumentCaptor.forClass(Object[].class);
+        verify(harness.jdbcTemplate()).query(anyString(), any(RowMapper.class), argsCaptor.capture());
+        Object[] args = argsCaptor.getValue();
+        assertEquals(50, args[3]);
+        assertEquals(0, args[4]);
+    }
+
+    @Test
+    void pageForUserUsesDefaultSortSql() {
+        String sql = capturedPageSqlForSort("default", "desc", LibraryStatus.completed, MediaKind.movie);
+
+        assertTrue(sql.contains("le.last_interacted_at desc nulls last"));
+        assertTrue(sql.contains("le.last_interacted_at desc, le.id desc"));
+    }
+
+    @Test
+    void pageForUserUsesReleaseSortSql() {
+        String sql = capturedPageSqlForSort("release", "asc", LibraryStatus.completed, MediaKind.movie);
+
+        assertTrue(sql.contains("coalesce(m.release_date, make_date(m.release_year, 1, 1)) asc nulls last"));
+        assertTrue(sql.contains("le.last_interacted_at desc, le.id desc"));
+    }
+
+    @Test
+    void pageForUserUsesWatchedSortSql() {
+        String completedSql = normalizeSql(capturedPageSqlForSort("watched", "desc", LibraryStatus.completed, MediaKind.tv));
+        String planningSql = normalizeSql(capturedPageSqlForSort("watched", "desc", LibraryStatus.planning, MediaKind.tv));
+
+        assertTrue(completedSql.contains("case when le.status = 'completed' then le.completed_at"));
+        assertTrue(completedSql.contains("when le.status in ('watching', 'paused', 'dropped') then le.started_at"));
+        assertTrue(completedSql.contains("end desc nulls last"));
+        assertTrue(planningSql.contains("case when le.status = 'completed' then le.completed_at"));
+    }
+
+    @Test
+    void pageForUserUsesRatingSortSql() {
+        String sql = capturedPageSqlForSort("rating", "asc", LibraryStatus.completed, MediaKind.movie);
+
+        assertTrue(sql.contains("le.score asc nulls last"));
+        assertTrue(sql.contains("le.last_interacted_at desc, le.id desc"));
+    }
+
+    @Test
+    void countsForUserReturnsAllStatusTotalsForMediaKind() {
+        PagedLibraryHarness harness = pagedLibraryHarness(LibraryStatus.completed, MediaKind.tv);
+        when(harness.jdbcTemplate().query(anyString(), any(RowMapper.class), any(Object[].class)))
+                .thenReturn(List.of(
+                        new Object[] { "watching", 2L },
+                        new Object[] { "completed", 55L },
+                        new Object[] { "planning", 4L },
+                        new Object[] { "paused", 1L },
+                        new Object[] { "dropped", 1L }
+                ));
+
+        var counts = harness.service().countsForUser(harness.userId(), MediaKind.tv);
+
+        assertEquals(63, counts.all());
+        assertEquals(2, counts.watching());
+        assertEquals(55, counts.completed());
+        assertEquals(4, counts.planning());
+        assertEquals(1, counts.paused());
+        assertEquals(1, counts.dropped());
+    }
+
+    @Test
+    void pageForUserDoesNotCallCatalogWhileBuildingTvPageContent() {
+        PagedLibraryHarness harness = pagedLibraryHarness(LibraryStatus.watching, MediaKind.tv);
+        when(harness.jdbcTemplate().queryForObject(anyString(), eq(Long.class), any(Object[].class)))
+                .thenReturn(1L);
+        when(harness.jdbcTemplate().query(anyString(), any(RowMapper.class), any(Object[].class)))
+                .thenReturn(List.of(harness.entryId()));
+
+        var response = harness.service().pageForUser(
+                harness.userId(),
+                MediaKind.tv,
+                LibraryStatus.watching,
+                "default",
+                "desc",
+                0,
+                50
+        );
+
+        assertEquals(1, response.content().size());
+        assertEquals(6, response.content().getFirst().seasonCount());
+        assertEquals(4, response.content().getFirst().airedSeasonCount());
+        assertNull(response.content().getFirst().hasUnwatchedAiredEpisode());
+        verify(harness.catalogService(), never()).getMediaDetail(anyString(), anyInt());
+        verify(harness.catalogService(), never()).getSeasonEpisodes(anyString(), anyInt(), anyInt());
+        verify(harness.mediaCatalogService(), never()).refreshMissingReleaseMetadata(any());
+    }
+
+    private String capturedPageSqlForSort(
+            String sort,
+            String direction,
+            LibraryStatus status,
+            MediaKind mediaKind
+    ) {
+        PagedLibraryHarness harness = pagedLibraryHarness(status, mediaKind);
+        when(harness.jdbcTemplate().queryForObject(anyString(), eq(Long.class), any(Object[].class)))
+                .thenReturn(1L);
+        when(harness.jdbcTemplate().query(anyString(), any(RowMapper.class), any(Object[].class)))
+                .thenReturn(List.of(harness.entryId()));
+
+        harness.service().pageForUser(harness.userId(), mediaKind, status, sort, direction, 0, 50);
+
+        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
+        verify(harness.jdbcTemplate()).query(sqlCaptor.capture(), any(RowMapper.class), any(Object[].class));
+        return sqlCaptor.getValue();
+    }
+
+    private String normalizeSql(String sql) {
+        return sql.replaceAll("\\s+", " ").trim();
+    }
+
+    private PagedLibraryHarness pagedLibraryHarness(LibraryStatus status, MediaKind mediaKind) {
+        MediaCatalogService mediaCatalogService = mock(MediaCatalogService.class);
+        MediaRepository mediaRepository = mock(MediaRepository.class);
+        LibraryEntryRepository libraryEntryRepository = mock(LibraryEntryRepository.class);
+        EpisodeProgressRepository episodeProgressRepository = mock(EpisodeProgressRepository.class);
+        SeasonProgressRepository seasonProgressRepository = mock(SeasonProgressRepository.class);
+        ActivityPostService activityPostService = mock(ActivityPostService.class);
+        CatalogService catalogService = mock(CatalogService.class);
+        TmdbGateway tmdbGateway = mock(TmdbGateway.class);
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+
+        LibraryService service = new LibraryService(
+                mediaCatalogService,
+                mediaRepository,
+                libraryEntryRepository,
+                episodeProgressRepository,
+                seasonProgressRepository,
+                activityPostService,
+                catalogService,
+                tmdbGateway,
+                jdbcTemplate
+        );
+
+        UUID userId = UUID.randomUUID();
+        UUID mediaId = UUID.randomUUID();
+        UUID entryId = UUID.randomUUID();
+        MediaEntity media = new MediaEntity(mediaKind, mediaKind == MediaKind.movie ? 101 : 202, "Paged Title");
+        media.setReleaseYear(2026);
+        media.setReleaseDate(LocalDate.parse("2026-01-18"));
+        if (mediaKind == MediaKind.tv) {
+            media.setMetadata("{\"seasonCount\":6,\"airedSeasonCount\":4}");
+        }
+        ReflectionTestUtils.setField(media, "id", mediaId);
+        LibraryEntryEntity entry = new LibraryEntryEntity(userId, mediaId, status);
+        ReflectionTestUtils.setField(entry, "id", entryId);
+        entry.setScore(java.math.BigDecimal.valueOf(8.0));
+        entry.setStartedAt(OffsetDateTime.parse("2026-01-01T00:00:00Z"));
+        entry.setCompletedAt(OffsetDateTime.parse("2026-01-18T00:00:00Z"));
+        entry.setLastInteractedAt(OffsetDateTime.parse("2026-02-01T00:00:00Z"));
+
+        when(libraryEntryRepository.findAllById(List.of(entryId))).thenReturn(List.of(entry));
+        when(mediaRepository.findAllById(List.of(mediaId))).thenReturn(List.of(media));
+        when(seasonProgressRepository.findByLibraryEntryIdInOrderBySeasonNumberAsc(List.of(entryId)))
+                .thenReturn(List.of());
+        when(episodeProgressRepository.countWatchedByLibraryEntryIds(List.of(entryId)))
+                .thenReturn(List.of());
+
+        return new PagedLibraryHarness(
+                service,
+                mediaCatalogService,
+                catalogService,
+                jdbcTemplate,
+                userId,
+                entryId
+        );
+    }
+
     private LibraryHarness libraryHarness(MediaKind kind, long tmdbId, String title) {
         MediaCatalogService mediaCatalogService = mock(MediaCatalogService.class);
         MediaRepository mediaRepository = mock(MediaRepository.class);
@@ -2201,6 +2400,16 @@ class LibraryServiceTest {
             LibraryService service,
             CatalogService catalogService,
             UUID userId
+    ) {
+    }
+
+    private record PagedLibraryHarness(
+            LibraryService service,
+            MediaCatalogService mediaCatalogService,
+            CatalogService catalogService,
+            JdbcTemplate jdbcTemplate,
+            UUID userId,
+            UUID entryId
     ) {
     }
 }

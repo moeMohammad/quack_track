@@ -114,6 +114,7 @@ public class MediaCatalogService {
         }
         media.setGenres(genreNames(root.path("genres")));
         media.setRuntimeMinutes(runtimeMinutes(root, mediaType));
+        media.setMetadata(tmdbMetadata(root, mediaType));
         return mediaRepository.saveAndFlush(media);
     }
 
@@ -166,7 +167,47 @@ public class MediaCatalogService {
         media.setVoteCount(parent.getVoteCount());
         media.setGenres(parent.getGenres());
         media.setRuntimeMinutes(parent.getRuntimeMinutes());
+        media.setMetadata(parent.getMetadata());
         return mediaRepository.saveAndFlush(media);
+    }
+
+    private static String tmdbMetadata(JsonNode root, MediaKind mediaType) {
+        if (mediaType != MediaKind.tv) {
+            return "{}";
+        }
+        Integer seasonCount = positiveInt(root.path("number_of_seasons"));
+        Integer episodeCount = positiveInt(root.path("number_of_episodes"));
+        Integer airedSeasonCount = airedSeasonCount(root.path("seasons"));
+        return """
+                {"seasonCount":%s,"airedSeasonCount":%s,"episodeCount":%s}
+                """.formatted(jsonNumber(seasonCount), jsonNumber(airedSeasonCount), jsonNumber(episodeCount)).trim();
+    }
+
+    private static String jsonNumber(Integer value) {
+        return value == null ? "null" : value.toString();
+    }
+
+    private static Integer positiveInt(JsonNode node) {
+        return node != null && node.isNumber() && node.asInt() > 0 ? node.asInt() : null;
+    }
+
+    private static Integer airedSeasonCount(JsonNode seasonsNode) {
+        if (seasonsNode == null || !seasonsNode.isArray()) return null;
+        LocalDate today = LocalDate.now();
+        int count = 0;
+        for (JsonNode season : seasonsNode) {
+            if (season.path("season_number").asInt(-1) <= 0) continue;
+            String rawAirDate = text(season, "air_date");
+            if (rawAirDate == null || rawAirDate.isBlank()) continue;
+            try {
+                if (!LocalDate.parse(rawAirDate).isAfter(today)) {
+                    count++;
+                }
+            } catch (DateTimeParseException ignored) {
+                // Ignore malformed TMDB dates in cached summary metadata.
+            }
+        }
+        return count;
     }
 
     private static Integer runtimeMinutes(JsonNode root, MediaKind mediaType) {

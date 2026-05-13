@@ -15,6 +15,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.UUID;
+import org.hibernate.annotations.ColumnTransformer;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.annotations.UuidGenerator;
 import org.hibernate.type.SqlTypes;
@@ -81,6 +82,10 @@ public class MediaEntity {
     @Column(name = "runtime_minutes")
     private Integer runtimeMinutes;
 
+    @Column(name = "metadata", columnDefinition = "jsonb")
+    @ColumnTransformer(write = "?::jsonb")
+    private String metadata;
+
     @Column(name = "created_at", nullable = false)
     private OffsetDateTime createdAt;
 
@@ -109,6 +114,7 @@ public class MediaEntity {
         OffsetDateTime now = OffsetDateTime.now();
         createdAt = now;
         updatedAt = now;
+        if (metadata == null) metadata = "{}";
     }
 
     @PreUpdate
@@ -147,6 +153,8 @@ public class MediaEntity {
     public void setGenres(String[] genres) { this.genres = genres; }
     public Integer getRuntimeMinutes() { return runtimeMinutes; }
     public void setRuntimeMinutes(Integer runtimeMinutes) { this.runtimeMinutes = runtimeMinutes; }
+    public String getMetadata() { return metadata; }
+    public void setMetadata(String metadata) { this.metadata = metadata == null || metadata.isBlank() ? "{}" : metadata; }
     public OffsetDateTime getCreatedAt() { return createdAt; }
     public OffsetDateTime getUpdatedAt() { return updatedAt; }
 }

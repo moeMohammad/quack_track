@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import type { MediaType, MediaVariant } from '../types';
 import { useMe } from '../auth/queryHooks';
@@ -8,8 +8,10 @@ import type {
   EpisodeProgressBatchResult,
   EpisodeProgressItem,
   LibraryEntryDetail,
+  LibraryStatusCounts,
   LibraryItem,
   LibraryItemInput,
+  ListUserLibraryPageOptions,
   ListUserLibraryOptions,
   RewatchProgress,
   RewatchEpisodeProgressBatchResult,
@@ -19,9 +21,11 @@ import type {
 import {
   getEpisodeProgress,
   getLibraryItem,
+  getUserLibraryCounts,
   getSeasonRewatch,
   getSeasonEntry,
   listAiringSoon,
+  listUserLibraryPage,
   listUserLibrary,
   logMovieRewatch,
   markNextEpisode,
@@ -35,6 +39,8 @@ import {
   upsertSeasonEntry,
 } from './api';
 import type { AiringSoonItem, NextEpisodeInfo } from './api';
+
+const USER_LIBRARY_PAGE_SIZE = 50;
 
 function libraryKey(mediaType: MediaType, tmdbId: number, mediaVariant: MediaVariant = 'main') {
   return ['library', mediaType, tmdbId, mediaVariant] as const;
@@ -54,6 +60,22 @@ function userLibraryKey(username: string, options: ListUserLibraryOptions) {
     username.toLowerCase(),
     options.mediaType ?? null,
     options.status ?? null,
+  ] as const;
+}
+
+function userLibraryCountsKey(username: string, mediaType: MediaType) {
+  return ['user-library', username.toLowerCase(), mediaType, 'counts'] as const;
+}
+
+function userLibraryStatusPageKey(username: string, options: ListUserLibraryPageOptions) {
+  return [
+    'user-library',
+    username.toLowerCase(),
+    options.mediaType,
+    options.status,
+    options.sort ?? 'default',
+    options.direction ?? 'desc',
+    'page',
   ] as const;
 }
 
@@ -148,6 +170,39 @@ export function useUserLibrary(
       : ['user-library', 'none', options.mediaType ?? null, options.status ?? null],
     queryFn: ({ signal }) => listUserLibrary(username as string, options, { signal }),
     enabled: Boolean(username),
+    staleTime: 30_000,
+  });
+}
+
+export function useUserLibraryCounts(
+  username: string | null | undefined,
+  mediaType: MediaType,
+) {
+  return useQuery<LibraryStatusCounts>({
+    queryKey: username ? userLibraryCountsKey(username, mediaType) : ['user-library', 'none', mediaType, 'counts'],
+    queryFn: ({ signal }) => getUserLibraryCounts(username as string, mediaType, { signal }),
+    enabled: Boolean(username),
+    staleTime: 30_000,
+  });
+}
+
+export function useInfiniteUserLibraryStatus(
+  username: string | null | undefined,
+  options: Omit<ListUserLibraryPageOptions, 'page'>,
+) {
+  return useInfiniteQuery({
+    queryKey: username
+      ? userLibraryStatusPageKey(username, options)
+      : ['user-library', 'none', options.mediaType, options.status, options.sort ?? 'default', options.direction ?? 'desc', 'page'],
+    initialPageParam: 0,
+    queryFn: ({ pageParam, signal }) =>
+      listUserLibraryPage(
+        username as string,
+        { ...options, page: pageParam, size: options.size ?? USER_LIBRARY_PAGE_SIZE },
+        { signal },
+      ),
+    enabled: Boolean(username),
+    getNextPageParam: (lastPage) => (lastPage.last ? undefined : lastPage.page + 1),
     staleTime: 30_000,
   });
 }

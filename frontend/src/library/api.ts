@@ -1,7 +1,18 @@
 import { apiFetch } from '../api/client';
-import type { MediaType, MediaVariant } from '../types';
+import type { MediaType, MediaVariant, PagedResponse } from '../types';
 
 export type LibraryStatus = 'watching' | 'completed' | 'planning' | 'paused' | 'dropped';
+export type ProfileLibrarySortField = 'default' | 'release' | 'watched' | 'rating';
+export type SortDirection = 'asc' | 'desc';
+
+export interface LibraryStatusCounts {
+  all: number;
+  watching: number;
+  completed: number;
+  planning: number;
+  paused: number;
+  dropped: number;
+}
 
 export interface LibraryItem {
   mediaType: MediaType;
@@ -193,6 +204,15 @@ export interface ListUserLibraryOptions {
   status?: LibraryStatus;
 }
 
+export interface ListUserLibraryPageOptions {
+  mediaType: MediaType;
+  status: LibraryStatus;
+  page?: number;
+  size?: number;
+  sort?: ProfileLibrarySortField;
+  direction?: SortDirection;
+}
+
 function appendVariant(path: string, mediaVariant: MediaVariant = 'main') {
   if (mediaVariant !== 'specials') return path;
   return `${path}${path.includes('?') ? '&' : '?'}variant=specials`;
@@ -349,6 +369,33 @@ export function listUserLibrary(username: string, options: ListUserLibraryOption
   const suffix = query ? `?${query}` : '';
   return apiFetch<LibraryEntryDetail[]>(
     `/api/users/${encodeURIComponent(username)}/library${suffix}`,
+    init,
+  );
+}
+
+export function getUserLibraryCounts(username: string, mediaType: MediaType, init?: RequestInit) {
+  const params = new URLSearchParams();
+  params.set('mediaType', mediaType);
+  return apiFetch<LibraryStatusCounts>(
+    `/api/users/${encodeURIComponent(username)}/library/counts?${params.toString()}`,
+    init,
+  );
+}
+
+export function listUserLibraryPage(
+  username: string,
+  options: ListUserLibraryPageOptions,
+  init?: RequestInit,
+) {
+  const params = new URLSearchParams();
+  params.set('mediaType', options.mediaType);
+  params.set('status', options.status);
+  params.set('page', String(options.page ?? 0));
+  params.set('size', String(options.size ?? 50));
+  params.set('sort', options.sort ?? 'default');
+  params.set('direction', options.direction ?? 'desc');
+  return apiFetch<PagedResponse<LibraryEntryDetail>>(
+    `/api/users/${encodeURIComponent(username)}/library/page?${params.toString()}`,
     init,
   );
 }

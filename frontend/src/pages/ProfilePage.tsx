@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useMemo, useRef, useState, useTransition } from 'react';
+import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import type { NavFn } from '../types';
@@ -23,10 +23,18 @@ import {
   useMarkNextEpisode,
   useNextAiredEpisode,
   useRemoveLibraryItem,
+  useInfiniteUserLibraryStatus,
   useUpsertLibraryItem,
   useUserLibrary,
+  useUserLibraryCounts,
 } from '../library/queryHooks';
-import type { LibraryEntryDetail, LibrarySeasonSummary, LibraryStatus } from '../library/api';
+import type {
+  LibraryEntryDetail,
+  LibrarySeasonSummary,
+  LibraryStatus,
+  ProfileLibrarySortField,
+  SortDirection,
+} from '../library/api';
 import { mediaImageAlt, tmdbImageDimensions, tmdbImageUrl } from '../catalog/utils';
 import { buildMediaHrefFromTmdb, buildUserHref } from '../routing/seoUrls';
 import { ReviewCard } from '../reviews/ReviewSection';
@@ -929,6 +937,7 @@ function ScoreDistributionChart({ buckets }: { buckets: number[] }) {
 }
 
 type ShowListFilter = 'all' | LibraryStatus;
+const PROFILE_LIBRARY_PAGE_SIZE = 50;
 
 type PosterButtonKind = 'tv-next' | 'movie-complete' | 'none';
 
@@ -960,19 +969,17 @@ const MOVIE_HIDDEN_STATUSES: ShowListFilter[] = ['watching'];
 const GROUP_ORDER: LibraryStatus[] = ['watching', 'completed', 'planning', 'paused', 'dropped'];
 
 type ShowListView = 'grid' | 'list';
-type ShowListSortField = 'default' | 'release' | 'watched' | 'rating';
-type SortDirection = 'asc' | 'desc';
 type ShowListKind = 'shows' | 'movies';
 
 interface ShowListSort {
-  field: ShowListSortField;
+  field: ProfileLibrarySortField;
   direction: SortDirection;
 }
 
 const DEFAULT_SHOW_LIST_SORT: ShowListSort = { field: 'default', direction: 'desc' };
 const PROFILE_LIST_SORT_STORAGE_PREFIX = 'qt-profile-list-sort';
 
-const SORT_FIELD_OPTIONS: Array<{ field: ShowListSortField; label: string }> = [
+const SORT_FIELD_OPTIONS: Array<{ field: ProfileLibrarySortField; label: string }> = [
   { field: 'default', label: 'Default' },
   { field: 'release', label: 'Release Date' },
   { field: 'watched', label: 'Watched Date' },
@@ -992,7 +999,7 @@ function profileListSortStorageKey(userId: string, listKind: ShowListKind) {
   return `${PROFILE_LIST_SORT_STORAGE_PREFIX}:${userId}:${listKind}`;
 }
 
-function isShowListSortField(value: unknown): value is ShowListSortField {
+function isShowListSortField(value: unknown): value is ProfileLibrarySortField {
   return value === 'default' || value === 'release' || value === 'watched' || value === 'rating';
 }
 
@@ -1032,54 +1039,6 @@ function writeStoredShowListSort(userId: string, listKind: ShowListKind, sort: S
   }
 }
 
-function numericTimestamp(value: string | null | undefined) {
-  if (!value) return null;
-  const parsed = Date.parse(value);
-  return Number.isNaN(parsed) ? null : parsed;
-}
-
-function defaultSortValue(entry: LibraryEntryDetail) {
-  return numericTimestamp(entry.lastInteractedAt);
-}
-
-function releaseSortValue(entry: LibraryEntryDetail) {
-  const exactDate = numericTimestamp(entry.releaseDate);
-  if (exactDate != null) return exactDate;
-  return entry.releaseYear == null ? null : Date.UTC(entry.releaseYear, 0, 1);
-}
-
-function watchedSortValue(entry: LibraryEntryDetail) {
-  if (entry.status === 'completed') return numericTimestamp(entry.completedAt);
-  if (entry.status === 'watching' || entry.status === 'paused' || entry.status === 'dropped') {
-    return numericTimestamp(entry.startedAt);
-  }
-  return null;
-}
-
-function sortValue(entry: LibraryEntryDetail, field: ShowListSortField) {
-  if (field === 'default') return defaultSortValue(entry);
-  if (field === 'release') return releaseSortValue(entry);
-  if (field === 'watched') return watchedSortValue(entry);
-  return entry.score;
-}
-
-function sortLibraryEntries(entries: LibraryEntryDetail[], sort: ShowListSort) {
-  if (isDefaultSort(sort)) return entries;
-  return entries
-    .map((entry, index) => ({ entry, index }))
-    .sort((left, right) => {
-      const leftValue = sortValue(left.entry, sort.field);
-      const rightValue = sortValue(right.entry, sort.field);
-      if (leftValue == null && rightValue == null) return left.index - right.index;
-      if (leftValue == null) return 1;
-      if (rightValue == null) return -1;
-      if (leftValue === rightValue) return left.index - right.index;
-      const primary = leftValue < rightValue ? -1 : 1;
-      return sort.direction === 'asc' ? primary : -primary;
-    })
-    .map(({ entry }) => entry);
-}
-
 export function ShowListTab({
   onNav,
   username,
@@ -1094,46 +1053,33 @@ export function ShowListTab({
   moviesOnly?: boolean;
 }) {
   const listKind: ShowListKind = moviesOnly ? 'movies' : 'shows';
+  const mediaType = moviesOnly ? 'movie' : 'tv';
   const [filter, setFilter] = useState<ShowListFilter>('all');
   const [view, setView] = useState<ShowListView>('grid');
   const [sort, setSort] = useState<ShowListSort>(() =>
     isSelf && selfUserId ? readStoredShowListSort(selfUserId, listKind) : DEFAULT_SHOW_LIST_SORT,
   );
   const [filterPending, startFilterTransition] = useTransition();
-  const deferredFilter = useDeferredValue(filter);
   const phoneGridOnly = useMediaQuery('(max-width: 640px)');
   const effectiveView = phoneGridOnly ? 'grid' : view;
-  const query = useUserLibrary(username, { mediaType: moviesOnly ? 'movie' : 'tv' });
-  const entries = query.data ?? EMPTY_LIBRARY_ENTRIES;
-  const filtered = useMemo(
-    () => (deferredFilter === 'all' ? entries : entries.filter((e) => e.status === deferredFilter)),
-    [deferredFilter, entries],
-  );
-
+  const countsQuery = useUserLibraryCounts(username, mediaType);
   const counts = useMemo(() => {
+    const data = countsQuery.data;
     const map = new Map<ShowListFilter, number>();
-    map.set('all', entries.length);
+    map.set('all', data?.all ?? 0);
     for (const status of GROUP_ORDER) {
-      map.set(status, 0);
-    }
-    for (const entry of entries) {
-      if (entry.status) {
-        map.set(entry.status, (map.get(entry.status) ?? 0) + 1);
-      }
+      map.set(status, data?.[status] ?? 0);
     }
     return map;
-  }, [entries]);
-
-  const grouped = useMemo(() => {
-    const byStatus = new Map<LibraryStatus, LibraryEntryDetail[]>();
-    for (const entry of filtered) {
-      if (!entry.status) continue;
-      const list = byStatus.get(entry.status) ?? [];
-      list.push(entry);
-      byStatus.set(entry.status, list);
+  }, [countsQuery.data]);
+  const activeCount = counts.get(filter) ?? 0;
+  const visibleStatuses = useMemo(() => {
+    if (filter !== 'all') {
+      return activeCount > 0 ? [filter] as LibraryStatus[] : [];
     }
-    return byStatus;
-  }, [filtered]);
+    return GROUP_ORDER.filter((status) => (counts.get(status) ?? 0) > 0);
+  }, [activeCount, counts, filter]);
+
   const changeFilter = (next: ShowListFilter) => {
     startFilterTransition(() => setFilter(next));
   };
@@ -1144,13 +1090,13 @@ export function ShowListTab({
     }
   };
 
-  if (query.isLoading) {
+  if (countsQuery.isLoading) {
     return (
       <div style={{ paddingBottom: 80, color: 'var(--text-dim)', fontSize: 14 }}>Loading your list…</div>
     );
   }
 
-  if (entries.length === 0) {
+  if ((counts.get('all') ?? 0) === 0) {
     return (
       <EmptyState
         label={moviesOnly ? "No movies in your list yet" : "No shows in your list yet"}
@@ -1220,7 +1166,7 @@ export function ShowListTab({
         </nav>
       </aside>
 
-      <div aria-busy={filterPending || filter !== deferredFilter}>
+      <div aria-busy={filterPending || countsQuery.isFetching}>
         <div
           style={{
             display: 'flex',
@@ -1230,7 +1176,7 @@ export function ShowListTab({
           }}
         >
           <div style={{ fontSize: 12, color: 'var(--text-dim)' }}>
-            <span style={{ color: 'var(--text)', fontWeight: 600 }}>{filtered.length}</span>{' '}
+            <span style={{ color: 'var(--text)', fontWeight: 600 }}>{activeCount}</span>{' '}
             {moviesOnly ? 'movies' : 'shows'}
           </div>
           <div className="profile-list-controls">
@@ -1239,50 +1185,107 @@ export function ShowListTab({
           </div>
         </div>
 
-        {GROUP_ORDER.map((gk) => {
-          const group = grouped.get(gk);
-          if (!group || group.length === 0) return null;
-          const sortedGroup = sortLibraryEntries(group, sort);
-          return (
-            <section key={gk} style={{ marginBottom: 36 }}>
-              <h3
-                style={{
-                  fontSize: 13,
-                  fontWeight: 500,
-                  letterSpacing: '0.06em',
-                  textTransform: 'uppercase',
-                  color: 'var(--text-dim)',
-                  margin: '0 0 14px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8,
-                }}
-              >
-                <span
-                  className={`status-dot status-${gk}`}
-                  style={{ width: 8, height: 8, border: 'none', position: 'static' }}
-                />
-                {gk}
-                <span
-                  style={{ fontFamily: 'var(--font-mono)', color: 'var(--text-mute)', fontSize: 11 }}
-                >
-                  {group.length}
-                </span>
-              </h3>
-              {effectiveView === 'grid' ? (
-                <PosterGrid entries={sortedGroup} canMarkNext={isSelf} />
-              ) : (
-                <LibraryListView
-                  entries={sortedGroup}
-                  showsSeasons={!moviesOnly}
-                  canMarkNext={isSelf}
-                />
-              )}
-            </section>
-          );
-        })}
+        {visibleStatuses.map((status) => (
+          <LibraryStatusSection
+            key={status}
+            username={username}
+            mediaType={mediaType}
+            status={status}
+            count={counts.get(status) ?? 0}
+            sort={sort}
+            effectiveView={effectiveView}
+            showsSeasons={!moviesOnly}
+            canMarkNext={isSelf}
+          />
+        ))}
       </div>
     </div>
+  );
+}
+
+function LibraryStatusSection({
+  username,
+  mediaType,
+  status,
+  count,
+  sort,
+  effectiveView,
+  showsSeasons,
+  canMarkNext,
+}: {
+  username: string | null;
+  mediaType: 'movie' | 'tv';
+  status: LibraryStatus;
+  count: number;
+  sort: ShowListSort;
+  effectiveView: ShowListView;
+  showsSeasons: boolean;
+  canMarkNext: boolean;
+}) {
+  const query = useInfiniteUserLibraryStatus(username, {
+    mediaType,
+    status,
+    size: PROFILE_LIBRARY_PAGE_SIZE,
+    sort: sort.field,
+    direction: sort.direction,
+  });
+  const entries = query.data?.pages.flatMap((page) => page.content) ?? EMPTY_LIBRARY_ENTRIES;
+
+  if (count === 0) {
+    return null;
+  }
+
+  return (
+    <section style={{ marginBottom: 36 }}>
+      <h3
+        style={{
+          fontSize: 13,
+          fontWeight: 500,
+          letterSpacing: '0.06em',
+          textTransform: 'uppercase',
+          color: 'var(--text-dim)',
+          margin: '0 0 14px',
+          display: 'flex',
+          alignItems: 'center',
+          gap: 8,
+        }}
+      >
+        <span
+          className={`status-dot status-${status}`}
+          style={{ width: 8, height: 8, border: 'none', position: 'static' }}
+        />
+        {status}
+        <span
+          style={{ fontFamily: 'var(--font-mono)', color: 'var(--text-mute)', fontSize: 11 }}
+        >
+          {count}
+        </span>
+      </h3>
+      {query.isLoading ? (
+        <div style={{ color: 'var(--text-dim)', fontSize: 13 }}>Loading {status}…</div>
+      ) : effectiveView === 'grid' ? (
+        <PosterGrid entries={entries} canMarkNext={canMarkNext} />
+      ) : (
+        <LibraryListView
+          entries={entries}
+          showsSeasons={showsSeasons}
+          canMarkNext={canMarkNext}
+        />
+      )}
+      {query.hasNextPage && (
+        <div className="profile-list-load-more">
+          <button
+            type="button"
+            className="btn"
+            aria-label={`Load more ${status}`}
+            onClick={() => void query.fetchNextPage()}
+            disabled={query.isFetchingNextPage}
+          >
+            {query.isFetchingNextPage ? 'Loading…' : 'Load more'}
+          </button>
+        </div>
+      )}
+    </section>
   );
 }
 

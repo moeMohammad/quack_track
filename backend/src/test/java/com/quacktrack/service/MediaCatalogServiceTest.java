@@ -54,6 +54,42 @@ class MediaCatalogServiceTest {
     }
 
     @Test
+    void storesTvSeasonCountsInMetadata() throws Exception {
+        MediaRepository mediaRepository = mock(MediaRepository.class);
+        TmdbGateway tmdbGateway = mock(TmdbGateway.class);
+        when(mediaRepository.findByMediaTypeAndTmdbId(MediaKind.tv, 202))
+                .thenReturn(Optional.empty());
+        when(tmdbGateway.getMediaDetail("tv", 202))
+                .thenReturn(new ObjectMapper().readTree("""
+                        {
+                          "name": "Northwind",
+                          "original_name": "Northwind",
+                          "first_air_date": "2020-01-10",
+                          "number_of_seasons": 6,
+                          "number_of_episodes": 60,
+                          "seasons": [
+                            { "season_number": 0, "air_date": "2019-12-01" },
+                            { "season_number": 1, "air_date": "2020-01-10" },
+                            { "season_number": 2, "air_date": "2021-01-10" },
+                            { "season_number": 3, "air_date": "2022-01-10" }
+                          ]
+                        }
+                        """));
+        when(mediaRepository.saveAndFlush(any(MediaEntity.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        new MediaCatalogService(mediaRepository, tmdbGateway)
+                .resolveOrCreate(MediaKind.tv, 202);
+
+        ArgumentCaptor<MediaEntity> mediaCaptor = ArgumentCaptor.forClass(MediaEntity.class);
+        verify(mediaRepository).saveAndFlush(mediaCaptor.capture());
+        var metadata = new ObjectMapper().readTree(mediaCaptor.getValue().getMetadata());
+        assertEquals(6, metadata.path("seasonCount").asInt());
+        assertEquals(3, metadata.path("airedSeasonCount").asInt());
+        assertEquals(60, metadata.path("episodeCount").asInt());
+    }
+
+    @Test
     void refreshesMissingReleaseMetadataForExistingMedia() throws Exception {
         MediaRepository mediaRepository = mock(MediaRepository.class);
         TmdbGateway tmdbGateway = mock(TmdbGateway.class);
