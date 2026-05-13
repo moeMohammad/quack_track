@@ -71,6 +71,7 @@ function NavbarContent({ current, onNav, theme, onToggleTheme }: Props) {
   const serverUnreadCount = notifications.data?.unreadCount ?? 0;
   const displayUnreadCount = serverUnreadCount + (emailVerificationNotification ? 1 : 0);
   const canAccessAdmin = meQuery.data?.role === 'admin' || meQuery.data?.role === 'owner';
+  const isSignedOut = !meQuery.isPending && !meQuery.data;
   const notificationItems: DisplayNotificationItem[] = emailVerificationNotification
     ? [emailVerificationNotification, ...(notifications.data?.content ?? [])]
     : (notifications.data?.content ?? []);
@@ -186,7 +187,13 @@ function NavbarContent({ current, onNav, theme, onToggleTheme }: Props) {
         />
 
         <div className="navbar-actions">
-          <button className="btn-ghost btn" onClick={onToggleTheme} title="Toggle theme" style={{ padding: 8 }}>
+          <button
+            className={`btn-ghost btn navbar-theme-toggle${isSignedOut ? ' navbar-theme-toggle-signed-out' : ''}`}
+            onClick={onToggleTheme}
+            title="Toggle color scheme"
+            aria-label="Toggle color scheme"
+            style={{ padding: 8 }}
+          >
             {theme === 'dark' ? (
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                 <circle cx="12" cy="12" r="4" />
@@ -275,7 +282,7 @@ function NavbarContent({ current, onNav, theme, onToggleTheme }: Props) {
               <button className="btn btn-ghost navbar-header-auth" onClick={() => handleNav('login')} style={{ padding: '6px 12px', fontSize: 13 }}>
                 Log in
               </button>
-              <button className="btn btn-primary navbar-header-auth" onClick={() => handleNav('signup')} style={{ padding: '6px 14px', fontSize: 13 }}>
+              <button className="btn btn-primary navbar-header-auth navbar-phone-signup" onClick={() => handleNav('signup')} style={{ padding: '6px 14px', fontSize: 13 }}>
                 Sign up
               </button>
             </>

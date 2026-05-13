@@ -2623,6 +2623,14 @@ img {
     display: none;
   }
 
+  .navbar-theme-toggle-signed-out {
+    display: none;
+  }
+
+  .navbar-header-auth.navbar-phone-signup {
+    display: inline-flex;
+  }
+
   .navbar-drawer-search {
     display: block;
   }

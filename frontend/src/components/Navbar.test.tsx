@@ -282,6 +282,32 @@ describe('Navbar', () => {
     expect(screen.queryByRole('dialog', { name: 'Navigation' })).not.toBeInTheDocument();
   });
 
+  test('replaces the signed-out phone theme action with the header Sign up action', async () => {
+    const user = userEvent.setup();
+    const onNav = vi.fn();
+    const onToggleTheme = vi.fn();
+    mockSignedOutNavbarApi();
+
+    renderNavbar({ onNav, onToggleTheme });
+
+    const signUpButton = await screen.findByRole('button', { name: 'Sign up' });
+    expect(signUpButton).toHaveClass('navbar-phone-signup');
+    expect(screen.getByRole('button', { name: 'Toggle color scheme' })).toHaveClass(
+      'navbar-theme-toggle-signed-out',
+    );
+    expect(indexCss).toMatch(
+      /@media \(max-width: 640px\)[\s\S]*\.navbar-theme-toggle-signed-out\s*\{[\s\S]*display:\s*none;/,
+    );
+    expect(indexCss).toMatch(
+      /@media \(max-width: 640px\)[\s\S]*\.navbar-header-auth\.navbar-phone-signup\s*\{[\s\S]*display:\s*inline-flex;/,
+    );
+
+    await user.click(signUpButton);
+
+    expect(onNav).toHaveBeenCalledWith('signup');
+    expect(onToggleTheme).not.toHaveBeenCalled();
+  });
+
   test('keeps focus outline on the search shell instead of the inner input', () => {
     expect(indexCss).toMatch(/\.navbar-search-input:focus-visible\s*\{[^}]*outline:\s*none;/);
   });
@@ -343,9 +369,11 @@ describe('Navbar', () => {
 function renderNavbar({
   current = 'home',
   onNav = () => {},
+  onToggleTheme = () => {},
 }: {
   current?: React.ComponentProps<typeof Navbar>['current'];
   onNav?: React.ComponentProps<typeof Navbar>['onNav'];
+  onToggleTheme?: React.ComponentProps<typeof Navbar>['onToggleTheme'];
 } = {}) {
   const queryClient = new QueryClient({
     defaultOptions: {
@@ -357,7 +385,7 @@ function renderNavbar({
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>
-        <Navbar current={current} onNav={onNav} theme="dark" onToggleTheme={() => {}} />
+        <Navbar current={current} onNav={onNav} theme="dark" onToggleTheme={onToggleTheme} />
       </MemoryRouter>
     </QueryClientProvider>,
   );
