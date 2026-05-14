@@ -5,7 +5,13 @@
     "/sitemap_index.xml",
     "/sitemap_movies_*",
     "/sitemap_tv_*",
-    "/sitemap_users_*"
+    "/sitemap_users_*",
+    "/movie/*",
+    "/tv/*",
+    "/media/*",
+    "/reviews/*",
+    "/user/*",
+    "/u/*"
   ],
   "exclude": []
 }

@@ -17,7 +17,7 @@ describe('Cloudflare Pages SEO proxy', () => {
     vi.unstubAllGlobals();
   });
 
-  test('limits function invocation to robots and sitemap routes', () => {
+  test('limits function invocation to SEO asset and public content routes', () => {
     const routes = JSON.parse(readFileSync('public/_routes.json', 'utf8')) as {
       version: number;
       include: string[];
@@ -26,7 +26,19 @@ describe('Cloudflare Pages SEO proxy', () => {
 
     expect(routes).toEqual({
       version: 1,
-      include: ['/robots.txt', '/sitemap_index.xml', '/sitemap_movies_*', '/sitemap_tv_*', '/sitemap_users_*'],
+      include: [
+        '/robots.txt',
+        '/sitemap_index.xml',
+        '/sitemap_movies_*',
+        '/sitemap_tv_*',
+        '/sitemap_users_*',
+        '/movie/*',
+        '/tv/*',
+        '/media/*',
+        '/reviews/*',
+        '/user/*',
+        '/u/*',
+      ],
       exclude: [],
     });
   });
@@ -54,5 +66,111 @@ describe('Cloudflare Pages SEO proxy', () => {
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(response.headers.get('content-type')).toBe('application/xml');
     expect(await response.text()).toBe('<urlset />');
+  });
+
+  test('lets regular browser requests for SEO pages use the SPA fallback', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { onRequest } = await import(pathToFileURL(`${process.cwd()}/functions/_middleware.js`).href) as SeoProxyModule;
+    const response = await onRequest({
+      request: new Request('https://quacktrack.tv/movie/514999-murder-mystery', {
+        headers: {
+          accept: 'text/html',
+          'user-agent': 'Mozilla/5.0',
+        },
+      }),
+      next: async () => new Response('spa fallback'),
+    });
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(await response.text()).toBe('spa fallback');
+  });
+
+  test('renders static SEO HTML for crawler requests to public routes', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      void input;
+      return Response.json({
+        title: 'Murder Mystery (2019) - Cast, Reviews & Watchlist | QuackTrack',
+        description: 'A New York City cop and his wife solve a baffling murder aboard a yacht.',
+        canonicalPath: '/movie/514999-murder-mystery',
+        redirectPath: null,
+        robots: 'index,follow',
+        imageUrl: 'https://image.tmdb.org/t/p/w500/poster.jpg',
+        structuredData: [
+          {
+            '@context': 'https://schema.org',
+            '@type': 'Movie',
+            name: 'Murder Mystery',
+            url: '/movie/514999-murder-mystery',
+          },
+        ],
+        snapshot: {
+          eyebrow: 'Movie',
+          title: 'Murder Mystery',
+          summary: 'A New York City cop and his wife solve a baffling murder aboard a yacht.',
+          imageUrl: 'https://image.tmdb.org/t/p/w500/poster.jpg',
+          imageAlt: 'Murder Mystery Movie Poster',
+          facts: ['Movie', 'Released', 'PG-13'],
+          links: [{ label: 'Adam Sandler as Nick Spitz', href: '/people/19292' }],
+        },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { onRequest } = await import(pathToFileURL(`${process.cwd()}/functions/_middleware.js`).href) as SeoProxyModule;
+    const response = await onRequest({
+      request: new Request('https://quacktrack.tv/movie/514999-murder-mystery', {
+        headers: {
+          accept: 'text/html',
+          'user-agent': 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
+        },
+      }),
+      next: async () => new Response('spa fallback'),
+    });
+    const html = await response.text();
+
+    expect(fetchMock).toHaveBeenCalledOnce();
+    const rawSeoRequest = fetchMock.mock.calls[0][0];
+    const seoRequest = rawSeoRequest instanceof Request ? rawSeoRequest : new Request(rawSeoRequest);
+    expect(seoRequest.url).toBe('https://api.quacktrack.tv/api/seo/render?path=%2Fmovie%2F514999-murder-mystery');
+    expect(seoRequest.headers.get('accept')).toBe('application/json');
+    expect(seoRequest.headers.get('user-agent')).toContain('Googlebot');
+    expect(response.headers.get('content-type')).toContain('text/html');
+    expect(response.headers.get('vary')).toBe('Accept, User-Agent');
+    expect(html).toContain('<title>Murder Mystery (2019) - Cast, Reviews &amp; Watchlist | QuackTrack</title>');
+    expect(html).toContain('<meta name="description" content="A New York City cop and his wife solve a baffling murder aboard a yacht.">');
+    expect(html).toContain('<link rel="canonical" href="https://quacktrack.tv/movie/514999-murder-mystery">');
+    expect(html).toContain('<script type="application/ld+json">');
+    expect(html).toContain('"url":"https://quacktrack.tv/movie/514999-murder-mystery"');
+    expect(html).toContain('Adam Sandler as Nick Spitz');
+    expect(html).not.toContain('spa fallback');
+  });
+
+  test('redirects crawler requests when the SEO payload has a canonical redirect path', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      title: 'The Quiet Hour (2024) - Cast, Reviews & Watchlist | QuackTrack',
+      description: 'A precise mystery.',
+      canonicalPath: '/movie/101-the-quiet-hour',
+      redirectPath: '/movie/101-the-quiet-hour',
+      robots: 'index,follow',
+      imageUrl: null,
+      structuredData: [],
+      snapshot: null,
+    })));
+
+    const { onRequest } = await import(pathToFileURL(`${process.cwd()}/functions/_middleware.js`).href) as SeoProxyModule;
+    const response = await onRequest({
+      request: new Request('https://quacktrack.tv/media/movie/101', {
+        headers: {
+          accept: 'text/html',
+          'user-agent': 'Google-InspectionTool/1.0',
+        },
+      }),
+      next: async () => new Response('spa fallback'),
+    });
+
+    expect(response.status).toBe(301);
+    expect(response.headers.get('location')).toBe('https://quacktrack.tv/movie/101-the-quiet-hour');
   });
 });
