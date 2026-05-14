@@ -180,6 +180,31 @@ class LibraryServiceTest {
     }
 
     @Test
+    void completedMovieWritesAreBlockedBeforeReleaseDateEvenWhenStatusIsReleased() {
+        LibraryHarness harness = libraryHarness(MediaKind.movie, 101, "Future Film");
+        when(harness.catalogService().getMediaDetail("movie", 101))
+                .thenReturn(mediaDetail(
+                        "movie",
+                        "Future Film",
+                        "Released",
+                        LocalDate.now().plusDays(30).toString(),
+                        List.of()
+                ));
+
+        ResponseStatusException exception = assertThrows(ResponseStatusException.class, () ->
+                harness.service().upsertLibraryItem(
+                        harness.userId(),
+                        "movie",
+                        101,
+                        new LibraryItemRequest("completed", null, null, null)
+                )
+        );
+
+        assertEquals(HttpStatus.BAD_REQUEST, exception.getStatusCode());
+        assertEquals("Cannot mark a movie as completed before it has been released", exception.getReason());
+    }
+
+    @Test
     void showScoreWritesAreBlockedBeforePremiereDate() {
         LibraryHarness harness = libraryHarness(MediaKind.tv, 202, "Future Show");
         when(harness.catalogService().getMediaDetail("tv", 202))
