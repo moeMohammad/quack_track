@@ -193,11 +193,11 @@ public class LibraryService {
                     "Movies do not support 'watching' — use planning or completed"
             );
         }
-        if (statusChanged && newStatus == LibraryStatus.completed) {
-            requireFullyReleased(kind, (int) tmdbId);
-        }
         if (request.score() != null) {
             requireMediaRateable(kind, (int) tmdbId, variant);
+        }
+        if (statusChanged && newStatus == LibraryStatus.completed) {
+            requireFullyReleased(kind, (int) tmdbId);
         }
 
         LibraryStatus statusForNewEntry = newStatus;
@@ -1477,28 +1477,35 @@ public class LibraryService {
     }
 
     private void requireFullyReleased(MediaKind kind, int tmdbId) {
-        String status;
         try {
-            status = catalogService.getMediaDetail(kind.name(), tmdbId).status();
+            var detail = catalogService.getMediaDetail(kind.name(), tmdbId);
+            String status = detail.status();
+            if (kind == MediaKind.tv) {
+                if (!isTvEnded(status)) {
+                    throw new ResponseStatusException(
+                            HttpStatus.BAD_REQUEST,
+                            "Cannot mark a show as completed until it has finished airing"
+                    );
+                }
+                return;
+            }
+            requireReleasedDate(
+                    detail.releaseDate(),
+                    "Cannot mark a movie as completed before it has been released"
+            );
+        } catch (ResponseStatusException ex) {
+            throw ex;
         } catch (RuntimeException ex) {
             // TMDB hiccup — don't block the user. The frontend already does
             // its own disabling, so reaching this point with bad data is rare.
-            return;
         }
-        if (kind == MediaKind.tv) {
-            if (!isTvEnded(status)) {
-                throw new ResponseStatusException(
-                        HttpStatus.BAD_REQUEST,
-                        "Cannot mark a show as completed until it has finished airing"
-                );
-            }
-        } else {
-            if (!isMovieReleased(status)) {
-                throw new ResponseStatusException(
-                        HttpStatus.BAD_REQUEST,
-                        "Cannot mark a movie as completed before it has been released"
-                );
-            }
+    }
+
+    private boolean canMovieAdvanceByReleaseDate(int tmdbId) {
+        try {
+            return isReleasedDate(catalogService.getMediaDetail("movie", tmdbId).releaseDate());
+        } catch (RuntimeException ex) {
+            return false;
         }
     }
 
@@ -1566,10 +1573,6 @@ public class LibraryService {
 
     private static boolean isTvEnded(String status) {
         return status != null && ("Ended".equalsIgnoreCase(status) || "Canceled".equalsIgnoreCase(status));
-    }
-
-    private static boolean isMovieReleased(String status) {
-        return status != null && "Released".equalsIgnoreCase(status);
     }
 
     private void requireMediaRateable(MediaKind kind, int tmdbId, MediaVariant variant) {
@@ -1778,13 +1781,7 @@ public class LibraryService {
             if (entry.get().getStatus() == LibraryStatus.completed) {
                 return new com.quacktrack.dto.response.NextEpisodeInfoResponse(false, null);
             }
-            boolean released;
-            try {
-                released = isMovieReleased(catalogService.getMediaDetail("movie", (int) tmdbId).status());
-            } catch (RuntimeException ex) {
-                released = false;
-            }
-            return new com.quacktrack.dto.response.NextEpisodeInfoResponse(released, null);
+            return new com.quacktrack.dto.response.NextEpisodeInfoResponse(canMovieAdvanceByReleaseDate((int) tmdbId), null);
         }
 
         UUID entryId = entry.get().getId();

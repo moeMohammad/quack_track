@@ -296,9 +296,10 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
   const seasonWatched = watchedSet.size;
   const seasonTotal = episodes.length;
   const now = new Date();
+  const mediaHasReleased = isCatalogDateReleased(detail.releaseDate, now);
   const showCanBeCompleted = isTv
     ? detail.status === 'Ended' || detail.status === 'Canceled'
-    : detail.status === 'Released';
+    : mediaHasReleased;
   const hasUnairedEpisode = episodes.some((ep) => isEpisodeUnaired(ep.airDate, now));
   const seasonCanBeCompleted = !hasUnairedEpisode && episodes.length > 0;
   const seasonEntry = seasonEntryQuery.data;
@@ -332,7 +333,6 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
   const showCompletedAt = libraryItem?.completedAt;
   const showRewatches = libraryItem?.rewatches ?? 0;
   const isFavorite = libraryItem?.favorite ?? false;
-  const mediaHasReleased = isCatalogDateReleased(detail.releaseDate, now);
   const mediaUnavailableReason = mediaHasReleased
     ? null
     : isTv

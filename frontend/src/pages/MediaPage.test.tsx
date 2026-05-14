@@ -1,0 +1,106 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen } from '@testing-library/react';
+import { HelmetProvider } from 'react-helmet-async';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { afterEach, describe, expect, test, vi } from 'vitest';
+import { MediaPage } from './MediaPage';
+
+const fetchMock = vi.fn<typeof fetch>();
+
+describe('MediaPage library status release gates', () => {
+  afterEach(() => {
+    fetchMock.mockReset();
+    vi.unstubAllGlobals();
+  });
+
+  test('does not offer completed for a future movie even when TMDB status is released', async () => {
+    mockFutureReleasedMovieApi();
+
+    renderAt('/movie/101-future-film');
+
+    expect(await screen.findByRole('heading', { name: 'Future Film' })).toBeInTheDocument();
+    expect(await screen.findByRole('combobox')).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Completed' })).not.toBeInTheDocument();
+    expect(screen.getAllByText('This movie has not been released yet.').length).toBeGreaterThan(0);
+  });
+});
+
+function renderAt(route: string) {
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
+      mutations: { retry: false },
+    },
+  });
+
+  return render(
+    <HelmetProvider>
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={[route]}>
+          <Routes>
+            <Route path="/movie/:mediaSlug" element={<MediaPage mediaTypeOverride="movie" />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    </HelmetProvider>,
+  );
+}
+
+function mockFutureReleasedMovieApi() {
+  vi.stubGlobal('fetch', fetchMock);
+  fetchMock.mockImplementation(async (input) => {
+    const url = new URL(String(input), 'http://localhost:3000');
+    if (url.pathname === '/api/auth/me') {
+      return json({
+        id: 'user-1',
+        email: 'duck@example.com',
+        username: 'duckfan',
+        role: 'user',
+        bio: null,
+        avatarUrl: null,
+        bannerUrl: null,
+        emailVerified: true,
+      });
+    }
+    if (url.pathname === '/api/media/movie/101') {
+      return json({
+        id: 101,
+        mediaType: 'movie',
+        title: 'Future Film',
+        releaseDate: '2099-01-10',
+        releaseYear: 2099,
+        originalTitle: 'Future Film',
+        overview: 'A future release.',
+        status: 'Released',
+        genres: ['Mystery'],
+        runtime: 105,
+        seasonCount: null,
+        episodeCount: null,
+        networkOrStudio: 'Future Studio',
+        country: 'US',
+        certification: null,
+        posterPath: null,
+        backdropPath: null,
+        rating10: null,
+        communityScore100: null,
+        voteCount: null,
+        communityRating10: null,
+        communityRatingCount: 0,
+        cast: [],
+        tags: [],
+        seasons: [],
+      });
+    }
+    if (url.pathname === '/api/library/movie/101') {
+      return new Response('', { status: 404 });
+    }
+    if (url.pathname === '/api/media/movie/101/reviews') {
+      return json({ content: [], page: 0, size: 20, totalElements: 0, totalPages: 0, last: true });
+    }
+    return new Response('Not found', { status: 404 });
+  });
+}
+
+function json(body: unknown) {
+  return Response.json(body);
+}
