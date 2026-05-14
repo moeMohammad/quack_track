@@ -1,14 +1,27 @@
 const DEFAULT_SEO_BACKEND_ORIGIN = 'https://api.quacktrack.tv';
-const SEO_PATH_PATTERN = /^\/(?:robots\.txt|sitemap_(?:index|movies_\d+|tv_\d+|users_\d+)\.xml)$/;
+const SEO_ASSET_PATH_PATTERN = /^\/(?:robots\.txt|sitemap_(?:index|movies_\d+|tv_\d+|users_\d+)\.xml)$/;
+const PUBLIC_SEO_PATH_PATTERN = /^\/(?:movie|tv|media|reviews|user|u)\/.+$/;
 const PROXIED_REQUEST_HEADERS = ['accept', 'accept-language', 'if-modified-since', 'if-none-match', 'user-agent'];
+const SEO_RENDER_REQUEST_HEADERS = ['accept-language', 'user-agent'];
+const CRAWLER_USER_AGENT_PATTERN =
+  /\b(?:googlebot|google-inspectiontool|bingbot|duckduckbot|baiduspider|yandexbot|slurp|facebookexternalhit|twitterbot|linkedinbot|slackbot|discordbot|whatsapp|telegrambot|pinterestbot)\b/i;
+const URL_FIELD_NAMES = new Set(['@id', 'href', 'image', 'logo', 'url']);
 
 export async function onRequest(context) {
   const url = new URL(context.request.url);
 
-  if (!SEO_PATH_PATTERN.test(url.pathname)) {
-    return context.next();
+  if (SEO_ASSET_PATH_PATTERN.test(url.pathname)) {
+    return proxySeoAsset(context, url);
   }
 
+  if (PUBLIC_SEO_PATH_PATTERN.test(url.pathname) && shouldRenderCrawlerSnapshot(context.request)) {
+    return renderCrawlerSnapshot(context, url);
+  }
+
+  return context.next();
+}
+
+async function proxySeoAsset(context, url) {
   if (context.request.method !== 'GET' && context.request.method !== 'HEAD') {
     return new Response('Method Not Allowed', {
       status: 405,
@@ -27,6 +40,175 @@ export async function onRequest(context) {
   return new Response(upstreamResponse.body, upstreamResponse);
 }
 
+async function renderCrawlerSnapshot(context, url) {
+  if (context.request.method !== 'GET' && context.request.method !== 'HEAD') {
+    return new Response('Method Not Allowed', {
+      status: 405,
+      headers: {
+        allow: 'GET, HEAD',
+      },
+    });
+  }
+
+  const payload = await fetchSeoPayload(context, url);
+  if (!payload) {
+    return context.next();
+  }
+
+  if (payload.redirectPath) {
+    return new Response(null, {
+      status: 301,
+      headers: {
+        location: absoluteUrl(payload.redirectPath, url.origin),
+        vary: 'Accept, User-Agent',
+      },
+    });
+  }
+
+  const headers = new Headers({
+    'content-type': 'text/html; charset=utf-8',
+    'cache-control': 'no-store',
+    vary: 'Accept, User-Agent',
+  });
+  if (payload.robots) {
+    headers.set('x-robots-tag', payload.robots);
+  }
+
+  return new Response(
+    context.request.method === 'HEAD' ? null : renderSeoHtml(payload, url.origin),
+    {
+      status: 200,
+      headers,
+    },
+  );
+}
+
+async function fetchSeoPayload(context, url) {
+  const upstreamUrl = new URL('/api/seo/render', seoBackendOrigin(context.env));
+  upstreamUrl.searchParams.set('path', url.pathname + url.search);
+
+  try {
+    const upstreamResponse = await fetch(new Request(upstreamUrl, {
+      method: 'GET',
+      headers: seoRenderHeaders(context.request.headers),
+    }));
+    if (!upstreamResponse.ok) {
+      return null;
+    }
+    return await upstreamResponse.json();
+  } catch {
+    return null;
+  }
+}
+
+function renderSeoHtml(payload, origin) {
+  const title = payload.title || 'QuackTrack';
+  const description = payload.description || 'Track movies and TV shows on QuackTrack.';
+  const canonicalUrl = absoluteUrl(payload.canonicalPath || '/', origin);
+  const imageUrl = payload.imageUrl ? absoluteUrl(payload.imageUrl, origin) : null;
+  const robots = payload.robots || 'index,follow';
+  const structuredData = Array.isArray(payload.structuredData)
+    ? payload.structuredData.map((item) => absolutizeStructuredData(item, origin))
+    : [];
+  const snapshot = payload.snapshot || {};
+  const snapshotTitle = snapshot.title || title;
+  const snapshotSummary = snapshot.summary || description;
+
+  return `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>${escapeHtml(title)}</title>
+    <meta name="description" content="${escapeAttribute(description)}">
+    <meta name="robots" content="${escapeAttribute(robots)}">
+    <link rel="canonical" href="${escapeAttribute(canonicalUrl)}">
+    <meta property="og:site_name" content="QuackTrack">
+    <meta property="og:type" content="article">
+    <meta property="og:title" content="${escapeAttribute(title)}">
+    <meta property="og:description" content="${escapeAttribute(description)}">
+    <meta property="og:url" content="${escapeAttribute(canonicalUrl)}">
+    ${imageUrl ? `<meta property="og:image" content="${escapeAttribute(imageUrl)}">` : ''}
+    <meta name="twitter:card" content="${imageUrl ? 'summary_large_image' : 'summary'}">
+    <meta name="twitter:title" content="${escapeAttribute(title)}">
+    <meta name="twitter:description" content="${escapeAttribute(description)}">
+    ${imageUrl ? `<meta name="twitter:image" content="${escapeAttribute(imageUrl)}">` : ''}
+    ${structuredData.map((item) => `<script type="application/ld+json">${escapeJsonForHtml(item)}</script>`).join('\n    ')}
+    <style>
+      body { margin: 0; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #f4f4ee; background: #10120f; }
+      main { max-width: 760px; margin: 0 auto; padding: 40px 20px; }
+      img { max-width: 220px; width: 100%; height: auto; border-radius: 8px; }
+      a { color: #f7df72; }
+      .eyebrow { color: #f7df72; font-size: 0.78rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+      .summary { color: #dadad0; line-height: 1.65; }
+    </style>
+  </head>
+  <body>
+    <main>
+      ${snapshot.eyebrow ? `<p class="eyebrow">${escapeHtml(snapshot.eyebrow)}</p>` : ''}
+      <h1>${escapeHtml(snapshotTitle)}</h1>
+      ${imageUrl ? `<img src="${escapeAttribute(imageUrl)}" alt="${escapeAttribute(snapshot.imageAlt || `${snapshotTitle} poster`)}">` : ''}
+      <p class="summary">${escapeHtml(snapshotSummary)}</p>
+      ${renderList(snapshot.facts)}
+      ${renderLinks(snapshot.links, origin)}
+      <p><a href="${escapeAttribute(canonicalUrl)}">Open this page on QuackTrack</a></p>
+    </main>
+  </body>
+</html>`;
+}
+
+function renderList(items) {
+  if (!Array.isArray(items) || items.length === 0) {
+    return '';
+  }
+  return `<ul>${items.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ul>`;
+}
+
+function renderLinks(links, origin) {
+  if (!Array.isArray(links) || links.length === 0) {
+    return '';
+  }
+  const items = links
+    .map((link) => {
+      if (!link?.label || !link?.href) {
+        return '';
+      }
+      return `<li><a href="${escapeAttribute(absoluteUrl(link.href, origin))}">${escapeHtml(link.label)}</a></li>`;
+    })
+    .filter(Boolean)
+    .join('');
+
+  return items ? `<nav aria-label="Related links"><ul>${items}</ul></nav>` : '';
+}
+
+function absolutizeStructuredData(value, origin, key = '') {
+  if (Array.isArray(value)) {
+    return value.map((item) => absolutizeStructuredData(item, origin, key));
+  }
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value).map(([entryKey, entryValue]) => [
+        entryKey,
+        absolutizeStructuredData(entryValue, origin, entryKey),
+      ]),
+    );
+  }
+  if (typeof value === 'string' && URL_FIELD_NAMES.has(key)) {
+    return absoluteUrl(value, origin);
+  }
+  return value;
+}
+
+function shouldRenderCrawlerSnapshot(request) {
+  const accept = request.headers.get('accept') || '';
+  const userAgent = request.headers.get('user-agent') || '';
+  return acceptsHtml(accept) && CRAWLER_USER_AGENT_PATTERN.test(userAgent);
+}
+
+function acceptsHtml(accept) {
+  return accept === '' || accept.includes('text/html') || accept.includes('*/*');
+}
+
 function seoBackendOrigin(env) {
   return (env?.SEO_BACKEND_ORIGIN || DEFAULT_SEO_BACKEND_ORIGIN).replace(/\/$/, '');
 }
@@ -42,4 +224,51 @@ function proxiedHeaders(headers) {
   }
 
   return proxied;
+}
+
+function seoRenderHeaders(headers) {
+  const proxied = new Headers({
+    accept: 'application/json',
+  });
+
+  for (const header of SEO_RENDER_REQUEST_HEADERS) {
+    const value = headers.get(header);
+    if (value) {
+      proxied.set(header, value);
+    }
+  }
+
+  return proxied;
+}
+
+function absoluteUrl(value, origin) {
+  if (!value) {
+    return origin;
+  }
+  if (/^https?:\/\//i.test(value)) {
+    return value;
+  }
+  return `${origin}${value.startsWith('/') ? value : `/${value}`}`;
+}
+
+function escapeHtml(value) {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function escapeAttribute(value) {
+  return escapeHtml(value)
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function escapeJsonForHtml(value) {
+  return JSON.stringify(value)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
 }
