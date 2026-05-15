@@ -1,15 +1,24 @@
-import { useDeferredValue, useMemo, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { CatalogPosterCard } from '../components/CatalogPosterCard';
 import { useCatalogSearch, useDiscoveredCatalog, useTrendingCatalog } from '../catalog/queryHooks';
 import type { MediaSearchResult, MediaSummary, SearchResult } from '../types';
 import { useBrowseRecommendations } from '../recommendations/queryHooks';
+import { recordRecommendationEvent } from '../recommendations/api';
 import { Seo } from '../seo/Seo';
 
-type BrowseMediaItem = MediaSummary & { reason?: string };
+type RecommendationSectionKey = 'personal' | 'followed_watched';
+type BrowseMediaItem = MediaSummary & {
+  reason?: string;
+  reasonCode?: string | null;
+  sourceTypes?: string[];
+  exploration?: boolean;
+};
 const EMPTY_BROWSE_ITEMS: BrowseMediaItem[] = [];
 const EMPTY_MEDIA_ITEMS: MediaSummary[] = [];
 
 export function BrowsePage() {
+  const queryClient = useQueryClient();
   const recommendationsQuery = useBrowseRecommendations();
   const trendingQuery = useTrendingCatalog('movie');
   const topRatedQuery = useDiscoveredCatalog('movie', 'vote_average.desc');
@@ -40,8 +49,28 @@ export function BrowsePage() {
     [deferredFormatValue, deferredGenreValue, deferredYearValue],
   );
 
-  const recommendedForYou = recommendationsQuery.data?.recommendedForYou ?? EMPTY_BROWSE_ITEMS;
-  const peopleYouFollowWatched = recommendationsQuery.data?.peopleYouFollowWatched ?? EMPTY_BROWSE_ITEMS;
+  const [hiddenRecommendations, setHiddenRecommendations] = useState<Set<string>>(new Set());
+  const recommendationRequestIdRef = useRef(randomRequestId());
+  const lastRecommendationGeneratedAtRef = useRef<string | null | undefined>(undefined);
+  const loggedImpressionsRef = useRef<Set<string>>(new Set());
+  if (lastRecommendationGeneratedAtRef.current !== recommendationsQuery.data?.generatedAt) {
+    recommendationRequestIdRef.current = randomRequestId();
+    loggedImpressionsRef.current = new Set();
+    lastRecommendationGeneratedAtRef.current = recommendationsQuery.data?.generatedAt;
+  }
+  const recommendedForYou = useMemo(
+    () => withoutHiddenRecommendations(recommendationsQuery.data?.recommendedForYou ?? EMPTY_BROWSE_ITEMS, hiddenRecommendations, 'personal'),
+    [hiddenRecommendations, recommendationsQuery.data?.recommendedForYou],
+  );
+  const peopleYouFollowWatched = useMemo(
+    () =>
+      withoutHiddenRecommendations(
+        recommendationsQuery.data?.peopleYouFollowWatched ?? EMPTY_BROWSE_ITEMS,
+        hiddenRecommendations,
+        'followed_watched',
+      ),
+    [hiddenRecommendations, recommendationsQuery.data?.peopleYouFollowWatched],
+  );
   const showRecommendedForYou =
     recommendationsQuery.isLoading || recommendationsQuery.isError || recommendedForYou.length > 0;
   const trending = trendingQuery.data?.content ?? EMPTY_MEDIA_ITEMS;
@@ -82,6 +111,59 @@ export function BrowsePage() {
         formatValue: deferredFormatValue,
       }),
     [deferredFormatValue, deferredYearValue, liveSearchResults],
+  );
+  const logRecommendationEvent = useCallback(
+    (
+      eventType: 'impression' | 'open' | 'not_interested',
+      item: BrowseMediaItem,
+      section: RecommendationSectionKey,
+      rank: number,
+    ) => {
+      void recordRecommendationEvent({
+        eventType,
+        mediaType: item.mediaType,
+        tmdbId: item.id,
+        section,
+        rank,
+        reasonCode: item.reasonCode ?? null,
+        requestId: recommendationRequestIdRef.current,
+      });
+    },
+    [],
+  );
+  const logImpressions = useCallback(
+    (items: BrowseMediaItem[], section: RecommendationSectionKey) => {
+      items.forEach((item, index) => {
+        const rank = index + 1;
+        const key = `${recommendationRequestIdRef.current}-${section}-${item.mediaType}-${item.id}-${rank}`;
+        if (loggedImpressionsRef.current.has(key)) {
+          return;
+        }
+        loggedImpressionsRef.current.add(key);
+        logRecommendationEvent('impression', item, section, rank);
+      });
+    },
+    [logRecommendationEvent],
+  );
+  useEffect(() => {
+    logImpressions(filteredRecommendedForYou, 'personal');
+  }, [filteredRecommendedForYou, logImpressions]);
+  useEffect(() => {
+    logImpressions(filteredPeopleYouFollowWatched, 'followed_watched');
+  }, [filteredPeopleYouFollowWatched, logImpressions]);
+  const handleRecommendationOpen = useCallback(
+    (item: BrowseMediaItem, section: RecommendationSectionKey, rank: number) => {
+      logRecommendationEvent('open', item, section, rank);
+    },
+    [logRecommendationEvent],
+  );
+  const handleNotInterested = useCallback(
+    (item: BrowseMediaItem, section: RecommendationSectionKey, rank: number) => {
+      setHiddenRecommendations((current) => new Set(current).add(recommendationKey(item, section)));
+      logRecommendationEvent('not_interested', item, section, rank);
+      void queryClient.invalidateQueries({ queryKey: ['recommendations', 'browse'] });
+    },
+    [logRecommendationEvent, queryClient],
   );
 
   return (
@@ -130,6 +212,9 @@ export function BrowsePage() {
               title="Recommended for you"
               moreLabel="Based on your library"
               items={filteredRecommendedForYou}
+              recommendationSection="personal"
+              onRecommendationOpen={handleRecommendationOpen}
+              onNotInterested={handleNotInterested}
               isLoading={recommendationsQuery.isLoading}
               isError={recommendationsQuery.isError}
               loadingLabel="Loading personalized recommendations..."
@@ -143,6 +228,9 @@ export function BrowsePage() {
               title="People you follow watched"
               moreLabel="Social picks"
               items={filteredPeopleYouFollowWatched}
+              recommendationSection="followed_watched"
+              onRecommendationOpen={handleRecommendationOpen}
+              onNotInterested={handleNotInterested}
               isLoading={recommendationsQuery.isLoading}
               isError={recommendationsQuery.isError}
               emptyLabel="No followed-user titles match the current filters."
@@ -325,6 +413,9 @@ function CatalogSection({
   title,
   moreLabel,
   items,
+  recommendationSection,
+  onRecommendationOpen,
+  onNotInterested,
   isLoading,
   isError,
   loadingLabel,
@@ -335,6 +426,9 @@ function CatalogSection({
   title: string;
   moreLabel: string;
   items: BrowseMediaItem[];
+  recommendationSection?: RecommendationSectionKey;
+  onRecommendationOpen?: (item: BrowseMediaItem, section: RecommendationSectionKey, rank: number) => void;
+  onNotInterested?: (item: BrowseMediaItem, section: RecommendationSectionKey, rank: number) => void;
   isLoading: boolean;
   isError: boolean;
   loadingLabel?: string;
@@ -356,6 +450,9 @@ function CatalogSection({
         errorLabel={errorLabel}
         emptyLabel={emptyLabel}
         ranked={ranked}
+        recommendationSection={recommendationSection}
+        onRecommendationOpen={onRecommendationOpen}
+        onNotInterested={onNotInterested}
       />
     </section>
   );
@@ -369,6 +466,9 @@ function CatalogGrid({
   errorLabel = 'Live catalog results are temporarily unavailable.',
   emptyLabel,
   ranked = false,
+  recommendationSection,
+  onRecommendationOpen,
+  onNotInterested,
 }: {
   items: BrowseMediaItem[];
   isLoading: boolean;
@@ -377,6 +477,9 @@ function CatalogGrid({
   errorLabel?: string;
   emptyLabel: string;
   ranked?: boolean;
+  recommendationSection?: RecommendationSectionKey;
+  onRecommendationOpen?: (item: BrowseMediaItem, section: RecommendationSectionKey, rank: number) => void;
+  onNotInterested?: (item: BrowseMediaItem, section: RecommendationSectionKey, rank: number) => void;
 }) {
   if (isLoading) {
     return <CatalogState label={loadingLabel} />;
@@ -392,14 +495,47 @@ function CatalogGrid({
 
   return (
     <div className="catalog-grid">
-      {items.map((item, index) => (
-        <CatalogPosterCard
-          key={`${item.mediaType}-${item.id}`}
-          media={item}
-          rank={ranked ? index + 1 : undefined}
-          reason={item.reason}
-        />
-      ))}
+      {items.map((item, index) => {
+        const recommendationRank = index + 1;
+        return (
+          <div key={`${item.mediaType}-${item.id}`} style={{ position: 'relative', minWidth: 0 }}>
+            <CatalogPosterCard
+              media={item}
+              rank={ranked ? index + 1 : undefined}
+              reason={item.reason}
+              onOpen={
+                recommendationSection
+                  ? () => onRecommendationOpen?.(item, recommendationSection, recommendationRank)
+                  : undefined
+              }
+            />
+            {recommendationSection && onNotInterested ? (
+              <button
+                type="button"
+                aria-label={`Not for me? ${item.title}`}
+                title="Hide this recommendation"
+                onClick={() => onNotInterested(item, recommendationSection, recommendationRank)}
+                style={{
+                  position: 'absolute',
+                  top: 8,
+                  right: 8,
+                  border: '1px solid rgba(255,255,255,0.22)',
+                  background: 'rgba(8, 10, 8, 0.76)',
+                  color: 'rgba(255,255,255,0.9)',
+                  borderRadius: 999,
+                  padding: '5px 8px',
+                  fontSize: 11,
+                  lineHeight: 1,
+                  cursor: 'pointer',
+                  boxShadow: 'var(--shadow)',
+                }}
+              >
+                Not for me?
+              </button>
+            ) : null}
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -474,6 +610,21 @@ function filterLiveSearchItems(
 
 function isMediaSearchResult(result: SearchResult): result is MediaSearchResult {
   return result.resultType === 'media';
+}
+
+function withoutHiddenRecommendations(items: BrowseMediaItem[], hidden: Set<string>, section: RecommendationSectionKey) {
+  return items.filter((item) => !hidden.has(recommendationKey(item, section)));
+}
+
+function recommendationKey(item: BrowseMediaItem, section: RecommendationSectionKey) {
+  return `${section}-${item.mediaType}-${item.id}`;
+}
+
+function randomRequestId() {
+  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
+    return crypto.randomUUID();
+  }
+  return `recommendation-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
 const selectStyle: React.CSSProperties = {

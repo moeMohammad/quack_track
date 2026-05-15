@@ -48,6 +48,40 @@ describe('catalog routes', () => {
     expect(screen.getByText('Watched by Goose Fan')).toBeInTheDocument();
   });
 
+  test('authenticated browse route logs recommendation impressions and opens', async () => {
+    mockApi({ authenticated: true, recommendations: true });
+    const user = userEvent.setup();
+
+    renderAt('/browse');
+
+    expect(await screen.findByText('New Drama')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(hasRecommendationEvent('impression', 301)).toBe(true);
+    });
+
+    await user.click(screen.getByRole('link', { name: /New Drama/i }));
+
+    await waitFor(() => {
+      expect(hasRecommendationEvent('open', 301)).toBe(true);
+    });
+  });
+
+  test('not for me asks before hiding a recommendation and records feedback', async () => {
+    mockApi({ authenticated: true, recommendations: true });
+    const user = userEvent.setup();
+
+    renderAt('/browse');
+
+    expect(await screen.findByText('New Drama')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Not interested New Drama' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Not for me? New Drama' }));
+
+    expect(screen.queryByText('New Drama')).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(hasRecommendationEvent('not_interested', 301)).toBe(true);
+    });
+  });
+
   test('email verification success route shows status and refreshes auth user', async () => {
     mockApi({ authenticated: true });
 
@@ -1528,6 +1562,9 @@ function mockApi(options: {
             voteCount: 800,
             reason: 'Because you like Drama',
             sourceCount: 0,
+            reasonCode: 'because_genre',
+            sourceTypes: ['content'],
+            exploration: false,
           },
         ],
         peopleYouFollowWatched: [
@@ -1544,8 +1581,41 @@ function mockApi(options: {
             voteCount: 1200,
             reason: 'Watched by Goose Fan',
             sourceCount: 1,
+            reasonCode: 'because_followed_users',
+            sourceTypes: ['social'],
+            exploration: false,
           },
         ],
+      });
+    }
+
+    if (url.pathname === '/api/recommendations/events' && init?.method === 'POST') {
+      return new Response(null, { status: 204 });
+    }
+
+    if (url.pathname === '/api/media/movie/301') {
+      return jsonResponse({
+        id: 301,
+        mediaType: 'movie',
+        title: 'New Drama',
+        originalTitle: 'New Drama',
+        overview: 'A recommended drama.',
+        status: 'Released',
+        genres: ['Drama'],
+        runtime: 104,
+        seasonCount: null,
+        episodeCount: null,
+        networkOrStudio: 'Quack Films',
+        country: 'US',
+        certification: 'PG-13',
+        posterPath: '/new-drama.jpg',
+        backdropPath: '/new-drama-bg.jpg',
+        rating10: 8.6,
+        communityScore100: 86,
+        voteCount: 800,
+        cast: [],
+        tags: [],
+        seasons: [],
       });
     }
 
@@ -2006,6 +2076,16 @@ function lastJsonBodyFor(pathname: string, method: string) {
     return null;
   }
   return JSON.parse(lastCall[1].body) as Record<string, string | null | undefined>;
+}
+
+function hasRecommendationEvent(eventType: string, tmdbId: number) {
+  return fetchMock.mock.calls.some(([input, init]) => {
+    if (requestPath(input) !== '/api/recommendations/events' || init?.method !== 'POST' || typeof init.body !== 'string') {
+      return false;
+    }
+    const body = JSON.parse(init.body) as { eventType?: string; tmdbId?: number };
+    return body.eventType === eventType && body.tmdbId === tmdbId;
+  });
 }
 
 function expectLocalDate(value: string | null | undefined, year: number, month: number, day: number) {

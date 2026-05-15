@@ -13,9 +13,10 @@ interface Props {
   media: MediaSummary;
   rank?: number;
   reason?: string;
+  onOpen?: () => void;
 }
 
-export function CatalogPosterCard({ media, rank, reason }: Props) {
+export function CatalogPosterCard({ media, rank, reason, onOpen }: Props) {
   const artUrl = tmdbArtworkUrl(media.posterPath, media.backdropPath, 'w342', 'w780');
   const isBackdropFallback = !media.posterPath && Boolean(media.backdropPath);
   const imageDimensions = tmdbImageDimensions(isBackdropFallback ? 'w780' : 'w342', isBackdropFallback ? 'backdrop' : 'poster');
@@ -23,6 +24,7 @@ export function CatalogPosterCard({ media, rank, reason }: Props) {
   return (
     <Link
       to={getMediaHref(media)}
+      onClick={onOpen}
       style={{
         color: 'inherit',
         textDecoration: 'none',

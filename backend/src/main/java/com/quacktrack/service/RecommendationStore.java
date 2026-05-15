@@ -19,6 +19,22 @@ interface RecommendationStore {
 
     List<SocialCandidate> loadSocialCandidates(UUID userId);
 
+    List<CandidateItem> loadLocalCatalogCandidates(Set<MediaKey> excluded, int limit);
+
+    List<CollaborativeCandidate> loadCollaborativeCandidates(
+            List<MediaKey> seedKeys,
+            Set<MediaKey> excluded,
+            int limit
+    );
+
+    List<RecommendationEventSignal> loadRecentRecommendationEvents(UUID userId, OffsetDateTime since);
+
+    double globalAverageRating();
+
+    boolean duplicateRecommendationEventExists(UUID userId, RecommendationFeedbackEvent event);
+
+    void saveRecommendationEvent(UUID userId, RecommendationFeedbackEvent event);
+
     String tasteFingerprint(UUID userId);
 
     String followFingerprint(UUID userId);
