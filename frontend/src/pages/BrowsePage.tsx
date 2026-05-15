@@ -53,11 +53,13 @@ export function BrowsePage() {
   const recommendationRequestIdRef = useRef(randomRequestId());
   const lastRecommendationGeneratedAtRef = useRef<string | null | undefined>(undefined);
   const loggedImpressionsRef = useRef<Set<string>>(new Set());
-  if (lastRecommendationGeneratedAtRef.current !== recommendationsQuery.data?.generatedAt) {
-    recommendationRequestIdRef.current = randomRequestId();
-    loggedImpressionsRef.current = new Set();
-    lastRecommendationGeneratedAtRef.current = recommendationsQuery.data?.generatedAt;
-  }
+  useEffect(() => {
+    if (lastRecommendationGeneratedAtRef.current !== recommendationsQuery.data?.generatedAt) {
+      recommendationRequestIdRef.current = randomRequestId();
+      loggedImpressionsRef.current = new Set();
+      lastRecommendationGeneratedAtRef.current = recommendationsQuery.data?.generatedAt;
+    }
+  }, [recommendationsQuery.data?.generatedAt]);
   const recommendedForYou = useMemo(
     () => withoutHiddenRecommendations(recommendationsQuery.data?.recommendedForYou ?? EMPTY_BROWSE_ITEMS, hiddenRecommendations, 'personal'),
     [hiddenRecommendations, recommendationsQuery.data?.recommendedForYou],
