@@ -8,34 +8,48 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 @Service
 public class RecommendationService {
 
+    private static final Logger log = LoggerFactory.getLogger(RecommendationService.class);
     private static final Duration CACHE_TTL = Duration.ofHours(12);
     private static final int MAX_GENRES = 4;
     private static final int MAX_SECTION_ITEMS = 10;
     private static final List<String> MEDIA_TYPES = List.of("movie", "tv");
+    private static final Set<String> NEGATIVE_RECOMMENDATION_EVENTS = Set.of("hide", "not_interested");
 
     private final RecommendationStore store;
     private final RecommendationCandidateProvider candidateProvider;
     private final RecommendationScorer scorer;
+    private final BaselineRecommendationEngine baselineEngine;
+    private final HybridRecommendationEngine hybridEngine;
+    private final boolean hybridV1Enabled;
+    private final boolean shadowCompare;
     private final Clock clock;
 
     @Autowired
     public RecommendationService(
             RecommendationStore store,
             RecommendationCandidateProvider candidateProvider,
-            RecommendationScorer scorer
+            RecommendationScorer scorer,
+            BaselineRecommendationEngine baselineEngine,
+            HybridRecommendationEngine hybridEngine,
+            @Value("${app.recommendations.hybrid-v1-enabled:true}") boolean hybridV1Enabled,
+            @Value("${app.recommendations.shadow-compare:false}") boolean shadowCompare
     ) {
-        this(store, candidateProvider, scorer, Clock.systemUTC());
+        this(store, candidateProvider, scorer, baselineEngine, hybridEngine, hybridV1Enabled, shadowCompare, Clock.systemUTC());
     }
 
     RecommendationService(
@@ -44,9 +58,26 @@ public class RecommendationService {
             RecommendationScorer scorer,
             Clock clock
     ) {
+        this(store, candidateProvider, scorer, new BaselineRecommendationEngine(store, candidateProvider, scorer), null, false, false, clock);
+    }
+
+    RecommendationService(
+            RecommendationStore store,
+            RecommendationCandidateProvider candidateProvider,
+            RecommendationScorer scorer,
+            BaselineRecommendationEngine baselineEngine,
+            HybridRecommendationEngine hybridEngine,
+            boolean hybridV1Enabled,
+            boolean shadowCompare,
+            Clock clock
+    ) {
         this.store = store;
         this.candidateProvider = candidateProvider;
         this.scorer = scorer;
+        this.baselineEngine = baselineEngine;
+        this.hybridEngine = hybridEngine;
+        this.hybridV1Enabled = hybridV1Enabled;
+        this.shadowCompare = shadowCompare;
         this.clock = clock;
     }
 
@@ -55,25 +86,47 @@ public class RecommendationService {
         String tasteFingerprint = store.tasteFingerprint(userId);
         String followFingerprint = store.followFingerprint(userId);
         Optional<CachedRecommendationRun> run = store.findRun(userId);
+        Set<MediaKey> rejectedKeys = rejectedRecommendationKeys(userId, now);
         if (run.filter(existing -> isFresh(existing, now, tasteFingerprint, followFingerprint)).isPresent()) {
             CachedRecommendationRun existing = run.get();
             return new BrowseRecommendationsResponse(
                     existing.generatedAt(),
-                    store.findItems(userId, "personal"),
-                    store.findItems(userId, "followed_watched")
+                    filterRejectedResponses(store.findItems(userId, "personal"), rejectedKeys),
+                    filterRejectedResponses(store.findItems(userId, "followed_watched"), rejectedKeys)
             );
         }
 
-        List<TasteItem> tasteItems = store.loadTasteItems(userId);
-        Map<String, Double> weights = scorer.buildGenreWeights(tasteItems);
-        if (weights.values().stream().noneMatch(value -> value > 0.0)) {
-            store.replaceCache(userId, now, now.plus(CACHE_TTL), tasteFingerprint, followFingerprint, List.of());
-            return new BrowseRecommendationsResponse(now, List.of(), List.of());
+        if (hybridV1Enabled && hybridEngine != null) {
+            GeneratedRecommendationSections generated = hybridEngine.generate(userId, now);
+            List<CacheRecommendationItem> personal = filterRejectedCacheItems(generated.personal(), rejectedKeys);
+            List<CacheRecommendationItem> social = filterRejectedCacheItems(generated.social(), rejectedKeys);
+            List<CacheRecommendationItem> allItems = new ArrayList<>(personal.size() + social.size());
+            allItems.addAll(personal);
+            allItems.addAll(social);
+            store.replaceCache(userId, now, now.plus(CACHE_TTL), tasteFingerprint, followFingerprint, allItems);
+            return new BrowseRecommendationsResponse(
+                    now,
+                    personal.stream().map(CacheRecommendationItem::response).toList(),
+                    social.stream().map(CacheRecommendationItem::response).toList()
+            );
         }
 
-        Set<MediaKey> viewerLibrary = store.loadViewerLibraryKeys(userId);
-        List<CacheRecommendationItem> personal = buildPersonalRecommendations(weights, viewerLibrary);
-        List<CacheRecommendationItem> social = buildSocialRecommendations(userId, weights, viewerLibrary);
+        if (shadowCompare && hybridEngine != null) {
+            long started = System.nanoTime();
+            GeneratedRecommendationSections shadow = hybridEngine.generate(userId, now);
+            long elapsedMs = Duration.ofNanos(System.nanoTime() - started).toMillis();
+            log.info(
+                    "Recommendation V2 shadow userHash={} personalCount={} socialCount={} generationMs={}",
+                    Integer.toHexString(userId.hashCode()),
+                    shadow.personal().size(),
+                    shadow.social().size(),
+                    elapsedMs
+            );
+        }
+
+        GeneratedRecommendationSections baseline = baselineEngine.generate(userId, now);
+        List<CacheRecommendationItem> personal = filterRejectedCacheItems(baseline.personal(), rejectedKeys);
+        List<CacheRecommendationItem> social = filterRejectedCacheItems(baseline.social(), rejectedKeys);
         List<CacheRecommendationItem> allItems = new ArrayList<>(personal.size() + social.size());
         allItems.addAll(personal);
         allItems.addAll(social);
@@ -84,6 +137,40 @@ public class RecommendationService {
                 personal.stream().map(CacheRecommendationItem::response).toList(),
                 social.stream().map(CacheRecommendationItem::response).toList()
         );
+    }
+
+    private Set<MediaKey> rejectedRecommendationKeys(UUID userId, OffsetDateTime now) {
+        Set<MediaKey> rejected = new LinkedHashSet<>();
+        for (RecommendationEventSignal event : store.loadRecentRecommendationEvents(userId, now.minusDays(180))) {
+            if (NEGATIVE_RECOMMENDATION_EVENTS.contains(event.eventType())) {
+                rejected.add(event.key());
+            }
+        }
+        return Set.copyOf(rejected);
+    }
+
+    private List<RecommendationItemResponse> filterRejectedResponses(
+            List<RecommendationItemResponse> items,
+            Set<MediaKey> rejectedKeys
+    ) {
+        if (rejectedKeys.isEmpty()) {
+            return items;
+        }
+        return items.stream()
+                .filter(item -> !rejectedKeys.contains(new MediaKey(item.mediaType(), item.id().longValue())))
+                .toList();
+    }
+
+    private List<CacheRecommendationItem> filterRejectedCacheItems(
+            List<CacheRecommendationItem> items,
+            Set<MediaKey> rejectedKeys
+    ) {
+        if (rejectedKeys.isEmpty()) {
+            return items;
+        }
+        return items.stream()
+                .filter(item -> !rejectedKeys.contains(new MediaKey(item.response().mediaType(), item.response().id().longValue())))
+                .toList();
     }
 
     private boolean isFresh(

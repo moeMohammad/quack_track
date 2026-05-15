@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 
@@ -11,6 +12,7 @@ import tools.jackson.databind.JsonNode;
 class TmdbRecommendationCandidateProvider implements RecommendationCandidateProvider {
 
     private final TmdbGateway tmdbGateway;
+    private final Map<String, Map<Integer, String>> genreCache = new ConcurrentHashMap<>();
 
     TmdbRecommendationCandidateProvider(TmdbGateway tmdbGateway) {
         this.tmdbGateway = tmdbGateway;
@@ -54,6 +56,10 @@ class TmdbRecommendationCandidateProvider implements RecommendationCandidateProv
     }
 
     private Map<Integer, String> genreMap(String mediaType) {
+        return genreCache.computeIfAbsent(mediaType, this::loadGenreMap);
+    }
+
+    private Map<Integer, String> loadGenreMap(String mediaType) {
         JsonNode root = tmdbGateway.getGenres(mediaType);
         if (root == null || root.isMissingNode()) {
             return Map.of();

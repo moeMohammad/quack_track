@@ -41,6 +41,37 @@ class RecommendationServiceTest {
     }
 
     @Test
+    void freshCacheSuppressesRecentlyRejectedRecommendations() {
+        UUID userId = UUID.randomUUID();
+        FakeStore store = new FakeStore();
+        OffsetDateTime now = OffsetDateTime.now(FIXED_CLOCK);
+        store.tasteFingerprint = "taste:1";
+        store.followFingerprint = "follow:1";
+        store.run = Optional.of(new CachedRecommendationRun(now.minusHours(1), now.plusHours(1), "taste:1", "follow:1"));
+        store.cachedItems = List.of(
+                item("personal", "movie", 101, "Rejected Drama", "Still cached"),
+                item("personal", "movie", 102, "Visible Drama", "Still relevant")
+        );
+        store.recommendationEvents = List.of(new RecommendationEventSignal(
+                "not_interested",
+                new MediaKey("movie", 101L),
+                "personal",
+                1,
+                "because_genre",
+                now.minusMinutes(5)
+        ));
+        ThrowingCandidateProvider candidates = new ThrowingCandidateProvider();
+
+        RecommendationService service = new RecommendationService(store, candidates, new RecommendationScorer(), FIXED_CLOCK);
+
+        var response = service.browseRecommendations(userId);
+
+        assertEquals(List.of("Visible Drama"), response.recommendedForYou().stream().map(RecommendationItemResponse::title).toList());
+        assertFalse(candidates.called);
+        assertFalse(store.replaced);
+    }
+
+    @Test
     void expiredCacheRefreshesAndExcludesViewerLibraryTitles() {
         UUID userId = UUID.randomUUID();
         FakeStore store = new FakeStore();
@@ -63,6 +94,36 @@ class RecommendationServiceTest {
         assertTrue(candidates.called);
         assertTrue(store.replaced);
         assertEquals("Because you like Drama", store.writtenItems.getFirst().response().reason());
+    }
+
+    @Test
+    void refreshedBaselineCacheSuppressesRecentlyRejectedRecommendations() {
+        UUID userId = UUID.randomUUID();
+        FakeStore store = new FakeStore();
+        OffsetDateTime now = OffsetDateTime.now(FIXED_CLOCK);
+        store.tasteFingerprint = "taste:2";
+        store.followFingerprint = "follow:2";
+        store.run = Optional.of(new CachedRecommendationRun(now.minusHours(14), now.minusHours(1), "taste:2", "follow:2"));
+        store.tasteItems = List.of(new TasteItem(List.of("Drama"), "completed", 9.0, true));
+        store.recommendationEvents = List.of(new RecommendationEventSignal(
+                "not_interested",
+                new MediaKey("movie", 101L),
+                "personal",
+                1,
+                "because_genre",
+                now.minusMinutes(5)
+        ));
+        FakeCandidateProvider candidates = new FakeCandidateProvider(List.of(
+                candidate("movie", 101, "Rejected Drama", List.of("Drama"), 8.9, 900),
+                candidate("movie", 102, "Visible Drama", List.of("Drama"), 8.2, 600)
+        ));
+
+        RecommendationService service = new RecommendationService(store, candidates, new RecommendationScorer(), FIXED_CLOCK);
+
+        var response = service.browseRecommendations(userId);
+
+        assertEquals(List.of("Visible Drama"), response.recommendedForYou().stream().map(RecommendationItemResponse::title).toList());
+        assertEquals(List.of("Visible Drama"), store.writtenItems.stream().map(item -> item.response().title()).toList());
     }
 
     @Test
@@ -96,6 +157,52 @@ class RecommendationServiceTest {
         assertEquals("Watched by Goose Fan", response.peopleYouFollowWatched().getFirst().reason());
         assertEquals(1, response.peopleYouFollowWatched().getFirst().sourceCount());
         assertTrue(store.replaced);
+    }
+
+    @Test
+    void v2FeatureFlagUsesWarmLocalAndCollaborativePoolsWithoutTmdbFallback() {
+        UUID userId = UUID.randomUUID();
+        FakeStore store = new FakeStore();
+        store.tasteItems = List.of(new TasteItem(List.of("Drama"), "completed", 9.0, true));
+        store.viewerLibrary = Set.of(new MediaKey("movie", 10L));
+        List<CandidateItem> local = new ArrayList<>();
+        for (int i = 0; i < 19; i++) {
+            local.add(candidate("movie", 400 + i, "Local Drama " + i, List.of("Drama"), 7.8, 300));
+        }
+        store.localCandidates = local;
+        store.collaborativeCandidates = List.of(new CollaborativeCandidate(
+                candidate("movie", 901, "Similar Viewers Pick", List.of("Drama"), 7.4, 260),
+                0.95,
+                8
+        ));
+        ThrowingCandidateProvider tmdbFallback = new ThrowingCandidateProvider();
+        RecommendationScorer scorer = new RecommendationScorer();
+        HybridRecommendationEngine hybridEngine = new HybridRecommendationEngine(
+                store,
+                tmdbFallback,
+                scorer,
+                new RecommendationSignalBuilder(store, scorer),
+                new RecommendationRanker(),
+                new RecommendationDiversityReranker()
+        );
+        RecommendationService service = new RecommendationService(
+                store,
+                tmdbFallback,
+                scorer,
+                new BaselineRecommendationEngine(store, tmdbFallback, scorer),
+                hybridEngine,
+                true,
+                false,
+                FIXED_CLOCK
+        );
+
+        var response = service.browseRecommendations(userId);
+
+        RecommendationItemResponse first = response.recommendedForYou().getFirst();
+        assertEquals("Similar Viewers Pick", first.title());
+        assertEquals("because_similar_users", first.reasonCode());
+        assertTrue(first.sourceTypes().contains("collaborative"));
+        assertFalse(tmdbFallback.called);
     }
 
     private static RecommendationItemResponse item(String section, String mediaType, long tmdbId, String title, String reason) {
@@ -132,6 +239,10 @@ class RecommendationServiceTest {
         List<TasteItem> tasteItems = List.of();
         Set<MediaKey> viewerLibrary = Set.of();
         List<SocialCandidate> socialCandidates = List.of();
+        List<CandidateItem> localCandidates = List.of();
+        List<CollaborativeCandidate> collaborativeCandidates = List.of();
+        List<RecommendationEventSignal> recommendationEvents = List.of();
+        double globalAverageRating = 7.0;
         String tasteFingerprint = "taste";
         String followFingerprint = "follow";
         boolean replaced;
@@ -160,6 +271,45 @@ class RecommendationServiceTest {
         @Override
         public List<SocialCandidate> loadSocialCandidates(UUID userId) {
             return socialCandidates;
+        }
+
+        @Override
+        public List<CandidateItem> loadLocalCatalogCandidates(Set<MediaKey> excluded, int limit) {
+            return localCandidates.stream()
+                    .filter(candidate -> !excluded.contains(candidate.key()))
+                    .limit(limit)
+                    .toList();
+        }
+
+        @Override
+        public List<CollaborativeCandidate> loadCollaborativeCandidates(
+                List<MediaKey> seedKeys,
+                Set<MediaKey> excluded,
+                int limit
+        ) {
+            return collaborativeCandidates.stream()
+                    .filter(candidate -> !excluded.contains(candidate.item().key()))
+                    .limit(limit)
+                    .toList();
+        }
+
+        @Override
+        public List<RecommendationEventSignal> loadRecentRecommendationEvents(UUID userId, OffsetDateTime since) {
+            return recommendationEvents;
+        }
+
+        @Override
+        public double globalAverageRating() {
+            return globalAverageRating;
+        }
+
+        @Override
+        public boolean duplicateRecommendationEventExists(UUID userId, RecommendationFeedbackEvent event) {
+            return false;
+        }
+
+        @Override
+        public void saveRecommendationEvent(UUID userId, RecommendationFeedbackEvent event) {
         }
 
         @Override

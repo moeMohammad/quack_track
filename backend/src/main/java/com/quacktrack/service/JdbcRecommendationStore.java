@@ -7,6 +7,7 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -49,7 +50,13 @@ class JdbcRecommendationStore implements RecommendationStore {
     public List<RecommendationItemResponse> findItems(UUID userId, String section) {
         return jdbc.query("""
                 select media_type::text as media_type, tmdb_id, title, release_year, poster_path, backdrop_path,
-                       genre_names, rating_10, community_score_100, vote_count, reason, source_count
+                       genre_names, rating_10, community_score_100, vote_count, reason, source_count,
+                       metadata ->> 'reasonCode' as reason_code,
+                       coalesce(
+                         array(select jsonb_array_elements_text(metadata -> 'sourceTypes')),
+                         array[]::text[]
+                       ) as source_types,
+                       coalesce((metadata ->> 'exploration')::boolean, false) as exploration
                 from public.recommendation_cache_items
                 where user_id = ? and section = ?
                 order by rank asc
@@ -138,6 +145,172 @@ class JdbcRecommendationStore implements RecommendationStore {
     }
 
     @Override
+    public List<CandidateItem> loadLocalCatalogCandidates(Set<MediaKey> excluded, int limit) {
+        int fetchLimit = Math.max(limit * 4, limit);
+        return jdbc.query("""
+                select m.media_type::text as media_type,
+                       m.tmdb_id,
+                       m.title,
+                       m.release_year,
+                       m.poster_path,
+                       m.backdrop_path,
+                       coalesce(m.genres, array[]::text[]) as genre_names,
+                       m.rating_10,
+                       case when m.rating_10 is null then null else round(m.rating_10 * 10)::integer end as community_score_100,
+                       m.vote_count
+                from public.media m
+                where m.media_variant = 'main'::public.media_variant
+                  and coalesce(m.is_adult, false) = false
+                order by coalesce(m.vote_count, 0) desc,
+                         coalesce(m.rating_10, 0) desc,
+                         m.updated_at desc,
+                         m.id desc
+                limit ?
+                """, (rs, rowNum) -> candidateItem(rs), fetchLimit).stream()
+                .filter(candidate -> !excluded.contains(candidate.key()))
+                .limit(limit)
+                .toList();
+    }
+
+    @Override
+    public List<CollaborativeCandidate> loadCollaborativeCandidates(
+            List<MediaKey> seedKeys,
+            Set<MediaKey> excluded,
+            int limit
+    ) {
+        if (seedKeys.isEmpty() || limit <= 0) {
+            return List.of();
+        }
+        String valuesSql = String.join(", ", java.util.Collections.nCopies(seedKeys.size(), "(?::public.media_type, ?)"));
+        List<Object> args = new ArrayList<>();
+        seedKeys.forEach(key -> {
+            args.add(key.mediaType());
+            args.add(key.tmdbId());
+        });
+        args.add(Math.max(limit * 4, limit));
+        return jdbc.query("""
+                with seed(media_type, tmdb_id) as (values %s)
+                select m.media_type::text as media_type,
+                       m.tmdb_id,
+                       m.title,
+                       m.release_year,
+                       m.poster_path,
+                       m.backdrop_path,
+                       coalesce(m.genres, array[]::text[]) as genre_names,
+                       m.rating_10,
+                       case when m.rating_10 is null then null else round(m.rating_10 * 10)::integer end as community_score_100,
+                       m.vote_count,
+                       max(rin.similarity_score)::double precision as similarity_score,
+                       max(rin.co_user_count) as co_user_count
+                from seed s
+                join public.media seed_media
+                  on seed_media.media_type = s.media_type
+                 and seed_media.tmdb_id = s.tmdb_id
+                 and seed_media.media_variant = 'main'::public.media_variant
+                join public.recommendation_item_neighbors rin on rin.seed_media_id = seed_media.id
+                join public.media m on m.id = rin.candidate_media_id
+                where m.media_variant = 'main'::public.media_variant
+                  and coalesce(m.is_adult, false) = false
+                group by m.id, m.media_type, m.tmdb_id, m.title, m.release_year,
+                         m.poster_path, m.backdrop_path, m.genres, m.rating_10, m.vote_count
+                order by max(rin.similarity_score) desc,
+                         max(rin.co_user_count) desc,
+                         coalesce(m.vote_count, 0) desc
+                limit ?
+                """.formatted(valuesSql), (rs, rowNum) -> new CollaborativeCandidate(
+                candidateItem(rs),
+                nullableDouble(rs, "similarity_score") == null ? 0.0 : nullableDouble(rs, "similarity_score"),
+                nullableInteger(rs, "co_user_count") == null ? 0 : nullableInteger(rs, "co_user_count")
+        ), args.toArray()).stream()
+                .filter(candidate -> !excluded.contains(candidate.item().key()))
+                .limit(limit)
+                .toList();
+    }
+
+    @Override
+    public List<RecommendationEventSignal> loadRecentRecommendationEvents(UUID userId, OffsetDateTime since) {
+        return jdbc.query("""
+                select event_type,
+                       media_type::text as media_type,
+                       tmdb_id,
+                       section,
+                       rank,
+                       reason_code,
+                       created_at
+                from public.recommendation_events
+                where user_id = ?
+                  and created_at >= ?
+                order by created_at desc, id desc
+                limit 500
+                """, (rs, rowNum) -> new RecommendationEventSignal(
+                rs.getString("event_type"),
+                new MediaKey(rs.getString("media_type"), rs.getLong("tmdb_id")),
+                rs.getString("section"),
+                nullableInteger(rs, "rank"),
+                rs.getString("reason_code"),
+                offset(rs, "created_at")
+        ), userId, Timestamp.from(since.toInstant()));
+    }
+
+    @Override
+    public double globalAverageRating() {
+        Double average = jdbc.queryForObject("""
+                select coalesce(avg(rating_10), 7.0)::double precision
+                from public.media
+                where rating_10 is not null
+                  and media_variant = 'main'::public.media_variant
+                """, Double.class);
+        return average == null ? 7.0 : average;
+    }
+
+    @Override
+    public boolean duplicateRecommendationEventExists(UUID userId, RecommendationFeedbackEvent event) {
+        Boolean exists = jdbc.queryForObject("""
+                select exists (
+                  select 1
+                  from public.recommendation_events
+                  where user_id = ?
+                    and event_type = 'impression'
+                    and request_id = ?
+                    and media_type = ?::public.media_type
+                    and media_variant = ?::public.media_variant
+                    and tmdb_id = ?
+                    and rank = ?
+                )
+                """, Boolean.class,
+                userId,
+                event.requestId(),
+                event.mediaType(),
+                event.mediaVariant() == null ? "main" : event.mediaVariant(),
+                event.tmdbId(),
+                event.rank()
+        );
+        return Boolean.TRUE.equals(exists);
+    }
+
+    @Override
+    public void saveRecommendationEvent(UUID userId, RecommendationFeedbackEvent rawEvent) {
+        RecommendationFeedbackEvent event = RecommendationFeedbackService.normalize(rawEvent);
+        jdbc.update("""
+                insert into public.recommendation_events (
+                    user_id, event_type, media_type, media_variant, tmdb_id,
+                    section, rank, reason_code, request_id, metadata
+                )
+                values (?, ?, ?::public.media_type, ?::public.media_variant, ?, ?, ?, ?, ?, '{}'::jsonb)
+                """,
+                userId,
+                event.eventType(),
+                event.mediaType(),
+                event.mediaVariant(),
+                event.tmdbId(),
+                event.section(),
+                event.rank(),
+                event.reasonCode(),
+                event.requestId()
+        );
+    }
+
+    @Override
     public String tasteFingerprint(UUID userId) {
         return jdbc.queryForObject("""
                 select count(*)::text || ':' || coalesce(max(updated_at)::text, 'never')
@@ -188,7 +361,7 @@ class JdbcRecommendationStore implements RecommendationStore {
                         genre_names, rating_10, community_score_100, vote_count,
                         score, reason, source_count, metadata
                     )
-                    values (?, ?, ?, ?::public.media_type, ?, ?, ?, ?, ?, ?::text[], ?, ?, ?, ?, ?, ?, '{}'::jsonb)
+                    values (?, ?, ?, ?::public.media_type, ?, ?, ?, ?, ?, ?::text[], ?, ?, ?, ?, ?, ?, ?::jsonb)
                     """,
                     userId,
                     item.section(),
@@ -205,7 +378,8 @@ class JdbcRecommendationStore implements RecommendationStore {
                     response.voteCount(),
                     item.score(),
                     response.reason(),
-                    response.sourceCount()
+                    response.sourceCount(),
+                    metadataJson(item)
             );
         }
     }
@@ -224,7 +398,52 @@ class JdbcRecommendationStore implements RecommendationStore {
                 nullableInteger(rs, "community_score_100"),
                 nullableInteger(rs, "vote_count"),
                 rs.getString("reason"),
-                rs.getInt("source_count")
+                rs.getInt("source_count"),
+                rs.getString("reason_code"),
+                textArray(rs, "source_types"),
+                rs.getBoolean("exploration")
+        );
+    }
+
+    private String metadataJson(CacheRecommendationItem item) {
+        RecommendationItemResponse response = item.response();
+        if (response.reasonCode() == null && response.sourceTypes().isEmpty() && !response.exploration()) {
+            return "{}";
+        }
+        String sourceTypes = response.sourceTypes().stream()
+                .map(this::jsonString)
+                .collect(java.util.stream.Collectors.joining(","));
+        return """
+                {"reasonCode":%s,"sourceTypes":[%s],"exploration":%s}
+                """.formatted(
+                response.reasonCode() == null ? "null" : jsonString(response.reasonCode()),
+                sourceTypes,
+                response.exploration()
+        ).strip();
+    }
+
+    private String jsonString(String value) {
+        return "\"" + value
+                .replace("\\", "\\\\")
+                .replace("\"", "\\\"")
+                .replace("\n", "\\n")
+                .replace("\r", "\\r")
+                .replace("\t", "\\t")
+                + "\"";
+    }
+
+    private CandidateItem candidateItem(ResultSet rs) throws SQLException {
+        return new CandidateItem(
+                rs.getString("media_type"),
+                rs.getLong("tmdb_id"),
+                rs.getString("title"),
+                nullableInteger(rs, "release_year"),
+                rs.getString("poster_path"),
+                rs.getString("backdrop_path"),
+                textArray(rs, "genre_names"),
+                nullableDouble(rs, "rating_10"),
+                nullableInteger(rs, "community_score_100"),
+                nullableInteger(rs, "vote_count")
         );
     }
 
