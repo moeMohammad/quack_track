@@ -30,7 +30,7 @@ import (
 )
 
 func main() {
-	cfg, err := config.Load(".env", "backend/.env", "../backend/.env")
+	cfg, err := config.Load(defaultConfigPaths()...)
 	if err != nil {
 		log.Fatalf("load config: %v", err)
 	}
@@ -177,6 +177,10 @@ func main() {
 	if err := server.Shutdown(shutdownCtx); err != nil {
 		log.Printf("shutdown: %v", err)
 	}
+}
+
+func defaultConfigPaths() []string {
+	return []string{".env", "backend-go/.env", "../backend-go/.env"}
 }
 
 type seoProfileProvider struct {
