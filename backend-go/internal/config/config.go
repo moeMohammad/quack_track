@@ -80,7 +80,7 @@ func Load(paths ...string) (Config, error) {
 	for _, item := range os.Environ() {
 		key, value, ok := strings.Cut(item, "=")
 		if ok {
-			values[key] = value
+			values[key] = strings.TrimSpace(value)
 		}
 	}
 

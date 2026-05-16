@@ -78,6 +78,23 @@ func TestLoadReadsCloudRunPortAndTMDBAPIKeyFallback(t *testing.T) {
 	}
 }
 
+func TestLoadTrimsEnvironmentValues(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgresql://postgres:secret@db.example.supabase.co:5432/postgres?sslmode=require\n")
+	t.Setenv("TMDB_READ_ACCESS_TOKEN", " tmdb-token\n")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load returned error: %v", err)
+	}
+
+	if cfg.DatabaseURL != "postgresql://postgres:secret@db.example.supabase.co:5432/postgres?sslmode=require" {
+		t.Fatalf("DatabaseURL = %q, want trimmed value", cfg.DatabaseURL)
+	}
+	if cfg.TMDBReadAccessToken != "tmdb-token" {
+		t.Fatalf("TMDBReadAccessToken = %q, want trimmed value", cfg.TMDBReadAccessToken)
+	}
+}
+
 func TestLoadReadsCSRFEnabled(t *testing.T) {
 	path := filepath.Join(t.TempDir(), ".env")
 	if err := os.WriteFile(path, []byte("APP_CSRF_ENABLED=false\n"), 0o600); err != nil {
