@@ -1,7 +1,7 @@
 steps:
   - name: gcr.io/cloud-builders/docker
     args:
-      - -c
+      - '-c'
       - >-
         docker pull $_AR_HOSTNAME/$_AR_PROJECT_ID/$_AR_REPOSITORY/$REPO_NAME/$_SERVICE_NAME:latest || true
     id: Pull-Cache
@@ -34,7 +34,7 @@ steps:
         $_AR_HOSTNAME/$_AR_PROJECT_ID/$_AR_REPOSITORY/$REPO_NAME/$_SERVICE_NAME:latest
     id: Push-Latest
   # The Cloud Run service account needs roles/secretmanager.secretAccessor
-  # for the Secret Manager values wired through --set-secrets below.
+  # for the Secret Manager values wired through --update-secrets below.
   - name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
     args:
       - run
@@ -45,9 +45,9 @@ steps:
         --image=$_AR_HOSTNAME/$_AR_PROJECT_ID/$_AR_REPOSITORY/$REPO_NAME/$_SERVICE_NAME:$COMMIT_SHA
       - >-
         --labels=managed-by=gcp-cloud-build-deploy-cloud-run,commit-sha=$COMMIT_SHA,gcb-build-id=$BUILD_ID,gcb-trigger-id=$_TRIGGER_ID
-      - '--set-env-vars=GOMEMLIMIT=230MiB'
+      - '--update-env-vars=GOMEMLIMIT=230MiB'
       - >-
-        --set-secrets=TMDB_API_KEY=tmdb-api-key:latest,JWT_SIGNING_KEY=jwt-signing-key:latest,DATABASE_URL=supabase-db-url:latest
+        --update-secrets=DATABASE_URL=supabase-db-url:latest,TMDB_READ_ACCESS_TOKEN=tmdb-api-key:latest,APP_AUTH_PASSWORD_PEPPER=app-auth-password-pepper:latest,RESEND_API_KEY=resend-api-key:latest,PROFILE_MEDIA_R2_ACCESS_KEY_ID=profile-media-r2-access-key-id:latest,PROFILE_MEDIA_R2_SECRET_ACCESS_KEY=profile-media-r2-secret-access-key:latest
       - '--region=$_DEPLOY_REGION'
       - '--quiet'
     id: Deploy
