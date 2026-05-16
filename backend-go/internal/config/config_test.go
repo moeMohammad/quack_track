@@ -1,6 +1,7 @@
 package config
 
 import (
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -92,6 +93,27 @@ func TestLoadTrimsEnvironmentValues(t *testing.T) {
 	}
 	if cfg.TMDBReadAccessToken != "tmdb-token" {
 		t.Fatalf("TMDBReadAccessToken = %q, want trimmed value", cfg.TMDBReadAccessToken)
+	}
+}
+
+func TestLoadNormalizesDirectDatabaseURLUserinfo(t *testing.T) {
+	rawPassword := "pa@ss%word"
+	t.Setenv("DATABASE_URL", "postgresql://postgres:"+rawPassword+"@db.exdchcgyvzyqvlskriri.supabase.co:5432/postgres?sslmode=require")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load returned error: %v", err)
+	}
+
+	parsed, err := url.Parse(cfg.DatabaseURL)
+	if err != nil {
+		t.Fatalf("normalized DatabaseURL did not parse: %v", err)
+	}
+	if parsed.Host != "db.exdchcgyvzyqvlskriri.supabase.co:5432" {
+		t.Fatalf("DatabaseURL host = %q, want Supabase direct host", parsed.Host)
+	}
+	if gotPassword, ok := parsed.User.Password(); !ok || gotPassword != rawPassword {
+		t.Fatalf("DatabaseURL password = %q/%v, want original raw password", gotPassword, ok)
 	}
 }
 
