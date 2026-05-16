@@ -84,7 +84,7 @@ func Load(paths ...string) (Config, error) {
 		}
 	}
 
-	databaseURL := values["DATABASE_URL"]
+	databaseURL := normalizeDatabaseURL(values["DATABASE_URL"])
 	if databaseURL == "" && values["SPRING_DATASOURCE_URL"] != "" {
 		var err error
 		databaseURL, err = PostgresURLFromSpring(
@@ -164,6 +164,38 @@ func PostgresURLFromSpring(jdbcURL string, username string, password string) (st
 		parsed.User = url.UserPassword(username, password)
 	}
 	return parsed.String(), nil
+}
+
+func normalizeDatabaseURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	scheme, rest, ok := strings.Cut(raw, "://")
+	if !ok || (scheme != "postgres" && scheme != "postgresql") {
+		return raw
+	}
+	at := strings.LastIndex(rest, "@")
+	if at < 0 {
+		return raw
+	}
+	userInfo := rest[:at]
+	hostAndPath := rest[at+1:]
+	username, password, hasPassword := strings.Cut(userInfo, ":")
+	if username == "" || hostAndPath == "" {
+		return raw
+	}
+	username = unescapeURLUserComponent(username)
+	if !hasPassword {
+		return scheme + "://" + url.User(username).String() + "@" + hostAndPath
+	}
+	password = unescapeURLUserComponent(password)
+	return scheme + "://" + url.UserPassword(username, password).String() + "@" + hostAndPath
+}
+
+func unescapeURLUserComponent(value string) string {
+	decoded, err := url.PathUnescape(value)
+	if err != nil {
+		return value
+	}
+	return decoded
 }
 
 func parseProperties(contents []byte) map[string]string {
