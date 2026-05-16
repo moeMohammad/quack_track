@@ -46,8 +46,9 @@ steps:
       - >-
         --labels=managed-by=gcp-cloud-build-deploy-cloud-run,commit-sha=$COMMIT_SHA,gcb-build-id=$BUILD_ID,gcb-trigger-id=$_TRIGGER_ID
       - '--update-env-vars=GOMEMLIMIT=230MiB'
+      - '--remove-secrets=DATABASE_URL,TMDB_API_KEY'
       - >-
-        --update-secrets=DATABASE_URL=supabase-db-url:latest,TMDB_READ_ACCESS_TOKEN=tmdb-api-key:latest,APP_AUTH_PASSWORD_PEPPER=app-auth-password-pepper:latest,RESEND_API_KEY=resend-api-key:latest,PROFILE_MEDIA_R2_ACCESS_KEY_ID=profile-media-r2-access-key-id:latest,PROFILE_MEDIA_R2_SECRET_ACCESS_KEY=profile-media-r2-secret-access-key:latest
+        --update-secrets=SPRING_DATASOURCE_URL=supabase-jdbc-url:latest,SPRING_DATASOURCE_USERNAME=supabase-db-username:latest,SPRING_DATASOURCE_PASSWORD=supabase-db-password:latest,TMDB_READ_ACCESS_TOKEN=tmdb-api-key:latest,APP_AUTH_PASSWORD_PEPPER=app-auth-password-pepper:latest,RESEND_API_KEY=resend-api-key:latest,PROFILE_MEDIA_R2_ACCESS_KEY_ID=profile-media-r2-access-key-id:latest,PROFILE_MEDIA_R2_SECRET_ACCESS_KEY=profile-media-r2-secret-access-key:latest
       - '--region=$_DEPLOY_REGION'
       - '--quiet'
     id: Deploy
