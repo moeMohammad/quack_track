@@ -1,0 +1,134 @@
+package catalog
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type TMDBClientConfig struct {
+	BaseURL         string
+	ReadAccessToken string
+	Language        string
+}
+
+type TMDBClient struct {
+	config TMDBClientConfig
+	client *http.Client
+}
+
+func NewTMDBClient(config TMDBClientConfig, client *http.Client) *TMDBClient {
+	if config.BaseURL == "" {
+		config.BaseURL = "https://api.themoviedb.org/3"
+	}
+	if config.Language == "" {
+		config.Language = "en-US"
+	}
+	if client == nil {
+		client = &http.Client{Timeout: 10 * time.Second}
+	}
+	config.BaseURL = strings.TrimRight(config.BaseURL, "/")
+	return &TMDBClient{config: config, client: client}
+}
+
+func (c *TMDBClient) SearchMulti(ctx context.Context, query string, page int) (json.RawMessage, error) {
+	values := c.baseParams(page)
+	values.Set("query", query)
+	return c.get(ctx, "/search/multi", values)
+}
+
+func (c *TMDBClient) Trending(ctx context.Context, mediaType string, window string, page int) (json.RawMessage, error) {
+	return c.get(ctx, "/trending/"+mediaType+"/"+window, c.baseParams(page))
+}
+
+func (c *TMDBClient) Discover(ctx context.Context, mediaType string, sort string, genre *int, year *int, page int) (json.RawMessage, error) {
+	values := c.baseParams(page)
+	if sort == "" {
+		sort = "popularity.desc"
+	}
+	values.Set("sort_by", sort)
+	if genre != nil {
+		values.Set("with_genres", strconv.Itoa(*genre))
+	}
+	if year != nil {
+		key := "first_air_date_year"
+		if mediaType == "movie" {
+			key = "primary_release_year"
+		}
+		values.Set(key, strconv.Itoa(*year))
+	}
+	return c.get(ctx, "/discover/"+mediaType, values)
+}
+
+func (c *TMDBClient) Genres(ctx context.Context, mediaType string) (json.RawMessage, error) {
+	return c.get(ctx, "/genre/"+mediaType+"/list", c.baseParams(0))
+}
+
+func (c *TMDBClient) MediaDetail(ctx context.Context, mediaType string, tmdbID int) (json.RawMessage, error) {
+	values := c.baseParams(0)
+	if mediaType == "movie" {
+		values.Set("append_to_response", "credits,keywords,release_dates")
+		return c.get(ctx, "/movie/"+strconv.Itoa(tmdbID), values)
+	}
+	values.Set("append_to_response", "credits,keywords,content_ratings")
+	return c.get(ctx, "/tv/"+strconv.Itoa(tmdbID), values)
+}
+
+func (c *TMDBClient) CollectionDetail(ctx context.Context, collectionID int) (json.RawMessage, error) {
+	return c.get(ctx, "/collection/"+strconv.Itoa(collectionID), c.baseParams(0))
+}
+
+func (c *TMDBClient) SeasonDetail(ctx context.Context, tmdbID int, seasonNumber int) (json.RawMessage, error) {
+	return c.get(ctx, "/tv/"+strconv.Itoa(tmdbID)+"/season/"+strconv.Itoa(seasonNumber), c.baseParams(0))
+}
+
+func (c *TMDBClient) PersonDetail(ctx context.Context, personID int) (json.RawMessage, error) {
+	values := c.baseParams(0)
+	values.Set("append_to_response", "combined_credits")
+	return c.get(ctx, "/person/"+strconv.Itoa(personID), values)
+}
+
+func (c *TMDBClient) get(ctx context.Context, path string, values url.Values) (json.RawMessage, error) {
+	if c.config.ReadAccessToken == "" {
+		return nil, fmt.Errorf("TMDB read access token is not configured")
+	}
+	requestURL := c.config.BaseURL + path
+	if encoded := values.Encode(); encoded != "" {
+		requestURL += "?" + encoded
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("Authorization", "Bearer "+c.config.ReadAccessToken)
+	request.Header.Set("Accept", "application/json")
+
+	response, err := c.client.Do(request)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		return nil, err
+	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return nil, fmt.Errorf("TMDB request failed: %s", response.Status)
+	}
+	return json.RawMessage(body), nil
+}
+
+func (c *TMDBClient) baseParams(page int) url.Values {
+	values := url.Values{}
+	values.Set("language", c.config.Language)
+	if page > 0 {
+		values.Set("page", strconv.Itoa(page))
+	}
+	return values
+}

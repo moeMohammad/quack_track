@@ -1,0 +1,853 @@
+package catalog
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"math"
+	"strconv"
+	"time"
+)
+
+type Gateway interface {
+	SearchMulti(context.Context, string, int) (json.RawMessage, error)
+	Trending(context.Context, string, string, int) (json.RawMessage, error)
+	Discover(context.Context, string, string, *int, *int, int) (json.RawMessage, error)
+	Genres(context.Context, string) (json.RawMessage, error)
+	MediaDetail(context.Context, string, int) (json.RawMessage, error)
+	CollectionDetail(context.Context, int) (json.RawMessage, error)
+	SeasonDetail(context.Context, int, int) (json.RawMessage, error)
+	PersonDetail(context.Context, int) (json.RawMessage, error)
+}
+
+type Service struct {
+	gateway Gateway
+}
+
+func NewService(gateway Gateway) *Service {
+	return &Service{gateway: gateway}
+}
+
+func (s *Service) SearchMulti(ctx context.Context, query string, page int) (PagedResponse[SearchResult], error) {
+	payload, err := s.gateway.SearchMulti(ctx, query, page)
+	if err != nil {
+		return PagedResponse[SearchResult]{}, err
+	}
+	var root tmdbPage[tmdbSearchItem]
+	if err := json.Unmarshal(payload, &root); err != nil {
+		return PagedResponse[SearchResult]{}, err
+	}
+
+	results := make([]SearchResult, 0, len(root.Results))
+	for _, item := range root.Results {
+		switch item.MediaType {
+		case "person":
+			results = append(results, SearchResult{
+				ResultType:         "person",
+				ID:                 item.ID,
+				Title:              item.Name,
+				ProfilePath:        stringPointer(item.ProfilePath),
+				KnownForDepartment: stringPointer(item.KnownForDepartment),
+			})
+		case "movie", "tv":
+			results = append(results, SearchResult{
+				ResultType:        "media",
+				ID:                item.ID,
+				MediaType:         stringPointer(item.MediaType),
+				Title:             mediaTitle(item),
+				ReleaseYear:       releaseYear(item),
+				PosterPath:        stringPointer(item.PosterPath),
+				Rating10:          item.VoteAverage,
+				CommunityScore100: communityScore100(item.VoteAverage),
+				VoteCount:         item.VoteCount,
+			})
+		}
+	}
+	return pageOf(root.Page, root.TotalResults, root.TotalPages, results), nil
+}
+
+func (s *Service) Trending(ctx context.Context, mediaType string, window string, page int) (PagedResponse[MediaSummary], error) {
+	if err := validateMediaType(mediaType); err != nil {
+		return PagedResponse[MediaSummary]{}, err
+	}
+	payload, err := s.gateway.Trending(ctx, mediaType, window, page)
+	if err != nil {
+		return PagedResponse[MediaSummary]{}, err
+	}
+	return s.mapMediaPage(ctx, payload, mediaType)
+}
+
+func (s *Service) Discover(ctx context.Context, mediaType string, sort string, genre *int, year *int, page int) (PagedResponse[MediaSummary], error) {
+	if err := validateMediaType(mediaType); err != nil {
+		return PagedResponse[MediaSummary]{}, err
+	}
+	payload, err := s.gateway.Discover(ctx, mediaType, sort, genre, year, page)
+	if err != nil {
+		return PagedResponse[MediaSummary]{}, err
+	}
+	return s.mapMediaPage(ctx, payload, mediaType)
+}
+
+func (s *Service) GenreID(ctx context.Context, mediaType string, genreName string) (int, bool, error) {
+	if err := validateMediaType(mediaType); err != nil {
+		return 0, false, err
+	}
+	genres, err := s.genreMap(ctx, mediaType)
+	if err != nil {
+		return 0, false, err
+	}
+	for id, name := range genres {
+		if name == genreName {
+			return id, true, nil
+		}
+	}
+	return 0, false, nil
+}
+
+func (s *Service) MediaDetail(ctx context.Context, mediaType string, tmdbID int) (MediaDetail, error) {
+	if err := validateMediaType(mediaType); err != nil {
+		return MediaDetail{}, err
+	}
+	payload, err := s.gateway.MediaDetail(ctx, mediaType, tmdbID)
+	if err != nil {
+		return MediaDetail{}, err
+	}
+	var root tmdbMediaDetail
+	if err := json.Unmarshal(payload, &root); err != nil {
+		return MediaDetail{}, err
+	}
+	detail := mapMediaDetail(root, mediaType)
+	if mediaType == "movie" {
+		detail.NextMovie = s.nextLaterMovie(ctx, root)
+	}
+	return detail, nil
+}
+
+func (s *Service) SpecialsDetail(ctx context.Context, tmdbID int) (MediaDetail, error) {
+	payload, err := s.gateway.MediaDetail(ctx, "tv", tmdbID)
+	if err != nil {
+		return MediaDetail{}, err
+	}
+	var root tmdbMediaDetail
+	if err := json.Unmarshal(payload, &root); err != nil {
+		return MediaDetail{}, err
+	}
+	special := specialSeason(root.Seasons)
+	if special == nil {
+		return MediaDetail{}, fmt.Errorf("specials not found")
+	}
+	parentTitle := mediaDetailTitle(root, "tv")
+	title := parentTitle + ": Specials"
+	posterPath := special.PosterPath
+	if posterPath == nil {
+		posterPath = stringPointer(root.PosterPath)
+	}
+	rating := special.Rating10
+	if rating == nil {
+		rating = root.VoteAverage
+	}
+	return MediaDetail{
+		ID:                   root.ID,
+		MediaType:            "tv",
+		Title:                title,
+		OriginalTitle:        stringPointer(title),
+		Overview:             stringPointer(root.Overview),
+		Status:               stringPointer(root.Status),
+		ReleaseDate:          special.AirDate,
+		ReleaseYear:          yearFromPointerDate(special.AirDate),
+		Genres:               names(root.Genres),
+		Runtime:              intPointer(firstInt(root.EpisodeRunTime)),
+		SeasonCount:          intPointer(1),
+		EpisodeCount:         intPointer(special.EpisodeCount),
+		NetworkOrStudio:      stringPointer(firstName(root.Networks)),
+		Country:              stringPointer(firstString(root.OriginCountry)),
+		Certification:        stringPointer(tvCertification(root.ContentRatings.Results)),
+		PosterPath:           posterPath,
+		BackdropPath:         stringPointer(root.BackdropPath),
+		Rating10:             rating,
+		CommunityScore100:    communityScore100(rating),
+		VoteCount:            root.VoteCount,
+		CommunityRatingCount: 0,
+		Cast:                 mediaCast(root.Credits.Cast),
+		Tags:                 mediaTags(root.Keywords, "tv"),
+		Seasons:              []MediaSeason{*special},
+		MediaVariant:         "specials",
+		ParentTitle:          stringPointer(parentTitle),
+	}, nil
+}
+
+func (s *Service) SeasonEpisodes(ctx context.Context, mediaType string, tmdbID int, seasonNumber int) ([]SeasonEpisode, error) {
+	if mediaType != "tv" {
+		return nil, fmt.Errorf("episodes are only available for TV media")
+	}
+	root, err := s.seasonDetail(ctx, tmdbID, seasonNumber)
+	if err != nil {
+		return nil, err
+	}
+	episodes := make([]SeasonEpisode, 0, len(root.Episodes))
+	for _, item := range root.Episodes {
+		episodes = append(episodes, SeasonEpisode{
+			ID:            item.ID,
+			EpisodeNumber: item.EpisodeNumber,
+			Title:         item.Name,
+			AirDate:       stringPointer(item.AirDate),
+			Runtime:       intPointer(item.Runtime),
+			Rating10:      item.VoteAverage,
+			StillPath:     stringPointer(item.StillPath),
+			EpisodeType:   stringPointer(item.EpisodeType),
+		})
+	}
+	return episodes, nil
+}
+
+func (s *Service) SeasonEpisode(ctx context.Context, mediaType string, tmdbID int, seasonNumber int, episodeNumber int) (EpisodeDetail, error) {
+	if mediaType != "tv" {
+		return EpisodeDetail{}, fmt.Errorf("episodes are only available for TV media")
+	}
+	root, err := s.seasonDetail(ctx, tmdbID, seasonNumber)
+	if err != nil {
+		return EpisodeDetail{}, err
+	}
+	for _, item := range root.Episodes {
+		if item.EpisodeNumber == episodeNumber {
+			return EpisodeDetail{
+				ID:            item.ID,
+				SeasonNumber:  seasonNumber,
+				EpisodeNumber: item.EpisodeNumber,
+				Title:         item.Name,
+				Overview:      stringPointer(item.Overview),
+				AirDate:       stringPointer(item.AirDate),
+				Runtime:       intPointer(item.Runtime),
+				Rating10:      item.VoteAverage,
+				StillPath:     stringPointer(item.StillPath),
+				EpisodeType:   stringPointer(item.EpisodeType),
+			}, nil
+		}
+	}
+	return EpisodeDetail{}, fmt.Errorf("episode not found")
+}
+
+func (s *Service) PersonDetail(ctx context.Context, personID int) (PersonDetail, error) {
+	payload, err := s.gateway.PersonDetail(ctx, personID)
+	if err != nil {
+		return PersonDetail{}, err
+	}
+	var root tmdbPersonDetail
+	if err := json.Unmarshal(payload, &root); err != nil {
+		return PersonDetail{}, err
+	}
+	credits := make([]PersonCredit, 0, len(root.CombinedCredits.Cast))
+	for _, item := range root.CombinedCredits.Cast {
+		if item.MediaType != "movie" && item.MediaType != "tv" {
+			continue
+		}
+		credits = append(credits, PersonCredit{
+			ID:                item.ID,
+			MediaType:         item.MediaType,
+			Title:             mediaItemTitle(item, item.MediaType),
+			ReleaseYear:       mediaItemReleaseYear(item, item.MediaType),
+			PosterPath:        stringPointer(item.PosterPath),
+			Rating10:          item.VoteAverage,
+			CommunityScore100: communityScore100(item.VoteAverage),
+		})
+	}
+	return PersonDetail{
+		ID:                 root.ID,
+		Name:               root.Name,
+		ProfilePath:        stringPointer(root.ProfilePath),
+		KnownForDepartment: stringPointer(root.KnownForDepartment),
+		Biography:          stringPointer(root.Biography),
+		CombinedCredits:    credits,
+	}, nil
+}
+
+func (s *Service) seasonDetail(ctx context.Context, tmdbID int, seasonNumber int) (tmdbSeasonDetail, error) {
+	payload, err := s.gateway.SeasonDetail(ctx, tmdbID, seasonNumber)
+	if err != nil {
+		return tmdbSeasonDetail{}, err
+	}
+	var root tmdbSeasonDetail
+	if err := json.Unmarshal(payload, &root); err != nil {
+		return tmdbSeasonDetail{}, err
+	}
+	return root, nil
+}
+
+func (s *Service) mapMediaPage(ctx context.Context, payload json.RawMessage, defaultMediaType string) (PagedResponse[MediaSummary], error) {
+	var root tmdbPage[tmdbMediaItem]
+	if err := json.Unmarshal(payload, &root); err != nil {
+		return PagedResponse[MediaSummary]{}, err
+	}
+	genres, err := s.genreMap(ctx, defaultMediaType)
+	if err != nil {
+		return PagedResponse[MediaSummary]{}, err
+	}
+	results := make([]MediaSummary, 0, len(root.Results))
+	for _, item := range root.Results {
+		mediaType := item.MediaType
+		if mediaType == "" {
+			mediaType = defaultMediaType
+		}
+		results = append(results, mediaSummary(item, mediaType, genres))
+	}
+	return pageOf(root.Page, root.TotalResults, root.TotalPages, results), nil
+}
+
+func (s *Service) genreMap(ctx context.Context, mediaType string) (map[int]string, error) {
+	payload, err := s.gateway.Genres(ctx, mediaType)
+	if err != nil {
+		return nil, err
+	}
+	var root struct {
+		Genres []struct {
+			ID   int    `json:"id"`
+			Name string `json:"name"`
+		} `json:"genres"`
+	}
+	if len(payload) == 0 {
+		return map[int]string{}, nil
+	}
+	if err := json.Unmarshal(payload, &root); err != nil {
+		return nil, err
+	}
+	genres := make(map[int]string, len(root.Genres))
+	for _, genre := range root.Genres {
+		if genre.ID != 0 && genre.Name != "" {
+			genres[genre.ID] = genre.Name
+		}
+	}
+	return genres, nil
+}
+
+type tmdbPage[T any] struct {
+	Page         int   `json:"page"`
+	TotalPages   int   `json:"total_pages"`
+	TotalResults int64 `json:"total_results"`
+	Results      []T   `json:"results"`
+}
+
+type tmdbSearchItem struct {
+	ID                 int      `json:"id"`
+	MediaType          string   `json:"media_type"`
+	Title              string   `json:"title"`
+	Name               string   `json:"name"`
+	ReleaseDate        string   `json:"release_date"`
+	FirstAirDate       string   `json:"first_air_date"`
+	PosterPath         string   `json:"poster_path"`
+	ProfilePath        string   `json:"profile_path"`
+	VoteAverage        *float64 `json:"vote_average"`
+	VoteCount          *int     `json:"vote_count"`
+	KnownForDepartment string   `json:"known_for_department"`
+}
+
+type tmdbMediaItem struct {
+	ID           int      `json:"id"`
+	MediaType    string   `json:"media_type"`
+	Title        string   `json:"title"`
+	Name         string   `json:"name"`
+	ReleaseDate  string   `json:"release_date"`
+	FirstAirDate string   `json:"first_air_date"`
+	PosterPath   string   `json:"poster_path"`
+	BackdropPath string   `json:"backdrop_path"`
+	GenreIDs     []int    `json:"genre_ids"`
+	VoteAverage  *float64 `json:"vote_average"`
+	VoteCount    *int     `json:"vote_count"`
+}
+
+type tmdbMediaDetail struct {
+	ID                  int        `json:"id"`
+	Title               string     `json:"title"`
+	Name                string     `json:"name"`
+	OriginalTitle       string     `json:"original_title"`
+	OriginalName        string     `json:"original_name"`
+	Overview            string     `json:"overview"`
+	Status              string     `json:"status"`
+	ReleaseDate         string     `json:"release_date"`
+	FirstAirDate        string     `json:"first_air_date"`
+	Genres              []tmdbName `json:"genres"`
+	Runtime             int        `json:"runtime"`
+	EpisodeRunTime      []int      `json:"episode_run_time"`
+	NumberOfSeasons     int        `json:"number_of_seasons"`
+	NumberOfEpisodes    int        `json:"number_of_episodes"`
+	PosterPath          string     `json:"poster_path"`
+	BackdropPath        string     `json:"backdrop_path"`
+	VoteAverage         *float64   `json:"vote_average"`
+	VoteCount           *int       `json:"vote_count"`
+	ProductionCompanies []tmdbName `json:"production_companies"`
+	ProductionCountries []tmdbName `json:"production_countries"`
+	Networks            []tmdbName `json:"networks"`
+	OriginCountry       []string   `json:"origin_country"`
+	ReleaseDates        struct {
+		Results []tmdbMovieCertification `json:"results"`
+	} `json:"release_dates"`
+	ContentRatings struct {
+		Results []tmdbTVCertification `json:"results"`
+	} `json:"content_ratings"`
+	Credits struct {
+		Cast []tmdbCast `json:"cast"`
+	} `json:"credits"`
+	Keywords struct {
+		Keywords []tmdbName `json:"keywords"`
+		Results  []tmdbName `json:"results"`
+	} `json:"keywords"`
+	NextEpisodeToAir    *tmdbNextEpisode `json:"next_episode_to_air"`
+	Seasons             []tmdbSeason     `json:"seasons"`
+	BelongsToCollection struct {
+		ID int `json:"id"`
+	} `json:"belongs_to_collection"`
+}
+
+type tmdbNextEpisode struct {
+	SeasonNumber  int `json:"season_number"`
+	EpisodeNumber int `json:"episode_number"`
+}
+
+type tmdbName struct {
+	ID   int    `json:"id"`
+	Name string `json:"name"`
+}
+
+type tmdbCast struct {
+	ID          int    `json:"id"`
+	Name        string `json:"name"`
+	Character   string `json:"character"`
+	ProfilePath string `json:"profile_path"`
+}
+
+type tmdbSeason struct {
+	SeasonNumber int      `json:"season_number"`
+	Name         string   `json:"name"`
+	EpisodeCount int      `json:"episode_count"`
+	PosterPath   string   `json:"poster_path"`
+	VoteAverage  *float64 `json:"vote_average"`
+	AirDate      string   `json:"air_date"`
+}
+
+type tmdbMovieCertification struct {
+	Country     string `json:"iso_3166_1"`
+	ReleaseDate []struct {
+		Certification string `json:"certification"`
+	} `json:"release_dates"`
+}
+
+type tmdbTVCertification struct {
+	Country string `json:"iso_3166_1"`
+	Rating  string `json:"rating"`
+}
+
+type tmdbSeasonDetail struct {
+	ID           int           `json:"id"`
+	SeasonNumber int           `json:"season_number"`
+	Episodes     []tmdbEpisode `json:"episodes"`
+}
+
+type tmdbEpisode struct {
+	ID            int      `json:"id"`
+	EpisodeNumber int      `json:"episode_number"`
+	Name          string   `json:"name"`
+	Overview      string   `json:"overview"`
+	AirDate       string   `json:"air_date"`
+	Runtime       int      `json:"runtime"`
+	VoteAverage   *float64 `json:"vote_average"`
+	StillPath     string   `json:"still_path"`
+	EpisodeType   string   `json:"episode_type"`
+}
+
+type tmdbPersonDetail struct {
+	ID                 int    `json:"id"`
+	Name               string `json:"name"`
+	ProfilePath        string `json:"profile_path"`
+	KnownForDepartment string `json:"known_for_department"`
+	Biography          string `json:"biography"`
+	CombinedCredits    struct {
+		Cast []tmdbMediaItem `json:"cast"`
+	} `json:"combined_credits"`
+}
+
+type tmdbCollectionDetail struct {
+	ID    int             `json:"id"`
+	Name  string          `json:"name"`
+	Parts []tmdbMediaItem `json:"parts"`
+}
+
+func pageOf[T any](page int, totalElements int64, totalPages int, content []T) PagedResponse[T] {
+	return PagedResponse[T]{
+		Content:       content,
+		Page:          page,
+		Size:          len(content),
+		TotalElements: totalElements,
+		TotalPages:    totalPages,
+		Last:          page >= totalPages,
+	}
+}
+
+func mediaTitle(item tmdbSearchItem) string {
+	if item.MediaType == "movie" {
+		return item.Title
+	}
+	return item.Name
+}
+
+func mediaSummary(item tmdbMediaItem, mediaType string, genres map[int]string) MediaSummary {
+	return MediaSummary{
+		ID:                item.ID,
+		MediaType:         mediaType,
+		Title:             mediaItemTitle(item, mediaType),
+		ReleaseYear:       mediaItemReleaseYear(item, mediaType),
+		PosterPath:        stringPointer(item.PosterPath),
+		BackdropPath:      stringPointer(item.BackdropPath),
+		GenreNames:        genreNames(item.GenreIDs, genres),
+		Rating10:          item.VoteAverage,
+		CommunityScore100: communityScore100(item.VoteAverage),
+		VoteCount:         item.VoteCount,
+		MediaVariant:      "main",
+	}
+}
+
+func mapMediaDetail(root tmdbMediaDetail, mediaType string) MediaDetail {
+	releaseDate := root.ReleaseDate
+	originalTitle := root.OriginalTitle
+	runtime := root.Runtime
+	seasonCount := 0
+	episodeCount := 1
+	networkOrStudio := firstName(root.ProductionCompanies)
+	country := firstName(root.ProductionCountries)
+	certification := movieCertification(root.ReleaseDates.Results)
+	if mediaType == "tv" {
+		releaseDate = root.FirstAirDate
+		originalTitle = root.OriginalName
+		runtime = firstInt(root.EpisodeRunTime)
+		seasonCount = root.NumberOfSeasons
+		episodeCount = root.NumberOfEpisodes
+		networkOrStudio = firstName(root.Networks)
+		country = firstString(root.OriginCountry)
+		certification = tvCertification(root.ContentRatings.Results)
+	}
+	return MediaDetail{
+		ID:                   root.ID,
+		MediaType:            mediaType,
+		Title:                mediaDetailTitle(root, mediaType),
+		OriginalTitle:        stringPointer(originalTitle),
+		Overview:             stringPointer(root.Overview),
+		Status:               stringPointer(root.Status),
+		ReleaseDate:          stringPointer(releaseDate),
+		ReleaseYear:          yearFromDate(releaseDate),
+		Genres:               names(root.Genres),
+		Runtime:              intPointer(runtime),
+		SeasonCount:          intPointer(seasonCount),
+		EpisodeCount:         intPointer(episodeCount),
+		NetworkOrStudio:      stringPointer(networkOrStudio),
+		Country:              stringPointer(country),
+		Certification:        stringPointer(certification),
+		PosterPath:           stringPointer(root.PosterPath),
+		BackdropPath:         stringPointer(root.BackdropPath),
+		Rating10:             root.VoteAverage,
+		CommunityScore100:    communityScore100(root.VoteAverage),
+		VoteCount:            root.VoteCount,
+		CommunityRatingCount: 0,
+		Cast:                 mediaCast(root.Credits.Cast),
+		Tags:                 mediaTags(root.Keywords, mediaType),
+		Seasons:              mediaSeasons(root.Seasons, false),
+		MediaVariant:         "main",
+		Specials:             specialSeason(root.Seasons),
+		NextEpisodeToAir:     nextEpisodeToAir(root.NextEpisodeToAir),
+	}
+}
+
+func nextEpisodeToAir(next *tmdbNextEpisode) *NextEpisodeToAir {
+	if next == nil || next.SeasonNumber <= 0 || next.EpisodeNumber <= 0 {
+		return nil
+	}
+	return &NextEpisodeToAir{SeasonNumber: next.SeasonNumber, EpisodeNumber: next.EpisodeNumber}
+}
+
+func (s *Service) nextLaterMovie(ctx context.Context, movie tmdbMediaDetail) *MediaSummary {
+	currentReleaseDate := parseDate(movie.ReleaseDate)
+	if movie.ID == 0 || movie.BelongsToCollection.ID == 0 || currentReleaseDate == nil {
+		return nil
+	}
+	payload, err := s.gateway.CollectionDetail(ctx, movie.BelongsToCollection.ID)
+	if err != nil {
+		return nil
+	}
+	var collection tmdbCollectionDetail
+	if err := json.Unmarshal(payload, &collection); err != nil {
+		return nil
+	}
+	var next *tmdbMediaItem
+	var nextDate *time.Time
+	for index := range collection.Parts {
+		part := &collection.Parts[index]
+		if part.ID == 0 || part.ID == movie.ID {
+			continue
+		}
+		partDate := parseDate(part.ReleaseDate)
+		if partDate == nil || !partDate.After(*currentReleaseDate) {
+			continue
+		}
+		if nextDate == nil || partDate.Before(*nextDate) {
+			next = part
+			nextDate = partDate
+		}
+	}
+	if next == nil {
+		return nil
+	}
+	summary := mediaSummary(*next, "movie", map[int]string{})
+	return &summary
+}
+
+func mediaDetailTitle(root tmdbMediaDetail, mediaType string) string {
+	if mediaType == "movie" {
+		return root.Title
+	}
+	return root.Name
+}
+
+func names(items []tmdbName) []string {
+	if len(items) == 0 {
+		return []string{}
+	}
+	values := make([]string, 0, len(items))
+	for _, item := range items {
+		if item.Name != "" {
+			values = append(values, item.Name)
+		}
+	}
+	return values
+}
+
+func mediaCast(items []tmdbCast) []MediaCast {
+	if len(items) == 0 {
+		return []MediaCast{}
+	}
+	cast := make([]MediaCast, 0, min(len(items), 12))
+	for index, item := range items {
+		if index == 12 {
+			break
+		}
+		cast = append(cast, MediaCast{
+			ID:          item.ID,
+			Name:        item.Name,
+			Character:   stringPointer(item.Character),
+			ProfilePath: stringPointer(item.ProfilePath),
+		})
+	}
+	return cast
+}
+
+func mediaTags(keywords struct {
+	Keywords []tmdbName `json:"keywords"`
+	Results  []tmdbName `json:"results"`
+}, mediaType string) []string {
+	if mediaType == "movie" {
+		return names(keywords.Keywords)
+	}
+	return names(keywords.Results)
+}
+
+func mediaSeasons(items []tmdbSeason, includeSpecials bool) []MediaSeason {
+	if len(items) == 0 {
+		return []MediaSeason{}
+	}
+	seasons := make([]MediaSeason, 0, len(items))
+	for _, item := range items {
+		if item.SeasonNumber < 0 || (!includeSpecials && item.SeasonNumber == 0) {
+			continue
+		}
+		seasons = append(seasons, mediaSeason(item))
+	}
+	return seasons
+}
+
+func specialSeason(items []tmdbSeason) *MediaSeason {
+	for _, item := range items {
+		if item.SeasonNumber == 0 {
+			season := mediaSeason(item)
+			return &season
+		}
+	}
+	return nil
+}
+
+func mediaSeason(item tmdbSeason) MediaSeason {
+	return MediaSeason{
+		SeasonNumber:         item.SeasonNumber,
+		Name:                 item.Name,
+		EpisodeCount:         item.EpisodeCount,
+		PosterPath:           stringPointer(item.PosterPath),
+		Rating10:             seasonRating10(item.VoteAverage),
+		CommunityRatingCount: 0,
+		AirDate:              stringPointer(item.AirDate),
+	}
+}
+
+func movieCertification(items []tmdbMovieCertification) string {
+	if value := firstMovieCertification(items, "US"); value != "" {
+		return value
+	}
+	for _, item := range items {
+		for _, releaseDate := range item.ReleaseDate {
+			if releaseDate.Certification != "" {
+				return releaseDate.Certification
+			}
+		}
+	}
+	return ""
+}
+
+func firstMovieCertification(items []tmdbMovieCertification, country string) string {
+	for _, item := range items {
+		if item.Country != country {
+			continue
+		}
+		for _, releaseDate := range item.ReleaseDate {
+			if releaseDate.Certification != "" {
+				return releaseDate.Certification
+			}
+		}
+	}
+	return ""
+}
+
+func tvCertification(items []tmdbTVCertification) string {
+	if value := firstTVCertification(items, "US"); value != "" {
+		return value
+	}
+	for _, item := range items {
+		if item.Rating != "" {
+			return item.Rating
+		}
+	}
+	return ""
+}
+
+func firstTVCertification(items []tmdbTVCertification, country string) string {
+	for _, item := range items {
+		if item.Country == country && item.Rating != "" {
+			return item.Rating
+		}
+	}
+	return ""
+}
+
+func firstName(items []tmdbName) string {
+	for _, item := range items {
+		if item.Name != "" {
+			return item.Name
+		}
+	}
+	return ""
+}
+
+func firstString(items []string) string {
+	if len(items) == 0 {
+		return ""
+	}
+	return items[0]
+}
+
+func firstInt(items []int) int {
+	if len(items) == 0 {
+		return 0
+	}
+	return items[0]
+}
+
+func mediaItemTitle(item tmdbMediaItem, mediaType string) string {
+	if mediaType == "movie" {
+		return item.Title
+	}
+	return item.Name
+}
+
+func mediaItemReleaseYear(item tmdbMediaItem, mediaType string) *int {
+	date := item.ReleaseDate
+	if mediaType == "tv" {
+		date = item.FirstAirDate
+	}
+	return yearFromDate(date)
+}
+
+func parseDate(value string) *time.Time {
+	if value == "" {
+		return nil
+	}
+	parsed, err := time.Parse(time.DateOnly, value)
+	if err != nil {
+		return nil
+	}
+	return &parsed
+}
+
+func releaseYear(item tmdbSearchItem) *int {
+	date := item.ReleaseDate
+	if item.MediaType == "tv" {
+		date = item.FirstAirDate
+	}
+	return yearFromDate(date)
+}
+
+func yearFromDate(date string) *int {
+	if len(date) < 4 {
+		return nil
+	}
+	year, err := strconv.Atoi(date[:4])
+	if err != nil {
+		return nil
+	}
+	return &year
+}
+
+func yearFromPointerDate(date *string) *int {
+	if date == nil {
+		return nil
+	}
+	return yearFromDate(*date)
+}
+
+func genreNames(ids []int, genres map[int]string) []string {
+	if len(ids) == 0 {
+		return []string{}
+	}
+	names := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if name := genres[id]; name != "" {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+func validateMediaType(mediaType string) error {
+	if mediaType != "movie" && mediaType != "tv" {
+		return fmt.Errorf("unsupported mediaType: %s", mediaType)
+	}
+	return nil
+}
+
+func communityScore100(rating *float64) *int {
+	if rating == nil {
+		return nil
+	}
+	score := int(math.Round(*rating * 10))
+	return &score
+}
+
+func seasonRating10(rating *float64) *float64 {
+	if rating == nil || *rating <= 0 {
+		return nil
+	}
+	return rating
+}
+
+func intPointer(value int) *int {
+	return &value
+}
+
+func stringPointer(value string) *string {
+	if value == "" {
+		return nil
+	}
+	return &value
+}
