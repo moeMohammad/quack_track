@@ -105,8 +105,7 @@ describe('legal pages and account controls', () => {
 
     await user.type(await screen.findByLabelText('Email'), 'duck@example.com');
     await user.type(screen.getByLabelText(/Username/), 'Duck Fan');
-    await user.type(screen.getByLabelText(/^Password/), 'Password123!');
-    await user.type(screen.getByLabelText('Confirm Password'), 'Password123!');
+    await user.type(screen.getByLabelText(/Password/), 'Password123!');
     await user.click(within(form).getByRole('button', { name: 'Sign up' }));
 
     expect(fetchMock.mock.calls.some(([input]) => requestUrl(input).pathname === '/api/auth/register')).toBe(false);
@@ -128,26 +127,6 @@ describe('legal pages and account controls', () => {
         acceptedTerms: true,
       });
     });
-  });
-
-  test('signup validates password confirmation client-side', async () => {
-    const user = userEvent.setup();
-    mockApi();
-
-    renderAt('/signup');
-
-    const form = await screen.findByRole('form', { name: 'Create account' });
-
-    await user.type(await screen.findByLabelText('Email'), 'duck@example.com');
-    await user.type(screen.getByLabelText(/Username/), 'Duck Fan');
-    await user.type(screen.getByLabelText(/^Password/), 'Password123!');
-    await user.type(screen.getByLabelText('Confirm Password'), 'Different123!');
-    await user.click(screen.getByLabelText('I confirm I am at least 16 years old.'));
-    await user.click(screen.getByLabelText(/I agree to the Terms of Service/));
-    await user.click(within(form).getByRole('button', { name: 'Sign up' }));
-
-    expect(await screen.findByText('Passwords do not match.')).toBeInTheDocument();
-    expect(fetchMock.mock.calls.some(([input]) => requestUrl(input).pathname === '/api/auth/register')).toBe(false);
   });
 
   test('account settings requires a password before deleting the account', async () => {

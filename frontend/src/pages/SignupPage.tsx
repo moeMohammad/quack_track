@@ -3,19 +3,11 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useRegister } from '../auth/queryHooks';
 import { PasswordInput } from '../components/PasswordInput';
 
-function validate(input: {
-  email: string;
-  username: string;
-  password: string;
-  confirmPassword: string;
-  ageConfirmed: boolean;
-  acceptedTerms: boolean;
-}): string | null {
+function validate(input: { email: string; username: string; password: string; ageConfirmed: boolean; acceptedTerms: boolean }): string | null {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email)) return 'Enter a valid email.';
   if (input.username.length < 3 || input.username.length > 30) return 'Username must be 3-30 characters.';
   if (!/^[A-Za-z0-9_. ]+$/.test(input.username)) return 'Username can only contain letters, digits, dots, underscores, and spaces.';
   if (input.password.length < 8 || input.password.length > 120) return 'Password must be 8-120 characters.';
-  if (input.password !== input.confirmPassword) return 'Passwords do not match.';
   if (!input.ageConfirmed) return 'Confirm you are at least 16 years old.';
   if (!input.acceptedTerms) return 'Accept the Terms of Service to create an account.';
   return null;
@@ -27,7 +19,6 @@ export function SignupPage() {
   const [email, setEmail] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
   const [ageConfirmed, setAgeConfirmed] = useState(false);
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [clientError, setClientError] = useState<string | null>(null);
@@ -38,7 +29,6 @@ export function SignupPage() {
       email: email.trim(),
       username: username.trim().replace(/ +/g, ' '),
       password,
-      confirmPassword,
       ageConfirmed,
       acceptedTerms,
     };
@@ -48,13 +38,7 @@ export function SignupPage() {
       return;
     }
     setClientError(null);
-    registerMutation.mutate({
-      email: trimmed.email,
-      username: trimmed.username,
-      password: trimmed.password,
-      ageConfirmed: trimmed.ageConfirmed,
-      acceptedTerms: trimmed.acceptedTerms,
-    }, {
+    registerMutation.mutate(trimmed, {
       onSuccess: () => navigate('/'),
     });
   };
@@ -100,10 +84,6 @@ export function SignupPage() {
 
         <Field label="Password" hint="At least 8 characters">
           <PasswordInput value={password} onChange={setPassword} required autoComplete="new-password" />
-        </Field>
-
-        <Field label="Confirm Password">
-          <PasswordInput value={confirmPassword} onChange={setConfirmPassword} required autoComplete="new-password" />
         </Field>
 
         <label style={checkboxStyle}>
