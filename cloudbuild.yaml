@@ -47,7 +47,7 @@ steps:
         --labels=managed-by=gcp-cloud-build-deploy-cloud-run,commit-sha=$COMMIT_SHA,gcb-build-id=$BUILD_ID,gcb-trigger-id=$_TRIGGER_ID
       - '--update-env-vars=GOMEMLIMIT=230MiB'
       - >-
-        --update-secrets=TMDB_API_KEY=tmdb-api-key:latest,JWT_SIGNING_KEY=jwt-signing-key:latest,DATABASE_URL=supabase-db-url:latest
+        --update-secrets=DATABASE_URL=supabase-db-url:latest,TMDB_READ_ACCESS_TOKEN=tmdb-api-key:latest,APP_AUTH_PASSWORD_PEPPER=app-auth-password-pepper:latest
       - '--region=$_DEPLOY_REGION'
       - '--quiet'
     id: Deploy
