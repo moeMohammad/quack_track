@@ -1,0 +1,182 @@
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: quacktrack-api
+  labels:
+    cloud.googleapis.com/location: europe-west3
+    managed-by: gcp-cloud-build-deploy-cloud-run
+  annotations:
+    run.googleapis.com/ingress: all
+    run.googleapis.com/invoker-iam-disabled: "true"
+spec:
+  template:
+    metadata:
+      labels:
+        managed-by: gcp-cloud-build-deploy-cloud-run
+      annotations:
+        autoscaling.knative.dev/maxScale: "3"
+        run.googleapis.com/startup-cpu-boost: "true"
+    spec:
+      serviceAccountName: 82398911110-compute@developer.gserviceaccount.com
+      containerConcurrency: 20
+      timeoutSeconds: 300
+      containers:
+        - image: europe-west3-docker.pkg.dev/quacktrack-495916/cloud-run-source-deploy/quack_track/quacktrack-api:latest
+          ports:
+            - name: http1
+              containerPort: 8080
+          resources:
+            limits:
+              cpu: 1000m
+              memory: 256Mi
+          startupProbe:
+            failureThreshold: 1
+            periodSeconds: 240
+            timeoutSeconds: 240
+            tcpSocket:
+              port: 8080
+          env:
+            - name: APP_AUTH_COOKIE_NAME
+              value: qt_session
+            - name: APP_AUTH_COOKIE_DOMAIN
+              value: ""
+            - name: APP_AUTH_COOKIE_SECURE
+              value: "true"
+            - name: APP_AUTH_COOKIE_SAME_SITE
+              value: None
+            - name: APP_AUTH_SESSION_DAYS
+              value: "14"
+            - name: APP_CSRF_ENABLED
+              value: "true"
+            - name: APP_CSRF_COOKIE_NAME
+              value: qt_csrf
+            - name: APP_CSRF_HEADER_NAME
+              value: X-XSRF-TOKEN
+            - name: APP_CSRF_COOKIE_SECURE
+              value: "true"
+            - name: APP_CSRF_COOKIE_SAME_SITE
+              value: None
+            - name: APP_RATE_LIMIT_ENABLED
+              value: "true"
+            - name: APP_RATE_LIMIT_LOGIN_PERMITS
+              value: "10"
+            - name: APP_RATE_LIMIT_LOGIN_WINDOW_SECONDS
+              value: "300"
+            - name: APP_RATE_LIMIT_REGISTER_PERMITS
+              value: "5"
+            - name: APP_RATE_LIMIT_REGISTER_WINDOW_SECONDS
+              value: "300"
+            - name: APP_RATE_LIMIT_PASSWORD_PERMITS
+              value: "5"
+            - name: APP_RATE_LIMIT_PASSWORD_WINDOW_SECONDS
+              value: "900"
+            - name: APP_RATE_LIMIT_RESEND_VERIFICATION_PERMITS
+              value: "3"
+            - name: APP_RATE_LIMIT_RESEND_VERIFICATION_WINDOW_SECONDS
+              value: "900"
+            - name: APP_RATE_LIMIT_WRITE_PERMITS
+              value: "60"
+            - name: APP_RATE_LIMIT_WRITE_WINDOW_SECONDS
+              value: "60"
+            - name: APP_RATE_LIMIT_PROFILE_UPLOAD_PERMITS
+              value: "10"
+            - name: APP_RATE_LIMIT_PROFILE_UPLOAD_WINDOW_SECONDS
+              value: "300"
+            - name: APP_RATE_LIMIT_ADMIN_PERMITS
+              value: "120"
+            - name: APP_RATE_LIMIT_ADMIN_WINDOW_SECONDS
+              value: "60"
+            - name: APP_TRUST_FORWARDED_HEADERS
+              value: "true"
+            - name: APP_HSTS_ENABLED
+              value: "true"
+            - name: APP_HSTS_MAX_AGE_SECONDS
+              value: "31536000"
+            - name: APP_CONTENT_SECURITY_POLICY
+              value: "default-src 'self'; base-uri 'self'; frame-ancestors 'none'; object-src 'none'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https:; form-action 'self'"
+            - name: APP_PERMISSIONS_POLICY
+              value: camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()
+            - name: APP_PASSWORD_RESET_FRONTEND_BASE_URL
+              value: https://quacktrack.tv
+            - name: APP_PASSWORD_RESET_TOKEN_MINUTES
+              value: "5"
+            - name: APP_EMAIL_VERIFICATION_FRONTEND_BASE_URL
+              value: https://quacktrack.tv
+            - name: APP_EMAIL_VERIFICATION_BACKEND_BASE_URL
+              value: https://quacktrack-api-sfnkamjoka-ey.a.run.app
+            - name: APP_EMAIL_VERIFICATION_TOKEN_MINUTES
+              value: "60"
+            - name: APP_PUBLIC_SITE_URL
+              value: https://quacktrack.tv
+            - name: APP_SEO_SITEMAP_PAGE_SIZE
+              value: "5000"
+            - name: APP_SEO_CACHE_SECONDS
+              value: "3600"
+            - name: RESEND_FROM_EMAIL
+              value: QuackTrack <noreply@mail.quacktrack.tv>
+            - name: APP_RECOMMENDATIONS_HYBRID_V1_ENABLED
+              value: "true"
+            - name: APP_RECOMMENDATIONS_SHADOW_COMPARE
+              value: "false"
+            - name: PROFILE_MEDIA_R2_ENDPOINT
+              value: https://205201f084dd88a3b6230435d91f61b5.r2.cloudflarestorage.com
+            - name: PROFILE_MEDIA_R2_REGION
+              value: auto
+            - name: PROFILE_MEDIA_R2_BUCKET
+              value: quacktrack
+            - name: PROFILE_MEDIA_PUBLIC_BASE_URL
+              value: https://cdn.quacktrack.tv
+            - name: PROFILE_MEDIA_UPLOAD_EXPIRY_SECONDS
+              value: "600"
+            - name: PROFILE_MEDIA_AVATAR_MAX_BYTES
+              value: "2097152"
+            - name: PROFILE_MEDIA_BANNER_MAX_BYTES
+              value: "5242880"
+            - name: TMDB_BASE_URL
+              value: https://api.themoviedb.org/3
+            - name: TMDB_LANGUAGE
+              value: en-US
+            - name: APP_MODERATION_SUSPENSION_DAYS
+              value: "7"
+            - name: APP_MODERATION_BAN_APPEAL_DAYS
+              value: "30"
+            - name: APP_MODERATION_SUPPORT_EMAIL
+              value: support@quacktrack.tv
+            - name: APP_CORS_ALLOWED_ORIGINS
+              value: https://quacktrack.tv,https://www.quacktrack.tv
+            - name: GOMEMLIMIT
+              value: 230MiB
+            # The runtime service account needs roles/secretmanager.secretAccessor for these secrets.
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: supabase-db-url
+                  key: latest
+            - name: TMDB_READ_ACCESS_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: tmdb-api-key
+                  key: latest
+            - name: APP_AUTH_PASSWORD_PEPPER
+              valueFrom:
+                secretKeyRef:
+                  name: app-auth-password-pepper
+                  key: latest
+            - name: RESEND_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: resend-api-key
+                  key: latest
+            - name: PROFILE_MEDIA_R2_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: profile-media-r2-access-key-id
+                  key: latest
+            - name: PROFILE_MEDIA_R2_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: profile-media-r2-secret-access-key
+                  key: latest
+  traffic:
+    - latestRevision: true
+      percent: 100
