@@ -1,0 +1,236 @@
+package config
+
+import (
+	"bufio"
+	"bytes"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+type Config struct {
+	Addr                             string
+	DatabaseURL                      string
+	PasswordPepper                   string
+	SessionCookieName                string
+	SessionCookieSecure              bool
+	SessionSameSite                  string
+	SessionDays                      int
+	CSRFCookieName                   string
+	CSRFEnabled                      bool
+	CSRFCookieSecure                 bool
+	CSRFSameSite                     string
+	CSRFHeaderName                   string
+	TMDBReadAccessToken              string
+	TMDBBaseURL                      string
+	TMDBLanguage                     string
+	TrustForwardedHeaders            bool
+	HSTSEnabled                      bool
+	HSTSMaxAgeSeconds                int64
+	ContentSecurityPolicy            string
+	PermissionsPolicy                string
+	CORSAllowedOrigins               []string
+	RateLimitEnabled                 bool
+	RateLimitLoginPermits            int
+	RateLimitLoginWindowSeconds      int
+	PasswordResetFrontendBaseURL     string
+	PasswordResetTokenMinutes        int
+	EmailVerificationFrontendBaseURL string
+	EmailVerificationBackendBaseURL  string
+	EmailVerificationTokenMinutes    int
+	ResendAPIKey                     string
+	ResendFromEmail                  string
+	SEOSiteURL                       string
+	SEOSitemapPageSize               int
+	SEOCacheSeconds                  int64
+	ProfileMediaPublicBaseURL        string
+	ProfileMediaR2Endpoint           string
+	ProfileMediaR2Region             string
+	ProfileMediaR2Bucket             string
+	ProfileMediaR2AccessKeyID        string
+	ProfileMediaR2SecretAccessKey    string
+	ProfileMediaUploadExpirySeconds  int64
+	ProfileMediaAvatarMaxBytes       int64
+	ProfileMediaBannerMaxBytes       int64
+	ModerationSuspensionDays         int
+	ModerationBanAppealDays          int
+	ModerationSupportEmail           string
+}
+
+func Load(paths ...string) (Config, error) {
+	values := map[string]string{}
+	for _, path := range paths {
+		if path == "" {
+			continue
+		}
+		bytes, err := os.ReadFile(filepath.Clean(path))
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return Config{}, err
+		}
+		for key, value := range parseProperties(bytes) {
+			values[key] = value
+		}
+	}
+	for _, item := range os.Environ() {
+		key, value, ok := strings.Cut(item, "=")
+		if ok {
+			values[key] = value
+		}
+	}
+
+	databaseURL := values["DATABASE_URL"]
+	if databaseURL == "" && values["SPRING_DATASOURCE_URL"] != "" {
+		var err error
+		databaseURL, err = PostgresURLFromSpring(
+			values["SPRING_DATASOURCE_URL"],
+			values["SPRING_DATASOURCE_USERNAME"],
+			values["SPRING_DATASOURCE_PASSWORD"],
+		)
+		if err != nil {
+			return Config{}, err
+		}
+	}
+	port := valueOrDefault(values["SERVER_PORT"], "8080")
+	return Config{
+		Addr:                             ":" + port,
+		DatabaseURL:                      databaseURL,
+		PasswordPepper:                   values["APP_AUTH_PASSWORD_PEPPER"],
+		SessionCookieName:                valueOrDefault(values["APP_AUTH_COOKIE_NAME"], "qt_session"),
+		SessionCookieSecure:              boolValue(values["APP_AUTH_COOKIE_SECURE"], false),
+		SessionSameSite:                  valueOrDefault(values["APP_AUTH_COOKIE_SAME_SITE"], "Lax"),
+		SessionDays:                      intValue(values["APP_AUTH_SESSION_DAYS"], 14),
+		CSRFCookieName:                   valueOrDefault(values["APP_CSRF_COOKIE_NAME"], "qt_csrf"),
+		CSRFEnabled:                      boolValue(values["APP_CSRF_ENABLED"], true),
+		CSRFCookieSecure:                 boolValue(values["APP_CSRF_COOKIE_SECURE"], false),
+		CSRFSameSite:                     valueOrDefault(values["APP_CSRF_COOKIE_SAME_SITE"], "Lax"),
+		CSRFHeaderName:                   valueOrDefault(values["APP_CSRF_HEADER_NAME"], "X-XSRF-TOKEN"),
+		TMDBReadAccessToken:              values["TMDB_READ_ACCESS_TOKEN"],
+		TMDBBaseURL:                      valueOrDefault(values["TMDB_BASE_URL"], "https://api.themoviedb.org/3"),
+		TMDBLanguage:                     valueOrDefault(values["TMDB_LANGUAGE"], "en-US"),
+		TrustForwardedHeaders:            boolValue(values["APP_TRUST_FORWARDED_HEADERS"], false),
+		HSTSEnabled:                      boolValue(values["APP_HSTS_ENABLED"], false),
+		HSTSMaxAgeSeconds:                int64Value(values["APP_HSTS_MAX_AGE_SECONDS"], 31536000),
+		ContentSecurityPolicy:            valueOrDefault(values["APP_CONTENT_SECURITY_POLICY"], "default-src 'self'; base-uri 'self'; frame-ancestors 'none'; object-src 'none'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https:; form-action 'self'"),
+		PermissionsPolicy:                valueOrDefault(values["APP_PERMISSIONS_POLICY"], "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()"),
+		CORSAllowedOrigins:               stringList(valueOrDefault(values["APP_CORS_ALLOWED_ORIGINS"], "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173")),
+		RateLimitEnabled:                 boolValue(values["APP_RATE_LIMIT_ENABLED"], true),
+		RateLimitLoginPermits:            intValue(values["APP_RATE_LIMIT_LOGIN_PERMITS"], 10),
+		RateLimitLoginWindowSeconds:      intValue(values["APP_RATE_LIMIT_LOGIN_WINDOW_SECONDS"], 300),
+		PasswordResetFrontendBaseURL:     valueOrDefault(values["APP_PASSWORD_RESET_FRONTEND_BASE_URL"], "http://localhost:5173"),
+		PasswordResetTokenMinutes:        intValue(values["APP_PASSWORD_RESET_TOKEN_MINUTES"], 30),
+		EmailVerificationFrontendBaseURL: valueOrDefault(values["APP_EMAIL_VERIFICATION_FRONTEND_BASE_URL"], "http://localhost:5173"),
+		EmailVerificationBackendBaseURL:  valueOrDefault(values["APP_EMAIL_VERIFICATION_BACKEND_BASE_URL"], "http://localhost:8080"),
+		EmailVerificationTokenMinutes:    intValue(values["APP_EMAIL_VERIFICATION_TOKEN_MINUTES"], 60),
+		ResendAPIKey:                     values["RESEND_API_KEY"],
+		ResendFromEmail:                  values["RESEND_FROM_EMAIL"],
+		SEOSiteURL:                       valueOrDefault(values["APP_PUBLIC_SITE_URL"], "http://localhost:5173"),
+		SEOSitemapPageSize:               intValue(values["APP_SEO_SITEMAP_PAGE_SIZE"], 5000),
+		SEOCacheSeconds:                  int64Value(values["APP_SEO_CACHE_SECONDS"], 3600),
+		ProfileMediaPublicBaseURL:        values["PROFILE_MEDIA_PUBLIC_BASE_URL"],
+		ProfileMediaR2Endpoint:           values["PROFILE_MEDIA_R2_ENDPOINT"],
+		ProfileMediaR2Region:             valueOrDefault(values["PROFILE_MEDIA_R2_REGION"], "auto"),
+		ProfileMediaR2Bucket:             values["PROFILE_MEDIA_R2_BUCKET"],
+		ProfileMediaR2AccessKeyID:        values["PROFILE_MEDIA_R2_ACCESS_KEY_ID"],
+		ProfileMediaR2SecretAccessKey:    values["PROFILE_MEDIA_R2_SECRET_ACCESS_KEY"],
+		ProfileMediaUploadExpirySeconds:  int64Value(values["PROFILE_MEDIA_UPLOAD_EXPIRY_SECONDS"], 600),
+		ProfileMediaAvatarMaxBytes:       int64Value(values["PROFILE_MEDIA_AVATAR_MAX_BYTES"], 2*1024*1024),
+		ProfileMediaBannerMaxBytes:       int64Value(values["PROFILE_MEDIA_BANNER_MAX_BYTES"], 5*1024*1024),
+		ModerationSuspensionDays:         intValue(values["APP_MODERATION_SUSPENSION_DAYS"], 7),
+		ModerationBanAppealDays:          intValue(values["APP_MODERATION_BAN_APPEAL_DAYS"], 30),
+		ModerationSupportEmail:           valueOrDefault(values["APP_MODERATION_SUPPORT_EMAIL"], "support@quacktrack.tv"),
+	}, nil
+}
+
+func PostgresURLFromSpring(jdbcURL string, username string, password string) (string, error) {
+	const prefix = "jdbc:"
+	if !strings.HasPrefix(jdbcURL, prefix) {
+		return "", fmt.Errorf("unsupported JDBC URL %q", jdbcURL)
+	}
+	parsed, err := url.Parse(strings.TrimPrefix(jdbcURL, prefix))
+	if err != nil {
+		return "", err
+	}
+	if parsed.Scheme != "postgresql" && parsed.Scheme != "postgres" {
+		return "", fmt.Errorf("unsupported JDBC database scheme %q", parsed.Scheme)
+	}
+	parsed.Scheme = "postgres"
+	if username != "" {
+		parsed.User = url.UserPassword(username, password)
+	}
+	return parsed.String(), nil
+}
+
+func parseProperties(contents []byte) map[string]string {
+	values := map[string]string{}
+	scanner := bufio.NewScanner(bytes.NewReader(contents))
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		key, value, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		values[strings.TrimSpace(key)] = strings.TrimSpace(value)
+	}
+	return values
+}
+
+func valueOrDefault(value string, fallback string) string {
+	if value == "" {
+		return fallback
+	}
+	return value
+}
+
+func stringList(value string) []string {
+	parts := strings.Split(value, ",")
+	values := make([]string, 0, len(parts))
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part != "" {
+			values = append(values, part)
+		}
+	}
+	return values
+}
+
+func boolValue(value string, fallback bool) bool {
+	if value == "" {
+		return fallback
+	}
+	parsed, err := strconv.ParseBool(value)
+	if err != nil {
+		return fallback
+	}
+	return parsed
+}
+
+func intValue(value string, fallback int) int {
+	if value == "" {
+		return fallback
+	}
+	parsed, err := strconv.Atoi(value)
+	if err != nil {
+		return fallback
+	}
+	return parsed
+}
+
+func int64Value(value string, fallback int64) int64 {
+	if value == "" {
+		return fallback
+	}
+	parsed, err := strconv.ParseInt(value, 10, 64)
+	if err != nil {
+		return fallback
+	}
+	return parsed
+}

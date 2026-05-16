@@ -1,0 +1,581 @@
+package catalog
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+)
+
+func TestSearchMultiMapsMovieTVAndPersonResults(t *testing.T) {
+	gateway := &stubGateway{
+		search: json.RawMessage(`{
+			"page": 1,
+			"total_pages": 3,
+			"total_results": 32,
+			"results": [
+				{
+					"media_type": "movie",
+					"id": 101,
+					"title": "The Quiet Hour",
+					"poster_path": "/quiet.jpg",
+					"release_date": "2024-03-01",
+					"vote_average": 7.8,
+					"vote_count": 900
+				},
+				{
+					"media_type": "tv",
+					"id": 202,
+					"name": "Northwind",
+					"poster_path": "/northwind.jpg",
+					"first_air_date": "2025-01-10",
+					"vote_average": 8.4,
+					"vote_count": 1200
+				},
+				{
+					"media_type": "person",
+					"id": 303,
+					"name": "Elaine Vosse",
+					"profile_path": "/elaine.jpg",
+					"known_for_department": "Acting"
+				}
+			]
+		}`),
+	}
+	service := NewService(gateway)
+
+	response, err := service.SearchMulti(context.Background(), "quiet", 1)
+	if err != nil {
+		t.Fatalf("SearchMulti returned error: %v", err)
+	}
+
+	if response.Page != 1 || response.TotalPages != 3 || response.Last {
+		t.Fatalf("page metadata = %#v, want page 1 of 3 and not last", response)
+	}
+	if len(response.Content) != 3 {
+		t.Fatalf("content length = %d, want 3", len(response.Content))
+	}
+
+	movie := response.Content[0]
+	if movie.ResultType != "media" || movie.MediaType == nil || *movie.MediaType != "movie" {
+		t.Fatalf("movie result = %#v, want media movie", movie)
+	}
+	if movie.Title != "The Quiet Hour" || movie.ReleaseYear == nil || *movie.ReleaseYear != 2024 {
+		t.Fatalf("movie result = %#v, want title and 2024 release year", movie)
+	}
+	if movie.CommunityScore100 == nil || *movie.CommunityScore100 != 78 {
+		t.Fatalf("movie result = %#v, want communityScore100 78", movie)
+	}
+
+	tv := response.Content[1]
+	if tv.MediaType == nil || *tv.MediaType != "tv" || tv.Title != "Northwind" {
+		t.Fatalf("tv result = %#v, want tv Northwind", tv)
+	}
+	if tv.ReleaseYear == nil || *tv.ReleaseYear != 2025 {
+		t.Fatalf("tv result = %#v, want 2025 release year", tv)
+	}
+
+	person := response.Content[2]
+	if person.ResultType != "person" || person.Title != "Elaine Vosse" {
+		t.Fatalf("person result = %#v, want person Elaine Vosse", person)
+	}
+	if person.ProfilePath == nil || *person.ProfilePath != "/elaine.jpg" || person.KnownForDepartment == nil || *person.KnownForDepartment != "Acting" {
+		t.Fatalf("person result = %#v, want profile path and department", person)
+	}
+}
+
+func TestTrendingAndDiscoverMapGenreNamesAndScores(t *testing.T) {
+	gateway := &stubGateway{
+		movieGenres: json.RawMessage(`{
+			"genres": [
+				{ "id": 18, "name": "Drama" },
+				{ "id": 9648, "name": "Mystery" }
+			]
+		}`),
+		trending: json.RawMessage(`{
+			"page": 1,
+			"total_pages": 1,
+			"total_results": 1,
+			"results": [
+				{
+					"id": 101,
+					"media_type": "movie",
+					"title": "The Quiet Hour",
+					"poster_path": "/quiet.jpg",
+					"backdrop_path": "/quiet-bg.jpg",
+					"release_date": "2024-03-01",
+					"genre_ids": [18, 9648],
+					"vote_average": 7.8,
+					"vote_count": 900
+				}
+			]
+		}`),
+		discover: json.RawMessage(`{
+			"page": 1,
+			"total_pages": 1,
+			"total_results": 1,
+			"results": [
+				{
+					"id": 202,
+					"title": "Lantern Road",
+					"poster_path": "/lantern.jpg",
+					"backdrop_path": "/lantern-bg.jpg",
+					"release_date": "2024-02-15",
+					"genre_ids": [18],
+					"vote_average": 8.2,
+					"vote_count": 400
+				}
+			]
+		}`),
+	}
+	service := NewService(gateway)
+
+	trending, err := service.Trending(context.Background(), "movie", "week", 1)
+	if err != nil {
+		t.Fatalf("Trending returned error: %v", err)
+	}
+	discover, err := service.Discover(context.Background(), "movie", "popularity.desc", nil, pointer(2024), 1)
+	if err != nil {
+		t.Fatalf("Discover returned error: %v", err)
+	}
+
+	trendingItem := trending.Content[0]
+	if got, want := trendingItem.GenreNames, []string{"Drama", "Mystery"}; !sameStrings(got, want) {
+		t.Fatalf("genre names = %#v, want %#v", got, want)
+	}
+	if trendingItem.Rating10 == nil || *trendingItem.Rating10 != 7.8 {
+		t.Fatalf("trending item = %#v, want rating10 7.8", trendingItem)
+	}
+	if trendingItem.CommunityScore100 == nil || *trendingItem.CommunityScore100 != 78 {
+		t.Fatalf("trending item = %#v, want communityScore100 78", trendingItem)
+	}
+
+	discoverItem := discover.Content[0]
+	if discoverItem.Title != "Lantern Road" {
+		t.Fatalf("discover item title = %q, want Lantern Road", discoverItem.Title)
+	}
+	if got, want := discoverItem.GenreNames, []string{"Drama"}; !sameStrings(got, want) {
+		t.Fatalf("discover genre names = %#v, want %#v", got, want)
+	}
+	if !discover.Last {
+		t.Fatalf("discover.Last = false, want true")
+	}
+}
+
+func TestGenreIDResolvesCatalogGenreName(t *testing.T) {
+	gateway := &stubGateway{
+		movieGenres: json.RawMessage(`{
+			"genres": [
+				{ "id": 18, "name": "Drama" },
+				{ "id": 9648, "name": "Mystery" }
+			]
+		}`),
+	}
+	service := NewService(gateway)
+
+	id, ok, err := service.GenreID(context.Background(), "movie", "Drama")
+	if err != nil {
+		t.Fatalf("GenreID returned error: %v", err)
+	}
+	if !ok || id != 18 {
+		t.Fatalf("GenreID = (%d, %v), want (18, true)", id, ok)
+	}
+
+	_, ok, err = service.GenreID(context.Background(), "movie", "Comedy")
+	if err != nil {
+		t.Fatalf("GenreID returned error for unknown genre: %v", err)
+	}
+	if ok {
+		t.Fatalf("GenreID ok = true, want false for unknown genre")
+	}
+}
+
+func TestMediaDetailMapsMovieAndTVCatalogFields(t *testing.T) {
+	gateway := &stubGateway{
+		movieDetail: json.RawMessage(`{
+			"id": 101,
+			"title": "The Quiet Hour",
+			"original_title": "The Quiet Hour",
+			"overview": "A haunting mystery.",
+			"status": "Released",
+			"release_date": "2024-03-01",
+			"genres": [{ "id": 18, "name": "Drama" }],
+			"runtime": 121,
+			"poster_path": "/quiet.jpg",
+			"backdrop_path": "/quiet-bg.jpg",
+			"vote_average": 7.8,
+			"vote_count": 900,
+			"production_companies": [{ "name": "Fieldline Pictures" }],
+			"production_countries": [{ "iso_3166_1": "US", "name": "United States of America" }],
+			"release_dates": {
+				"results": [
+					{
+						"iso_3166_1": "US",
+						"release_dates": [{ "certification": "R" }]
+					}
+				]
+			},
+			"credits": {
+				"cast": [
+					{
+						"id": 1,
+						"name": "Elaine Vosse",
+						"character": "Marin Cole",
+						"profile_path": "/elaine.jpg"
+					}
+				]
+			},
+			"keywords": {
+				"keywords": [{ "id": 1, "name": "small town" }]
+			}
+		}`),
+		tvDetail: json.RawMessage(`{
+			"id": 202,
+			"name": "Northwind",
+			"original_name": "Northwind",
+			"overview": "Cold open mystery.",
+			"status": "Returning Series",
+			"first_air_date": "2025-01-10",
+			"genres": [{ "id": 9648, "name": "Mystery" }],
+			"episode_run_time": [52],
+			"number_of_seasons": 2,
+			"number_of_episodes": 16,
+			"poster_path": "/northwind.jpg",
+			"backdrop_path": "/northwind-bg.jpg",
+			"vote_average": 8.4,
+			"vote_count": 1200,
+			"networks": [{ "name": "Lumen+" }],
+			"origin_country": ["US"],
+			"content_ratings": {
+				"results": [
+					{ "iso_3166_1": "US", "rating": "TV-MA" }
+				]
+			},
+			"seasons": [
+				{
+					"season_number": 0,
+					"episode_count": 1,
+					"poster_path": "/specials.jpg",
+					"name": "Specials",
+					"vote_average": 8.6
+				},
+				{
+					"season_number": 1,
+					"episode_count": 8,
+					"poster_path": "/s1.jpg",
+					"name": "Season 1",
+					"vote_average": 8.2
+				}
+			],
+			"credits": {
+				"cast": [
+					{
+						"id": 2,
+						"name": "Jude Okafor",
+						"character": "Samuel Reyes",
+						"profile_path": "/jude.jpg"
+					}
+				]
+			},
+			"keywords": {
+				"results": [{ "id": 2, "name": "ice storm" }]
+			}
+		}`),
+	}
+	service := NewService(gateway)
+
+	movie, err := service.MediaDetail(context.Background(), "movie", 101)
+	if err != nil {
+		t.Fatalf("movie MediaDetail returned error: %v", err)
+	}
+	tv, err := service.MediaDetail(context.Background(), "tv", 202)
+	if err != nil {
+		t.Fatalf("tv MediaDetail returned error: %v", err)
+	}
+
+	if movie.MediaType != "movie" || movie.Title != "The Quiet Hour" || movie.ReleaseYear == nil || *movie.ReleaseYear != 2024 {
+		t.Fatalf("movie detail = %#v, want movie title and 2024 release year", movie)
+	}
+	if movie.Certification == nil || *movie.Certification != "R" {
+		t.Fatalf("movie certification = %#v, want R", movie.Certification)
+	}
+	if movie.NetworkOrStudio == nil || *movie.NetworkOrStudio != "Fieldline Pictures" {
+		t.Fatalf("movie network/studio = %#v, want Fieldline Pictures", movie.NetworkOrStudio)
+	}
+	if movie.Country == nil || *movie.Country != "United States of America" {
+		t.Fatalf("movie country = %#v, want United States of America", movie.Country)
+	}
+	if got, want := movie.Tags, []string{"small town"}; !sameStrings(got, want) {
+		t.Fatalf("movie tags = %#v, want %#v", got, want)
+	}
+	if len(movie.Cast) != 1 || movie.Cast[0].Name != "Elaine Vosse" {
+		t.Fatalf("movie cast = %#v, want Elaine Vosse", movie.Cast)
+	}
+
+	if tv.MediaType != "tv" || tv.Title != "Northwind" || tv.ReleaseYear == nil || *tv.ReleaseYear != 2025 {
+		t.Fatalf("tv detail = %#v, want tv title and 2025 release year", tv)
+	}
+	if tv.SeasonCount == nil || *tv.SeasonCount != 2 || tv.EpisodeCount == nil || *tv.EpisodeCount != 16 {
+		t.Fatalf("tv counts = seasons %#v episodes %#v, want 2 and 16", tv.SeasonCount, tv.EpisodeCount)
+	}
+	if tv.Runtime == nil || *tv.Runtime != 52 {
+		t.Fatalf("tv runtime = %#v, want 52", tv.Runtime)
+	}
+	if tv.Certification == nil || *tv.Certification != "TV-MA" {
+		t.Fatalf("tv certification = %#v, want TV-MA", tv.Certification)
+	}
+	if len(tv.Seasons) != 1 || tv.Seasons[0].SeasonNumber != 1 || tv.Seasons[0].Rating10 == nil || *tv.Seasons[0].Rating10 != 8.2 {
+		t.Fatalf("tv seasons = %#v, want normal season 1 only with rating", tv.Seasons)
+	}
+	if tv.Specials == nil || tv.Specials.SeasonNumber != 0 || tv.Specials.Name != "Specials" {
+		t.Fatalf("tv specials = %#v, want season 0 Specials", tv.Specials)
+	}
+}
+
+func TestMovieDetailMapsNextLaterMovieFromCollection(t *testing.T) {
+	gateway := &stubGateway{
+		movieDetail: json.RawMessage(`{
+			"id": 101,
+			"title": "The Quiet Hour",
+			"original_title": "The Quiet Hour",
+			"status": "Released",
+			"release_date": "2024-03-01",
+			"genres": [{ "id": 18, "name": "Drama" }],
+			"runtime": 104,
+			"vote_average": 7.8,
+			"vote_count": 900,
+			"belongs_to_collection": {
+				"id": 55,
+				"name": "The Quiet Hour Collection"
+			}
+		}`),
+		collectionDetail: json.RawMessage(`{
+			"id": 55,
+			"name": "The Quiet Hour Collection",
+			"parts": [
+				{
+					"id": 100,
+					"title": "The Earlier Hour",
+					"release_date": "2022-02-01",
+					"poster_path": "/earlier.jpg",
+					"backdrop_path": "/earlier-bg.jpg",
+					"vote_average": 7.1,
+					"vote_count": 300
+				},
+				{
+					"id": 102,
+					"title": "The Quiet Hour Returns",
+					"release_date": "2025-06-13",
+					"poster_path": "/quiet-returns.jpg",
+					"backdrop_path": "/quiet-returns-bg.jpg",
+					"vote_average": 8.1,
+					"vote_count": 500
+				},
+				{
+					"id": 103,
+					"title": "The Loud Hour",
+					"release_date": "2027-09-10",
+					"poster_path": "/loud.jpg",
+					"backdrop_path": "/loud-bg.jpg",
+					"vote_average": 6.8,
+					"vote_count": 200
+				}
+			]
+		}`),
+	}
+	service := NewService(gateway)
+
+	movie, err := service.MediaDetail(context.Background(), "movie", 101)
+	if err != nil {
+		t.Fatalf("MediaDetail returned error: %v", err)
+	}
+
+	if movie.NextMovie == nil {
+		t.Fatalf("NextMovie = nil, want The Quiet Hour Returns")
+	}
+	if movie.NextMovie.ID != 102 || movie.NextMovie.Title != "The Quiet Hour Returns" {
+		t.Fatalf("NextMovie = %#v, want id 102 The Quiet Hour Returns", movie.NextMovie)
+	}
+	if movie.NextMovie.ReleaseYear == nil || *movie.NextMovie.ReleaseYear != 2025 {
+		t.Fatalf("NextMovie release year = %#v, want 2025", movie.NextMovie.ReleaseYear)
+	}
+}
+
+func TestSpecialsSeasonEpisodesAndPersonDetailAreMapped(t *testing.T) {
+	gateway := &stubGateway{
+		tvDetail: json.RawMessage(`{
+			"id": 202,
+			"name": "Northwind",
+			"original_name": "Northwind",
+			"overview": "Cold open mystery.",
+			"status": "Returning Series",
+			"first_air_date": "2025-01-10",
+			"genres": [{ "id": 9648, "name": "Mystery" }],
+			"episode_run_time": [52],
+			"number_of_seasons": 1,
+			"number_of_episodes": 8,
+			"poster_path": "/northwind.jpg",
+			"backdrop_path": "/northwind-bg.jpg",
+			"vote_average": 8.4,
+			"vote_count": 1200,
+			"networks": [{ "name": "Lumen+" }],
+			"origin_country": ["US"],
+			"seasons": [
+				{
+					"season_number": 0,
+					"episode_count": 1,
+					"poster_path": "/specials.jpg",
+					"name": "Specials",
+					"vote_average": 8.6,
+					"air_date": "2025-12-20"
+				},
+				{
+					"season_number": 1,
+					"episode_count": 8,
+					"poster_path": "/s1.jpg",
+					"name": "Season 1"
+				}
+			]
+		}`),
+		season: json.RawMessage(`{
+			"id": 500,
+			"season_number": 1,
+			"episodes": [
+				{
+					"id": 1,
+					"episode_number": 1,
+					"name": "Pilot",
+					"overview": "A cold case opens.",
+					"air_date": "2024-01-01",
+					"runtime": 52,
+					"vote_average": 8.1,
+					"still_path": "/ep1.jpg",
+					"episode_type": "finale"
+				}
+			]
+		}`),
+		person: json.RawMessage(`{
+			"id": 303,
+			"name": "Elaine Vosse",
+			"profile_path": "/elaine.jpg",
+			"known_for_department": "Acting",
+			"biography": "Award-winning actor.",
+			"combined_credits": {
+				"cast": [
+					{
+						"id": 202,
+						"media_type": "tv",
+						"name": "Northwind",
+						"poster_path": "/northwind.jpg",
+						"first_air_date": "2025-01-10",
+						"vote_average": 8.4,
+						"vote_count": 1200
+					}
+				]
+			}
+		}`),
+	}
+	service := NewService(gateway)
+
+	specials, err := service.SpecialsDetail(context.Background(), 202)
+	if err != nil {
+		t.Fatalf("SpecialsDetail returned error: %v", err)
+	}
+	if specials.Title != "Northwind: Specials" || specials.MediaVariant != "specials" {
+		t.Fatalf("specials detail = %#v, want specials variant title", specials)
+	}
+	if specials.ParentTitle == nil || *specials.ParentTitle != "Northwind" {
+		t.Fatalf("specials parentTitle = %#v, want Northwind", specials.ParentTitle)
+	}
+	if len(specials.Seasons) != 1 || specials.Seasons[0].SeasonNumber != 0 {
+		t.Fatalf("specials seasons = %#v, want season 0 only", specials.Seasons)
+	}
+
+	episodes, err := service.SeasonEpisodes(context.Background(), "tv", 202, 1)
+	if err != nil {
+		t.Fatalf("SeasonEpisodes returned error: %v", err)
+	}
+	if len(episodes) != 1 || episodes[0].Title != "Pilot" || episodes[0].Runtime == nil || *episodes[0].Runtime != 52 {
+		t.Fatalf("episodes = %#v, want Pilot with runtime 52", episodes)
+	}
+	episode, err := service.SeasonEpisode(context.Background(), "tv", 202, 1, 1)
+	if err != nil {
+		t.Fatalf("SeasonEpisode returned error: %v", err)
+	}
+	if episode.SeasonNumber != 1 || episode.EpisodeNumber != 1 || episode.Overview == nil || *episode.Overview != "A cold case opens." {
+		t.Fatalf("episode detail = %#v, want season/episode and overview", episode)
+	}
+
+	person, err := service.PersonDetail(context.Background(), 303)
+	if err != nil {
+		t.Fatalf("PersonDetail returned error: %v", err)
+	}
+	if person.Name != "Elaine Vosse" || person.KnownForDepartment == nil || *person.KnownForDepartment != "Acting" {
+		t.Fatalf("person = %#v, want Elaine Vosse Acting", person)
+	}
+	if len(person.CombinedCredits) != 1 || person.CombinedCredits[0].Title != "Northwind" {
+		t.Fatalf("person credits = %#v, want Northwind", person.CombinedCredits)
+	}
+}
+
+type stubGateway struct {
+	search           json.RawMessage
+	trending         json.RawMessage
+	discover         json.RawMessage
+	movieGenres      json.RawMessage
+	movieDetail      json.RawMessage
+	tvDetail         json.RawMessage
+	collectionDetail json.RawMessage
+	season           json.RawMessage
+	person           json.RawMessage
+}
+
+func (s *stubGateway) SearchMulti(_ context.Context, _ string, _ int) (json.RawMessage, error) {
+	return s.search, nil
+}
+
+func (s *stubGateway) Trending(_ context.Context, _ string, _ string, _ int) (json.RawMessage, error) {
+	return s.trending, nil
+}
+
+func (s *stubGateway) Discover(_ context.Context, _ string, _ string, _ *int, _ *int, _ int) (json.RawMessage, error) {
+	return s.discover, nil
+}
+
+func (s *stubGateway) Genres(_ context.Context, _ string) (json.RawMessage, error) {
+	return s.movieGenres, nil
+}
+
+func (s *stubGateway) MediaDetail(_ context.Context, mediaType string, _ int) (json.RawMessage, error) {
+	if mediaType == "movie" {
+		return s.movieDetail, nil
+	}
+	return s.tvDetail, nil
+}
+
+func (s *stubGateway) CollectionDetail(_ context.Context, _ int) (json.RawMessage, error) {
+	return s.collectionDetail, nil
+}
+
+func (s *stubGateway) SeasonDetail(_ context.Context, _ int, _ int) (json.RawMessage, error) {
+	return s.season, nil
+}
+
+func (s *stubGateway) PersonDetail(_ context.Context, _ int) (json.RawMessage, error) {
+	return s.person, nil
+}
+
+func pointer[T any](value T) *T {
+	return &value
+}
+
+func sameStrings(left []string, right []string) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for index := range left {
+		if left[index] != right[index] {
+			return false
+		}
+	}
+	return true
+}
