@@ -96,7 +96,7 @@ func Load(paths ...string) (Config, error) {
 			return Config{}, err
 		}
 	}
-	port := valueOrDefault(values["SERVER_PORT"], "8080")
+	port := valueOrDefault(values["PORT"], valueOrDefault(values["SERVER_PORT"], "8080"))
 	return Config{
 		Addr:                             ":" + port,
 		DatabaseURL:                      databaseURL,
@@ -110,7 +110,7 @@ func Load(paths ...string) (Config, error) {
 		CSRFCookieSecure:                 boolValue(values["APP_CSRF_COOKIE_SECURE"], false),
 		CSRFSameSite:                     valueOrDefault(values["APP_CSRF_COOKIE_SAME_SITE"], "Lax"),
 		CSRFHeaderName:                   valueOrDefault(values["APP_CSRF_HEADER_NAME"], "X-XSRF-TOKEN"),
-		TMDBReadAccessToken:              values["TMDB_READ_ACCESS_TOKEN"],
+		TMDBReadAccessToken:              valueOrDefault(values["TMDB_READ_ACCESS_TOKEN"], values["TMDB_API_KEY"]),
 		TMDBBaseURL:                      valueOrDefault(values["TMDB_BASE_URL"], "https://api.themoviedb.org/3"),
 		TMDBLanguage:                     valueOrDefault(values["TMDB_LANGUAGE"], "en-US"),
 		TrustForwardedHeaders:            boolValue(values["APP_TRUST_FORWARDED_HEADERS"], false),

@@ -59,6 +59,25 @@ func TestLoadReadsTMDBConfig(t *testing.T) {
 	}
 }
 
+func TestLoadReadsCloudRunPortAndTMDBAPIKeyFallback(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".env")
+	if err := os.WriteFile(path, []byte("SERVER_PORT=8081\nPORT=9090\nTMDB_API_KEY=api-key-token\n"), 0o600); err != nil {
+		t.Fatalf("write env: %v", err)
+	}
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load returned error: %v", err)
+	}
+
+	if cfg.Addr != ":9090" {
+		t.Fatalf("Addr = %q, want :9090", cfg.Addr)
+	}
+	if cfg.TMDBReadAccessToken != "api-key-token" {
+		t.Fatalf("TMDBReadAccessToken = %q, want api-key-token", cfg.TMDBReadAccessToken)
+	}
+}
+
 func TestLoadReadsCSRFEnabled(t *testing.T) {
 	path := filepath.Join(t.TempDir(), ".env")
 	if err := os.WriteFile(path, []byte("APP_CSRF_ENABLED=false\n"), 0o600); err != nil {

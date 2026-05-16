@@ -1,14 +1,25 @@
 steps:
   - name: gcr.io/cloud-builders/docker
     args:
+      - -c
+      - >-
+        docker pull $_AR_HOSTNAME/$_AR_PROJECT_ID/$_AR_REPOSITORY/$REPO_NAME/$_SERVICE_NAME:latest || true
+    id: Pull-Cache
+    entrypoint: bash
+  - name: gcr.io/cloud-builders/docker
+    args:
       - build
-      - '--no-cache'
+      - >-
+        --cache-from=$_AR_HOSTNAME/$_AR_PROJECT_ID/$_AR_REPOSITORY/$REPO_NAME/$_SERVICE_NAME:latest
       - '-t'
       - >-
         $_AR_HOSTNAME/$_AR_PROJECT_ID/$_AR_REPOSITORY/$REPO_NAME/$_SERVICE_NAME:$COMMIT_SHA
-      - backend-go
+      - '-t'
+      - >-
+        $_AR_HOSTNAME/$_AR_PROJECT_ID/$_AR_REPOSITORY/$REPO_NAME/$_SERVICE_NAME:latest
       - '-f'
       - backend-go/Dockerfile
+      - backend-go
     id: Build
   - name: gcr.io/cloud-builders/docker
     args:
@@ -16,17 +27,27 @@ steps:
       - >-
         $_AR_HOSTNAME/$_AR_PROJECT_ID/$_AR_REPOSITORY/$REPO_NAME/$_SERVICE_NAME:$COMMIT_SHA
     id: Push
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - push
+      - >-
+        $_AR_HOSTNAME/$_AR_PROJECT_ID/$_AR_REPOSITORY/$REPO_NAME/$_SERVICE_NAME:latest
+    id: Push-Latest
+  # The Cloud Run service account needs roles/secretmanager.secretAccessor
+  # for the Secret Manager values wired through --set-secrets below.
   - name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
     args:
       - run
-      - services
-      - update
+      - deploy
       - $_SERVICE_NAME
       - '--platform=managed'
       - >-
         --image=$_AR_HOSTNAME/$_AR_PROJECT_ID/$_AR_REPOSITORY/$REPO_NAME/$_SERVICE_NAME:$COMMIT_SHA
       - >-
         --labels=managed-by=gcp-cloud-build-deploy-cloud-run,commit-sha=$COMMIT_SHA,gcb-build-id=$BUILD_ID,gcb-trigger-id=$_TRIGGER_ID
+      - '--set-env-vars=GOMEMLIMIT=230MiB'
+      - >-
+        --set-secrets=TMDB_API_KEY=tmdb-api-key:latest,JWT_SIGNING_KEY=jwt-signing-key:latest,DATABASE_URL=supabase-db-url:latest
       - '--region=$_DEPLOY_REGION'
       - '--quiet'
     id: Deploy
@@ -34,6 +55,8 @@ steps:
 images:
   - >-
     $_AR_HOSTNAME/$_AR_PROJECT_ID/$_AR_REPOSITORY/$REPO_NAME/$_SERVICE_NAME:$COMMIT_SHA
+  - >-
+    $_AR_HOSTNAME/$_AR_PROJECT_ID/$_AR_REPOSITORY/$REPO_NAME/$_SERVICE_NAME:latest
 options:
   substitutionOption: ALLOW_LOOSE
   logging: CLOUD_LOGGING_ONLY
