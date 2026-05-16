@@ -12,6 +12,7 @@ coverage/
 
 # Backend build outputs
 backend/target/
+backend/dist/
 target/
 build/
 out/

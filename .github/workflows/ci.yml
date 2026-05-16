@@ -67,27 +67,26 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Java
-        uses: actions/setup-java@v4
+      - name: Setup Go
+        uses: actions/setup-go@v5
         with:
-          distribution: temurin
-          java-version: 25
-          cache: maven
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
 
-      - name: Package backend
-        run: ./mvnw -B package
+      - name: Download dependencies
+        run: go mod download
 
-      - name: Upload backend test reports
-        if: always()
+      - name: Test
+        run: go test ./...
+
+      - name: Build
+        run: |
+          mkdir -p dist
+          go build -trimpath -ldflags="-s -w" -o dist/quacktrack ./cmd/quacktrack
+
+      - name: Upload backend binary
         uses: actions/upload-artifact@v4
         with:
-          name: backend-surefire-reports
-          path: backend/target/surefire-reports/
-          if-no-files-found: ignore
-
-      - name: Upload backend jar
-        uses: actions/upload-artifact@v4
-        with:
-          name: backend-jar
-          path: backend/target/quack-track-*.jar
+          name: backend-binary
+          path: backend/dist/quacktrack
           if-no-files-found: error

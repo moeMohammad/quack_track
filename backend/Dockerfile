@@ -1,23 +1,20 @@
-FROM eclipse-temurin:25-jdk AS build
+FROM golang:1.26-alpine AS build
 
 WORKDIR /app
 
-COPY mvnw pom.xml ./
-COPY .mvn .mvn
+COPY go.mod go.sum ./
+RUN go mod download
 
-RUN chmod +x mvnw && ./mvnw -B dependency:go-offline
+COPY . .
 
-COPY src src
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o quacktrack ./cmd/quacktrack
 
-RUN ./mvnw -B package -DskipTests
-
-FROM eclipse-temurin:25-jre
+FROM gcr.io/distroless/static-debian12:nonroot
 
 WORKDIR /app
 
-COPY --from=build /app/target/quack-track-*.jar app.jar
+COPY --from=build /app/quacktrack /app/quacktrack
 
-ENV SERVER_PORT=8080
 EXPOSE 8080
 
-ENTRYPOINT ["java", "-jar", "app.jar"]
+ENTRYPOINT ["/app/quacktrack"]

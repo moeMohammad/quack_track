@@ -1,12 +1,14 @@
 # QuackTrack
 
-Monorepo scaffold for the QuackTrack application with a React + TypeScript + Vite frontend in `frontend/` and a Spring Boot + Maven backend in `backend/`.
+Monorepo scaffold for the QuackTrack application with a React + TypeScript + Vite frontend in `frontend/` and a Go backend in `backend/`.
+
+The previous Spring Boot backend is preserved under `legacy/backend/`.
 
 ## Local Setup
 
 ### Prerequisites
 
-- Java 25
+- Go 1.26
 - Node.js 20+
 - Docker Desktop, OrbStack, or another Docker-compatible runtime
 - Supabase CLI, or run CLI commands through `npx supabase`
@@ -40,9 +42,7 @@ npx supabase start
 The local database connection used by `backend/.env.development.example` is:
 
 ```properties
-SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:54322/postgres?sslmode=disable
-SPRING_DATASOURCE_USERNAME=postgres
-SPRING_DATASOURCE_PASSWORD=postgres
+DATABASE_URL=postgres://postgres:postgres@localhost:54322/postgres?sslmode=disable
 ```
 
 Useful local Supabase commands:
@@ -63,9 +63,7 @@ Password reset emails are sent through Resend when those credentials are configu
 `backend/.env`
 
 ```properties
-SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:54322/postgres?sslmode=disable
-SPRING_DATASOURCE_USERNAME=postgres
-SPRING_DATASOURCE_PASSWORD=postgres
+DATABASE_URL=postgres://postgres:postgres@localhost:54322/postgres?sslmode=disable
 APP_AUTH_COOKIE_NAME=qt_session
 APP_AUTH_COOKIE_DOMAIN=
 APP_AUTH_COOKIE_SECURE=false
@@ -106,9 +104,11 @@ Start it from the repo root:
 npm run backend
 ```
 
+`npm run go` is kept as an alias for the same Go backend runner.
+
 ### Authentication Model
 
-QuackTrack uses backend-owned auth in Spring Boot.
+QuackTrack uses backend-owned auth in the Go API.
 
 - Email and profile data live in `public.users`
 - Password hashes live in `private.user_credentials`
@@ -145,18 +145,15 @@ npm run dev
 
 ## Supabase Schema
 
-The QuackTrack database schema lives in `supabase/migrations/`. No Supabase client auth keys are required for the app architecture in this repo because the frontend only talks to the Spring backend.
+The QuackTrack database schema lives in `supabase/migrations/`. No Supabase client auth keys are required for the app architecture in this repo because the frontend only talks to the Go backend.
 
-For production backend access, use the Supavisor session pooler from Supabase Dashboard -> Connect, but do not connect as `postgres`. The hardening migration creates a NOLOGIN `quacktrack_app` group role; create a secret LOGIN role and grant it:
+For production backend access, configure the backend `DATABASE_URL` secret. The current Cloud Run deployment uses the direct Supabase connection URL with SSL enabled:
 
-```sql
-create role quacktrack_backend login password '<long_random_secret>';
-grant quacktrack_app to quacktrack_backend;
+```properties
+DATABASE_URL=postgresql://postgres:<url_encoded_supabase_password>@db.exdchcgyvzyqvlskriri.supabase.co:5432/postgres?sslmode=require
 ```
 
-Then set `SPRING_DATASOURCE_USERNAME=quacktrack_backend.<project_ref>` and the matching password in production.
-
-The app does not require Supabase Data API access. Keep using the Spring backend as the only data path and disable/avoid exposing the Supabase Data API for app tables in the Supabase project settings when available.
+The app does not require Supabase Data API access. Keep using the Go backend as the only data path and disable/avoid exposing the Supabase Data API for app tables in the Supabase project settings when available.
 
 If the backend is deployed to Cloud Run with the current in-memory rate limiter, cap the service to one instance for globally consistent limits:
 

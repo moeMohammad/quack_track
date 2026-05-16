@@ -1,0 +1,208 @@
+package main
+
+import (
+	"context"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"quacktrack/backend/internal/admin"
+	"quacktrack/backend/internal/announcements"
+	"quacktrack/backend/internal/app"
+	"quacktrack/backend/internal/catalog"
+	"quacktrack/backend/internal/collections"
+	"quacktrack/backend/internal/config"
+	"quacktrack/backend/internal/email"
+	"quacktrack/backend/internal/feed"
+	"quacktrack/backend/internal/httpapi"
+	"quacktrack/backend/internal/library"
+	"quacktrack/backend/internal/moderation"
+	"quacktrack/backend/internal/notifications"
+	"quacktrack/backend/internal/postgres"
+	"quacktrack/backend/internal/profilemedia"
+	"quacktrack/backend/internal/recommendations"
+	"quacktrack/backend/internal/reports"
+	"quacktrack/backend/internal/reviews"
+	"quacktrack/backend/internal/seo"
+)
+
+func main() {
+	cfg, err := config.Load(defaultConfigPaths()...)
+	if err != nil {
+		log.Fatalf("load config: %v", err)
+	}
+	if cfg.DatabaseURL == "" {
+		log.Fatal("database URL is required")
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	pool, err := postgres.Connect(ctx, cfg.DatabaseURL)
+	if err != nil {
+		log.Fatalf("connect database: %v", err)
+	}
+	defer pool.Close()
+
+	store := postgres.New(pool)
+	emailSender := app.EmailSender(app.NoopEmailSender{})
+	moderationEmailSender := moderation.EmailSender(moderation.NoopEmailSender{})
+	adminEmailSender := admin.EmailSender(admin.NoopEmailSender{})
+	resendSender := email.NewResendSender(email.Config{
+		APIKey:    cfg.ResendAPIKey,
+		FromEmail: cfg.ResendFromEmail,
+	})
+	if resendSender.Enabled() {
+		emailSender = resendSender
+		moderationEmailSender = resendSender
+		adminEmailSender = resendSender
+	}
+	service := app.NewService(app.ServiceConfig{
+		PasswordPepper:                   cfg.PasswordPepper,
+		SessionDays:                      cfg.SessionDays,
+		PasswordResetFrontendBaseURL:     cfg.PasswordResetFrontendBaseURL,
+		PasswordResetTokenMinutes:        cfg.PasswordResetTokenMinutes,
+		EmailVerificationFrontendBaseURL: cfg.EmailVerificationFrontendBaseURL,
+		EmailVerificationBackendBaseURL:  cfg.EmailVerificationBackendBaseURL,
+		EmailVerificationTokenMinutes:    cfg.EmailVerificationTokenMinutes,
+		EmailSender:                      emailSender,
+	}, store)
+	catalogService := catalog.NewService(catalog.NewTMDBClient(catalog.TMDBClientConfig{
+		BaseURL:         cfg.TMDBBaseURL,
+		ReadAccessToken: cfg.TMDBReadAccessToken,
+		Language:        cfg.TMDBLanguage,
+	}, nil))
+	libraryService := library.NewService(store, catalogService)
+	reviewService := reviews.NewService(store, catalogService)
+	collectionService := collections.NewService(store, catalogService)
+	notificationService := notifications.NewService(store)
+	feedService := feed.NewService(store)
+	reportService := reports.NewService(store)
+	announcementService := announcements.NewService(store)
+	moderationService := moderation.NewService(store, moderation.Config{
+		EmailSender:    moderationEmailSender,
+		SuspensionDays: cfg.ModerationSuspensionDays,
+		BanAppealDays:  cfg.ModerationBanAppealDays,
+		SupportEmail:   cfg.ModerationSupportEmail,
+	})
+	adminService := admin.NewService(store, admin.Config{
+		EmailSender:  adminEmailSender,
+		SupportEmail: cfg.ModerationSupportEmail,
+	})
+	recommendationService := recommendations.NewService(store, recommendations.NewCatalogCandidateProvider(catalogService))
+	seoService := seo.NewService(seo.Config{
+		SiteURL:         cfg.SEOSiteURL,
+		SitemapPageSize: cfg.SEOSitemapPageSize,
+		CacheSeconds:    cfg.SEOCacheSeconds,
+	}, store, seo.Dependencies{
+		Catalog:     catalogService,
+		Profiles:    seoProfileProvider{service: service},
+		Reviews:     reviewService,
+		Collections: collectionService,
+	})
+	profileStorage := profilemedia.StorageClient(profilemedia.DisabledStorage{})
+	r2Config := profilemedia.R2Config{
+		Endpoint:        cfg.ProfileMediaR2Endpoint,
+		Region:          cfg.ProfileMediaR2Region,
+		Bucket:          cfg.ProfileMediaR2Bucket,
+		AccessKeyID:     cfg.ProfileMediaR2AccessKeyID,
+		SecretAccessKey: cfg.ProfileMediaR2SecretAccessKey,
+	}
+	if profilemedia.R2Configured(r2Config) {
+		r2Storage, err := profilemedia.NewR2Storage(r2Config)
+		if err != nil {
+			log.Fatalf("configure profile media R2 storage: %v", err)
+		}
+		profileStorage = r2Storage
+	}
+	profileMediaService := profilemedia.NewService(profilemedia.Config{
+		PublicBaseURL:       cfg.ProfileMediaPublicBaseURL,
+		UploadExpirySeconds: cfg.ProfileMediaUploadExpirySeconds,
+		AvatarMaxBytes:      cfg.ProfileMediaAvatarMaxBytes,
+		BannerMaxBytes:      cfg.ProfileMediaBannerMaxBytes,
+	}, store, profileStorage)
+	server := &http.Server{
+		Addr: cfg.Addr,
+		Handler: httpapi.NewServer(httpapi.ServerConfig{
+			CSRFCookieName:                   cfg.CSRFCookieName,
+			CSRFEnabled:                      cfg.CSRFEnabled,
+			CSRFHeaderName:                   cfg.CSRFHeaderName,
+			CSRFSameSite:                     cfg.CSRFSameSite,
+			CSRFCookieSecure:                 cfg.CSRFCookieSecure,
+			SessionCookieName:                cfg.SessionCookieName,
+			SessionSameSite:                  cfg.SessionSameSite,
+			SessionSecure:                    cfg.SessionCookieSecure,
+			SessionDays:                      cfg.SessionDays,
+			App:                              service,
+			Catalog:                          catalogService,
+			Library:                          libraryService,
+			Reviews:                          reviewService,
+			Collections:                      collectionService,
+			Notifications:                    notificationService,
+			Feed:                             feedService,
+			Reports:                          reportService,
+			Announcements:                    announcementService,
+			Moderation:                       moderationService,
+			Admin:                            adminService,
+			Recommendations:                  recommendationService,
+			SEO:                              seoService,
+			ProfileMedia:                     profileMediaService,
+			TrustForwardedHeaders:            cfg.TrustForwardedHeaders,
+			HSTSEnabled:                      cfg.HSTSEnabled,
+			HSTSMaxAgeSeconds:                cfg.HSTSMaxAgeSeconds,
+			ContentSecurityPolicy:            cfg.ContentSecurityPolicy,
+			PermissionsPolicy:                cfg.PermissionsPolicy,
+			CORSAllowedOrigins:               cfg.CORSAllowedOrigins,
+			RateLimitEnabled:                 cfg.RateLimitEnabled,
+			RateLimitLoginPermits:            cfg.RateLimitLoginPermits,
+			RateLimitLoginWindowSeconds:      cfg.RateLimitLoginWindowSeconds,
+			EmailVerificationFrontendBaseURL: cfg.EmailVerificationFrontendBaseURL,
+		}),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	go func() {
+		log.Printf("quacktrack go backend listening on %s", cfg.Addr)
+		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Fatalf("listen: %v", err)
+		}
+	}()
+
+	<-ctx.Done()
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := server.Shutdown(shutdownCtx); err != nil {
+		log.Printf("shutdown: %v", err)
+	}
+}
+
+func defaultConfigPaths() []string {
+	return []string{".env", "backend/.env", "../backend/.env"}
+}
+
+type seoProfileProvider struct {
+	service *app.Service
+}
+
+func (p seoProfileProvider) GetProfile(ctx context.Context, username string) (seo.Profile, error) {
+	profile, err := p.service.GetProfile(ctx, username, nil)
+	if err != nil {
+		return seo.Profile{}, err
+	}
+	return seo.Profile{
+		Username:       profile.Username,
+		Bio:            profile.Bio,
+		AvatarURL:      profile.AvatarURL,
+		FollowersCount: profile.FollowersCount,
+		FollowingCount: profile.FollowingCount,
+		Visibility:     profile.Visibility,
+		Stats: seo.ProfileStats{
+			TotalShows:     profile.Stats.TotalShows,
+			TotalMovies:    profile.Stats.TotalMovies,
+			ReviewsWritten: profile.Stats.ReviewsWritten,
+		},
+	}, nil
+}

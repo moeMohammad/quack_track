@@ -18,8 +18,8 @@ steps:
       - >-
         $_AR_HOSTNAME/$_AR_PROJECT_ID/$_AR_REPOSITORY/$REPO_NAME/$_SERVICE_NAME:latest
       - '-f'
-      - backend-go/Dockerfile
-      - backend-go
+      - backend/Dockerfile
+      - backend
     id: Build
   - name: gcr.io/cloud-builders/docker
     args:

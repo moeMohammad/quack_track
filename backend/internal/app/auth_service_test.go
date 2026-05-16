@@ -1,0 +1,390 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"quacktrack/backend/internal/httpapi"
+)
+
+func TestRegisterNormalizesUserCreatesCredentialAndSession(t *testing.T) {
+	store := NewMemoryStore()
+	service := NewService(ServiceConfig{PasswordPepper: "test-pepper", SessionDays: 14}, store)
+
+	result, err := service.Register(context.Background(), httpapi.RegisterRequest{
+		Email:         " Duck@Example.COM ",
+		Username:      "  Mohammad   Drake  ",
+		Password:      "Strong1!",
+		AgeConfirmed:  true,
+		AcceptedTerms: true,
+	}, httpapi.RequestInfo{IPAddress: "127.0.0.1", UserAgent: "test-agent"})
+	if err != nil {
+		t.Fatalf("Register() error = %v", err)
+	}
+	if result.User.Email != "duck@example.com" {
+		t.Fatalf("email = %q, want normalized lowercase", result.User.Email)
+	}
+	if result.User.Username != "Mohammad Drake" {
+		t.Fatalf("username = %q, want collapsed spaces", result.User.Username)
+	}
+	if result.User.Role != "user" || result.User.EmailVerified {
+		t.Fatalf("user role/email verification mismatch: %#v", result.User)
+	}
+	if result.SessionToken == "" {
+		t.Fatal("Register() returned empty session token")
+	}
+
+	user, err := service.Me(context.Background(), result.SessionToken)
+	if err != nil {
+		t.Fatalf("Me() error = %v", err)
+	}
+	if user.ID != result.User.ID || user.Username != "Mohammad Drake" {
+		t.Fatalf("Me() = %#v, want registered user", user)
+	}
+}
+
+func TestRegisterRejectsWeakPasswordAndMissingAcknowledgements(t *testing.T) {
+	service := NewService(ServiceConfig{}, NewMemoryStore())
+
+	_, err := service.Register(context.Background(), httpapi.RegisterRequest{
+		Email:         "duck@example.com",
+		Username:      "duck",
+		Password:      "weak",
+		AgeConfirmed:  true,
+		AcceptedTerms: true,
+	}, httpapi.RequestInfo{})
+	assertHTTPError(t, err, http.StatusBadRequest, "Password must be 8-120 characters and include uppercase, lowercase, number, and symbol")
+
+	_, err = service.Register(context.Background(), httpapi.RegisterRequest{
+		Email:         "duck@example.com",
+		Username:      "duck",
+		Password:      "Strong1!",
+		AgeConfirmed:  false,
+		AcceptedTerms: true,
+	}, httpapi.RequestInfo{})
+	assertHTTPError(t, err, http.StatusBadRequest, "You must confirm you are at least 16 years old")
+}
+
+func TestLoginMatchesStoredPasswordAndRejectsInvalidCredentials(t *testing.T) {
+	service := NewService(ServiceConfig{PasswordPepper: "test-pepper", SessionDays: 14}, NewMemoryStore())
+	registered, err := service.Register(context.Background(), httpapi.RegisterRequest{
+		Email:         "duck@example.com",
+		Username:      "duck",
+		Password:      "Strong1!",
+		AgeConfirmed:  true,
+		AcceptedTerms: true,
+	}, httpapi.RequestInfo{})
+	if err != nil {
+		t.Fatalf("Register() error = %v", err)
+	}
+
+	loggedIn, err := service.Login(context.Background(), httpapi.LoginRequest{
+		Identifier: "duck",
+		Password:   "Strong1!",
+	}, httpapi.RequestInfo{})
+	if err != nil {
+		t.Fatalf("Login() error = %v", err)
+	}
+	if loggedIn.User.ID != registered.User.ID || loggedIn.SessionToken == "" || loggedIn.SessionToken == registered.SessionToken {
+		t.Fatalf("Login() = %#v, want same user and fresh session", loggedIn)
+	}
+
+	_, err = service.Login(context.Background(), httpapi.LoginRequest{
+		Identifier: "duck",
+		Password:   "wrong-password",
+	}, httpapi.RequestInfo{})
+	assertHTTPError(t, err, http.StatusUnauthorized, "Invalid credentials")
+}
+
+func TestUpdateMeTrimsBioForAuthenticatedSession(t *testing.T) {
+	service := NewService(ServiceConfig{PasswordPepper: "test-pepper", SessionDays: 14}, NewMemoryStore())
+	registered, err := service.Register(context.Background(), httpapi.RegisterRequest{
+		Email:         "duck@example.com",
+		Username:      "duck",
+		Password:      "Strong1!",
+		AgeConfirmed:  true,
+		AcceptedTerms: true,
+	}, httpapi.RequestInfo{})
+	if err != nil {
+		t.Fatalf("Register() error = %v", err)
+	}
+
+	updated, err := service.UpdateMe(context.Background(), registered.SessionToken, httpapi.UpdateProfileRequest{Bio: pointer("  pond critic  ")})
+	if err != nil {
+		t.Fatalf("UpdateMe() error = %v", err)
+	}
+	if updated.Bio != "pond critic" {
+		t.Fatalf("Bio = %q, want trimmed bio", updated.Bio)
+	}
+}
+
+func TestDeleteMeRequiresPasswordAndRemovesAccount(t *testing.T) {
+	service := NewService(ServiceConfig{PasswordPepper: "test-pepper", SessionDays: 14}, NewMemoryStore())
+	registered, err := service.Register(context.Background(), httpapi.RegisterRequest{
+		Email:         "duck@example.com",
+		Username:      "duck",
+		Password:      "Strong1!",
+		AgeConfirmed:  true,
+		AcceptedTerms: true,
+	}, httpapi.RequestInfo{})
+	if err != nil {
+		t.Fatalf("Register() error = %v", err)
+	}
+
+	err = service.DeleteMe(context.Background(), registered.SessionToken, "wrong-pass")
+	assertHTTPError(t, err, http.StatusUnauthorized, "Invalid credentials")
+
+	if err = service.DeleteMe(context.Background(), registered.SessionToken, "Strong1!"); err != nil {
+		t.Fatalf("DeleteMe() error = %v", err)
+	}
+	_, err = service.Me(context.Background(), registered.SessionToken)
+	assertHTTPError(t, err, http.StatusUnauthorized, "Authentication required")
+}
+
+func TestRequestPasswordResetStoresTokenAndDoesNotRevealMissingUsers(t *testing.T) {
+	store := NewMemoryStore()
+	mailer := &recordingEmailSender{}
+	service := NewService(ServiceConfig{
+		PasswordPepper:               "test-pepper",
+		PasswordResetFrontendBaseURL: "https://app.quacktrack.test/",
+		PasswordResetTokenMinutes:    30,
+		EmailSender:                  mailer,
+	}, store)
+	registered, err := service.Register(context.Background(), httpapi.RegisterRequest{
+		Email:         "duck@example.com",
+		Username:      "duck",
+		Password:      "Strong1!",
+		AgeConfirmed:  true,
+		AcceptedTerms: true,
+	}, httpapi.RequestInfo{})
+	if err != nil {
+		t.Fatalf("Register() error = %v", err)
+	}
+
+	if err := service.RequestPasswordReset(context.Background(), " DUCK@example.com "); err != nil {
+		t.Fatalf("RequestPasswordReset() error = %v", err)
+	}
+	if len(store.passwordResetTokens) != 1 || store.passwordResetTokens[0].UserID != registered.User.ID || store.passwordResetTokens[0].TokenHash == "" {
+		t.Fatalf("passwordResetTokens = %#v, want one token for registered user", store.passwordResetTokens)
+	}
+	if len(mailer.passwordResetMessages) != 1 {
+		t.Fatalf("passwordResetMessages = %#v, want one password reset email", mailer.passwordResetMessages)
+	}
+	resetMessage := mailer.passwordResetMessages[0]
+	if resetMessage.to != "duck@example.com" || !strings.HasPrefix(resetMessage.url, "https://app.quacktrack.test/reset-password?token=") {
+		t.Fatalf("password reset message = %#v, want recipient and frontend reset URL", resetMessage)
+	}
+	resetURL, err := url.Parse(resetMessage.url)
+	if err != nil {
+		t.Fatalf("parse reset URL: %v", err)
+	}
+	if got := hashOpaqueToken(resetURL.Query().Get("token")); got != store.passwordResetTokens[0].TokenHash {
+		t.Fatalf("stored token hash = %q, want hash of emailed reset token %q", store.passwordResetTokens[0].TokenHash, got)
+	}
+
+	if err := service.RequestPasswordReset(context.Background(), "missing@example.com"); err != nil {
+		t.Fatalf("RequestPasswordReset missing user error = %v", err)
+	}
+	if len(store.passwordResetTokens) != 1 {
+		t.Fatalf("passwordResetTokens = %#v, want missing user ignored", store.passwordResetTokens)
+	}
+	if len(mailer.passwordResetMessages) != 1 {
+		t.Fatalf("passwordResetMessages = %#v, want missing user ignored", mailer.passwordResetMessages)
+	}
+}
+
+func TestRequestPasswordResetReturnsEmailSenderErrors(t *testing.T) {
+	store := NewMemoryStore()
+	service := NewService(ServiceConfig{PasswordPepper: "test-pepper", EmailSender: failingEmailSender{}}, store)
+	if _, err := service.Register(context.Background(), httpapi.RegisterRequest{
+		Email:         "duck@example.com",
+		Username:      "duck",
+		Password:      "Strong1!",
+		AgeConfirmed:  true,
+		AcceptedTerms: true,
+	}, httpapi.RequestInfo{}); err != nil {
+		t.Fatalf("Register() error = %v", err)
+	}
+
+	err := service.RequestPasswordReset(context.Background(), "duck@example.com")
+	if !errors.Is(err, errEmailSendFailed) {
+		t.Fatalf("RequestPasswordReset() error = %v, want email sender failure", err)
+	}
+}
+
+func TestResetPasswordConsumesTokenUpdatesPasswordAndRevokesSessions(t *testing.T) {
+	store := NewMemoryStore()
+	service := NewService(ServiceConfig{PasswordPepper: "test-pepper"}, store)
+	registered, err := service.Register(context.Background(), httpapi.RegisterRequest{
+		Email:         "duck@example.com",
+		Username:      "duck",
+		Password:      "Strong1!",
+		AgeConfirmed:  true,
+		AcceptedTerms: true,
+	}, httpapi.RequestInfo{})
+	if err != nil {
+		t.Fatalf("Register() error = %v", err)
+	}
+	if err := store.SavePasswordResetToken(context.Background(), PasswordResetToken{
+		UserID:    registered.User.ID,
+		TokenHash: hashOpaqueToken("raw-reset-token"),
+		ExpiresAt: time.Now().UTC().Add(time.Hour),
+	}); err != nil {
+		t.Fatalf("SavePasswordResetToken() error = %v", err)
+	}
+
+	if err := service.ResetPassword(context.Background(), httpapi.ResetPasswordRequest{Token: " raw-reset-token ", NewPassword: "NewStrong1!", ConfirmPassword: "NewStrong1!"}); err != nil {
+		t.Fatalf("ResetPassword() error = %v", err)
+	}
+	if store.passwordResetTokens[0].UsedAt == nil {
+		t.Fatalf("token = %#v, want used_at set", store.passwordResetTokens[0])
+	}
+	if _, err = service.Login(context.Background(), httpapi.LoginRequest{Identifier: "duck", Password: "NewStrong1!"}, httpapi.RequestInfo{}); err != nil {
+		t.Fatalf("Login with new password error = %v", err)
+	}
+	_, err = service.Me(context.Background(), registered.SessionToken)
+	assertHTTPError(t, err, http.StatusUnauthorized, "Authentication required")
+
+	err = service.ResetPassword(context.Background(), httpapi.ResetPasswordRequest{Token: "raw-reset-token", NewPassword: "Mismatch1!", ConfirmPassword: "Other1!"})
+	assertHTTPError(t, err, http.StatusBadRequest, "Passwords do not match")
+}
+
+func TestEmailVerificationResendAndVerify(t *testing.T) {
+	store := NewMemoryStore()
+	mailer := &recordingEmailSender{}
+	service := NewService(ServiceConfig{
+		EmailVerificationBackendBaseURL: "https://api.quacktrack.test/",
+		EmailVerificationTokenMinutes:   60,
+		EmailSender:                     mailer,
+	}, store)
+	registered, err := service.Register(context.Background(), httpapi.RegisterRequest{
+		Email:         "duck@example.com",
+		Username:      "duck",
+		Password:      "Strong1!",
+		AgeConfirmed:  true,
+		AcceptedTerms: true,
+	}, httpapi.RequestInfo{})
+	if err != nil {
+		t.Fatalf("Register() error = %v", err)
+	}
+	if len(store.emailVerificationTokens) != 1 || len(mailer.verificationMessages) != 1 {
+		t.Fatalf("register tokens=%#v messages=%#v, want verification token and email", store.emailVerificationTokens, mailer.verificationMessages)
+	}
+	registerURL, err := url.Parse(mailer.verificationMessages[0].url)
+	if err != nil {
+		t.Fatalf("parse register verification URL: %v", err)
+	}
+	if got := hashOpaqueToken(registerURL.Query().Get("token")); got != store.emailVerificationTokens[0].TokenHash {
+		t.Fatalf("stored register token hash = %q, want hash of emailed token %q", store.emailVerificationTokens[0].TokenHash, got)
+	}
+
+	if err := service.ResendVerificationEmail(context.Background(), registered.User.ID); err != nil {
+		t.Fatalf("ResendVerificationEmail() error = %v", err)
+	}
+	if len(store.emailVerificationTokens) != 2 || store.emailVerificationTokens[1].UserID != registered.User.ID {
+		t.Fatalf("emailVerificationTokens = %#v, want token for registered user", store.emailVerificationTokens)
+	}
+	if len(mailer.verificationMessages) != 2 {
+		t.Fatalf("verificationMessages = %#v, want register and resend email", mailer.verificationMessages)
+	}
+	resendMessage := mailer.verificationMessages[1]
+	if resendMessage.to != "duck@example.com" || !strings.HasPrefix(resendMessage.url, "https://api.quacktrack.test/api/auth/verify-email?token=") {
+		t.Fatalf("verification message = %#v, want recipient and backend verify URL", resendMessage)
+	}
+	resendURL, err := url.Parse(resendMessage.url)
+	if err != nil {
+		t.Fatalf("parse resend verification URL: %v", err)
+	}
+	if got := hashOpaqueToken(resendURL.Query().Get("token")); got != store.emailVerificationTokens[1].TokenHash {
+		t.Fatalf("stored resend token hash = %q, want hash of emailed token %q", store.emailVerificationTokens[1].TokenHash, got)
+	}
+
+	if err := store.SaveEmailVerificationToken(context.Background(), EmailVerificationToken{
+		UserID:    registered.User.ID,
+		TokenHash: hashOpaqueToken("raw-verify-token"),
+		ExpiresAt: time.Now().UTC().Add(time.Hour),
+	}); err != nil {
+		t.Fatalf("SaveEmailVerificationToken() error = %v", err)
+	}
+	if err := service.VerifyEmail(context.Background(), " raw-verify-token "); err != nil {
+		t.Fatalf("VerifyEmail() error = %v", err)
+	}
+	user, err := service.Me(context.Background(), registered.SessionToken)
+	if err != nil {
+		t.Fatalf("Me() error = %v", err)
+	}
+	if !user.EmailVerified || store.emailVerificationTokens[2].UsedAt == nil {
+		t.Fatalf("user=%#v tokens=%#v, want verified user and consumed token", user, store.emailVerificationTokens)
+	}
+}
+
+func TestRegisterIgnoresVerificationEmailSenderErrors(t *testing.T) {
+	store := NewMemoryStore()
+	service := NewService(ServiceConfig{EmailSender: failingEmailSender{}}, store)
+
+	registered, err := service.Register(context.Background(), httpapi.RegisterRequest{
+		Email:         "duck@example.com",
+		Username:      "duck",
+		Password:      "Strong1!",
+		AgeConfirmed:  true,
+		AcceptedTerms: true,
+	}, httpapi.RequestInfo{})
+	if err != nil {
+		t.Fatalf("Register() error = %v, want email failure ignored", err)
+	}
+	if registered.User.ID == "" || len(store.emailVerificationTokens) != 1 {
+		t.Fatalf("registered=%#v tokens=%#v, want user and saved verification token", registered, store.emailVerificationTokens)
+	}
+}
+
+func assertHTTPError(t *testing.T, err error, status int, message string) {
+	t.Helper()
+	httpErr, ok := err.(httpapi.HTTPError)
+	if !ok {
+		t.Fatalf("error = %T %[1]v, want httpapi.HTTPError", err)
+	}
+	if httpErr.Status != status || httpErr.Message != message {
+		t.Fatalf("HTTPError = (%d, %q), want (%d, %q)", httpErr.Status, httpErr.Message, status, message)
+	}
+}
+
+func pointer[T any](value T) *T {
+	return &value
+}
+
+type emailMessage struct {
+	to  string
+	url string
+}
+
+type recordingEmailSender struct {
+	passwordResetMessages []emailMessage
+	verificationMessages  []emailMessage
+}
+
+func (s *recordingEmailSender) SendPasswordResetEmail(_ context.Context, to string, resetURL string) error {
+	s.passwordResetMessages = append(s.passwordResetMessages, emailMessage{to: to, url: resetURL})
+	return nil
+}
+
+func (s *recordingEmailSender) SendVerificationEmail(_ context.Context, to string, verificationURL string) error {
+	s.verificationMessages = append(s.verificationMessages, emailMessage{to: to, url: verificationURL})
+	return nil
+}
+
+var errEmailSendFailed = errors.New("email send failed")
+
+type failingEmailSender struct{}
+
+func (f failingEmailSender) SendPasswordResetEmail(context.Context, string, string) error {
+	return errEmailSendFailed
+}
+
+func (f failingEmailSender) SendVerificationEmail(context.Context, string, string) error {
+	return errEmailSendFailed
+}

@@ -1,0 +1,1064 @@
+package seo
+
+import (
+	"bytes"
+	"context"
+	"encoding/xml"
+	"fmt"
+	"math"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	"quacktrack/backend/internal/catalog"
+)
+
+const siteName = "QuackTrack"
+const indexRobots = "index,follow"
+const noindexRobots = "noindex,follow"
+const tmdbImageBase = "https://image.tmdb.org/t/p"
+
+type Service struct {
+	config Config
+	store  Store
+	deps   Dependencies
+}
+
+func NewService(config Config, store Store, deps ...Dependencies) *Service {
+	if config.SiteURL == "" {
+		config.SiteURL = "http://localhost:5173"
+	}
+	config.SiteURL = strings.TrimRight(config.SiteURL, "/")
+	if config.SitemapPageSize <= 0 {
+		config.SitemapPageSize = 5000
+	}
+	if config.CacheSeconds <= 0 {
+		config.CacheSeconds = 3600
+	}
+	service := &Service{config: config, store: store}
+	if len(deps) > 0 {
+		service.deps = deps[0]
+	}
+	return service
+}
+
+func (s *Service) CacheSeconds() int64 {
+	return s.config.CacheSeconds
+}
+
+func (s *Service) RobotsTxt() string {
+	return "User-agent: *\n" +
+		"Allow: /\n" +
+		"Disallow: /settings/\n" +
+		"Disallow: /api/\n" +
+		"Disallow: /private/\n" +
+		"Disallow: /search?*\n" +
+		"Sitemap: " + s.config.SiteURL + "/sitemap_index.xml\n"
+}
+
+func (s *Service) SitemapIndex(ctx context.Context) (string, error) {
+	movies, err := s.store.CountSitemapMedia("movie")
+	if err != nil {
+		return "", err
+	}
+	tv, err := s.store.CountSitemapMedia("tv")
+	if err != nil {
+		return "", err
+	}
+	users, err := s.store.CountSitemapUsers()
+	if err != nil {
+		return "", err
+	}
+	root := struct {
+		XMLName  xml.Name            `xml:"sitemapindex"`
+		Xmlns    string              `xml:"xmlns,attr"`
+		Sitemaps []sitemapIndexEntry `xml:"sitemap"`
+	}{Xmlns: "http://www.sitemaps.org/schemas/sitemap/0.9"}
+	root.Sitemaps = appendSitemapPages(root.Sitemaps, s.config.SiteURL, "sitemap_movies", movies, s.config.SitemapPageSize)
+	root.Sitemaps = appendSitemapPages(root.Sitemaps, s.config.SiteURL, "sitemap_tv", tv, s.config.SitemapPageSize)
+	root.Sitemaps = appendSitemapPages(root.Sitemaps, s.config.SiteURL, "sitemap_users", users, s.config.SitemapPageSize)
+	return xmlString(root)
+}
+
+func (s *Service) MediaSitemap(ctx context.Context, mediaType string, page int) (string, error) {
+	if page < 1 {
+		return "", NewHTTPError(http.StatusNotFound, "Sitemap pages are one-based")
+	}
+	rows, err := s.store.ListSitemapMedia(mediaType, s.config.SitemapPageSize, (page-1)*s.config.SitemapPageSize)
+	if err != nil {
+		return "", err
+	}
+	urls := make([]sitemapURL, 0, len(rows))
+	for _, row := range rows {
+		urls = append(urls, sitemapURL{
+			Loc:        s.config.SiteURL + mediaPath(row),
+			LastMod:    formatSitemapTime(row.UpdatedAt),
+			ChangeFreq: "weekly",
+			Priority:   "0.8",
+		})
+	}
+	return urlSetXML(urls)
+}
+
+func (s *Service) UserSitemap(ctx context.Context, page int) (string, error) {
+	if page < 1 {
+		return "", NewHTTPError(http.StatusNotFound, "Sitemap pages are one-based")
+	}
+	rows, err := s.store.ListSitemapUsers(s.config.SitemapPageSize, (page-1)*s.config.SitemapPageSize)
+	if err != nil {
+		return "", err
+	}
+	urls := make([]sitemapURL, 0, len(rows))
+	for _, row := range rows {
+		urls = append(urls, sitemapURL{
+			Loc:        s.config.SiteURL + "/user/" + url.PathEscape(row.Username),
+			LastMod:    formatSitemapTime(row.UpdatedAt),
+			ChangeFreq: "weekly",
+			Priority:   "0.6",
+		})
+	}
+	return urlSetXML(urls)
+}
+
+func (s *Service) RenderForPath(ctx context.Context, rawPath string) (RenderResponse, error) {
+	path := normalizePath(rawPath)
+	if path == "/" || path == "/browse" {
+		return s.browseRender(path), nil
+	}
+	segments := pathSegments(path)
+	if len(segments) == 0 {
+		return s.browseRender("/browse"), nil
+	}
+	if len(segments) == 3 && segments[0] == "tv" && segments[2] == "specials" {
+		tmdbID, err := parseIDSlug(segments[1], "tmdbId")
+		if err != nil {
+			return RenderResponse{}, err
+		}
+		return s.specialsRender(ctx, tmdbID, path)
+	}
+	if len(segments) == 5 && segments[0] == "tv" && segments[2] == "specials" && segments[3] == "episode" {
+		tmdbID, err := parseIDSlug(segments[1], "tmdbId")
+		if err != nil {
+			return RenderResponse{}, err
+		}
+		episodeNumber, err := parseIDSlug(segments[4], "episode")
+		if err != nil {
+			return RenderResponse{}, err
+		}
+		return s.episodeRender(ctx, tmdbID, 0, episodeNumber, path)
+	}
+	if len(segments) == 2 && isPublicMediaType(segments[0]) {
+		tmdbID, err := parseIDSlug(segments[1], "tmdbId")
+		if err != nil {
+			return RenderResponse{}, err
+		}
+		return s.mediaRender(ctx, segments[0], tmdbID, path)
+	}
+	if len(segments) == 3 && segments[0] == "media" {
+		tmdbID, err := parsePositiveInt(segments[2], "tmdbId")
+		if err != nil {
+			return RenderResponse{}, err
+		}
+		return s.mediaRender(ctx, segments[1], tmdbID, path)
+	}
+	if len(segments) == 6 && segments[0] == "tv" && segments[2] == "season" && segments[4] == "episode" {
+		tmdbID, err := parseIDSlug(segments[1], "tmdbId")
+		if err != nil {
+			return RenderResponse{}, err
+		}
+		seasonNumber, err := parseNonNegativeInt(segments[3], "season")
+		if err != nil {
+			return RenderResponse{}, err
+		}
+		episodeNumber, err := parseIDSlug(segments[5], "episode")
+		if err != nil {
+			return RenderResponse{}, err
+		}
+		return s.episodeRender(ctx, tmdbID, seasonNumber, episodeNumber, path)
+	}
+	if len(segments) == 7 && segments[0] == "media" && segments[1] == "tv" && segments[3] == "seasons" && segments[5] == "episodes" {
+		tmdbID, err := parsePositiveInt(segments[2], "tmdbId")
+		if err != nil {
+			return RenderResponse{}, err
+		}
+		seasonNumber, err := parseNonNegativeInt(segments[4], "season")
+		if err != nil {
+			return RenderResponse{}, err
+		}
+		episodeNumber, err := parsePositiveInt(segments[6], "episode")
+		if err != nil {
+			return RenderResponse{}, err
+		}
+		return s.episodeRender(ctx, tmdbID, seasonNumber, episodeNumber, path)
+	}
+	if len(segments) == 2 && (segments[0] == "user" || segments[0] == "u") {
+		return s.profileRender(ctx, decodeSegment(segments[1]), path)
+	}
+	if len(segments) == 3 && (segments[0] == "user" || segments[0] == "u") && segments[2] == "reviews" {
+		return s.profileReviewsRender(ctx, decodeSegment(segments[1]), path, reviewPageNumber(rawPath))
+	}
+	if len(segments) == 4 && segments[0] == "user" && segments[2] == "collection" {
+		return s.collectionRender(ctx, decodeSegment(segments[1]), decodeSegment(segments[3]), path)
+	}
+	if len(segments) == 4 && segments[0] == "u" && segments[2] == "collections" {
+		return s.collectionRender(ctx, decodeSegment(segments[1]), decodeSegment(segments[3]), path)
+	}
+	if len(segments) == 2 && segments[0] == "reviews" {
+		reviewID, err := parseReviewID(segments[1])
+		if err != nil {
+			return RenderResponse{}, err
+		}
+		return s.reviewRender(ctx, reviewID, path)
+	}
+	return RenderResponse{}, NewHTTPError(http.StatusNotFound, "SEO payload not available for this route")
+}
+
+func (s *Service) browseRender(path string) RenderResponse {
+	description := "Track movies and TV shows on QuackTrack, discover what to watch next, follow community reviews, and keep your watchlist in one place."
+	website := map[string]any{
+		"@context":    "https://schema.org",
+		"@type":       "WebSite",
+		"name":        siteName,
+		"description": description,
+	}
+	return RenderResponse{
+		Title:          "QuackTrack | Track Movies, TV Shows & Discover What to Watch",
+		Description:    description,
+		CanonicalPath:  "/browse",
+		RedirectPath:   redirectPath(path, "/browse"),
+		Robots:         indexRobots,
+		ImageURL:       stringPointer("/favicon.svg"),
+		StructuredData: []map[string]any{website},
+		Snapshot: Snapshot{
+			Type:        "website",
+			Label:       "Movies and TV",
+			Title:       siteName,
+			Description: description,
+			ImageURL:    stringPointer("/favicon.svg"),
+			ImageAlt:    "QuackTrack",
+			Facts:       []string{"Movies", "TV Shows", "Reviews", "Watchlists"},
+			Links:       []SnapshotLink{{Label: "Browse movies and TV", Href: "/browse"}},
+		},
+	}
+}
+
+func (s *Service) mediaRender(ctx context.Context, mediaType string, tmdbID int, requestedPath string) (RenderResponse, error) {
+	if s.deps.Catalog == nil {
+		return RenderResponse{}, NewHTTPError(http.StatusNotFound, "SEO payload not available for this route")
+	}
+	kind, err := parseMediaKind(mediaType)
+	if err != nil {
+		return RenderResponse{}, err
+	}
+	detail, err := s.deps.Catalog.MediaDetail(ctx, kind, tmdbID)
+	if err != nil {
+		return RenderResponse{}, err
+	}
+	if err := s.store.EnsureMedia(ctx, kind, int64(tmdbID), "main", detail); err != nil {
+		return RenderResponse{}, err
+	}
+	titleWithYear := detail.Title
+	if detail.ReleaseYear != nil {
+		titleWithYear = fmt.Sprintf("%s (%d)", detail.Title, *detail.ReleaseYear)
+	}
+	description := summaryPointerOrFallback(detail.Overview, fmt.Sprintf("Track %s on %s. View cast, ratings, community reviews, and watchlist details.", detail.Title, siteName))
+	imageURL := tmdbImage(detail.PosterPath, "w500")
+	canonicalPath := canonicalMediaPath(kind, tmdbID, detail.Title)
+	return RenderResponse{
+		Title:          fmt.Sprintf("%s - Cast, Reviews & Watchlist | %s", titleWithYear, siteName),
+		Description:    description,
+		CanonicalPath:  canonicalPath,
+		RedirectPath:   redirectPath(requestedPath, canonicalPath),
+		Robots:         indexRobots,
+		ImageURL:       imageURL,
+		StructuredData: []map[string]any{mediaSchema(kind, detail, canonicalPath, imageURL), breadcrumb("Home", "/browse", detail.Title, canonicalPath)},
+		Snapshot:       mediaSnapshot(kind, detail, description, imageURL),
+	}, nil
+}
+
+func (s *Service) specialsRender(ctx context.Context, tmdbID int, requestedPath string) (RenderResponse, error) {
+	if s.deps.Catalog == nil {
+		return RenderResponse{}, NewHTTPError(http.StatusNotFound, "SEO payload not available for this route")
+	}
+	detail, err := s.deps.Catalog.SpecialsDetail(ctx, tmdbID)
+	if err != nil {
+		return RenderResponse{}, err
+	}
+	if err := s.store.EnsureMedia(ctx, "tv", int64(tmdbID), "specials", detail); err != nil {
+		return RenderResponse{}, err
+	}
+	parentTitle := detail.Title
+	if detail.ParentTitle != nil && strings.TrimSpace(*detail.ParentTitle) != "" {
+		parentTitle = *detail.ParentTitle
+	} else {
+		parentTitle = strings.TrimSuffix(parentTitle, ": Specials")
+	}
+	description := summaryPointerOrFallback(detail.Overview, fmt.Sprintf("Track %s specials on %s. Review, watchlist, and log special episodes separately from the main show.", parentTitle, siteName))
+	imageURL := tmdbImage(detail.PosterPath, "w500")
+	parentPath := canonicalMediaPath("tv", tmdbID, parentTitle)
+	canonicalPath := canonicalSpecialsPath(tmdbID, parentTitle)
+	schema := map[string]any{
+		"@context":     "https://schema.org",
+		"@type":        "TVSeason",
+		"name":         detail.Title,
+		"description":  description,
+		"seasonNumber": 0,
+		"url":          canonicalPath,
+		"partOfSeries": map[string]any{"@type": "TVSeries", "name": parentTitle, "url": parentPath},
+	}
+	if detail.EpisodeCount != nil {
+		schema["numberOfEpisodes"] = *detail.EpisodeCount
+	}
+	if imageURL != nil {
+		schema["image"] = *imageURL
+	}
+	return RenderResponse{
+		Title:          fmt.Sprintf("%s: Specials - Reviews & Watchlist | %s", parentTitle, siteName),
+		Description:    description,
+		CanonicalPath:  canonicalPath,
+		RedirectPath:   redirectPath(requestedPath, canonicalPath),
+		Robots:         indexRobots,
+		ImageURL:       imageURL,
+		StructuredData: []map[string]any{schema, breadcrumb("Home", "/browse", parentTitle, parentPath, "Specials", canonicalPath)},
+		Snapshot: Snapshot{
+			Type:        "media",
+			Label:       "TV Specials",
+			Title:       detail.Title,
+			Description: description,
+			ImageURL:    imageURL,
+			ImageAlt:    detail.Title + " Poster",
+			Facts: compactFacts(
+				"TV Season",
+				"Season 0",
+				countFact(detail.EpisodeCount, " special episodes"),
+				ratingFact(detail.CommunityRating10),
+			),
+			Links: []SnapshotLink{{Label: parentTitle, Href: parentPath}},
+		},
+	}, nil
+}
+
+func (s *Service) episodeRender(ctx context.Context, tmdbID int, seasonNumber int, episodeNumber int, requestedPath string) (RenderResponse, error) {
+	if s.deps.Catalog == nil {
+		return RenderResponse{}, NewHTTPError(http.StatusNotFound, "SEO payload not available for this route")
+	}
+	show, err := s.deps.Catalog.MediaDetail(ctx, "tv", tmdbID)
+	if err != nil {
+		return RenderResponse{}, err
+	}
+	if err := s.store.EnsureMedia(ctx, "tv", int64(tmdbID), "main", show); err != nil {
+		return RenderResponse{}, err
+	}
+	episode, err := s.deps.Catalog.SeasonEpisode(ctx, "tv", tmdbID, seasonNumber, episodeNumber)
+	if err != nil {
+		return RenderResponse{}, err
+	}
+	sectionLabel := "Season " + strconv.Itoa(seasonNumber)
+	if seasonNumber == 0 {
+		sectionLabel = "Specials"
+	}
+	description := summaryPointerOrFallback(episode.Overview, fmt.Sprintf("Track %s season %d episode %d on %s.", show.Title, seasonNumber, episodeNumber, siteName))
+	if seasonNumber == 0 {
+		description = summaryPointerOrFallback(episode.Overview, fmt.Sprintf("Track %s special episode %d on %s.", show.Title, episodeNumber, siteName))
+	}
+	imageURL := tmdbImage(episode.StillPath, "w780")
+	fallbackImage := imageURL
+	if fallbackImage == nil {
+		fallbackImage = tmdbImage(show.PosterPath, "w500")
+	}
+	showPath := canonicalMediaPath("tv", tmdbID, show.Title)
+	canonicalPath := canonicalEpisodePath(tmdbID, show.Title, seasonNumber, episodeNumber, episode.Title)
+	parentPath := showPath
+	parentLabel := show.Title
+	if seasonNumber == 0 {
+		parentPath = canonicalSpecialsPath(tmdbID, show.Title)
+		parentLabel = show.Title + ": Specials"
+	}
+	schema := map[string]any{
+		"@context":      "https://schema.org",
+		"@type":         "TVEpisode",
+		"name":          episode.Title,
+		"description":   description,
+		"episodeNumber": episodeNumber,
+		"partOfSeason":  map[string]any{"@type": "TVSeason", "seasonNumber": seasonNumber},
+		"partOfSeries":  map[string]any{"@type": "TVSeries", "name": show.Title},
+	}
+	if imageURL != nil {
+		schema["image"] = *imageURL
+	}
+	return RenderResponse{
+		Title:          fmt.Sprintf("%s - %s S%d E%d | %s", episode.Title, show.Title, seasonNumber, episodeNumber, siteName),
+		Description:    description,
+		CanonicalPath:  canonicalPath,
+		RedirectPath:   redirectPath(requestedPath, canonicalPath),
+		Robots:         indexRobots,
+		ImageURL:       fallbackImage,
+		StructuredData: []map[string]any{schema, breadcrumb("Home", "/browse", parentLabel, parentPath, episode.Title, canonicalPath)},
+		Snapshot: Snapshot{
+			Type:        "episode",
+			Label:       "TV Episode",
+			Title:       episode.Title,
+			Description: description,
+			ImageURL:    imageURL,
+			ImageAlt:    episode.Title + " Episode Still",
+			Facts: compactFacts(
+				sectionLabel,
+				"Episode "+strconv.Itoa(episodeNumber),
+				stringValue(episode.AirDate),
+				intSuffix(episode.Runtime, " min"),
+			),
+			Links: []SnapshotLink{{Label: parentLabel, Href: parentPath}},
+		},
+	}, nil
+}
+
+func (s *Service) profileRender(ctx context.Context, username string, requestedPath string) (RenderResponse, error) {
+	if s.deps.Profiles == nil {
+		return RenderResponse{}, NewHTTPError(http.StatusNotFound, "SEO payload not available for this route")
+	}
+	profile, err := s.deps.Profiles.GetProfile(ctx, username)
+	if err != nil {
+		return RenderResponse{}, err
+	}
+	loggedTitles := profile.Stats.TotalMovies + profile.Stats.TotalShows
+	description := summaryStringOrFallback(profile.Bio, fmt.Sprintf("%s tracks %d movies and TV shows on %s.", profile.Username, loggedTitles, siteName))
+	canonicalPath := canonicalProfilePath(profile.Username)
+	schema := map[string]any{"@context": "https://schema.org", "@type": "Person", "name": profile.Username}
+	if profile.AvatarURL != nil && strings.TrimSpace(*profile.AvatarURL) != "" {
+		schema["image"] = *profile.AvatarURL
+	}
+	return RenderResponse{
+		Title:          fmt.Sprintf("%s's Movie & TV Profile | %s", profile.Username, siteName),
+		Description:    description,
+		CanonicalPath:  canonicalPath,
+		RedirectPath:   redirectPath(requestedPath, canonicalPath),
+		Robots:         profileRobots(profile),
+		ImageURL:       profile.AvatarURL,
+		StructuredData: []map[string]any{schema, breadcrumb("Home", "/browse", profile.Username, canonicalPath)},
+		Snapshot: Snapshot{
+			Type:        "profile",
+			Label:       "Profile",
+			Title:       profile.Username,
+			Description: description,
+			ImageURL:    profile.AvatarURL,
+			ImageAlt:    profile.Username + " Avatar",
+			Facts: compactFacts(
+				fmt.Sprintf("%d logged titles", loggedTitles),
+				fmt.Sprintf("%d followers", profile.FollowersCount),
+				fmt.Sprintf("%d following", profile.FollowingCount),
+			),
+			Links: []SnapshotLink{{Label: profile.Username + "'s reviews", Href: canonicalPath + "/reviews"}},
+		},
+	}, nil
+}
+
+func (s *Service) profileReviewsRender(ctx context.Context, username string, requestedPath string, pageNumber int) (RenderResponse, error) {
+	if s.deps.Profiles == nil {
+		return RenderResponse{}, NewHTTPError(http.StatusNotFound, "SEO payload not available for this route")
+	}
+	profile, err := s.deps.Profiles.GetProfile(ctx, username)
+	if err != nil {
+		return RenderResponse{}, err
+	}
+	loggedTitles := profile.Stats.TotalMovies + profile.Stats.TotalShows
+	description := summaryStringOrFallback(profile.Bio, fmt.Sprintf("%s has written %d movie and TV reviews on %s.", profile.Username, profile.Stats.ReviewsWritten, siteName))
+	profilePath := canonicalProfilePath(profile.Username)
+	canonicalPath := profilePath + "/reviews"
+	robots := profileRobots(profile)
+	if pageNumber > 5 {
+		robots = noindexRobots
+	}
+	schema := map[string]any{
+		"@context": "https://schema.org",
+		"@type":    "ProfilePage",
+		"name":     fmt.Sprintf("%s's Reviews | %s", profile.Username, siteName),
+		"about":    map[string]any{"@type": "Person", "name": profile.Username},
+	}
+	return RenderResponse{
+		Title:          fmt.Sprintf("%s's Reviews | %s", profile.Username, siteName),
+		Description:    description,
+		CanonicalPath:  canonicalPath,
+		RedirectPath:   redirectPath(requestedPath, canonicalPath),
+		Robots:         robots,
+		ImageURL:       profile.AvatarURL,
+		StructuredData: []map[string]any{schema, breadcrumb("Home", "/browse", profile.Username, profilePath, "Reviews", canonicalPath)},
+		Snapshot: Snapshot{
+			Type:        "profile",
+			Label:       "Reviews",
+			Title:       profile.Username + "'s Reviews",
+			Description: description,
+			ImageURL:    profile.AvatarURL,
+			ImageAlt:    profile.Username + " Avatar",
+			Facts: compactFacts(
+				fmt.Sprintf("%d logged titles", loggedTitles),
+				fmt.Sprintf("%d reviews", profile.Stats.ReviewsWritten),
+				fmt.Sprintf("%d followers", profile.FollowersCount),
+			),
+			Links: []SnapshotLink{{Label: profile.Username, Href: profilePath}},
+		},
+	}, nil
+}
+
+func (s *Service) collectionRender(ctx context.Context, username string, slug string, requestedPath string) (RenderResponse, error) {
+	if s.deps.Collections == nil {
+		return RenderResponse{}, NewHTTPError(http.StatusNotFound, "SEO payload not available for this route")
+	}
+	collection, err := s.deps.Collections.GetUserCollection(ctx, username, slug, nil)
+	if err != nil {
+		return RenderResponse{}, err
+	}
+	description := summaryPointerOrFallback(collection.Description, fmt.Sprintf("%s is a %s collection with %d titles on %s.", collection.Name, collection.Owner.Username, collection.ItemCount, siteName))
+	var imageURL *string
+	if len(collection.Items) > 0 {
+		imageURL = tmdbImage(collection.Items[0].PosterPath, "w500")
+	}
+	if imageURL == nil {
+		imageURL = collection.Owner.AvatarURL
+	}
+	ownerPath := canonicalProfilePath(collection.Owner.Username)
+	canonicalPath := canonicalCollectionPath(collection.Owner.Username, collection.Slug)
+	links := make([]SnapshotLink, 0, min(len(collection.Items), 8))
+	for _, item := range collection.Items {
+		if len(links) >= 8 {
+			break
+		}
+		title := item.Title
+		if item.ParentTitle != nil {
+			title = *item.ParentTitle
+		}
+		links = append(links, SnapshotLink{Label: item.Title, Href: canonicalMediaPathForVariant(item.MediaType, int(item.TMDBID), title, item.MediaVariant)})
+	}
+	schema := map[string]any{
+		"@context":      "https://schema.org",
+		"@type":         "CollectionPage",
+		"name":          collection.Name,
+		"description":   description,
+		"author":        map[string]any{"@type": "Person", "name": collection.Owner.Username},
+		"numberOfItems": collection.ItemCount,
+	}
+	return RenderResponse{
+		Title:          fmt.Sprintf("%s by %s | %s", collection.Name, collection.Owner.Username, siteName),
+		Description:    description,
+		CanonicalPath:  canonicalPath,
+		RedirectPath:   redirectPath(requestedPath, canonicalPath),
+		Robots:         visibilityRobots(collection.Visibility),
+		ImageURL:       imageURL,
+		StructuredData: []map[string]any{schema, breadcrumb("Home", "/browse", collection.Owner.Username, ownerPath, collection.Name, canonicalPath)},
+		Snapshot: Snapshot{
+			Type:        "collection",
+			Label:       "Collection",
+			Title:       collection.Name,
+			Description: description,
+			ImageURL:    imageURL,
+			ImageAlt:    collection.Name + " Collection Poster",
+			Facts:       []string{fmt.Sprintf("%d %s", collection.ItemCount, plural(collection.ItemCount, "title", "titles"))},
+			Links:       links,
+		},
+	}, nil
+}
+
+func (s *Service) reviewRender(ctx context.Context, reviewID string, canonicalPath string) (RenderResponse, error) {
+	if s.deps.Reviews == nil {
+		return RenderResponse{}, NewHTTPError(http.StatusNotFound, "SEO payload not available for this route")
+	}
+	review, err := s.deps.Reviews.GetReview(ctx, nil, reviewID)
+	if err != nil {
+		return RenderResponse{}, err
+	}
+	description := summaryStringOrFallback(review.Body, fmt.Sprintf("%s reviewed %s on %s.", review.Author.Username, review.Media.Title, siteName))
+	imageURL := tmdbImage(review.Media.PosterPath, "w500")
+	mediaTitle := review.Media.Title
+	if review.Media.ParentTitle != nil {
+		mediaTitle = *review.Media.ParentTitle
+	}
+	mediaPath := canonicalMediaPathForVariant(review.Media.MediaType, int(review.Media.TMDBID), mediaTitle, review.Media.MediaVariant)
+	authorPath := canonicalProfilePath(review.Author.Username)
+	itemType := "Movie"
+	if review.Media.MediaType == "tv" {
+		itemType = "TVSeries"
+	}
+	schema := map[string]any{
+		"@context":     "https://schema.org",
+		"@type":        "Review",
+		"author":       map[string]any{"@type": "Person", "name": review.Author.Username},
+		"itemReviewed": map[string]any{"@type": itemType, "name": review.Media.Title},
+		"reviewBody":   review.Body,
+	}
+	if review.CreatedAt != "" {
+		schema["datePublished"] = review.CreatedAt
+	}
+	return RenderResponse{
+		Title:          fmt.Sprintf("%s's Review of %s | %s", review.Author.Username, review.Media.Title, siteName),
+		Description:    description,
+		CanonicalPath:  canonicalPath,
+		Robots:         visibilityRobots(review.Visibility),
+		ImageURL:       imageURL,
+		StructuredData: []map[string]any{schema, breadcrumb("Home", "/browse", review.Media.Title, mediaPath, "Review", canonicalPath)},
+		Snapshot: Snapshot{
+			Type:        "review",
+			Label:       "Review",
+			Title:       review.Author.Username + " on " + review.Media.Title,
+			Description: description,
+			ImageURL:    imageURL,
+			ImageAlt:    review.Media.Title + " Poster",
+			Facts: compactFacts(
+				prefixedValue("Sentiment: ", review.Sentiment),
+				fmt.Sprintf("%d upvotes", review.UpvoteCount),
+				fmt.Sprintf("%d downvotes", review.DownvoteCount),
+			),
+			Links: []SnapshotLink{{Label: review.Media.Title, Href: mediaPath}, {Label: review.Author.Username, Href: authorPath}},
+		},
+	}, nil
+}
+
+type sitemapURL struct {
+	Loc        string `xml:"loc"`
+	LastMod    string `xml:"lastmod,omitempty"`
+	ChangeFreq string `xml:"changefreq"`
+	Priority   string `xml:"priority"`
+}
+
+func mediaSchema(kind string, detail catalog.MediaDetail, canonicalPath string, imageURL *string) map[string]any {
+	schemaType := "Movie"
+	if kind == "tv" {
+		schemaType = "TVSeries"
+	}
+	schema := map[string]any{
+		"@context":    "https://schema.org",
+		"@type":       schemaType,
+		"name":        detail.Title,
+		"description": summaryPointerOrFallback(detail.Overview, detail.Title),
+		"url":         canonicalPath,
+	}
+	if imageURL != nil {
+		schema["image"] = *imageURL
+	}
+	if len(detail.Genres) > 0 {
+		schema["genre"] = detail.Genres
+	}
+	if detail.Certification != nil && strings.TrimSpace(*detail.Certification) != "" {
+		schema["contentRating"] = *detail.Certification
+	}
+	if detail.CommunityRating10 != nil && detail.CommunityRatingCount > 0 {
+		schema["aggregateRating"] = map[string]any{
+			"@type":       "AggregateRating",
+			"ratingValue": *detail.CommunityRating10,
+			"ratingCount": detail.CommunityRatingCount,
+			"bestRating":  10,
+			"worstRating": 1,
+		}
+	}
+	if len(detail.Cast) > 0 {
+		actors := make([]map[string]any, 0, min(len(detail.Cast), 8))
+		for _, person := range detail.Cast {
+			if len(actors) >= 8 {
+				break
+			}
+			actors = append(actors, map[string]any{"@type": "Person", "name": person.Name})
+		}
+		schema["actor"] = actors
+	}
+	if kind == "tv" {
+		if detail.SeasonCount != nil {
+			schema["numberOfSeasons"] = *detail.SeasonCount
+		}
+		if detail.EpisodeCount != nil {
+			schema["numberOfEpisodes"] = *detail.EpisodeCount
+		}
+	}
+	return schema
+}
+
+func mediaSnapshot(kind string, detail catalog.MediaDetail, description string, imageURL *string) Snapshot {
+	label := "Movie"
+	altSuffix := " Movie Poster"
+	if kind == "tv" {
+		label = "TV"
+		altSuffix = " TV Poster"
+	}
+	facts := compactFacts(
+		label,
+		stringValue(detail.Status),
+		stringValue(detail.Certification),
+		stringValue(detail.NetworkOrStudio),
+		ratingFact(detail.CommunityRating10),
+	)
+	if len(facts) == 0 {
+		facts = detail.Genres
+	}
+	links := make([]SnapshotLink, 0, min(len(detail.Cast), 8))
+	for _, person := range detail.Cast {
+		if len(links) >= 8 {
+			break
+		}
+		links = append(links, SnapshotLink{Label: castLabel(person), Href: "/people/" + strconv.Itoa(person.ID)})
+	}
+	return Snapshot{
+		Type:        "media",
+		Label:       label,
+		Title:       detail.Title,
+		Description: description,
+		ImageURL:    imageURL,
+		ImageAlt:    detail.Title + altSuffix,
+		Facts:       facts,
+		Links:       links,
+	}
+}
+
+func breadcrumb(firstName string, firstHref string, currentName string, currentHref string, rest ...string) map[string]any {
+	items := []map[string]any{breadcrumbItem(1, firstName, firstHref)}
+	items = append(items, breadcrumbItem(2, currentName, currentHref))
+	if len(rest) >= 2 {
+		items = append(items, breadcrumbItem(3, rest[0], rest[1]))
+	}
+	return map[string]any{
+		"@context":        "https://schema.org",
+		"@type":           "BreadcrumbList",
+		"itemListElement": items,
+	}
+}
+
+func breadcrumbItem(position int, name string, href string) map[string]any {
+	return map[string]any{
+		"@type":    "ListItem",
+		"position": position,
+		"item":     map[string]any{"@id": href, "name": name},
+	}
+}
+
+func profileRobots(profile Profile) string {
+	loggedTitles := profile.Stats.TotalMovies + profile.Stats.TotalShows
+	if !isPublicVisibility(profile.Visibility) || loggedTitles < 5 || profile.Stats.ReviewsWritten <= 0 {
+		return noindexRobots
+	}
+	return indexRobots
+}
+
+func visibilityRobots(visibility string) string {
+	if isPublicVisibility(visibility) {
+		return indexRobots
+	}
+	return noindexRobots
+}
+
+func isPublicVisibility(visibility string) bool {
+	return visibility == "" || strings.EqualFold(visibility, "public")
+}
+
+func parseMediaKind(mediaType string) (string, error) {
+	if mediaType == "movie" || mediaType == "tv" {
+		return mediaType, nil
+	}
+	return "", NewHTTPError(http.StatusNotFound, "Unsupported media route")
+}
+
+func isPublicMediaType(value string) bool {
+	return value == "movie" || value == "tv"
+}
+
+func parseIDSlug(raw string, label string) (int, error) {
+	idPart := raw
+	if index := strings.Index(raw, "-"); index >= 0 {
+		idPart = raw[:index]
+	}
+	return parsePositiveInt(idPart, label)
+}
+
+func parsePositiveInt(raw string, label string) (int, error) {
+	value, err := strconv.Atoi(raw)
+	if err != nil || value <= 0 {
+		return 0, NewHTTPError(http.StatusNotFound, "Invalid "+label)
+	}
+	return value, nil
+}
+
+func parseNonNegativeInt(raw string, label string) (int, error) {
+	value, err := strconv.Atoi(raw)
+	if err != nil || value < 0 {
+		return 0, NewHTTPError(http.StatusNotFound, "Invalid "+label)
+	}
+	return value, nil
+}
+
+func parseReviewID(raw string) (string, error) {
+	if !isUUID(raw) {
+		return "", NewHTTPError(http.StatusNotFound, "Invalid review route")
+	}
+	return raw, nil
+}
+
+func pathSegments(canonicalPath string) []string {
+	trimmed := strings.TrimPrefix(canonicalPath, "/")
+	if strings.TrimSpace(trimmed) == "" {
+		return []string{}
+	}
+	return strings.Split(trimmed, "/")
+}
+
+func decodeSegment(value string) string {
+	decoded, err := url.PathUnescape(value)
+	if err != nil {
+		return value
+	}
+	return decoded
+}
+
+func reviewPageNumber(rawPath string) int {
+	parsed, err := url.Parse(rawPath)
+	if err != nil {
+		return 1
+	}
+	page, err := strconv.Atoi(parsed.Query().Get("page"))
+	if err != nil || page < 1 {
+		return 1
+	}
+	return page
+}
+
+func canonicalMediaPath(kind string, tmdbID int, title string) string {
+	return "/" + kind + "/" + strconv.Itoa(tmdbID) + "-" + slugify(title)
+}
+
+func canonicalMediaPathForVariant(kind string, tmdbID int, title string, variant string) string {
+	if kind == "tv" && strings.EqualFold(variant, "specials") {
+		return canonicalSpecialsPath(tmdbID, title)
+	}
+	return canonicalMediaPath(kind, tmdbID, title)
+}
+
+func canonicalSpecialsPath(tmdbID int, showTitle string) string {
+	return canonicalMediaPath("tv", tmdbID, showTitle) + "/specials"
+}
+
+func canonicalEpisodePath(tmdbID int, showTitle string, seasonNumber int, episodeNumber int, episodeTitle string) string {
+	if seasonNumber == 0 {
+		return canonicalSpecialsPath(tmdbID, showTitle) + "/episode/" + strconv.Itoa(episodeNumber) + "-" + slugify(episodeTitle)
+	}
+	return canonicalMediaPath("tv", tmdbID, showTitle) + "/season/" + strconv.Itoa(seasonNumber) + "/episode/" + strconv.Itoa(episodeNumber) + "-" + slugify(episodeTitle)
+}
+
+func canonicalProfilePath(username string) string {
+	return "/user/" + url.PathEscape(username)
+}
+
+func canonicalCollectionPath(username string, collectionSlug string) string {
+	return canonicalProfilePath(username) + "/collection/" + url.PathEscape(collectionSlug)
+}
+
+func redirectPath(requestedPath string, canonicalPath string) *string {
+	if requestedPath == canonicalPath {
+		return nil
+	}
+	return &canonicalPath
+}
+
+func summaryPointerOrFallback(raw *string, fallback string) string {
+	if raw == nil {
+		return trimSummary(fallback)
+	}
+	return summaryStringOrFallback(*raw, fallback)
+}
+
+func summaryStringOrFallback(raw string, fallback string) string {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		value = fallback
+	}
+	return trimSummary(value)
+}
+
+func trimSummary(value string) string {
+	value = strings.TrimSpace(value)
+	if len(value) <= 180 {
+		return value
+	}
+	return strings.TrimSpace(value[:177]) + "..."
+}
+
+func tmdbImage(path *string, size string) *string {
+	if path == nil || strings.TrimSpace(*path) == "" {
+		return nil
+	}
+	value := strings.TrimSpace(*path)
+	if strings.HasPrefix(value, "http://") || strings.HasPrefix(value, "https://") {
+		return &value
+	}
+	if !strings.HasPrefix(value, "/") {
+		value = "/" + value
+	}
+	value = tmdbImageBase + "/" + size + value
+	return &value
+}
+
+func castLabel(person catalog.MediaCast) string {
+	if person.Character == nil || strings.TrimSpace(*person.Character) == "" {
+		return person.Name
+	}
+	return person.Name + " as " + *person.Character
+}
+
+func compactFacts(values ...string) []string {
+	seen := map[string]bool{}
+	facts := make([]string, 0, len(values))
+	for _, value := range values {
+		value = strings.TrimSpace(value)
+		if value == "" || seen[value] {
+			continue
+		}
+		seen[value] = true
+		facts = append(facts, value)
+	}
+	return facts
+}
+
+func stringValue(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
+}
+
+func intSuffix(value *int, suffix string) string {
+	if value == nil {
+		return ""
+	}
+	return strconv.Itoa(*value) + suffix
+}
+
+func countFact(value *int, suffix string) string {
+	if value == nil {
+		return ""
+	}
+	return strconv.Itoa(*value) + suffix
+}
+
+func ratingFact(value *float64) string {
+	if value == nil {
+		return ""
+	}
+	return fmt.Sprintf("Community rating %.1f/10", *value)
+}
+
+func prefixedValue(prefix string, value *string) string {
+	if value == nil || strings.TrimSpace(*value) == "" {
+		return ""
+	}
+	return prefix + *value
+}
+
+func plural(count int, singular string, plural string) string {
+	if count == 1 {
+		return singular
+	}
+	return plural
+}
+
+func isUUID(value string) bool {
+	return len(value) == 36 && value[8] == '-' && value[13] == '-' && value[18] == '-' && value[23] == '-'
+}
+
+type sitemapIndexEntry struct {
+	Loc string `xml:"loc"`
+}
+
+func appendSitemapPages(items []sitemapIndexEntry, siteURL string, prefix string, count int64, pageSize int) []sitemapIndexEntry {
+	if count <= 0 {
+		return items
+	}
+	pages := int(math.Ceil(float64(count) / float64(pageSize)))
+	if pages < 1 {
+		pages = 1
+	}
+	for page := 1; page <= pages; page++ {
+		items = append(items, sitemapIndexEntry{Loc: siteURL + "/" + prefix + "_" + strconv.Itoa(page) + ".xml"})
+	}
+	return items
+}
+
+func urlSetXML(urls []sitemapURL) (string, error) {
+	root := struct {
+		XMLName xml.Name     `xml:"urlset"`
+		Xmlns   string       `xml:"xmlns,attr"`
+		URLs    []sitemapURL `xml:"url"`
+	}{Xmlns: "http://www.sitemaps.org/schemas/sitemap/0.9", URLs: urls}
+	return xmlString(root)
+}
+
+func xmlString(value any) (string, error) {
+	var buffer bytes.Buffer
+	buffer.WriteString(xml.Header)
+	encoder := xml.NewEncoder(&buffer)
+	if err := encoder.Encode(value); err != nil {
+		return "", err
+	}
+	if err := encoder.Flush(); err != nil {
+		return "", err
+	}
+	return buffer.String(), nil
+}
+
+func mediaPath(item SitemapMedia) string {
+	title := item.Title
+	if item.MediaType == "tv" && item.Variant == "specials" {
+		title = strings.TrimSuffix(title, ": Specials")
+	}
+	path := "/" + item.MediaType + "/" + strconv.FormatInt(item.TMDBID, 10) + "-" + slugify(title)
+	if item.MediaType == "tv" && item.Variant == "specials" {
+		return path + "/specials"
+	}
+	return path
+}
+
+var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)
+
+func slugify(value string) string {
+	value = strings.ToLower(removeMarks(strings.ReplaceAll(value, "&", " and ")))
+	value = strings.Trim(nonSlug.ReplaceAllString(value, "-"), "-")
+	if value == "" {
+		return "untitled"
+	}
+	return value
+}
+
+func removeMarks(value string) string {
+	var builder strings.Builder
+	for _, r := range value {
+		if unicode.IsMark(r) {
+			continue
+		}
+		builder.WriteRune(r)
+	}
+	return builder.String()
+}
+
+func normalizePath(raw string) string {
+	path := strings.TrimSpace(raw)
+	if path == "" {
+		return "/browse"
+	}
+	if index := strings.Index(path, "?"); index >= 0 {
+		path = path[:index]
+	}
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	if path == "/" {
+		return "/"
+	}
+	return strings.TrimRight(path, "/")
+}
+
+func formatSitemapTime(value time.Time) string {
+	if value.IsZero() {
+		return ""
+	}
+	return value.UTC().Format(time.RFC3339)
+}
+
+func stringPointer(value string) *string {
+	return &value
+}

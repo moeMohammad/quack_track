@@ -1,0 +1,302 @@
+package seo
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"quacktrack/backend/internal/catalog"
+	"quacktrack/backend/internal/collections"
+	"quacktrack/backend/internal/reviews"
+)
+
+func TestRobotsAndSitemapIndex(t *testing.T) {
+	store := &fakeStore{movieCount: 6000, tvCount: 1, userCount: 0}
+	service := NewService(Config{SiteURL: "https://quacktrack.test", SitemapPageSize: 5000}, store)
+
+	robots := service.RobotsTxt()
+	if !strings.Contains(robots, "Disallow: /api/") || !strings.Contains(robots, "Sitemap: https://quacktrack.test/sitemap_index.xml") {
+		t.Fatalf("robots = %q, want disallow rules and sitemap", robots)
+	}
+
+	xml, err := service.SitemapIndex(context.Background())
+	if err != nil {
+		t.Fatalf("SitemapIndex returned error: %v", err)
+	}
+	for _, fragment := range []string{"sitemap_movies_1.xml", "sitemap_movies_2.xml", "sitemap_tv_1.xml"} {
+		if !strings.Contains(xml, fragment) {
+			t.Fatalf("sitemap index = %s, missing %s", xml, fragment)
+		}
+	}
+	if strings.Contains(xml, "sitemap_users_1.xml") {
+		t.Fatalf("sitemap index = %s, should omit empty user sitemap", xml)
+	}
+}
+
+func TestMediaAndUserSitemaps(t *testing.T) {
+	updated := time.Date(2026, 5, 16, 12, 0, 0, 0, time.UTC)
+	store := &fakeStore{
+		media: []SitemapMedia{{MediaType: "movie", TMDBID: 11, Title: "Duck & Cover", Variant: "main", UpdatedAt: updated}},
+		users: []SitemapUser{{Username: "Duck Fan", UpdatedAt: updated}},
+	}
+	service := NewService(Config{SiteURL: "https://quacktrack.test"}, store)
+
+	mediaXML, err := service.MediaSitemap(context.Background(), "movie", 1)
+	if err != nil {
+		t.Fatalf("MediaSitemap returned error: %v", err)
+	}
+	if !strings.Contains(mediaXML, "https://quacktrack.test/movie/11-duck-and-cover") || !strings.Contains(mediaXML, "2026-05-16T12:00:00Z") {
+		t.Fatalf("media sitemap = %s, want media URL and lastmod", mediaXML)
+	}
+
+	userXML, err := service.UserSitemap(context.Background(), 1)
+	if err != nil {
+		t.Fatalf("UserSitemap returned error: %v", err)
+	}
+	if !strings.Contains(userXML, "https://quacktrack.test/user/Duck%20Fan") {
+		t.Fatalf("user sitemap = %s, want escaped username", userXML)
+	}
+
+	_, err = service.MediaSitemap(context.Background(), "movie", 0)
+	assertHTTPError(t, err, http.StatusNotFound, "Sitemap pages are one-based")
+}
+
+func TestBrowseRender(t *testing.T) {
+	service := NewService(Config{}, &fakeStore{})
+
+	response, err := service.RenderForPath(context.Background(), "/")
+	if err != nil {
+		t.Fatalf("RenderForPath returned error: %v", err)
+	}
+	if response.CanonicalPath != "/browse" || response.Robots != "index,follow" || response.Snapshot.Type != "website" {
+		t.Fatalf("response = %#v, want browse SEO payload", response)
+	}
+
+	_, err = service.RenderForPath(context.Background(), "/unknown")
+	assertHTTPError(t, err, http.StatusNotFound, "SEO payload not available for this route")
+}
+
+func TestMediaRenderUsesCatalogAndCanonicalSlug(t *testing.T) {
+	year := 2026
+	poster := "/poster.png"
+	overview := "A precise overview."
+	rating := 8.4
+	service := NewService(Config{}, &fakeStore{}, Dependencies{Catalog: &fakeCatalog{media: catalog.MediaDetail{
+		ID:                   101,
+		MediaType:            "movie",
+		Title:                "Duck & Cover",
+		Overview:             &overview,
+		ReleaseYear:          &year,
+		PosterPath:           &poster,
+		CommunityRating10:    &rating,
+		CommunityRatingCount: 7,
+		Genres:               []string{"Drama"},
+	}}})
+
+	response, err := service.RenderForPath(context.Background(), "/movie/101-old-title")
+	if err != nil {
+		t.Fatalf("RenderForPath returned error: %v", err)
+	}
+	if response.CanonicalPath != "/movie/101-duck-and-cover" || response.RedirectPath == nil || *response.RedirectPath != response.CanonicalPath {
+		t.Fatalf("response = %#v, want canonical movie redirect", response)
+	}
+	if response.Title != "Duck & Cover (2026) - Cast, Reviews & Watchlist | QuackTrack" || response.ImageURL == nil || *response.ImageURL != "https://image.tmdb.org/t/p/w500/poster.png" {
+		t.Fatalf("response = %#v, want media SEO title and image", response)
+	}
+	if response.StructuredData[0]["@type"] != "Movie" || response.Snapshot.Type != "media" {
+		t.Fatalf("response = %#v, want movie schema and media snapshot", response)
+	}
+}
+
+func TestMediaRenderEnsuresLocalMediaRow(t *testing.T) {
+	year := 2026
+	poster := "/poster.png"
+	overview := "A precise overview."
+	store := &fakeStore{}
+	service := NewService(Config{}, store, Dependencies{Catalog: &fakeCatalog{media: catalog.MediaDetail{
+		ID:          101,
+		MediaType:   "movie",
+		Title:       "Duck & Cover",
+		Overview:    &overview,
+		ReleaseYear: &year,
+		PosterPath:  &poster,
+		Genres:      []string{"Drama"},
+	}}})
+
+	if _, err := service.RenderForPath(context.Background(), "/movie/101-duck-and-cover"); err != nil {
+		t.Fatalf("RenderForPath returned error: %v", err)
+	}
+
+	if len(store.ensuredMedia) != 1 {
+		t.Fatalf("ensuredMedia = %#v, want one ensured media row", store.ensuredMedia)
+	}
+	ensured := store.ensuredMedia[0]
+	if ensured.mediaType != "movie" || ensured.tmdbID != 101 || ensured.variant != "main" || ensured.title != "Duck & Cover" {
+		t.Fatalf("ensured = %#v, want main movie media", ensured)
+	}
+}
+
+func TestProfileRenderNoindexesThinProfiles(t *testing.T) {
+	service := NewService(Config{}, &fakeStore{}, Dependencies{Profiles: &fakeProfiles{profile: Profile{
+		Username:       "Duck Fan",
+		Bio:            "",
+		FollowersCount: 2,
+		FollowingCount: 3,
+		Visibility:     "public",
+		Stats:          ProfileStats{TotalMovies: 2, TotalShows: 1, ReviewsWritten: 0},
+	}}})
+
+	response, err := service.RenderForPath(context.Background(), "/u/Duck%20Fan/reviews?page=6")
+	if err != nil {
+		t.Fatalf("RenderForPath returned error: %v", err)
+	}
+	if response.CanonicalPath != "/user/Duck%20Fan/reviews" || response.Robots != "noindex,follow" {
+		t.Fatalf("response = %#v, want canonical noindex profile reviews", response)
+	}
+}
+
+func TestCollectionAndReviewRenderVisibilityRobots(t *testing.T) {
+	description := "Private favorites."
+	poster := "/poster.png"
+	service := NewService(Config{}, &fakeStore{}, Dependencies{
+		Collections: &fakeCollections{collection: collections.CollectionDetailResponse{
+			Owner:       collections.UserSummaryResponse{Username: "Duck Fan"},
+			Name:        "Best Episodes",
+			Slug:        "best-episodes",
+			Description: &description,
+			ItemCount:   1,
+			Visibility:  "private",
+			Items: []collections.CollectionItemResponse{{
+				MediaType: "tv", TMDBID: 22, Title: "Pond Show", PosterPath: &poster, MediaVariant: "main",
+			}},
+		}},
+		Reviews: &fakeReviews{review: reviews.ReviewResponse{
+			ID:   "123e4567-e89b-12d3-a456-426614174000",
+			Body: "A thoughtful review.",
+			Author: reviews.ActorSummary{
+				Username: "Duck Fan",
+			},
+			Media:      reviews.MediaSummary{MediaType: "movie", TMDBID: 11, Title: "Duck Movie", PosterPath: &poster, MediaVariant: "main"},
+			Visibility: "private",
+		}},
+	})
+
+	collection, err := service.RenderForPath(context.Background(), "/user/Duck%20Fan/collection/best-episodes")
+	if err != nil {
+		t.Fatalf("collection RenderForPath returned error: %v", err)
+	}
+	if collection.Robots != "noindex,follow" || collection.Snapshot.Type != "collection" {
+		t.Fatalf("collection = %#v, want private collection snapshot", collection)
+	}
+
+	review, err := service.RenderForPath(context.Background(), "/reviews/123e4567-e89b-12d3-a456-426614174000")
+	if err != nil {
+		t.Fatalf("review RenderForPath returned error: %v", err)
+	}
+	if review.Robots != "noindex,follow" || review.Snapshot.Type != "review" {
+		t.Fatalf("review = %#v, want private review snapshot", review)
+	}
+}
+
+type fakeStore struct {
+	movieCount   int64
+	tvCount      int64
+	userCount    int64
+	media        []SitemapMedia
+	users        []SitemapUser
+	ensuredMedia []ensuredMedia
+}
+
+type ensuredMedia struct {
+	mediaType string
+	tmdbID    int64
+	variant   string
+	title     string
+}
+
+type fakeCatalog struct {
+	media    catalog.MediaDetail
+	specials catalog.MediaDetail
+	episode  catalog.EpisodeDetail
+}
+
+func (f *fakeCatalog) MediaDetail(context.Context, string, int) (catalog.MediaDetail, error) {
+	return f.media, nil
+}
+
+func (f *fakeCatalog) SpecialsDetail(context.Context, int) (catalog.MediaDetail, error) {
+	return f.specials, nil
+}
+
+func (f *fakeCatalog) SeasonEpisode(context.Context, string, int, int, int) (catalog.EpisodeDetail, error) {
+	return f.episode, nil
+}
+
+type fakeProfiles struct {
+	profile Profile
+}
+
+func (f *fakeProfiles) GetProfile(context.Context, string) (Profile, error) {
+	return f.profile, nil
+}
+
+type fakeCollections struct {
+	collection collections.CollectionDetailResponse
+}
+
+func (f *fakeCollections) GetUserCollection(context.Context, string, string, *string) (collections.CollectionDetailResponse, error) {
+	return f.collection, nil
+}
+
+type fakeReviews struct {
+	review reviews.ReviewResponse
+}
+
+func (f *fakeReviews) GetReview(context.Context, *string, string) (reviews.ReviewResponse, error) {
+	return f.review, nil
+}
+
+func (f *fakeStore) CountSitemapMedia(mediaType string) (int64, error) {
+	if mediaType == "movie" {
+		return f.movieCount, nil
+	}
+	return f.tvCount, nil
+}
+
+func (f *fakeStore) ListSitemapMedia(string, int, int) ([]SitemapMedia, error) {
+	return f.media, nil
+}
+
+func (f *fakeStore) CountSitemapUsers() (int64, error) {
+	return f.userCount, nil
+}
+
+func (f *fakeStore) ListSitemapUsers(int, int) ([]SitemapUser, error) {
+	return f.users, nil
+}
+
+func (f *fakeStore) EnsureMedia(_ context.Context, mediaType string, tmdbID int64, variant string, detail catalog.MediaDetail) error {
+	f.ensuredMedia = append(f.ensuredMedia, ensuredMedia{
+		mediaType: mediaType,
+		tmdbID:    tmdbID,
+		variant:   variant,
+		title:     detail.Title,
+	})
+	return nil
+}
+
+func assertHTTPError(t *testing.T, err error, status int, message string) {
+	t.Helper()
+	httpErr, ok := err.(interface {
+		HTTPStatus() int
+		HTTPMessage() string
+	})
+	if !ok {
+		t.Fatalf("error %T does not expose HTTP status", err)
+	}
+	if httpErr.HTTPStatus() != status || httpErr.HTTPMessage() != message {
+		t.Fatalf("error = (%d, %q), want (%d, %q)", httpErr.HTTPStatus(), httpErr.HTTPMessage(), status, message)
+	}
+}

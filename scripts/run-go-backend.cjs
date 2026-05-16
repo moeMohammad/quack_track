@@ -1,7 +1,7 @@
 const { spawn } = require("node:child_process");
 const path = require("node:path");
 
-const backendDir = path.resolve(__dirname, "..", "backend-go");
+const backendDir = path.resolve(__dirname, "..", "backend");
 const backendArgs = ["run", "./cmd/quacktrack", ...process.argv.slice(2)];
 
 const child = spawn("go", backendArgs, {
