@@ -1,6 +1,14 @@
+import { Seo } from '../seo/Seo';
+
 export function AboutPage() {
   return (
     <main className="container page-shell" style={pageStyle}>
+      <Seo
+        title="About Us | QuackTrack"
+        description="Learn more about QuackTrack, our mission, and the features we offer for tracking movies and TV shows."
+        canonicalPath="/about"
+        type="website"
+      />
       <section style={heroStyle}>
         <p style={eyebrowStyle}>About</p>
         <h1 style={titleStyle}>About QuackTrack</h1>

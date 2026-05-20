@@ -8,10 +8,15 @@
     "/sitemap_users_*",
     "/movie/*",
     "/tv/*",
+    "/people/*",
     "/media/*",
     "/reviews/*",
     "/user/*",
-    "/u/*"
+    "/u/*",
+    "/about",
+    "/contact",
+    "/privacy",
+    "/terms"
   ],
   "exclude": []
 }

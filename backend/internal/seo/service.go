@@ -129,9 +129,28 @@ func (s *Service) RenderForPath(ctx context.Context, rawPath string) (RenderResp
 	if path == "/" || path == "/browse" {
 		return s.browseRender(path), nil
 	}
+	if path == "/about" {
+		return s.aboutRender(path), nil
+	}
+	if path == "/contact" {
+		return s.contactRender(path), nil
+	}
+	if path == "/privacy" {
+		return s.privacyRender(path), nil
+	}
+	if path == "/terms" {
+		return s.termsRender(path), nil
+	}
 	segments := pathSegments(path)
 	if len(segments) == 0 {
 		return s.browseRender("/browse"), nil
+	}
+	if len(segments) == 2 && segments[0] == "people" {
+		personID, err := parseIDSlug(segments[1], "personId")
+		if err != nil {
+			return RenderResponse{}, err
+		}
+		return s.personRender(ctx, personID, path)
 	}
 	if len(segments) == 3 && segments[0] == "tv" && segments[2] == "specials" {
 		tmdbID, err := parseIDSlug(segments[1], "tmdbId")
@@ -242,6 +261,191 @@ func (s *Service) browseRender(path string) RenderResponse {
 			ImageAlt:    "QuackTrack",
 			Facts:       []string{"Movies", "TV Shows", "Reviews", "Watchlists"},
 			Links:       []SnapshotLink{{Label: "Browse movies and TV", Href: "/browse"}},
+		},
+	}
+}
+
+func (s *Service) personRender(ctx context.Context, personID int, requestedPath string) (RenderResponse, error) {
+	if s.deps.Catalog == nil {
+		return RenderResponse{}, NewHTTPError(http.StatusNotFound, "SEO payload not available for this route")
+	}
+	person, err := s.deps.Catalog.PersonDetail(ctx, personID)
+	if err != nil {
+		return RenderResponse{}, err
+	}
+	canonicalPath := "/people/" + strconv.Itoa(person.ID) + "-" + slugify(person.Name)
+	description := summaryPointerOrFallback(person.Biography, fmt.Sprintf("Discover filmography, biography, and credits for %s on %s.", person.Name, siteName))
+	imageURL := tmdbImage(person.ProfilePath, "h632")
+	facts := []string{}
+	if person.KnownForDepartment != nil && *person.KnownForDepartment != "" {
+		facts = append(facts, *person.KnownForDepartment)
+	}
+	facts = append(facts, fmt.Sprintf("%d credits", len(person.CombinedCredits)))
+
+	links := make([]SnapshotLink, 0, min(len(person.CombinedCredits), 8))
+	for _, credit := range person.CombinedCredits {
+		if len(links) >= 8 {
+			break
+		}
+		links = append(links, SnapshotLink{
+			Label: credit.Title,
+			Href:  canonicalMediaPath(credit.MediaType, credit.ID, credit.Title),
+		})
+	}
+
+	personSchema := map[string]any{
+		"@context": "https://schema.org",
+		"@type":    "Person",
+		"name":     person.Name,
+		"url":      canonicalPath,
+	}
+	if person.KnownForDepartment != nil && *person.KnownForDepartment != "" {
+		personSchema["jobTitle"] = *person.KnownForDepartment
+	}
+	if imageURL != nil {
+		personSchema["image"] = *imageURL
+	}
+	if person.Biography != nil && *person.Biography != "" {
+		personSchema["description"] = *person.Biography
+	}
+
+	return RenderResponse{
+		Title:          fmt.Sprintf("%s - Credits & Biography | %s", person.Name, siteName),
+		Description:    description,
+		CanonicalPath:  canonicalPath,
+		RedirectPath:   redirectPath(requestedPath, canonicalPath),
+		Robots:         indexRobots,
+		ImageURL:       imageURL,
+		StructuredData: []map[string]any{personSchema, breadcrumb("Home", "/browse", person.Name, canonicalPath)},
+		Snapshot: Snapshot{
+			Type:        "person",
+			Label:       "Person",
+			Title:       person.Name,
+			Description: description,
+			ImageURL:    imageURL,
+			ImageAlt:    person.Name + " Profile",
+			Facts:       facts,
+			Links:       links,
+		},
+	}, nil
+}
+
+func (s *Service) aboutRender(path string) RenderResponse {
+	description := "Learn more about QuackTrack, our mission, and the features we offer for tracking movies and TV shows."
+	aboutPage := map[string]any{
+		"@context":    "https://schema.org",
+		"@type":       "AboutPage",
+		"name":        "About Us | QuackTrack",
+		"description": description,
+		"url":         path,
+	}
+	return RenderResponse{
+		Title:          "About Us | QuackTrack",
+		Description:    description,
+		CanonicalPath:  path,
+		RedirectPath:   nil,
+		Robots:         indexRobots,
+		ImageURL:       stringPointer("/favicon.svg"),
+		StructuredData: []map[string]any{aboutPage, breadcrumb("Home", "/browse", "About Us", path)},
+		Snapshot: Snapshot{
+			Type:        "website",
+			Label:       "About",
+			Title:       "About QuackTrack",
+			Description: description,
+			ImageURL:    stringPointer("/favicon.svg"),
+			ImageAlt:    "QuackTrack Logo",
+			Facts:       []string{"About Us", "Our Mission"},
+			Links:       []SnapshotLink{{Label: "Go to Home", Href: "/browse"}},
+		},
+	}
+}
+
+func (s *Service) contactRender(path string) RenderResponse {
+	description := "Get in touch with the QuackTrack team. We would love to hear your feedback, feature requests, or questions."
+	contactPage := map[string]any{
+		"@context":    "https://schema.org",
+		"@type":       "ContactPage",
+		"name":        "Contact Us | QuackTrack",
+		"description": description,
+		"url":         path,
+	}
+	return RenderResponse{
+		Title:          "Contact Us | QuackTrack",
+		Description:    description,
+		CanonicalPath:  path,
+		RedirectPath:   nil,
+		Robots:         indexRobots,
+		ImageURL:       stringPointer("/favicon.svg"),
+		StructuredData: []map[string]any{contactPage, breadcrumb("Home", "/browse", "Contact Us", path)},
+		Snapshot: Snapshot{
+			Type:        "website",
+			Label:       "Contact",
+			Title:       "Contact QuackTrack",
+			Description: description,
+			ImageURL:    stringPointer("/favicon.svg"),
+			ImageAlt:    "QuackTrack Logo",
+			Facts:       []string{"Support", "Feedback", "Inquiries"},
+			Links:       []SnapshotLink{{Label: "Go to Home", Href: "/browse"}},
+		},
+	}
+}
+
+func (s *Service) privacyRender(path string) RenderResponse {
+	description := "Read the QuackTrack Privacy Policy to learn how we collect, use, and protect your personal information."
+	privacyPage := map[string]any{
+		"@context":    "https://schema.org",
+		"@type":       "WebPage",
+		"name":        "Privacy Policy | QuackTrack",
+		"description": description,
+		"url":         path,
+	}
+	return RenderResponse{
+		Title:          "Privacy Policy | QuackTrack",
+		Description:    description,
+		CanonicalPath:  path,
+		RedirectPath:   nil,
+		Robots:         indexRobots,
+		ImageURL:       stringPointer("/favicon.svg"),
+		StructuredData: []map[string]any{privacyPage, breadcrumb("Home", "/browse", "Privacy Policy", path)},
+		Snapshot: Snapshot{
+			Type:        "website",
+			Label:       "Privacy",
+			Title:       "Privacy Policy",
+			Description: description,
+			ImageURL:    stringPointer("/favicon.svg"),
+			ImageAlt:    "QuackTrack Logo",
+			Facts:       []string{"Privacy Protection", "Data Usage"},
+			Links:       []SnapshotLink{{Label: "Go to Home", Href: "/browse"}},
+		},
+	}
+}
+
+func (s *Service) termsRender(path string) RenderResponse {
+	description := "Read the QuackTrack Terms of Service to understand the rules and guidelines for using our platform."
+	termsPage := map[string]any{
+		"@context":    "https://schema.org",
+		"@type":       "WebPage",
+		"name":        "Terms of Service | QuackTrack",
+		"description": description,
+		"url":         path,
+	}
+	return RenderResponse{
+		Title:          "Terms of Service | QuackTrack",
+		Description:    description,
+		CanonicalPath:  path,
+		RedirectPath:   nil,
+		Robots:         indexRobots,
+		ImageURL:       stringPointer("/favicon.svg"),
+		StructuredData: []map[string]any{termsPage, breadcrumb("Home", "/browse", "Terms of Service", path)},
+		Snapshot: Snapshot{
+			Type:        "website",
+			Label:       "Terms",
+			Title:       "Terms of Service",
+			Description: description,
+			ImageURL:    stringPointer("/favicon.svg"),
+			ImageAlt:    "QuackTrack Logo",
+			Facts:       []string{"Terms & Conditions", "User Guidelines"},
+			Links:       []SnapshotLink{{Label: "Go to Home", Href: "/browse"}},
 		},
 	}
 }

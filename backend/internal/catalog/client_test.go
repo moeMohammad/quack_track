@@ -1,10 +1,12 @@
 package catalog
 
 import (
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -83,6 +85,43 @@ func TestTMDBClientBuildsDiscoverAndDetailPaths(t *testing.T) {
 		if !strings.Contains(joined, fragment) {
 			t.Fatalf("seen URLs:\n%s\nmissing %s", joined, fragment)
 		}
+	}
+}
+
+func TestTMDBClientAvoidsTransportGzipAndDecodesGzipResponses(t *testing.T) {
+	var acceptEncoding string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		acceptEncoding = r.Header.Get("Accept-Encoding")
+		w.Header().Set("Content-Encoding", "gzip")
+		if strings.Contains(acceptEncoding, "gzip") {
+			_, _ = w.Write([]byte{0x1f, 0x8b})
+			return
+		}
+		gzipWriter := gzip.NewWriter(w)
+		_, _ = gzipWriter.Write([]byte(`{"ok":true}`))
+		_ = gzipWriter.Close()
+	}))
+	defer server.Close()
+
+	client := NewTMDBClient(TMDBClientConfig{
+		BaseURL:         server.URL,
+		ReadAccessToken: "read-token",
+		Language:        "en-US",
+	}, nil)
+
+	payload, err := client.SearchMulti(context.Background(), "quiet hour", 1)
+	if err != nil {
+		t.Fatalf("SearchMulti returned error: %v", err)
+	}
+	if acceptEncoding != "" {
+		t.Fatalf("Accept-Encoding = %q, want empty", acceptEncoding)
+	}
+	var decoded map[string]bool
+	if err := json.Unmarshal(payload, &decoded); err != nil {
+		t.Fatalf("payload is not JSON: %v", err)
+	}
+	if !decoded["ok"] {
+		t.Fatalf("payload = %s, want ok true", string(payload))
 	}
 }
 

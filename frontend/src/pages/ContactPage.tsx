@@ -1,9 +1,17 @@
 const DISCORD_INVITE_URL = 'https://discord.gg/gtMWWYYV';
 const SUPPORT_EMAIL = 'support@quacktrack.tv';
 
+import { Seo } from '../seo/Seo';
+
 export function ContactPage() {
   return (
     <main className="container page-shell" style={pageStyle}>
+      <Seo
+        title="Contact Us | QuackTrack"
+        description="Get in touch with the QuackTrack team. We would love to hear your feedback, feature requests, or questions."
+        canonicalPath="/contact"
+        type="website"
+      />
       <section style={heroStyle}>
         <p style={eyebrowStyle}>Support</p>
         <h1 style={titleStyle}>Contact us</h1>

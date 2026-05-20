@@ -26,6 +26,7 @@ type CatalogProvider interface {
 	MediaDetail(context.Context, string, int) (catalog.MediaDetail, error)
 	SpecialsDetail(context.Context, int) (catalog.MediaDetail, error)
 	SeasonEpisode(context.Context, string, int, int, int) (catalog.EpisodeDetail, error)
+	PersonDetail(context.Context, int) (catalog.PersonDetail, error)
 }
 
 type ProfileProvider interface {

@@ -1,6 +1,14 @@
+import { Seo } from '../seo/Seo';
+
 export function TermsPage() {
   return (
     <main className="container page-shell" style={pageStyle}>
+      <Seo
+        title="Terms of Service | QuackTrack"
+        description="Read the QuackTrack Terms of Service to understand the rules and guidelines for using our platform."
+        canonicalPath="/terms"
+        type="website"
+      />
       <header style={headerStyle}>
         <p style={eyebrowStyle}>Legal</p>
         <h1 style={titleStyle}>Terms of Service</h1>

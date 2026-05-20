@@ -3,6 +3,7 @@ import { CatalogPosterCard } from '../components/CatalogPosterCard';
 import { usePersonDetail } from '../catalog/queryHooks';
 import { personProfileImageAlt, tmdbImageDimensions, tmdbImageUrl } from '../catalog/utils';
 import { posterHatch } from '../utils';
+import { Seo } from '../seo/Seo';
 
 export function PersonPage() {
   const params = useParams();
@@ -31,6 +32,13 @@ export function PersonPage() {
 
   return (
     <main className="container page-shell">
+      <Seo
+        title={`${person.name} - Credits & Biography | QuackTrack`}
+        description={person.biography}
+        canonicalPath={`/people/${person.id}`}
+        imageUrl={profileUrl}
+        type="article"
+      />
       <section className="card" style={{ padding: 24, marginBottom: 28 }}>
         <div className="person-layout">
           <div

@@ -10,6 +10,7 @@ import { ReviewSection } from '../reviews/ReviewSection';
 import type { MediaType, MediaVariant } from '../types';
 import { posterHatch } from '../utils';
 import { buildMediaHrefFromTmdb, buildSpecialsHref, buildTvEpisodeHref, parseIdSlug } from '../routing/seoUrls';
+import { Seo } from '../seo/Seo';
 
 interface EpisodePageProps {
   mediaTypeOverride?: MediaType;
@@ -71,9 +72,18 @@ export function EpisodePage({ mediaTypeOverride, mediaVariantOverride = 'main' }
   );
   const unaired = isEpisodeUnaired(episode.airDate);
   const progressDisabled = !loggedIn || unaired || progressQuery.isLoading || setEpisodeWatched.isPending;
+  const canonicalPath = buildTvEpisodeHref(tmdbId, detail.title, selectedSeasonNumber, episodeNumber, episode.title);
+  const seoImageUrl = stillUrl || tmdbImageUrl(detail.posterPath, 'w500');
 
   return (
     <main className="container page-shell" style={{ maxWidth: 980 }}>
+      <Seo
+        title={`${episode.title} - ${detail.title} ${selectedSeasonNumber === 0 ? 'Specials' : `S${selectedSeasonNumber}`} E${episodeNumber} | QuackTrack`}
+        description={episode.overview}
+        canonicalPath={canonicalPath}
+        imageUrl={seoImageUrl}
+        type="article"
+      />
       <div style={{ marginBottom: 18, fontSize: 12, color: 'var(--text-mute)' }}>
         <Link
           to={mediaVariant === 'specials' ? buildSpecialsHref(tmdbId, detail.title) : buildMediaHrefFromTmdb('tv', tmdbId, detail.title)}

@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -31,7 +32,12 @@ func NewTMDBClient(config TMDBClientConfig, client *http.Client) *TMDBClient {
 		config.Language = "en-US"
 	}
 	if client == nil {
-		client = &http.Client{Timeout: 10 * time.Second}
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.DisableCompression = true
+		client = &http.Client{
+			Timeout:   10 * time.Second,
+			Transport: transport,
+		}
 	}
 	config.BaseURL = strings.TrimRight(config.BaseURL, "/")
 	return &TMDBClient{config: config, client: client}
@@ -114,7 +120,7 @@ func (c *TMDBClient) get(ctx context.Context, path string, values url.Values) (j
 		return nil, err
 	}
 	defer response.Body.Close()
-	body, err := io.ReadAll(response.Body)
+	body, err := readResponseBody(response)
 	if err != nil {
 		return nil, err
 	}
@@ -122,6 +128,19 @@ func (c *TMDBClient) get(ctx context.Context, path string, values url.Values) (j
 		return nil, fmt.Errorf("TMDB request failed: %s", response.Status)
 	}
 	return json.RawMessage(body), nil
+}
+
+func readResponseBody(response *http.Response) ([]byte, error) {
+	reader := io.Reader(response.Body)
+	if strings.EqualFold(strings.TrimSpace(response.Header.Get("Content-Encoding")), "gzip") {
+		gzipReader, err := gzip.NewReader(response.Body)
+		if err != nil {
+			return nil, err
+		}
+		defer gzipReader.Close()
+		reader = gzipReader
+	}
+	return io.ReadAll(reader)
 }
 
 func (c *TMDBClient) baseParams(page int) url.Values {

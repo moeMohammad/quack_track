@@ -1,6 +1,7 @@
 const DEFAULT_SEO_BACKEND_ORIGIN = 'https://api.quacktrack.tv';
 const SEO_ASSET_PATH_PATTERN = /^\/(?:robots\.txt|sitemap_(?:index|movies_\d+|tv_\d+|users_\d+)\.xml)$/;
-const PUBLIC_SEO_PATH_PATTERN = /^\/(?:movie|tv|media|reviews|user|u)\/.+$/;
+const PUBLIC_SEO_PATH_PATTERN = /^\/(?:movie|tv|people|media|reviews|user|u)\/.+$/;
+const STATIC_SEO_PATH_PATTERN = /^\/(?:about|contact|privacy|terms)$/;
 const PROXIED_REQUEST_HEADERS = ['accept', 'accept-language', 'if-modified-since', 'if-none-match', 'user-agent'];
 const SEO_RENDER_REQUEST_HEADERS = ['accept-language', 'user-agent'];
 const CRAWLER_USER_AGENT_PATTERN =
@@ -14,7 +15,10 @@ export async function onRequest(context) {
     return proxySeoAsset(context, url);
   }
 
-  if (PUBLIC_SEO_PATH_PATTERN.test(url.pathname) && shouldRenderCrawlerSnapshot(context.request)) {
+  if (
+    (PUBLIC_SEO_PATH_PATTERN.test(url.pathname) || STATIC_SEO_PATH_PATTERN.test(url.pathname)) &&
+    shouldRenderCrawlerSnapshot(context.request)
+  ) {
     return renderCrawlerSnapshot(context, url);
   }
 

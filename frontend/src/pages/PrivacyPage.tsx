@@ -1,8 +1,15 @@
 import { Link } from 'react-router-dom';
+import { Seo } from '../seo/Seo';
 
 export function PrivacyPage() {
   return (
     <main className="container page-shell" style={pageStyle}>
+      <Seo
+        title="Privacy Policy | QuackTrack"
+        description="Read the QuackTrack Privacy Policy to learn how we collect, use, and protect your personal information."
+        canonicalPath="/privacy"
+        type="website"
+      />
       <header style={headerStyle}>
         <p style={eyebrowStyle}>Legal</p>
         <h1 style={titleStyle}>Privacy Policy</h1>

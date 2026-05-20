@@ -138,6 +138,53 @@ func TestMediaRenderEnsuresLocalMediaRow(t *testing.T) {
 	}
 }
 
+func TestPersonRender(t *testing.T) {
+	bio := "A famous duck actor."
+	dept := "Acting"
+	service := NewService(Config{}, &fakeStore{}, Dependencies{Catalog: &fakeCatalog{person: catalog.PersonDetail{
+		ID:                 19292,
+		Name:               "Donald Duck",
+		Biography:          &bio,
+		KnownForDepartment: &dept,
+		CombinedCredits: []catalog.PersonCredit{
+			{ID: 101, MediaType: "movie", Title: "Duck & Cover"},
+		},
+	}}})
+
+	response, err := service.RenderForPath(context.Background(), "/people/19292-donald-duck")
+	if err != nil {
+		t.Fatalf("RenderForPath returned error: %v", err)
+	}
+	if response.CanonicalPath != "/people/19292-donald-duck" || response.Title != "Donald Duck - Credits & Biography | QuackTrack" {
+		t.Fatalf("response = %#v, want person SEO payload", response)
+	}
+	if response.Snapshot.Type != "person" || len(response.Snapshot.Links) != 1 || response.Snapshot.Links[0].Label != "Duck & Cover" {
+		t.Fatalf("response.Snapshot = %#v, want person snapshot with credits", response.Snapshot)
+	}
+}
+
+func TestStaticRenders(t *testing.T) {
+	service := NewService(Config{}, &fakeStore{})
+
+	for _, tc := range []struct {
+		path  string
+		title string
+	}{
+		{"/about", "About Us | QuackTrack"},
+		{"/contact", "Contact Us | QuackTrack"},
+		{"/privacy", "Privacy Policy | QuackTrack"},
+		{"/terms", "Terms of Service | QuackTrack"},
+	} {
+		response, err := service.RenderForPath(context.Background(), tc.path)
+		if err != nil {
+			t.Fatalf("RenderForPath(%s) returned error: %v", tc.path, err)
+		}
+		if response.CanonicalPath != tc.path || response.Title != tc.title {
+			t.Fatalf("response for %s = %#v, want title %q", tc.path, response, tc.title)
+		}
+	}
+}
+
 func TestProfileRenderNoindexesThinProfiles(t *testing.T) {
 	service := NewService(Config{}, &fakeStore{}, Dependencies{Profiles: &fakeProfiles{profile: Profile{
 		Username:       "Duck Fan",
@@ -220,6 +267,7 @@ type fakeCatalog struct {
 	media    catalog.MediaDetail
 	specials catalog.MediaDetail
 	episode  catalog.EpisodeDetail
+	person   catalog.PersonDetail
 }
 
 func (f *fakeCatalog) MediaDetail(context.Context, string, int) (catalog.MediaDetail, error) {
@@ -232,6 +280,10 @@ func (f *fakeCatalog) SpecialsDetail(context.Context, int) (catalog.MediaDetail,
 
 func (f *fakeCatalog) SeasonEpisode(context.Context, string, int, int, int) (catalog.EpisodeDetail, error) {
 	return f.episode, nil
+}
+
+func (f *fakeCatalog) PersonDetail(context.Context, int) (catalog.PersonDetail, error) {
+	return f.person, nil
 }
 
 type fakeProfiles struct {
