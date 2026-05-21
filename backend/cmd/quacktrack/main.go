@@ -74,7 +74,7 @@ func main() {
 		BaseURL:         cfg.TMDBBaseURL,
 		ReadAccessToken: cfg.TMDBReadAccessToken,
 		Language:        cfg.TMDBLanguage,
-	}, nil))
+	}, nil), catalog.WithCommunityStats(store))
 	libraryService := library.NewService(store, catalogService)
 	reviewService := reviews.NewService(store, catalogService)
 	collectionService := collections.NewService(store, catalogService)

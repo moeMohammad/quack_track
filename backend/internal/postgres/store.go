@@ -359,6 +359,56 @@ func (s *Store) EnsureMedia(ctx context.Context, mediaType string, tmdbID int64,
 	return err
 }
 
+func (s *Store) MediaCommunityStats(ctx context.Context, mediaType string, tmdbID int64, variant string) (catalog.CommunityStats, error) {
+	var rating pgtype.Float8
+	var count int64
+	if err := s.pool.QueryRow(ctx, `
+		select avg(le.score)::float8, count(le.score)::bigint
+		from public.media m
+		join public.library_entries le on le.media_id = m.id
+		where m.media_type = $1::public.media_type
+			and m.tmdb_id = $2
+			and m.media_variant = $3::public.media_variant
+			and le.score is not null
+	`, mediaType, tmdbID, variant).Scan(&rating, &count); err != nil {
+		return catalog.CommunityStats{}, err
+	}
+	return catalog.CommunityStats{Rating10: float8Pointer(rating), RatingCount: count}, nil
+}
+
+func (s *Store) SeasonCommunityStats(ctx context.Context, mediaType string, tmdbID int64, variant string) (map[int]catalog.CommunityStats, error) {
+	rows, err := s.pool.Query(ctx, `
+		select sp.season_number, avg(sp.score)::float8, count(sp.score)::bigint
+		from public.media m
+		join public.library_entries le on le.media_id = m.id
+		join public.season_progress sp on sp.library_entry_id = le.id
+		where m.media_type = $1::public.media_type
+			and m.tmdb_id = $2
+			and m.media_variant = $3::public.media_variant
+			and sp.score is not null
+		group by sp.season_number
+	`, mediaType, tmdbID, variant)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	stats := map[int]catalog.CommunityStats{}
+	for rows.Next() {
+		var seasonNumber int
+		var rating pgtype.Float8
+		var count int64
+		if err := rows.Scan(&seasonNumber, &rating, &count); err != nil {
+			return nil, err
+		}
+		stats[seasonNumber] = catalog.CommunityStats{
+			Rating10:    float8Pointer(rating),
+			RatingCount: count,
+		}
+	}
+	return stats, rows.Err()
+}
+
 func (s *Store) FindEntry(ctx context.Context, userID string, mediaID string) (library.Entry, bool, error) {
 	row := s.pool.QueryRow(ctx, `
 		select id::text, user_id::text, media_id::text, status::text, score::float8,

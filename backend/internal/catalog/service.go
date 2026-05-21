@@ -21,11 +21,34 @@ type Gateway interface {
 }
 
 type Service struct {
-	gateway Gateway
+	gateway        Gateway
+	communityStats CommunityStatsProvider
 }
 
-func NewService(gateway Gateway) *Service {
-	return &Service{gateway: gateway}
+type Option func(*Service)
+
+type CommunityStatsProvider interface {
+	MediaCommunityStats(ctx context.Context, mediaType string, tmdbID int64, variant string) (CommunityStats, error)
+	SeasonCommunityStats(ctx context.Context, mediaType string, tmdbID int64, variant string) (map[int]CommunityStats, error)
+}
+
+type CommunityStats struct {
+	Rating10    *float64
+	RatingCount int64
+}
+
+func WithCommunityStats(provider CommunityStatsProvider) Option {
+	return func(service *Service) {
+		service.communityStats = provider
+	}
+}
+
+func NewService(gateway Gateway, options ...Option) *Service {
+	service := &Service{gateway: gateway}
+	for _, option := range options {
+		option(service)
+	}
+	return service
 }
 
 func (s *Service) SearchMulti(ctx context.Context, query string, page int) (PagedResponse[SearchResult], error) {
@@ -117,6 +140,9 @@ func (s *Service) MediaDetail(ctx context.Context, mediaType string, tmdbID int)
 		return MediaDetail{}, err
 	}
 	detail := mapMediaDetail(root, mediaType)
+	if err := s.applyCommunityStats(ctx, &detail, int64(tmdbID), "main"); err != nil {
+		return MediaDetail{}, err
+	}
 	if mediaType == "movie" {
 		detail.NextMovie = s.nextLaterMovie(ctx, root)
 	}
@@ -146,7 +172,7 @@ func (s *Service) SpecialsDetail(ctx context.Context, tmdbID int) (MediaDetail, 
 	if rating == nil {
 		rating = root.VoteAverage
 	}
-	return MediaDetail{
+	detail := MediaDetail{
 		ID:                   root.ID,
 		MediaType:            "tv",
 		Title:                title,
@@ -173,7 +199,11 @@ func (s *Service) SpecialsDetail(ctx context.Context, tmdbID int) (MediaDetail, 
 		Seasons:              []MediaSeason{*special},
 		MediaVariant:         "specials",
 		ParentTitle:          stringPointer(parentTitle),
-	}, nil
+	}
+	if err := s.applyCommunityStats(ctx, &detail, int64(tmdbID), "specials"); err != nil {
+		return MediaDetail{}, err
+	}
+	return detail, nil
 }
 
 func (s *Service) SeasonEpisodes(ctx context.Context, mediaType string, tmdbID int, seasonNumber int) ([]SeasonEpisode, error) {
@@ -552,6 +582,39 @@ func mapMediaDetail(root tmdbMediaDetail, mediaType string) MediaDetail {
 		Specials:             specialSeason(root.Seasons),
 		NextEpisodeToAir:     nextEpisodeToAir(root.NextEpisodeToAir),
 	}
+}
+
+func (s *Service) applyCommunityStats(ctx context.Context, detail *MediaDetail, tmdbID int64, variant string) error {
+	if s.communityStats == nil {
+		return nil
+	}
+	stats, err := s.communityStats.MediaCommunityStats(ctx, detail.MediaType, tmdbID, variant)
+	if err != nil {
+		return err
+	}
+	detail.CommunityRating10 = stats.Rating10
+	detail.CommunityRatingCount = stats.RatingCount
+
+	if detail.MediaType != "tv" {
+		return nil
+	}
+	seasonStats, err := s.communityStats.SeasonCommunityStats(ctx, detail.MediaType, tmdbID, variant)
+	if err != nil {
+		return err
+	}
+	for index := range detail.Seasons {
+		if stats, ok := seasonStats[detail.Seasons[index].SeasonNumber]; ok {
+			detail.Seasons[index].CommunityRating10 = stats.Rating10
+			detail.Seasons[index].CommunityRatingCount = stats.RatingCount
+		}
+	}
+	if detail.Specials != nil {
+		if stats, ok := seasonStats[detail.Specials.SeasonNumber]; ok {
+			detail.Specials.CommunityRating10 = stats.Rating10
+			detail.Specials.CommunityRatingCount = stats.RatingCount
+		}
+	}
+	return nil
 }
 
 func nextEpisodeToAir(next *tmdbNextEpisode) *NextEpisodeToAir {
