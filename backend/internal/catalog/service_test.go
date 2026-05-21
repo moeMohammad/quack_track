@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"testing"
 )
 
@@ -331,6 +332,90 @@ func TestMediaDetailMapsMovieAndTVCatalogFields(t *testing.T) {
 	}
 }
 
+func TestMediaDetailAppliesCommunityStats(t *testing.T) {
+	gateway := &stubGateway{
+		movieDetail: json.RawMessage(`{
+			"id": 101,
+			"title": "The Quiet Hour",
+			"release_date": "2024-03-01",
+			"genres": [],
+			"vote_average": 7.8,
+			"vote_count": 900
+		}`),
+		tvDetail: json.RawMessage(`{
+			"id": 202,
+			"name": "Northwind",
+			"first_air_date": "2025-01-10",
+			"genres": [],
+			"vote_average": 8.4,
+			"vote_count": 1200,
+			"seasons": [
+				{
+					"season_number": 0,
+					"episode_count": 1,
+					"name": "Specials",
+					"vote_average": 8.6
+				},
+				{
+					"season_number": 1,
+					"episode_count": 8,
+					"name": "Season 1",
+					"vote_average": 8.2
+				}
+			]
+		}`),
+	}
+	movieRating := 8.6
+	showRating := 8.7
+	seasonRating := 9.1
+	specialsRating := 7.9
+	service := NewService(gateway, WithCommunityStats(fakeCommunityStats{
+		media: map[string]CommunityStats{
+			"movie:101:main":  {Rating10: &movieRating, RatingCount: 4},
+			"tv:202:main":     {Rating10: &showRating, RatingCount: 12},
+			"tv:202:specials": {Rating10: &specialsRating, RatingCount: 2},
+		},
+		seasons: map[string]map[int]CommunityStats{
+			"tv:202:main": {
+				1: {Rating10: &seasonRating, RatingCount: 3},
+			},
+			"tv:202:specials": {
+				0: {Rating10: &specialsRating, RatingCount: 2},
+			},
+		},
+	}))
+
+	movie, err := service.MediaDetail(context.Background(), "movie", 101)
+	if err != nil {
+		t.Fatalf("movie MediaDetail returned error: %v", err)
+	}
+	if movie.CommunityRating10 == nil || *movie.CommunityRating10 != 8.6 || movie.CommunityRatingCount != 4 {
+		t.Fatalf("movie community stats = rating %#v count %d, want 8.6 and 4", movie.CommunityRating10, movie.CommunityRatingCount)
+	}
+
+	tv, err := service.MediaDetail(context.Background(), "tv", 202)
+	if err != nil {
+		t.Fatalf("tv MediaDetail returned error: %v", err)
+	}
+	if tv.CommunityRating10 == nil || *tv.CommunityRating10 != 8.7 || tv.CommunityRatingCount != 12 {
+		t.Fatalf("tv community stats = rating %#v count %d, want 8.7 and 12", tv.CommunityRating10, tv.CommunityRatingCount)
+	}
+	if len(tv.Seasons) != 1 || tv.Seasons[0].CommunityRating10 == nil || *tv.Seasons[0].CommunityRating10 != 9.1 || tv.Seasons[0].CommunityRatingCount != 3 {
+		t.Fatalf("tv season stats = %#v, want season 1 rating 9.1 count 3", tv.Seasons)
+	}
+
+	specials, err := service.SpecialsDetail(context.Background(), 202)
+	if err != nil {
+		t.Fatalf("SpecialsDetail returned error: %v", err)
+	}
+	if specials.CommunityRating10 == nil || *specials.CommunityRating10 != 7.9 || specials.CommunityRatingCount != 2 {
+		t.Fatalf("specials community stats = rating %#v count %d, want 7.9 and 2", specials.CommunityRating10, specials.CommunityRatingCount)
+	}
+	if len(specials.Seasons) != 1 || specials.Seasons[0].CommunityRating10 == nil || *specials.Seasons[0].CommunityRating10 != 7.9 || specials.Seasons[0].CommunityRatingCount != 2 {
+		t.Fatalf("specials season stats = %#v, want season 0 rating 7.9 count 2", specials.Seasons)
+	}
+}
+
 func TestMovieDetailMapsNextLaterMovieFromCollection(t *testing.T) {
 	gateway := &stubGateway{
 		movieDetail: json.RawMessage(`{
@@ -566,6 +651,23 @@ func (s *stubGateway) PersonDetail(_ context.Context, _ int) (json.RawMessage, e
 
 func pointer[T any](value T) *T {
 	return &value
+}
+
+type fakeCommunityStats struct {
+	media   map[string]CommunityStats
+	seasons map[string]map[int]CommunityStats
+}
+
+func (f fakeCommunityStats) MediaCommunityStats(_ context.Context, mediaType string, tmdbID int64, variant string) (CommunityStats, error) {
+	return f.media[communityStatsKey(mediaType, tmdbID, variant)], nil
+}
+
+func (f fakeCommunityStats) SeasonCommunityStats(_ context.Context, mediaType string, tmdbID int64, variant string) (map[int]CommunityStats, error) {
+	return f.seasons[communityStatsKey(mediaType, tmdbID, variant)], nil
+}
+
+func communityStatsKey(mediaType string, tmdbID int64, variant string) string {
+	return mediaType + ":" + strconv.FormatInt(tmdbID, 10) + ":" + variant
 }
 
 func sameStrings(left []string, right []string) bool {

@@ -5,6 +5,7 @@ import (
 
 	"quacktrack/backend/internal/admin"
 	"quacktrack/backend/internal/announcements"
+	"quacktrack/backend/internal/catalog"
 	"quacktrack/backend/internal/moderation"
 	"quacktrack/backend/internal/recommendations"
 )
@@ -23,6 +24,10 @@ func TestStoreImplementsAdminStore(t *testing.T) {
 
 func TestStoreImplementsRecommendationStore(t *testing.T) {
 	var _ recommendations.Store = (*Store)(nil)
+}
+
+func TestStoreImplementsCatalogCommunityStatsProvider(t *testing.T) {
+	var _ catalog.CommunityStatsProvider = (*Store)(nil)
 }
 
 func TestRecommendationSeedValueExpressionCastsTMDBIDToBigint(t *testing.T) {
