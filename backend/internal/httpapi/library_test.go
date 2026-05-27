@@ -585,6 +585,10 @@ func (f *fakeProfileCatalog) MediaDetail(context.Context, string, int) (catalog.
 	return catalog.MediaDetail{}, nil
 }
 
+func (f *fakeProfileCatalog) WatchProviders(context.Context, string, int, string) (catalog.WatchProviders, error) {
+	return catalog.WatchProviders{}, nil
+}
+
 func (f *fakeProfileCatalog) SpecialsDetail(context.Context, int) (catalog.MediaDetail, error) {
 	return catalog.MediaDetail{}, nil
 }

@@ -69,6 +69,7 @@ func TestTMDBClientBuildsDiscoverAndDetailPaths(t *testing.T) {
 	_, _ = client.MediaDetail(context.Background(), "tv", 202)
 	_, _ = client.SeasonDetail(context.Background(), 202, 1)
 	_, _ = client.PersonDetail(context.Background(), 303)
+	_, _ = client.WatchProviders(context.Background(), "tv", 1396, "GB")
 
 	joined := strings.Join(seen, "\n")
 	for _, fragment := range []string{
@@ -81,6 +82,8 @@ func TestTMDBClientBuildsDiscoverAndDetailPaths(t *testing.T) {
 		"/tv/202/season/1?",
 		"/person/303?",
 		"append_to_response=combined_credits",
+		"/tv/1396/watch/providers?",
+		"watch_region=GB",
 	} {
 		if !strings.Contains(joined, fragment) {
 			t.Fatalf("seen URLs:\n%s\nmissing %s", joined, fragment)

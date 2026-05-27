@@ -18,6 +18,7 @@ type Gateway interface {
 	CollectionDetail(context.Context, int) (json.RawMessage, error)
 	SeasonDetail(context.Context, int, int) (json.RawMessage, error)
 	PersonDetail(context.Context, int) (json.RawMessage, error)
+	WatchProviders(context.Context, string, int, string) (json.RawMessage, error)
 }
 
 type Service struct {

@@ -3,7 +3,7 @@ import { posterHatch } from '../utils';
 import { buildMediaHref } from '../routing/seoUrls';
 
 const TMDB_IMAGE_BASE = 'https://image.tmdb.org/t/p';
-export type TmdbImageSize = 'w92' | 'w185' | 'w342' | 'w500' | 'w780';
+export type TmdbImageSize = 'w45' | 'w92' | 'w185' | 'w342' | 'w500' | 'w780';
 export type TmdbImageShape = 'poster' | 'backdrop' | 'profile';
 
 interface ImageDimensions {
@@ -12,6 +12,7 @@ interface ImageDimensions {
 }
 
 const POSTER_DIMENSIONS: Record<TmdbImageSize, ImageDimensions> = {
+  w45: { width: 45, height: 68 },
   w92: { width: 92, height: 138 },
   w185: { width: 185, height: 278 },
   w342: { width: 342, height: 513 },
@@ -20,6 +21,7 @@ const POSTER_DIMENSIONS: Record<TmdbImageSize, ImageDimensions> = {
 };
 
 const BACKDROP_DIMENSIONS: Record<TmdbImageSize, ImageDimensions> = {
+  w45: { width: 45, height: 25 },
   w92: { width: 92, height: 52 },
   w185: { width: 185, height: 104 },
   w342: { width: 342, height: 192 },
@@ -31,6 +33,22 @@ const PROFILE_DIMENSIONS: Record<TmdbImageSize, ImageDimensions> = POSTER_DIMENS
 
 export function tmdbImageUrl(path: string | null | undefined, size: TmdbImageSize = 'w500') {
   return path ? `${TMDB_IMAGE_BASE}/${size}${path}` : null;
+}
+
+/** ISO 3166-1 alpha-2 (e.g. GB) → regional indicator flag emoji. */
+export function countryFlagEmoji(region: string | null | undefined): string | null {
+  if (!region || region.length !== 2) {
+    return null;
+  }
+  const code = region.toUpperCase();
+  if (!/^[A-Z]{2}$/.test(code)) {
+    return null;
+  }
+  const base = 0x1f1e6;
+  return String.fromCodePoint(
+    base + code.charCodeAt(0) - 65,
+    base + code.charCodeAt(1) - 65,
+  );
 }
 
 export function tmdbArtworkUrl(

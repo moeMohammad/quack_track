@@ -3,6 +3,7 @@ import type {
   EpisodeDetail,
   MediaDetail,
   MediaSummary,
+  WatchProviders,
   MediaType,
   PagedResponse,
   PersonDetail,
@@ -69,6 +70,27 @@ export function discoverMedia(params: DiscoverParams, init?: RequestInit) {
 
 export function getMediaDetail(mediaType: MediaType, tmdbId: number, init?: RequestInit) {
   return apiFetch<MediaDetail>(`/api/media/${mediaType}/${tmdbId}`, undefined, init);
+}
+
+function browserWatchRegion(): string | undefined {
+  if (typeof navigator === 'undefined') {
+    return undefined;
+  }
+  try {
+    const region = new Intl.Locale(navigator.language).region?.toUpperCase();
+    return region && /^[A-Z]{2}$/.test(region) ? region : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function getWatchProviders(mediaType: MediaType, tmdbId: number, init?: RequestInit) {
+  const region = browserWatchRegion();
+  return apiFetch<WatchProviders>(
+    `/api/media/${mediaType}/${tmdbId}/watch-providers`,
+    region ? { region } : undefined,
+    init,
+  );
 }
 
 export function getSpecialsDetail(tmdbId: number, init?: RequestInit) {

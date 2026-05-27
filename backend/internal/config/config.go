@@ -27,6 +27,8 @@ type Config struct {
 	TMDBReadAccessToken              string
 	TMDBBaseURL                      string
 	TMDBLanguage                     string
+	TMDBWatchRegion                  string
+	TMDBWatchRegionOverride          bool
 	TrustForwardedHeaders            bool
 	HSTSEnabled                      bool
 	HSTSMaxAgeSeconds                int64
@@ -113,6 +115,8 @@ func Load(paths ...string) (Config, error) {
 		TMDBReadAccessToken:              valueOrDefault(values["TMDB_READ_ACCESS_TOKEN"], values["TMDB_API_KEY"]),
 		TMDBBaseURL:                      valueOrDefault(values["TMDB_BASE_URL"], "https://api.themoviedb.org/3"),
 		TMDBLanguage:                     valueOrDefault(values["TMDB_LANGUAGE"], "en-US"),
+		TMDBWatchRegion:                  valueOrDefault(values["TMDB_WATCH_REGION"], "US"),
+		TMDBWatchRegionOverride:          boolValue(values["TMDB_WATCH_REGION_OVERRIDE"], false),
 		TrustForwardedHeaders:            boolValue(values["APP_TRUST_FORWARDED_HEADERS"], false),
 		HSTSEnabled:                      boolValue(values["APP_HSTS_ENABLED"], false),
 		HSTSMaxAgeSeconds:                int64Value(values["APP_HSTS_MAX_AGE_SECONDS"], 31536000),

@@ -3,6 +3,7 @@ import {
   discoverMedia,
   getEpisodeDetail,
   getMediaDetail,
+  getWatchProviders,
   getPersonDetail,
   getSeasonEpisodes,
   getSpecialsDetail,
@@ -57,6 +58,15 @@ export function useMediaDetail(mediaType: MediaType | null, tmdbId: number | nul
   return useQuery({
     queryKey: ['catalog', 'detail', mediaType, tmdbId],
     queryFn: ({ signal }) => getMediaDetail(mediaType as MediaType, tmdbId as number, { signal }),
+    enabled: mediaType !== null && tmdbId !== null && Number.isFinite(tmdbId),
+    staleTime: 5 * 60_000,
+  });
+}
+
+export function useWatchProviders(mediaType: MediaType | null, tmdbId: number | null) {
+  return useQuery({
+    queryKey: ['catalog', 'watch-providers', mediaType, tmdbId],
+    queryFn: ({ signal }) => getWatchProviders(mediaType as MediaType, tmdbId as number, { signal }),
     enabled: mediaType !== null && tmdbId !== null && Number.isFinite(tmdbId),
     staleTime: 5 * 60_000,
   });

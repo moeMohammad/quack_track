@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { useMediaDetail, useSeasonEpisodes, useSpecialsDetail } from '../catalog/queryHooks';
+import { useMediaDetail, useSeasonEpisodes, useSpecialsDetail, useWatchProviders } from '../catalog/queryHooks';
 import {
   formatRating10,
   getPersonHref,
   isMediaType,
   mediaImageAlt,
   tmdbImageDimensions,
+  countryFlagEmoji,
   tmdbImageUrl,
 } from '../catalog/utils';
 import { Avatar } from '../components/Avatar';
@@ -92,6 +93,17 @@ type SeasonSelection = {
   seasonNumber: number;
 };
 
+const watchRegionDisplay = new Intl.DisplayNames(['en'], { type: 'region' });
+
+function formatWatchRegionLabel(region: string | undefined): string {
+  if (!region) return '—';
+  const name = watchRegionDisplay.of(region);
+  if (!name || name === region) {
+    return region;
+  }
+  return `${name} (${region})`;
+}
+
 function formatStartedDate(value: string | null | undefined): string {
   if (!value) return '-';
   const date = new Date(value);
@@ -157,6 +169,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
   const [clearError, setClearError] = useState<string | null>(null);
 
   const mainDetailQuery = useMediaDetail(mediaType, tmdbId);
+  const watchProvidersQuery = useWatchProviders(mediaType, tmdbId);
   const specialsDetailQuery = useSpecialsDetail(isSpecialsPage ? tmdbId : null);
   const detailQuery = isSpecialsPage ? specialsDetailQuery : mainDetailQuery;
   const detail = detailQuery.data;
@@ -709,6 +722,63 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
                     {(detail.communityRatingCount ?? 0).toLocaleString()}
                   </span>
                 </div>
+              </div>
+            </div>
+
+            <div className="card" style={{ padding: 18, marginTop: 16 }}>
+              <div style={{ display: 'grid', gap: 10, fontSize: 12.5 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}>
+                  <span style={{ color: 'var(--text-mute)' }}>Your country</span>
+                  {watchProvidersQuery.isLoading ? (
+                    <span style={{ fontWeight: 600 }}>—</span>
+                  ) : (
+                    <span
+                      style={{ fontSize: 22, lineHeight: 1 }}
+                      title={formatWatchRegionLabel(watchProvidersQuery.data?.region)}
+                      aria-label={formatWatchRegionLabel(watchProvidersQuery.data?.region)}
+                    >
+                      {countryFlagEmoji(watchProvidersQuery.data?.region) ?? '—'}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div style={{ borderTop: '1px solid var(--border-soft)', marginTop: 16, paddingTop: 16 }}>
+                <div style={{ color: 'var(--text-mute)', fontSize: 12, marginBottom: 10 }}>Where to watch</div>
+                {watchProvidersQuery.isLoading ? (
+                  <p style={{ margin: 0, fontSize: 12, color: 'var(--text-mute)' }}>Loading availability…</p>
+                ) : watchProvidersQuery.isError ? (
+                  <p style={{ margin: 0, fontSize: 12, color: 'var(--text-mute)' }}>
+                    Streaming availability is unavailable right now.
+                  </p>
+                ) : (watchProvidersQuery.data?.flatrate.length ?? 0) === 0 ? (
+                  <p style={{ margin: 0, fontSize: 12, color: 'var(--text-mute)' }}>
+                    Not available to stream in your region.
+                  </p>
+                ) : (
+                  <div style={{ display: 'grid', gap: 8 }}>
+                    {watchProvidersQuery.data?.flatrate.map((provider) => {
+                      const logoUrl = tmdbImageUrl(provider.logoPath, 'w45');
+                      return (
+                        <div
+                          key={provider.providerId}
+                          style={{ display: 'flex', alignItems: 'center', gap: 10, justifyContent: 'flex-start' }}
+                        >
+                          {logoUrl ? (
+                            <img
+                              src={logoUrl}
+                              alt=""
+                              width={28}
+                              height={28}
+                              style={{ borderRadius: 6, objectFit: 'contain', background: 'var(--bg-soft)', flexShrink: 0 }}
+                            />
+                          ) : null}
+                          <span style={{ fontWeight: 600, fontSize: 12.5 }}>{provider.name}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
           </aside>

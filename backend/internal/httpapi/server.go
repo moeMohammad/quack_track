@@ -51,6 +51,8 @@ type ServerConfig struct {
 	SEO                              SEOApp
 	ProfileMedia                     ProfileMediaApp
 	TrustForwardedHeaders            bool
+	TMDBWatchRegion                  string
+	TMDBWatchRegionOverride          bool
 	HSTSEnabled                      bool
 	HSTSMaxAgeSeconds                int64
 	ContentSecurityPolicy            string
@@ -93,6 +95,7 @@ type CatalogApp interface {
 	Trending(context.Context, string, string, int) (catalog.PagedResponse[catalog.MediaSummary], error)
 	Discover(context.Context, string, string, *int, *int, int) (catalog.PagedResponse[catalog.MediaSummary], error)
 	MediaDetail(context.Context, string, int) (catalog.MediaDetail, error)
+	WatchProviders(context.Context, string, int, string) (catalog.WatchProviders, error)
 	SpecialsDetail(context.Context, int) (catalog.MediaDetail, error)
 	SeasonEpisodes(context.Context, string, int, int) ([]catalog.SeasonEpisode, error)
 	SeasonEpisode(context.Context, string, int, int, int) (catalog.EpisodeDetail, error)
@@ -380,6 +383,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/media/discover", s.handleDiscover)
 	s.mux.HandleFunc("GET /api/media/{mediaType}/{tmdbID}/reviews", s.handleReviewList)
 	s.mux.HandleFunc("PUT /api/media/{mediaType}/{tmdbID}/reviews", s.handleReviewUpsert)
+	s.mux.HandleFunc("GET /api/media/{mediaType}/{tmdbID}/watch-providers", s.handleWatchProviders)
 	s.mux.HandleFunc("GET /api/media/{mediaType}/{tmdbID}", s.handleMediaDetail)
 	s.mux.HandleFunc("GET /api/media/tv/{tmdbID}/specials", s.handleSpecialsDetail)
 	s.mux.HandleFunc("GET /api/media/{mediaType}/{tmdbID}/episodes", s.handleSeasonEpisodes)
@@ -677,6 +681,24 @@ func (s *Server) handleMediaDetail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response, err := s.requireCatalog().MediaDetail(r.Context(), r.PathValue("mediaType"), tmdbID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
+func (s *Server) handleWatchProviders(w http.ResponseWriter, r *http.Request) {
+	tmdbID, ok := pathInt(w, r, "tmdbID")
+	if !ok {
+		return
+	}
+	mediaType := r.PathValue("mediaType")
+	if mediaType != "movie" && mediaType != "tv" {
+		writeError(w, NewHTTPError(http.StatusBadRequest, "mediaType must be movie or tv"))
+		return
+	}
+	response, err := s.requireCatalog().WatchProviders(r.Context(), mediaType, tmdbID, s.watchRegion(r))
 	if err != nil {
 		writeError(w, err)
 		return
