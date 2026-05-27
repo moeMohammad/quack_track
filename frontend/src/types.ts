@@ -73,6 +73,18 @@ export interface MediaSpecialsSummary {
   airDate?: string | null;
 }
 
+export interface WatchProvider {
+  providerId: number;
+  name: string;
+  logoPath?: string | null;
+}
+
+export interface WatchProviders {
+  region: string;
+  link?: string | null;
+  flatrate: WatchProvider[];
+}
+
 export interface MediaDetail extends MediaSummary {
   originalTitle?: string | null;
   overview?: string | null;

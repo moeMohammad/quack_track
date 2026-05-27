@@ -100,6 +100,16 @@ func (c *TMDBClient) PersonDetail(ctx context.Context, personID int) (json.RawMe
 	return c.get(ctx, "/person/"+strconv.Itoa(personID), values)
 }
 
+func (c *TMDBClient) WatchProviders(ctx context.Context, mediaType string, tmdbID int, watchRegion string) (json.RawMessage, error) {
+	values := c.baseParams(0)
+	values.Set("watch_region", watchRegion)
+	path := "/tv/" + strconv.Itoa(tmdbID) + "/watch/providers"
+	if mediaType == "movie" {
+		path = "/movie/" + strconv.Itoa(tmdbID) + "/watch/providers"
+	}
+	return c.get(ctx, path, values)
+}
+
 func (c *TMDBClient) get(ctx context.Context, path string, values url.Values) (json.RawMessage, error) {
 	if c.config.ReadAccessToken == "" {
 		return nil, fmt.Errorf("TMDB read access token is not configured")

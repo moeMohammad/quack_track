@@ -649,6 +649,10 @@ func (s *stubGateway) PersonDetail(_ context.Context, _ int) (json.RawMessage, e
 	return s.person, nil
 }
 
+func (s *stubGateway) WatchProviders(_ context.Context, _ string, _ int, _ string) (json.RawMessage, error) {
+	return json.RawMessage(`{"id":1,"results":{}}`), nil
+}
+
 func pointer[T any](value T) *T {
 	return &value
 }

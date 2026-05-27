@@ -13,6 +13,18 @@ describe('MediaPage library status release gates', () => {
     vi.unstubAllGlobals();
   });
 
+  test('shows watch availability country and streaming providers', async () => {
+    mockWatchProvidersMovieApi();
+
+    renderAt('/movie/101-quiet-hour');
+
+    expect(await screen.findByRole('heading', { name: 'The Quiet Hour' })).toBeInTheDocument();
+    expect(screen.getByText('Your country')).toBeInTheDocument();
+    expect(screen.getByLabelText('United States (US)')).toHaveTextContent('🇺🇸');
+    expect(screen.getByText('Where to watch')).toBeInTheDocument();
+    expect(screen.getByText('Netflix')).toBeInTheDocument();
+  });
+
   test('does not offer completed for a future movie even when TMDB status is released', async () => {
     mockFutureReleasedMovieApi();
 
@@ -44,6 +56,67 @@ function renderAt(route: string) {
       </QueryClientProvider>
     </HelmetProvider>,
   );
+}
+
+function mockWatchProvidersMovieApi() {
+  vi.stubGlobal('fetch', fetchMock);
+  fetchMock.mockImplementation(async (input) => {
+    const url = new URL(String(input), 'http://localhost:3000');
+    if (url.pathname === '/api/auth/me') {
+      return json({
+        id: 'user-1',
+        email: 'duck@example.com',
+        username: 'duckfan',
+        role: 'user',
+        bio: null,
+        avatarUrl: null,
+        bannerUrl: null,
+        emailVerified: true,
+      });
+    }
+    if (url.pathname === '/api/media/movie/101') {
+      return json({
+        id: 101,
+        mediaType: 'movie',
+        title: 'The Quiet Hour',
+        releaseDate: '2020-01-10',
+        releaseYear: 2020,
+        originalTitle: 'The Quiet Hour',
+        overview: 'A quiet thriller.',
+        status: 'Released',
+        genres: ['Thriller'],
+        runtime: 105,
+        seasonCount: null,
+        episodeCount: null,
+        networkOrStudio: 'Quiet Studio',
+        country: 'US',
+        certification: 'PG-13',
+        posterPath: null,
+        backdropPath: null,
+        rating10: 7.4,
+        communityScore100: null,
+        voteCount: null,
+        communityRating10: null,
+        communityRatingCount: 0,
+        cast: [],
+        tags: [],
+        seasons: [],
+      });
+    }
+    if (url.pathname === '/api/media/movie/101/watch-providers') {
+      return json({
+        region: 'US',
+        flatrate: [{ providerId: 8, name: 'Netflix', logoPath: '/netflix.png' }],
+      });
+    }
+    if (url.pathname === '/api/library/movie/101') {
+      return new Response('', { status: 404 });
+    }
+    if (url.pathname === '/api/media/movie/101/reviews') {
+      return json({ content: [], page: 0, size: 20, totalElements: 0, totalPages: 0, last: true });
+    }
+    return new Response('Not found', { status: 404 });
+  });
 }
 
 function mockFutureReleasedMovieApi() {
@@ -96,6 +169,9 @@ function mockFutureReleasedMovieApi() {
     }
     if (url.pathname === '/api/media/movie/101/reviews') {
       return json({ content: [], page: 0, size: 20, totalElements: 0, totalPages: 0, last: true });
+    }
+    if (url.pathname === '/api/media/movie/101/watch-providers') {
+      return json({ region: 'US', flatrate: [] });
     }
     return new Response('Not found', { status: 404 });
   });
