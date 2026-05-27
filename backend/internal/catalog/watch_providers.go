@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 )
 
 type WatchProvider struct {
@@ -30,10 +31,38 @@ type tmdbWatchProvidersByRegion struct {
 }
 
 type tmdbWatchProvider struct {
-	ProviderID       int    `json:"provider_id"`
-	ProviderName     string `json:"provider_name"`
-	LogoPath         string `json:"logo_path"`
-	DisplayPriority  int    `json:"display_priority"`
+	ProviderID      int    `json:"provider_id"`
+	ProviderName    string `json:"provider_name"`
+	LogoPath        string `json:"logo_path"`
+	DisplayPriority int    `json:"display_priority"`
+}
+
+var disneyPlusProviderIDs = map[int]struct{}{
+	122: {},
+	337: {},
+	390: {},
+	619: {},
+}
+
+// TMDB omits Disney+ from several Middle East region catalogs even though the
+// service is available there. Supplement flatrate data from reference regions.
+var disneyPlusFallbackRegions = map[string]struct{}{
+	"AE": {},
+	"BH": {},
+	"EG": {},
+	"IQ": {},
+	"JO": {},
+	"KW": {},
+	"LB": {},
+	"OM": {},
+	"PS": {},
+	"QA": {},
+	"SA": {},
+	"YE": {},
+}
+
+var disneyPlusReferenceRegions = []string{
+	"US", "GB", "CA", "AU", "DE", "FR", "ES", "IT", "NL", "SG", "MY", "TH", "ID",
 }
 
 func parseWatchProviders(payload json.RawMessage, region string) (WatchProviders, error) {
@@ -41,9 +70,15 @@ func parseWatchProviders(payload json.RawMessage, region string) (WatchProviders
 	if err := json.Unmarshal(payload, &root); err != nil {
 		return WatchProviders{}, err
 	}
+
 	byRegion, ok := root.Results[region]
+	result := WatchProviders{
+		Region:   region,
+		Flatrate: []WatchProvider{},
+	}
 	if !ok {
-		return WatchProviders{Region: region, Flatrate: []WatchProvider{}}, nil
+		supplementDisneyPlusForRegion(&result, root.Results, tmdbWatchProvidersByRegion{})
+		return result, nil
 	}
 
 	flatrate := make([]WatchProvider, 0, len(byRegion.Flatrate))
@@ -57,23 +92,87 @@ func parseWatchProviders(payload json.RawMessage, region string) (WatchProviders
 			LogoPath:   item.LogoPath,
 		})
 	}
+	sortFlatrateProviders(flatrate, byRegion.Flatrate)
+
+	result.Flatrate = flatrate
+	if byRegion.Link != "" {
+		result.Link = stringPointer(byRegion.Link)
+	}
+	supplementDisneyPlusForRegion(&result, root.Results, byRegion)
+	return result, nil
+}
+
+func sortFlatrateProviders(flatrate []WatchProvider, source []tmdbWatchProvider) {
 	sort.Slice(flatrate, func(i, j int) bool {
-		left := providerSortKey(byRegion.Flatrate, flatrate[i].ProviderID)
-		right := providerSortKey(byRegion.Flatrate, flatrate[j].ProviderID)
+		left := providerSortKey(source, flatrate[i].ProviderID)
+		right := providerSortKey(source, flatrate[j].ProviderID)
 		if left != right {
 			return left < right
 		}
 		return flatrate[i].Name < flatrate[j].Name
 	})
+}
 
-	result := WatchProviders{
-		Region:   region,
-		Flatrate: flatrate,
+func isDisneyPlusProvider(provider tmdbWatchProvider) bool {
+	if _, ok := disneyPlusProviderIDs[provider.ProviderID]; ok {
+		return true
 	}
-	if byRegion.Link != "" {
-		result.Link = stringPointer(byRegion.Link)
+	return strings.Contains(strings.ToLower(provider.ProviderName), "disney")
+}
+
+func flatrateHasDisneyPlus(flatrate []WatchProvider) bool {
+	for _, provider := range flatrate {
+		if _, ok := disneyPlusProviderIDs[provider.ProviderID]; ok {
+			return true
+		}
+		if strings.Contains(strings.ToLower(provider.Name), "disney") {
+			return true
+		}
 	}
-	return result, nil
+	return false
+}
+
+func findDisneyPlusProvider(results map[string]tmdbWatchProvidersByRegion) (WatchProvider, []tmdbWatchProvider, bool) {
+	for _, region := range disneyPlusReferenceRegions {
+		if provider, source, ok := disneyPlusProviderFromRegion(results[region]); ok {
+			return provider, source, true
+		}
+	}
+	for _, byRegion := range results {
+		if provider, source, ok := disneyPlusProviderFromRegion(byRegion); ok {
+			return provider, source, true
+		}
+	}
+	return WatchProvider{}, nil, false
+}
+
+func disneyPlusProviderFromRegion(byRegion tmdbWatchProvidersByRegion) (WatchProvider, []tmdbWatchProvider, bool) {
+	for _, item := range byRegion.Flatrate {
+		if !isDisneyPlusProvider(item) || item.ProviderName == "" {
+			continue
+		}
+		return WatchProvider{
+			ProviderID: item.ProviderID,
+			Name:       item.ProviderName,
+			LogoPath:   item.LogoPath,
+		}, byRegion.Flatrate, true
+	}
+	return WatchProvider{}, nil, false
+}
+
+func supplementDisneyPlusForRegion(result *WatchProviders, results map[string]tmdbWatchProvidersByRegion, byRegion tmdbWatchProvidersByRegion) {
+	if _, ok := disneyPlusFallbackRegions[result.Region]; !ok {
+		return
+	}
+	if flatrateHasDisneyPlus(result.Flatrate) {
+		return
+	}
+	disneyPlus, sourceFlatrate, ok := findDisneyPlusProvider(results)
+	if !ok {
+		return
+	}
+	result.Flatrate = append(result.Flatrate, disneyPlus)
+	sortFlatrateProviders(result.Flatrate, append(byRegion.Flatrate, sourceFlatrate...))
 }
 
 func providerSortKey(items []tmdbWatchProvider, providerID int) int {
