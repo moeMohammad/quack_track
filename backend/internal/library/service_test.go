@@ -617,19 +617,23 @@ func TestUpsertItemCreatesStatusActivityOnlyWhenStatusChanges(t *testing.T) {
 		t.Fatalf("activities after planning = %#v", activities)
 	}
 
-	if _, err := service.UpsertItem(context.Background(), "user-id", "movie", 101, "main", UpsertItemRequest{Score: pointer(8.0)}); err != nil {
+	movie, err := service.UpsertItem(context.Background(), "user-id", "movie", 101, "main", UpsertItemRequest{Score: pointer(8.0)})
+	if err != nil {
 		t.Fatalf("UpsertItem score-only returned error: %v", err)
 	}
-	if got := store.LibraryActivities(); len(got) != 1 {
-		t.Fatalf("activities after score-only update = %#v, want no duplicate", got)
+	if movie.Status == nil || *movie.Status != "completed" || movie.Score == nil || *movie.Score != 8.0 {
+		t.Fatalf("movie after score-only update = %#v, want completed with score", movie)
+	}
+	activities = store.LibraryActivities()
+	if len(activities) != 2 || activities[1].Body != "Watched The Quiet Hour" || activities[1].Metadata != `{"status":"completed","previousStatus":"planning"}` {
+		t.Fatalf("activities after score-only update = %#v", activities)
 	}
 
 	if _, err := service.UpsertItem(context.Background(), "user-id", "movie", 101, "main", UpsertItemRequest{Status: pointer("completed")}); err != nil {
 		t.Fatalf("UpsertItem completed returned error: %v", err)
 	}
-	activities = store.LibraryActivities()
-	if len(activities) != 2 || activities[1].Body != "Watched The Quiet Hour" || activities[1].Metadata != `{"status":"completed","previousStatus":"planning"}` {
-		t.Fatalf("activities after completed = %#v", activities)
+	if len(store.LibraryActivities()) != 2 {
+		t.Fatalf("activities after explicit completed = %#v, want no duplicate", store.LibraryActivities())
 	}
 }
 

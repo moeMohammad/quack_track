@@ -247,7 +247,10 @@ export function useUpsertLibraryItem(mediaType: MediaType, tmdbId: number, media
     onMutate: async (input) => {
       await qc.cancelQueries({ queryKey: key });
       const previous = qc.getQueryData<LibraryItem>(key);
-      const status = input.status ?? previous?.status ?? null;
+      let status = input.status ?? previous?.status ?? null;
+      if (input.status === undefined && input.score != null && mediaType === 'movie') {
+        status = 'completed';
+      }
       let startedAt = input.startedAt ?? previous?.startedAt ?? null;
       const completedAt =
         status === 'completed'

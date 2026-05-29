@@ -98,12 +98,16 @@ func (s *Service) UpsertItem(ctx context.Context, userID string, mediaType strin
 	}
 	if status == "" {
 		switch {
-		case exists:
-			status = existing.Status
 		case request.Score != nil && mediaType == "movie":
 			status = "completed"
 		case request.Score != nil && mediaType == "tv":
-			status = "watching"
+			if exists {
+				status = existing.Status
+			} else {
+				status = "watching"
+			}
+		case exists:
+			status = existing.Status
 		default:
 			return ItemResponse{}, NewHTTPError(400, "status is required")
 		}
