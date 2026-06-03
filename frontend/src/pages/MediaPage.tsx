@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMediaDetail, useSeasonEpisodes, useSpecialsDetail, useWatchProviders } from '../catalog/queryHooks';
+import { WatchRegionSelect } from '../catalog/WatchRegionSelect';
 import {
   formatRating10,
   getPersonHref,
   isMediaType,
   mediaImageAlt,
   tmdbImageDimensions,
-  countryFlagEmoji,
   tmdbImageUrl,
 } from '../catalog/utils';
 import { Avatar } from '../components/Avatar';
@@ -92,17 +92,6 @@ type SeasonSelection = {
   key: string;
   seasonNumber: number;
 };
-
-const watchRegionDisplay = new Intl.DisplayNames(['en'], { type: 'region' });
-
-function formatWatchRegionLabel(region: string | undefined): string {
-  if (!region) return '—';
-  const name = watchRegionDisplay.of(region);
-  if (!name || name === region) {
-    return region;
-  }
-  return `${name} (${region})`;
-}
 
 function formatStartedDate(value: string | null | undefined): string {
   if (!value) return '-';
@@ -593,6 +582,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
                   }}
                 >
                   <select
+                    aria-label="Library status"
                     value={showStatus}
                     onChange={(e) => handleShowStatusChange(e.target.value)}
                     style={{
@@ -729,18 +719,14 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
               <div style={{ display: 'grid', gap: 10, fontSize: 12.5 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}>
                   <span style={{ color: 'var(--text-mute)' }}>Your country</span>
-                  {watchProvidersQuery.isLoading ? (
-                    <span style={{ fontWeight: 600 }}>—</span>
-                  ) : (
-                    <span
-                      style={{ fontSize: 22, lineHeight: 1 }}
-                      title={formatWatchRegionLabel(watchProvidersQuery.data?.region)}
-                      aria-label={formatWatchRegionLabel(watchProvidersQuery.data?.region)}
-                    >
-                      {countryFlagEmoji(watchProvidersQuery.data?.region) ?? '—'}
-                    </span>
-                  )}
+                  <WatchRegionSelect
+                    region={watchProvidersQuery.data?.region}
+                    isLoading={watchProvidersQuery.isLoading}
+                  />
                 </div>
+                <p style={{ margin: 0, fontSize: 11, color: 'var(--text-mute)', lineHeight: 1.45 }}>
+                  Pick your country if streaming options look wrong. We remember your choice on this device.
+                </p>
               </div>
 
               <div style={{ borderTop: '1px solid var(--border-soft)', marginTop: 16, paddingTop: 16 }}>

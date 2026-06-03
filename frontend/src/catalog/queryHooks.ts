@@ -10,6 +10,7 @@ import {
   getTrendingMedia,
   searchMulti,
 } from './api';
+import { resolveBrowserWatchRegion } from './watchRegion';
 import type { MediaType } from '../types';
 
 export function useCatalogSearch(query: string) {
@@ -64,8 +65,9 @@ export function useMediaDetail(mediaType: MediaType | null, tmdbId: number | nul
 }
 
 export function useWatchProviders(mediaType: MediaType | null, tmdbId: number | null) {
+  const watchRegion = resolveBrowserWatchRegion();
   return useQuery({
-    queryKey: ['catalog', 'watch-providers', mediaType, tmdbId],
+    queryKey: ['catalog', 'watch-providers', mediaType, tmdbId, watchRegion],
     queryFn: ({ signal }) => getWatchProviders(mediaType as MediaType, tmdbId as number, { signal }),
     enabled: mediaType !== null && tmdbId !== null && Number.isFinite(tmdbId),
     staleTime: 5 * 60_000,

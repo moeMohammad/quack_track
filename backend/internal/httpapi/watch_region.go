@@ -43,15 +43,16 @@ func (s *Server) watchRegion(r *http.Request) string {
 			return override
 		}
 	}
+	// ?region= is only sent when the user saved a country in the UI; it must beat IP geo.
+	if region := normalizeWatchRegion(r.URL.Query().Get("region")); region != "" {
+		return region
+	}
 	if s.config.TrustForwardedHeaders {
 		if region := normalizeWatchRegion(r.Header.Get("CF-IPCountry")); region != "" {
 			return region
 		}
 	}
 	if region := regionFromAcceptLanguage(r); region != "" {
-		return region
-	}
-	if region := normalizeWatchRegion(r.URL.Query().Get("region")); region != "" {
 		return region
 	}
 	fallback := normalizeWatchRegion(s.config.TMDBWatchRegion)

@@ -20,7 +20,9 @@ describe('MediaPage library status release gates', () => {
 
     expect(await screen.findByRole('heading', { name: 'The Quiet Hour' })).toBeInTheDocument();
     expect(screen.getByText('Your country')).toBeInTheDocument();
-    expect(screen.getByLabelText('United States (US)')).toHaveTextContent('🇺🇸');
+    const countrySelect = screen.getByRole('combobox', { name: 'Your country for streaming availability' });
+    expect(countrySelect).toBeInTheDocument();
+    expect(countrySelect).toHaveValue('US');
     expect(screen.getByText('Where to watch')).toBeInTheDocument();
     expect(screen.getByText('Netflix')).toBeInTheDocument();
   });
@@ -31,7 +33,7 @@ describe('MediaPage library status release gates', () => {
     renderAt('/movie/101-future-film');
 
     expect(await screen.findByRole('heading', { name: 'Future Film' })).toBeInTheDocument();
-    expect(await screen.findByRole('combobox')).toBeInTheDocument();
+    expect(await screen.findByRole('combobox', { name: 'Library status' })).toBeInTheDocument();
     expect(screen.queryByRole('option', { name: 'Completed' })).not.toBeInTheDocument();
     expect(screen.getAllByText('This movie has not been released yet.').length).toBeGreaterThan(0);
   });
