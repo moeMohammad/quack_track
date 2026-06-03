@@ -83,7 +83,7 @@ func TestWatchRegionQueryOverrideWhenEnabled(t *testing.T) {
 	}
 }
 
-func TestWatchRegionQueryOverrideIgnoredWhenDisabled(t *testing.T) {
+func TestWatchRegionPrefersQueryOverCloudflareWhenOverrideDisabled(t *testing.T) {
 	server := NewServer(ServerConfig{
 		TrustForwardedHeaders:   true,
 		TMDBWatchRegion:         "US",
@@ -92,8 +92,8 @@ func TestWatchRegionQueryOverrideIgnoredWhenDisabled(t *testing.T) {
 	request := httptest.NewRequest("GET", "/api/media/tv/1/watch-providers?region=fr", nil)
 	request.Header.Set("CF-IPCountry", "GB")
 
-	if region := server.watchRegion(request); region != "GB" {
-		t.Fatalf("region = %q, want GB from header", region)
+	if region := server.watchRegion(request); region != "FR" {
+		t.Fatalf("region = %q, want FR from client query over CF header", region)
 	}
 }
 
@@ -107,6 +107,20 @@ func TestWatchRegionUsesRegionQueryWhenGeoHeadersMissing(t *testing.T) {
 
 	if region := server.watchRegion(request); region != "DE" {
 		t.Fatalf("region = %q, want DE from region query", region)
+	}
+}
+
+func TestWatchRegionPrefersQueryOverAcceptLanguage(t *testing.T) {
+	server := NewServer(ServerConfig{
+		TrustForwardedHeaders:   true,
+		TMDBWatchRegion:         "US",
+		TMDBWatchRegionOverride: false,
+	})
+	request := httptest.NewRequest("GET", "/api/media/tv/1/watch-providers?region=ae", nil)
+	request.Header.Set("Accept-Language", "en-US,en;q=0.9")
+
+	if region := server.watchRegion(request); region != "AE" {
+		t.Fatalf("region = %q, want AE from region query over Accept-Language", region)
 	}
 }
 
