@@ -1,11 +1,13 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
 import { HelmetProvider } from 'react-helmet-async';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { MediaPage } from './MediaPage';
 
 const fetchMock = vi.fn<typeof fetch>();
+const indexCss = readFileSync('src/index.css', 'utf8');
 
 describe('MediaPage library status release gates', () => {
   afterEach(() => {
@@ -25,6 +27,15 @@ describe('MediaPage library status release gates', () => {
     expect(countrySelect).toHaveValue('US');
     expect(screen.getByText('Where to watch')).toBeInTheDocument();
     expect(screen.getByText('Netflix')).toBeInTheDocument();
+    const watchCard = screen.getByText('Where to watch').closest('.media-watch-card');
+    expect(watchCard).toBeInTheDocument();
+    expect(watchCard).toHaveStyle({ gridColumn: '1 / -1' });
+  });
+
+  test('lets the watch availability card span the responsive sidebar grid', () => {
+    expect(indexCss).toMatch(
+      /@media \(max-width: 1024px\)[\s\S]*\.media-watch-card\s*\{[\s\S]*grid-column:\s*1 \/ -1;/,
+    );
   });
 
   test('does not offer completed for a future movie even when TMDB status is released', async () => {

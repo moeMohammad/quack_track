@@ -715,7 +715,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
               </div>
             </div>
 
-            <div className="card" style={{ padding: 18, marginTop: 16 }}>
+            <div className="card media-watch-card" style={{ padding: 18, marginTop: 16, gridColumn: '1 / -1' }}>
               <div style={{ display: 'grid', gap: 10, fontSize: 12.5 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}>
                   <span style={{ color: 'var(--text-mute)' }}>Your country</span>
