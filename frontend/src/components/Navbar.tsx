@@ -1,6 +1,6 @@
 import { useDeferredValue, useEffect, useRef, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
-import type { MediaSearchResult, NavFn, PageId, Theme } from '../types';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import type { MediaSearchResult, PageId, Theme } from '../types';
 import { useCatalogSearch } from '../catalog/queryHooks';
 import {
   formatRating10,
@@ -21,32 +21,31 @@ import {
 } from '../notifications/emailVerification';
 import { notificationHref, notificationLabel, timeAgo } from '../notifications/utils';
 import { VerificationEmailDialog } from '../notifications/VerificationEmailDialog';
+import { pathForPage } from '../routes';
 import { DuckMark } from './DuckMark';
 import { Avatar } from './Avatar';
 import { MarkdownContent } from './MarkdownContent';
 
 interface Props {
   current: PageId;
-  onNav: NavFn;
   theme: Theme;
   onToggleTheme: () => void;
 }
 
-export function Navbar({ current, onNav, theme, onToggleTheme }: Props) {
+export function Navbar({ current, theme, onToggleTheme }: Props) {
   const location = useLocation();
 
   return (
     <NavbarContent
       key={location.pathname}
       current={current}
-      onNav={onNav}
       theme={theme}
       onToggleTheme={onToggleTheme}
     />
   );
 }
 
-function NavbarContent({ current, onNav, theme, onToggleTheme }: Props) {
+function NavbarContent({ current, theme, onToggleTheme }: Props) {
   const [searchFocus, setSearchFocus] = useState(false);
   const [searchQ, setSearchQ] = useState('');
   const deferredSearchQ = useDeferredValue(searchQ.trim());
@@ -124,11 +123,6 @@ function NavbarContent({ current, onNav, theme, onToggleTheme }: Props) {
         { id: 'contact', label: 'Contact us' },
       ];
 
-  const handleNav = (id: PageId) => {
-    setMobileNavOpen(false);
-    onNav(id);
-  };
-
   const handleSearchResultOpen = (result: MediaSearchResult) => {
     navigate(searchResultHref(result));
     setSearchQ('');
@@ -151,26 +145,22 @@ function NavbarContent({ current, onNav, theme, onToggleTheme }: Props) {
         >
           <MenuIcon />
         </button>
-        <button
-          onClick={() => handleNav('home')}
-          className="navbar-brand"
-        >
+        <Link to={pathForPage('home')} className="navbar-brand">
           <span className="navbar-brand-mark">
             <DuckMark size={22} />
           </span>
           <span>QuackTrack</span>
-        </button>
+        </Link>
 
         <div className="navbar-links">
           {items.map((i) => (
-            <button
+            <Link
               key={i.id}
-              onClick={() => handleNav(i.id)}
+              to={pathForPage(i.id)}
               className={`navbar-link${current === i.id ? ' navbar-link-active' : ''}`}
             >
               {i.label}
-              {current === i.id && <div className="navbar-link-indicator" />}
-            </button>
+            </Link>
           ))}
         </div>
 
@@ -249,10 +239,7 @@ function NavbarContent({ current, onNav, theme, onToggleTheme }: Props) {
                   items={notificationItems}
                   canMarkAll={serverUnreadCount > 0}
                   loading={notifications.isLoading}
-                  onShowAll={() => {
-                    setNotificationOpen(false);
-                    navigate('/notifications');
-                  }}
+                  onShowAll={() => setNotificationOpen(false)}
                   onMarkAll={() => markAllNotificationsRead.mutate()}
                   onOpen={(item) => {
                     if (isEmailVerificationNotification(item)) {
@@ -279,12 +266,12 @@ function NavbarContent({ current, onNav, theme, onToggleTheme }: Props) {
             <div style={{ width: 30, height: 30 }} />
           ) : !meQuery.data ? (
             <>
-              <button className="btn btn-ghost navbar-header-auth" onClick={() => handleNav('login')} style={{ padding: '6px 12px', fontSize: 13 }}>
+              <Link to={pathForPage('login')} className="btn btn-ghost navbar-header-auth" style={{ padding: '6px 12px', fontSize: 13 }}>
                 Log in
-              </button>
-              <button className="btn btn-primary navbar-header-auth navbar-phone-signup" onClick={() => handleNav('signup')} style={{ padding: '6px 14px', fontSize: 13 }}>
+              </Link>
+              <Link to={pathForPage('signup')} className="btn btn-primary navbar-header-auth navbar-phone-signup" style={{ padding: '6px 14px', fontSize: 13 }}>
                 Sign up
-              </button>
+              </Link>
             </>
           ) : (
             <div ref={menuRef} style={{ position: 'relative' }}>
@@ -321,48 +308,40 @@ function NavbarContent({ current, onNav, theme, onToggleTheme }: Props) {
                     <div style={{ fontSize: 13, fontWeight: 600 }}>{meQuery.data.username}</div>
                     <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>{meQuery.data.email}</div>
                   </div>
-                  <button
+                  <Link
                     role="menuitem"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onNav('profile');
-                    }}
+                    to={pathForPage('profile')}
+                    onClick={() => setMenuOpen(false)}
                     style={menuItemStyle}
                   >
                     Profile
-                  </button>
-                  <button
+                  </Link>
+                  <Link
                     role="menuitem"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      navigate('/settings/account');
-                    }}
+                    to={pathForPage('settings')}
+                    onClick={() => setMenuOpen(false)}
                     style={menuItemStyle}
                   >
                     Account settings
-                  </button>
+                  </Link>
                   {canAccessAdmin && (
-                    <button
+                    <Link
                       role="menuitem"
-                      onClick={() => {
-                        setMenuOpen(false);
-                        navigate('/admin');
-                      }}
+                      to={pathForPage('admin')}
+                      onClick={() => setMenuOpen(false)}
                       style={menuItemStyle}
                     >
                       Admin dashboard
-                    </button>
+                    </Link>
                   )}
-                  <button
+                  <Link
                     role="menuitem"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      navigate('/contact');
-                    }}
+                    to={pathForPage('contact')}
+                    onClick={() => setMenuOpen(false)}
                     style={menuItemStyle}
                   >
                     Contact us
-                  </button>
+                  </Link>
                   <button
                     role="menuitem"
                     disabled={logoutMutation.isPending}
@@ -393,12 +372,12 @@ function NavbarContent({ current, onNav, theme, onToggleTheme }: Props) {
           />
           <div className="navbar-drawer" role="dialog" aria-modal="true" aria-label="Navigation">
             <div className="navbar-drawer-head">
-              <button type="button" className="navbar-brand" onClick={() => handleNav('home')}>
+              <Link to={pathForPage('home')} className="navbar-brand" onClick={() => setMobileNavOpen(false)}>
                 <span className="navbar-brand-mark">
                   <DuckMark size={22} />
                 </span>
                 <span>QuackTrack</span>
-              </button>
+              </Link>
               <button
                 type="button"
                 className="btn btn-ghost"
@@ -424,25 +403,25 @@ function NavbarContent({ current, onNav, theme, onToggleTheme }: Props) {
 
             <div className="navbar-drawer-links">
               {items.map((i) => (
-                <button
+                <Link
                   key={i.id}
-                  type="button"
-                  onClick={() => handleNav(i.id)}
+                  to={pathForPage(i.id)}
+                  onClick={() => setMobileNavOpen(false)}
                   className={`navbar-drawer-link${current === i.id ? ' navbar-drawer-link-active' : ''}`}
                 >
                   {i.label}
-                </button>
+                </Link>
               ))}
             </div>
 
             {!meQuery.isPending && !meQuery.data && (
               <div className="navbar-drawer-actions">
-                <button className="btn btn-ghost" type="button" onClick={() => handleNav('login')}>
+                <Link to={pathForPage('login')} className="btn btn-ghost" onClick={() => setMobileNavOpen(false)}>
                   Log in
-                </button>
-                <button className="btn btn-primary" type="button" onClick={() => handleNav('signup')}>
+                </Link>
+                <Link to={pathForPage('signup')} className="btn btn-primary" onClick={() => setMobileNavOpen(false)}>
                   Sign up
-                </button>
+                </Link>
               </div>
             )}
           </div>
@@ -753,8 +732,8 @@ function NotificationDropdown({
         </div>
       )}
 
-      <button
-        type="button"
+      <Link
+        to={pathForPage('notifications')}
         onClick={onShowAll}
         style={{
           display: 'block',
@@ -769,7 +748,7 @@ function NotificationDropdown({
         }}
       >
         Show all
-      </button>
+      </Link>
     </div>
   );
 }

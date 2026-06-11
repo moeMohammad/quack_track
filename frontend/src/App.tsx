@@ -8,6 +8,7 @@ import { DuckMark } from './components/DuckMark';
 import type { ProfileTab } from './pages/ProfilePage';
 import { useMe } from './auth/queryHooks';
 import { buildCollectionHref, buildUserHref, buildUserTabHref } from './routing/seoUrls';
+import { pathForPage } from './routes';
 
 const HomePage = lazy(() => import('./pages/HomePage').then(({ HomePage }) => ({ default: HomePage })));
 const ProfilePage = lazy(() => import('./pages/ProfilePage').then(({ ProfilePage }) => ({ default: ProfilePage })));
@@ -65,38 +66,6 @@ function pageForPath(pathname: string): PageId {
     pathname.startsWith('/people/')
   ) return 'browse';
   return 'home';
-}
-
-function pathForPage(page: PageId) {
-  switch (page) {
-    case 'profile':
-      return '/profile';
-    case 'browse':
-      return '/browse';
-    case 'shows':
-      return '/profile/shows';
-    case 'movies':
-      return '/profile/movies';
-    case 'social':
-      return '/social';
-    case 'contact':
-      return '/contact';
-    case 'admin':
-      return '/admin';
-    case 'notifications':
-      return '/notifications';
-    case 'login':
-      return '/login';
-    case 'signup':
-      return '/signup';
-    case 'legal':
-      return '/about';
-    case 'settings':
-      return '/settings/account';
-    case 'home':
-    default:
-      return '/';
-  }
 }
 
 function ProfileTabRoute({ onNav, requireAuth }: { onNav: (page: PageId) => void; requireAuth?: boolean }) {
@@ -196,7 +165,7 @@ function App() {
   return (
     <HelmetProvider>
     <div>
-      <Navbar current={currentPage} onNav={nav} theme={theme} onToggleTheme={toggleTheme} />
+      <Navbar current={currentPage} theme={theme} onToggleTheme={toggleTheme} />
       <EmailVerificationStatusBanner status={emailVerificationStatus} />
       <Suspense fallback={<RouteFallback />}>
       <Routes>

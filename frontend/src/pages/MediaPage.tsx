@@ -1465,7 +1465,12 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
                         textDecoration: 'none',
                       }}
                     >
-                      <Avatar name={person.name} hue={(index * 38 + 24) % 360} size={42} />
+                      <Avatar
+                        name={person.name}
+                        hue={(index * 38 + 24) % 360}
+                        size={42}
+                        imageUrl={tmdbImageUrl(person.profilePath, 'w185')}
+                      />
                       <div style={{ minWidth: 0 }}>
                         <div style={{ fontSize: 13, fontWeight: 600 }}>{person.name}</div>
                         <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>{person.character || 'Cast'}</div>

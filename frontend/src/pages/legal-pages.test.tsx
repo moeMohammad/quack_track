@@ -66,10 +66,10 @@ describe('legal pages and account controls', () => {
       'href',
       'mailto:support@quacktrack.tv',
     );
-    expect(screen.getByRole('link', { name: 'QuackTrack' })).toHaveAttribute(
-      'href',
-      'https://discord.gg/gtMWWYYV',
-    );
+    const quackTrackLinks = screen.getAllByRole('link', { name: 'QuackTrack' });
+    expect(
+      quackTrackLinks.some((link) => link.getAttribute('href') === 'https://discord.gg/gtMWWYYV'),
+    ).toBe(true);
   });
 
   test('signed-out navbar links to the contact page', async () => {
@@ -78,7 +78,7 @@ describe('legal pages and account controls', () => {
 
     renderAt('/browse');
 
-    await user.click(await screen.findByRole('button', { name: 'Contact us' }));
+    await user.click(await screen.findByRole('link', { name: 'Contact us' }));
 
     expect(await screen.findByRole('heading', { name: 'Contact us' })).toBeInTheDocument();
   });
