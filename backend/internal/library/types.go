@@ -312,12 +312,6 @@ type LibraryActivity struct {
 	CreatedAt      time.Time
 }
 
-type EpisodeActivity struct {
-	ID             string
-	PostID         string
-	EpisodeNumbers []int
-}
-
 type Entry struct {
 	ID               string
 	UserID           string
