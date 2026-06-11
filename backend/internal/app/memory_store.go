@@ -181,6 +181,22 @@ func (s *MemoryStore) CreateSession(_ context.Context, session Session) error {
 	return nil
 }
 
+func (s *MemoryStore) TouchSession(_ context.Context, sessionHash string, now time.Time, expiresAt time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	session, ok := s.sessions[sessionHash]
+	if !ok || session.RevokedAt != nil || !session.ExpiresAt.After(now) {
+		return nil
+	}
+	if now.Sub(session.LastSeenAt) < time.Hour {
+		return nil
+	}
+	session.LastSeenAt = now
+	session.ExpiresAt = expiresAt
+	s.sessions[sessionHash] = session
+	return nil
+}
+
 func (s *MemoryStore) RevokeSession(_ context.Context, sessionHash string, now time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

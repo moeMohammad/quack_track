@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -27,47 +28,64 @@ import (
 )
 
 type ServerConfig struct {
-	CSRFCookieName                   string
-	CSRFEnabled                      bool
-	CSRFHeaderName                   string
-	CSRFSameSite                     string
-	CSRFCookieSecure                 bool
-	SessionCookieName                string
-	SessionSameSite                  string
-	SessionSecure                    bool
-	SessionDays                      int
-	App                              App
-	Catalog                          CatalogApp
-	Library                          LibraryApp
-	Reviews                          ReviewApp
-	Collections                      CollectionApp
-	Notifications                    NotificationApp
-	Feed                             FeedApp
-	Reports                          ReportApp
-	Announcements                    AnnouncementApp
-	Moderation                       ModerationApp
-	Admin                            AdminApp
-	Recommendations                  RecommendationApp
-	SEO                              SEOApp
-	ProfileMedia                     ProfileMediaApp
-	TrustForwardedHeaders            bool
-	TMDBWatchRegion                  string
-	TMDBWatchRegionOverride          bool
-	HSTSEnabled                      bool
-	HSTSMaxAgeSeconds                int64
-	ContentSecurityPolicy            string
-	PermissionsPolicy                string
-	CORSAllowedOrigins               []string
-	RateLimitEnabled                 bool
-	RateLimitLoginPermits            int
-	RateLimitLoginWindowSeconds      int
-	EmailVerificationFrontendBaseURL string
+	CSRFCookieName                 string
+	CSRFEnabled                    bool
+	CSRFHeaderName                 string
+	CSRFSameSite                   string
+	CSRFCookieSecure               bool
+	SessionCookieName              string
+	SessionSameSite                string
+	SessionSecure                  bool
+	SessionDays                    int
+	App                            App
+	Catalog                        CatalogApp
+	Library                        LibraryApp
+	Reviews                        ReviewApp
+	Collections                    CollectionApp
+	Notifications                  NotificationApp
+	Feed                           FeedApp
+	Reports                        ReportApp
+	Announcements                  AnnouncementApp
+	Moderation                     ModerationApp
+	Admin                          AdminApp
+	Recommendations                RecommendationApp
+	SEO                            SEOApp
+	ProfileMedia                   ProfileMediaApp
+	TrustForwardedHeaders          bool
+	TMDBWatchRegion                string
+	TMDBWatchRegionOverride        bool
+	HSTSEnabled                    bool
+	HSTSMaxAgeSeconds              int64
+	ContentSecurityPolicy          string
+	PermissionsPolicy              string
+	CORSAllowedOrigins             []string
+	RateLimitEnabled               bool
+	RateLimitLoginPermits          int
+	RateLimitLoginWindowSeconds    int
+	RateLimitRegisterPermits       int
+	RateLimitRegisterWindowSeconds int
+	RateLimitPasswordPermits       int
+	RateLimitPasswordWindowSeconds int
+
+	RateLimitResendVerificationPermits       int
+	RateLimitResendVerificationWindowSeconds int
+
+	RateLimitWritePermits               int
+	RateLimitWriteWindowSeconds         int
+	RateLimitProfileUploadPermits       int
+	RateLimitProfileUploadWindowSeconds int
+	RateLimitAdminPermits               int
+	RateLimitAdminWindowSeconds         int
+	RedisEnabled                        bool
+	RedisURL                            string
+	EmailVerificationFrontendBaseURL    string
 }
 
 type Server struct {
-	config ServerConfig
-	mux    *http.ServeMux
-	limits *rateLimiter
+	config      ServerConfig
+	mux         *http.ServeMux
+	limits      *rateLimiter
+	redisLimits RateLimiter
 }
 
 type App interface {
@@ -247,6 +265,42 @@ func NewServer(config ServerConfig) *Server {
 	if config.RateLimitLoginWindowSeconds == 0 {
 		config.RateLimitLoginWindowSeconds = 300
 	}
+	if config.RateLimitRegisterPermits == 0 {
+		config.RateLimitRegisterPermits = 5
+	}
+	if config.RateLimitRegisterWindowSeconds == 0 {
+		config.RateLimitRegisterWindowSeconds = 300
+	}
+	if config.RateLimitPasswordPermits == 0 {
+		config.RateLimitPasswordPermits = 5
+	}
+	if config.RateLimitPasswordWindowSeconds == 0 {
+		config.RateLimitPasswordWindowSeconds = 900
+	}
+	if config.RateLimitResendVerificationPermits == 0 {
+		config.RateLimitResendVerificationPermits = 3
+	}
+	if config.RateLimitResendVerificationWindowSeconds == 0 {
+		config.RateLimitResendVerificationWindowSeconds = 900
+	}
+	if config.RateLimitWritePermits == 0 {
+		config.RateLimitWritePermits = 60
+	}
+	if config.RateLimitWriteWindowSeconds == 0 {
+		config.RateLimitWriteWindowSeconds = 60
+	}
+	if config.RateLimitProfileUploadPermits == 0 {
+		config.RateLimitProfileUploadPermits = 10
+	}
+	if config.RateLimitProfileUploadWindowSeconds == 0 {
+		config.RateLimitProfileUploadWindowSeconds = 300
+	}
+	if config.RateLimitAdminPermits == 0 {
+		config.RateLimitAdminPermits = 120
+	}
+	if config.RateLimitAdminWindowSeconds == 0 {
+		config.RateLimitAdminWindowSeconds = 60
+	}
 	if config.EmailVerificationFrontendBaseURL == "" {
 		config.EmailVerificationFrontendBaseURL = "http://localhost:5173"
 	}
@@ -254,6 +308,14 @@ func NewServer(config ServerConfig) *Server {
 		config: config,
 		mux:    http.NewServeMux(),
 		limits: newRateLimiter(),
+	}
+	if config.RedisEnabled && config.RedisURL != "" {
+		redisLimits, err := newRedisRateLimiter(config.RedisURL)
+		if err != nil {
+			log.Printf("ERROR rate limit: invalid redis URL, using in-memory limiter: %v", err)
+		} else {
+			server.redisLimits = redisLimits
+		}
 	}
 	server.routes()
 	return server
@@ -602,11 +664,15 @@ func (s *Server) handleVerifyEmail(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
-	user, err := s.requireApp().Me(r.Context(), s.readSessionCookie(r))
+	token := s.readSessionCookie(r)
+	user, err := s.requireApp().Me(r.Context(), token)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
+	// The SPA calls this on every page load; sliding the cookie here keeps
+	// read-only visitors signed in too.
+	s.setSessionCookie(w, token)
 	writeJSON(w, http.StatusOK, user)
 }
 
@@ -2282,11 +2348,15 @@ func (s *Server) requireProfileMedia() ProfileMediaApp {
 }
 
 func (s *Server) requireAuthenticatedUser(w http.ResponseWriter, r *http.Request) (AuthUser, bool) {
-	user, err := s.requireApp().Me(r.Context(), s.readSessionCookie(r))
+	token := s.readSessionCookie(r)
+	user, err := s.requireApp().Me(r.Context(), token)
 	if err != nil {
 		writeError(w, err)
 		return AuthUser{}, false
 	}
+	// Re-issue the cookie so its browser-side expiry slides with activity,
+	// matching the server-side sliding session expiry.
+	s.setSessionCookie(w, token)
 	return user, true
 }
 

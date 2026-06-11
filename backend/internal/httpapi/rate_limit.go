@@ -1,13 +1,26 @@
 package httpapi
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 )
+
+// RateLimiter decides whether the request identified by key may proceed.
+// Implementations return how long the caller should wait when denied.
+type RateLimiter interface {
+	TryAcquire(ctx context.Context, key string, permits int, window time.Duration) (allowed bool, retryAfter time.Duration, err error)
+}
 
 type rateLimiter struct {
 	mu      sync.Mutex
@@ -23,43 +36,7 @@ func newRateLimiter() *rateLimiter {
 	return &rateLimiter{buckets: map[string]rateBucket{}}
 }
 
-func (s *Server) checkRateLimit(w http.ResponseWriter, r *http.Request) bool {
-	if !s.config.RateLimitEnabled {
-		return true
-	}
-	limit, ok := s.rateLimitFor(r)
-	if !ok {
-		return true
-	}
-	identity := "ip:" + s.clientIP(r)
-	allowed, retryAfter := s.limits.tryAcquire(limit.name+":"+identity, limit.permits, limit.window)
-	if allowed {
-		return true
-	}
-	w.Header().Set("Retry-After", strconv.FormatInt(int64(retryAfter.Seconds()), 10))
-	w.Header().Set("Cache-Control", "no-store")
-	writeError(w, NewHTTPError(http.StatusTooManyRequests, "Too many requests. Please try again later."))
-	return false
-}
-
-type requestRateLimit struct {
-	name    string
-	permits int
-	window  time.Duration
-}
-
-func (s *Server) rateLimitFor(r *http.Request) (requestRateLimit, bool) {
-	if r.Method == http.MethodPost && r.URL.Path == "/api/auth/login" {
-		return requestRateLimit{
-			name:    "login",
-			permits: s.config.RateLimitLoginPermits,
-			window:  time.Duration(s.config.RateLimitLoginWindowSeconds) * time.Second,
-		}, true
-	}
-	return requestRateLimit{}, false
-}
-
-func (l *rateLimiter) tryAcquire(key string, permits int, window time.Duration) (bool, time.Duration) {
+func (l *rateLimiter) TryAcquire(_ context.Context, key string, permits int, window time.Duration) (bool, time.Duration, error) {
 	if permits <= 0 {
 		permits = 1
 	}
@@ -76,11 +53,168 @@ func (l *rateLimiter) tryAcquire(key string, permits int, window time.Duration) 
 	}
 	if bucket.count >= permits {
 		l.buckets[key] = bucket
-		return false, time.Until(bucket.resetAt).Round(time.Second)
+		return false, ceilSeconds(time.Until(bucket.resetAt)), nil
 	}
 	bucket.count++
 	l.buckets[key] = bucket
-	return true, 0
+	return true, 0, nil
+}
+
+// rateLimitScript implements an atomic fixed-window counter: the first hit
+// sets the TTL, and a denied hit reports the remaining window. PTTL can be
+// negative if the key lost its TTL (e.g. flushed mid-window); re-arm it so
+// the bucket cannot get stuck denying forever.
+var rateLimitScript = redis.NewScript(`
+local current = redis.call('INCR', KEYS[1])
+if current == 1 then
+  redis.call('PEXPIRE', KEYS[1], ARGV[1])
+end
+if current > tonumber(ARGV[2]) then
+  local ttl = redis.call('PTTL', KEYS[1])
+  if ttl < 0 then
+    redis.call('PEXPIRE', KEYS[1], ARGV[1])
+    ttl = tonumber(ARGV[1])
+  end
+  return {0, ttl}
+end
+return {1, 0}
+`)
+
+type redisRateLimiter struct {
+	client redis.Scripter
+}
+
+func newRedisRateLimiter(rawURL string) (*redisRateLimiter, error) {
+	options, err := redis.ParseURL(rawURL)
+	if err != nil {
+		return nil, err
+	}
+	// A slow limiter is worse than a permissive one: keep timeouts short so a
+	// Redis outage degrades to the in-memory fallback instead of stalling requests.
+	options.DialTimeout = 2 * time.Second
+	options.ReadTimeout = time.Second
+	options.WriteTimeout = time.Second
+	options.MaxRetries = -1
+	return &redisRateLimiter{client: redis.NewClient(options)}, nil
+}
+
+func (l *redisRateLimiter) TryAcquire(ctx context.Context, key string, permits int, window time.Duration) (bool, time.Duration, error) {
+	if permits <= 0 {
+		permits = 1
+	}
+	if window <= 0 {
+		window = time.Minute
+	}
+	result, err := rateLimitScript.Run(ctx, l.client, []string{key}, window.Milliseconds(), permits).Int64Slice()
+	if err != nil {
+		return false, 0, err
+	}
+	if len(result) != 2 {
+		return false, 0, fmt.Errorf("rate limit script returned %d values, want 2", len(result))
+	}
+	if result[0] == 1 {
+		return true, 0, nil
+	}
+	return false, ceilSeconds(time.Duration(result[1]) * time.Millisecond), nil
+}
+
+func (s *Server) checkRateLimit(w http.ResponseWriter, r *http.Request) bool {
+	if !s.config.RateLimitEnabled {
+		return true
+	}
+	limit, ok := s.rateLimitFor(r)
+	if !ok {
+		return true
+	}
+	key := "qt:rate:" + limit.name + ":" + s.rateLimitIdentity(r, limit.bySession)
+	allowed, retryAfter := s.acquireRateLimit(r.Context(), key, limit.permits, limit.window)
+	if allowed {
+		return true
+	}
+	w.Header().Set("Retry-After", strconv.FormatInt(int64(retryAfter.Seconds()), 10))
+	w.Header().Set("Cache-Control", "no-store")
+	writeError(w, NewHTTPError(http.StatusTooManyRequests, "Too many requests. Please try again later."))
+	return false
+}
+
+func (s *Server) acquireRateLimit(ctx context.Context, key string, permits int, window time.Duration) (bool, time.Duration) {
+	if s.redisLimits != nil {
+		allowed, retryAfter, err := s.redisLimits.TryAcquire(ctx, key, permits, window)
+		if err == nil {
+			return allowed, retryAfter
+		}
+		log.Printf("ERROR rate limit: redis unavailable, falling back to in-memory limiter: %v", err)
+	}
+	allowed, retryAfter, _ := s.limits.TryAcquire(ctx, key, permits, window)
+	return allowed, retryAfter
+}
+
+// rateLimitIdentity keys session-scoped buckets by a digest of the session
+// cookie rather than the user ID: resolving the user would cost a database
+// lookup per request even while a client is being throttled. Opening extra
+// sessions to widen the limit is already gated by the login/register buckets.
+func (s *Server) rateLimitIdentity(r *http.Request, bySession bool) string {
+	if bySession {
+		if token := s.readSessionCookie(r); token != "" {
+			digest := sha256.Sum256([]byte(token))
+			return "sess:" + hex.EncodeToString(digest[:16])
+		}
+	}
+	return "ip:" + s.clientIP(r)
+}
+
+type requestRateLimit struct {
+	name      string
+	permits   int
+	window    time.Duration
+	bySession bool
+}
+
+func (s *Server) rateLimitFor(r *http.Request) (requestRateLimit, bool) {
+	path := r.URL.Path
+	method := r.Method
+	switch {
+	case method == http.MethodPost && path == "/api/auth/login":
+		return s.namedRateLimit("login", s.config.RateLimitLoginPermits, s.config.RateLimitLoginWindowSeconds, false), true
+	case method == http.MethodPost && path == "/api/auth/register":
+		return s.namedRateLimit("register", s.config.RateLimitRegisterPermits, s.config.RateLimitRegisterWindowSeconds, false), true
+	case method == http.MethodPost && (path == "/api/auth/forgot-password" || path == "/api/auth/reset-password"),
+		method == http.MethodGet && path == "/api/auth/verify-email":
+		return s.namedRateLimit("password", s.config.RateLimitPasswordPermits, s.config.RateLimitPasswordWindowSeconds, false), true
+	case method == http.MethodPost && path == "/api/auth/resend-verification-email":
+		return s.namedRateLimit("resend_verification", s.config.RateLimitResendVerificationPermits, s.config.RateLimitResendVerificationWindowSeconds, false), true
+	case method == http.MethodPost && strings.HasPrefix(path, "/api/profile-media/"):
+		return s.namedRateLimit("profile_upload", s.config.RateLimitProfileUploadPermits, s.config.RateLimitProfileUploadWindowSeconds, true), true
+	case strings.HasPrefix(path, "/api/admin/"):
+		return s.namedRateLimit("admin", s.config.RateLimitAdminPermits, s.config.RateLimitAdminWindowSeconds, true), true
+	case isMutatingRateLimitMethod(method) && strings.HasPrefix(path, "/api/") && path != "/api/auth/logout":
+		return s.namedRateLimit("write", s.config.RateLimitWritePermits, s.config.RateLimitWriteWindowSeconds, true), true
+	}
+	return requestRateLimit{}, false
+}
+
+func (s *Server) namedRateLimit(name string, permits int, windowSeconds int, bySession bool) requestRateLimit {
+	return requestRateLimit{
+		name:      name,
+		permits:   permits,
+		window:    time.Duration(windowSeconds) * time.Second,
+		bySession: bySession,
+	}
+}
+
+func isMutatingRateLimitMethod(method string) bool {
+	switch method {
+	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+		return true
+	}
+	return false
+}
+
+func ceilSeconds(value time.Duration) time.Duration {
+	if value <= 0 {
+		return time.Second
+	}
+	return ((value + time.Second - 1) / time.Second) * time.Second
 }
 
 func (s *Server) clientIP(r *http.Request) string {

@@ -101,6 +101,56 @@ func TestLoginMatchesStoredPasswordAndRejectsInvalidCredentials(t *testing.T) {
 	assertHTTPError(t, err, http.StatusUnauthorized, "Invalid credentials")
 }
 
+func TestSessionExpirySlidesWithActivity(t *testing.T) {
+	store := NewMemoryStore()
+	service := NewService(ServiceConfig{PasswordPepper: "test-pepper", SessionDays: 7}, store)
+	registered, err := service.Register(context.Background(), httpapi.RegisterRequest{
+		Email:         "duck@example.com",
+		Username:      "duck",
+		Password:      "Strong1!",
+		AgeConfirmed:  true,
+		AcceptedTerms: true,
+	}, httpapi.RequestInfo{})
+	if err != nil {
+		t.Fatalf("Register() error = %v", err)
+	}
+	sessionHash := hashToken(registered.SessionToken)
+
+	// Simulate a user returning after three days of inactivity.
+	store.mu.Lock()
+	session := store.sessions[sessionHash]
+	session.LastSeenAt = time.Now().UTC().Add(-3 * 24 * time.Hour)
+	session.ExpiresAt = time.Now().UTC().Add(4 * 24 * time.Hour)
+	store.sessions[sessionHash] = session
+	store.mu.Unlock()
+
+	if _, err := service.Me(context.Background(), registered.SessionToken); err != nil {
+		t.Fatalf("Me() error = %v", err)
+	}
+
+	store.mu.Lock()
+	touched := store.sessions[sessionHash]
+	store.mu.Unlock()
+	wantExpiry := time.Now().UTC().Add(7 * 24 * time.Hour)
+	if touched.ExpiresAt.Before(wantExpiry.Add(-time.Minute)) {
+		t.Fatalf("ExpiresAt = %v, want slid to ~%v", touched.ExpiresAt, wantExpiry)
+	}
+	if time.Since(touched.LastSeenAt) > time.Minute {
+		t.Fatalf("LastSeenAt = %v, want refreshed to now", touched.LastSeenAt)
+	}
+
+	// A second request right away is throttled and must not write again.
+	if _, err := service.Me(context.Background(), registered.SessionToken); err != nil {
+		t.Fatalf("Me() error = %v", err)
+	}
+	store.mu.Lock()
+	throttled := store.sessions[sessionHash]
+	store.mu.Unlock()
+	if !throttled.ExpiresAt.Equal(touched.ExpiresAt) || !throttled.LastSeenAt.Equal(touched.LastSeenAt) {
+		t.Fatalf("session touched again within throttle window: %#v", throttled)
+	}
+}
+
 func TestUpdateMeTrimsBioForAuthenticatedSession(t *testing.T) {
 	service := NewService(ServiceConfig{PasswordPepper: "test-pepper", SessionDays: 14}, NewMemoryStore())
 	registered, err := service.Register(context.Background(), httpapi.RegisterRequest{
