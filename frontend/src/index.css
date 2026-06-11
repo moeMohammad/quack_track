@@ -174,16 +174,6 @@ img {
   color: var(--text);
 }
 
-.navbar-link-indicator {
-  position: absolute;
-  bottom: -19px;
-  left: 14px;
-  right: 14px;
-  height: 2px;
-  background: var(--accent);
-  border-radius: 2px;
-}
-
 .navbar-search {
   flex: 1;
   max-width: 360px;

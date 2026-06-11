@@ -80,7 +80,7 @@ describe('Navbar', () => {
     render(
       <QueryClientProvider client={queryClient}>
         <MemoryRouter>
-          <Navbar current="home" onNav={() => {}} theme="dark" onToggleTheme={() => {}} />
+          <Navbar current="home" theme="dark" onToggleTheme={() => {}} />
         </MemoryRouter>
       </QueryClientProvider>,
     );
@@ -219,17 +219,17 @@ describe('Navbar', () => {
 
   test('opens the mobile navigation drawer and closes it after route navigation', async () => {
     const user = userEvent.setup();
-    const onNav = vi.fn();
     mockSignedInNavbarApi();
 
-    renderNavbar({ onNav });
+    renderNavbar();
 
     await user.click(await screen.findByRole('button', { name: 'Open navigation' }));
     const drawer = screen.getByRole('dialog', { name: 'Navigation' });
 
-    await user.click(within(drawer).getByRole('button', { name: 'Profile' }));
+    const profileLink = within(drawer).getByRole('link', { name: 'Profile' });
+    expect(profileLink).toHaveAttribute('href', '/profile');
+    await user.click(profileLink);
 
-    expect(onNav).toHaveBeenCalledWith('profile');
     expect(screen.queryByRole('dialog', { name: 'Navigation' })).not.toBeInTheDocument();
   });
 
@@ -268,30 +268,30 @@ describe('Navbar', () => {
 
   test('shows signed-out actions in the mobile navigation drawer', async () => {
     const user = userEvent.setup();
-    const onNav = vi.fn();
     mockSignedOutNavbarApi();
 
-    renderNavbar({ onNav });
+    renderNavbar();
 
     await user.click(await screen.findByRole('button', { name: 'Open navigation' }));
     const drawer = screen.getByRole('dialog', { name: 'Navigation' });
 
-    await user.click(within(drawer).getByRole('button', { name: 'Log in' }));
+    const loginLink = within(drawer).getByRole('link', { name: 'Log in' });
+    expect(loginLink).toHaveAttribute('href', '/login');
+    await user.click(loginLink);
 
-    expect(onNav).toHaveBeenCalledWith('login');
     expect(screen.queryByRole('dialog', { name: 'Navigation' })).not.toBeInTheDocument();
   });
 
   test('replaces the signed-out phone theme action with the header Sign up action', async () => {
     const user = userEvent.setup();
-    const onNav = vi.fn();
     const onToggleTheme = vi.fn();
     mockSignedOutNavbarApi();
 
-    renderNavbar({ onNav, onToggleTheme });
+    renderNavbar({ onToggleTheme });
 
-    const signUpButton = await screen.findByRole('button', { name: 'Sign up' });
+    const signUpButton = await screen.findByRole('link', { name: 'Sign up' });
     expect(signUpButton).toHaveClass('navbar-phone-signup');
+    expect(signUpButton).toHaveAttribute('href', '/signup');
     expect(screen.getByRole('button', { name: 'Toggle color scheme' })).toHaveClass(
       'navbar-theme-toggle-signed-out',
     );
@@ -304,7 +304,6 @@ describe('Navbar', () => {
 
     await user.click(signUpButton);
 
-    expect(onNav).toHaveBeenCalledWith('signup');
     expect(onToggleTheme).not.toHaveBeenCalled();
   });
 
@@ -368,11 +367,9 @@ describe('Navbar', () => {
 
 function renderNavbar({
   current = 'home',
-  onNav = () => {},
   onToggleTheme = () => {},
 }: {
   current?: React.ComponentProps<typeof Navbar>['current'];
-  onNav?: React.ComponentProps<typeof Navbar>['onNav'];
   onToggleTheme?: React.ComponentProps<typeof Navbar>['onToggleTheme'];
 } = {}) {
   const queryClient = new QueryClient({
@@ -385,7 +382,7 @@ function renderNavbar({
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>
-        <Navbar current={current} onNav={onNav} theme="dark" onToggleTheme={onToggleTheme} />
+        <Navbar current={current} theme="dark" onToggleTheme={onToggleTheme} />
       </MemoryRouter>
     </QueryClientProvider>,
   );
