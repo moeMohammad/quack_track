@@ -4,6 +4,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -216,5 +217,66 @@ func TestLoadReadsModerationConfig(t *testing.T) {
 
 	if cfg.ModerationSuspensionDays != 14 || cfg.ModerationBanAppealDays != 45 || cfg.ModerationSupportEmail != "appeals@example.com" {
 		t.Fatalf("moderation config = %d/%d/%q, want env values", cfg.ModerationSuspensionDays, cfg.ModerationBanAppealDays, cfg.ModerationSupportEmail)
+	}
+}
+
+func TestLoadReadsRateLimitAndRedisConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".env")
+	contents := strings.Join([]string{
+		"APP_RATE_LIMIT_REGISTER_PERMITS=4",
+		"APP_RATE_LIMIT_REGISTER_WINDOW_SECONDS=120",
+		"APP_RATE_LIMIT_PASSWORD_PERMITS=6",
+		"APP_RATE_LIMIT_PASSWORD_WINDOW_SECONDS=600",
+		"APP_RATE_LIMIT_RESEND_VERIFICATION_PERMITS=2",
+		"APP_RATE_LIMIT_RESEND_VERIFICATION_WINDOW_SECONDS=300",
+		"APP_RATE_LIMIT_WRITE_PERMITS=30",
+		"APP_RATE_LIMIT_WRITE_WINDOW_SECONDS=15",
+		"APP_RATE_LIMIT_PROFILE_UPLOAD_PERMITS=5",
+		"APP_RATE_LIMIT_PROFILE_UPLOAD_WINDOW_SECONDS=200",
+		"APP_RATE_LIMIT_ADMIN_PERMITS=90",
+		"APP_RATE_LIMIT_ADMIN_WINDOW_SECONDS=45",
+		"APP_REDIS_ENABLED=true",
+		"UPSTASH_REDIS_URL=rediss://default:secret@example.upstash.io:6379",
+		"",
+	}, "\n")
+	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+		t.Fatalf("write env: %v", err)
+	}
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load returned error: %v", err)
+	}
+
+	if cfg.RateLimitRegisterPermits != 4 || cfg.RateLimitRegisterWindowSeconds != 120 {
+		t.Fatalf("register rate limit = %d/%d, want 4/120", cfg.RateLimitRegisterPermits, cfg.RateLimitRegisterWindowSeconds)
+	}
+	if cfg.RateLimitPasswordPermits != 6 || cfg.RateLimitPasswordWindowSeconds != 600 {
+		t.Fatalf("password rate limit = %d/%d, want 6/600", cfg.RateLimitPasswordPermits, cfg.RateLimitPasswordWindowSeconds)
+	}
+	if cfg.RateLimitResendVerificationPermits != 2 || cfg.RateLimitResendVerificationWindowSeconds != 300 {
+		t.Fatalf("resend rate limit = %d/%d, want 2/300", cfg.RateLimitResendVerificationPermits, cfg.RateLimitResendVerificationWindowSeconds)
+	}
+	if cfg.RateLimitWritePermits != 30 || cfg.RateLimitWriteWindowSeconds != 15 {
+		t.Fatalf("write rate limit = %d/%d, want 30/15", cfg.RateLimitWritePermits, cfg.RateLimitWriteWindowSeconds)
+	}
+	if cfg.RateLimitProfileUploadPermits != 5 || cfg.RateLimitProfileUploadWindowSeconds != 200 {
+		t.Fatalf("profile upload rate limit = %d/%d, want 5/200", cfg.RateLimitProfileUploadPermits, cfg.RateLimitProfileUploadWindowSeconds)
+	}
+	if cfg.RateLimitAdminPermits != 90 || cfg.RateLimitAdminWindowSeconds != 45 {
+		t.Fatalf("admin rate limit = %d/%d, want 90/45", cfg.RateLimitAdminPermits, cfg.RateLimitAdminWindowSeconds)
+	}
+	if !cfg.RedisEnabled || cfg.RedisURL != "rediss://default:secret@example.upstash.io:6379" {
+		t.Fatalf("redis config = %v/%q, want enabled with env URL", cfg.RedisEnabled, cfg.RedisURL)
+	}
+}
+
+func TestLoadRedisDisabledByDefault(t *testing.T) {
+	cfg, err := Load(filepath.Join(t.TempDir(), "missing.env"))
+	if err != nil {
+		t.Fatalf("Load returned error: %v", err)
+	}
+	if cfg.RedisEnabled {
+		t.Fatal("RedisEnabled = true, want false by default")
 	}
 }

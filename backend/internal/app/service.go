@@ -59,6 +59,7 @@ type Store interface {
 	MarkUserEmailVerified(ctx context.Context, userID string, verifiedAt time.Time) error
 	DeleteUser(ctx context.Context, userID string) error
 	CreateSession(ctx context.Context, session Session) error
+	TouchSession(ctx context.Context, sessionHash string, now time.Time, expiresAt time.Time) error
 	RevokeSession(ctx context.Context, sessionHash string, now time.Time) error
 	RevokeSessionsForUser(ctx context.Context, userID string, now time.Time) error
 	SavePasswordResetToken(ctx context.Context, token PasswordResetToken) error
@@ -524,10 +525,15 @@ func (s *Service) authenticatedUser(ctx context.Context, token string) (User, er
 	if token == "" {
 		return User{}, httpapi.NewHTTPError(401, "Authentication required")
 	}
-	user, err := s.store.FindUserBySessionHash(ctx, hashToken(token), time.Now().UTC())
+	now := time.Now().UTC()
+	sessionHash := hashToken(token)
+	user, err := s.store.FindUserBySessionHash(ctx, sessionHash, now)
 	if err != nil || !user.IsActive || user.AccountStatus != "active" {
 		return User{}, httpapi.NewHTTPError(401, "Authentication required")
 	}
+	// Sliding expiry: activity keeps the session alive, so only an inactive
+	// session reaches expires_at. Best effort — auth must not fail on it.
+	_ = s.store.TouchSession(ctx, sessionHash, now, now.Add(time.Duration(s.config.SessionDays)*24*time.Hour))
 	return user, nil
 }
 

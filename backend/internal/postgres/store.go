@@ -1181,6 +1181,20 @@ func (s *Store) CreateSession(ctx context.Context, session app.Session) error {
 	return err
 }
 
+func (s *Store) TouchSession(ctx context.Context, sessionHash string, now time.Time, expiresAt time.Time) error {
+	// Throttled to one write per session per hour to keep reads cheap.
+	_, err := s.pool.Exec(ctx, `
+		update private.user_sessions
+		set last_seen_at = $2,
+			expires_at = $3
+		where token_hash = $1
+			and revoked_at is null
+			and expires_at > $2
+			and last_seen_at < $2 - interval '1 hour'
+	`, sessionHash, now, expiresAt)
+	return err
+}
+
 func (s *Store) RevokeSession(ctx context.Context, sessionHash string, now time.Time) error {
 	_, err := s.pool.Exec(ctx, `
 		update private.user_sessions
