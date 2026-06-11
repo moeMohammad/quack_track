@@ -37,8 +37,12 @@ type Store interface {
 	FindRewatchEpisodeProgressEntry(ctx context.Context, rewatchPassID string, seasonNumber int, episodeNumber int) (RewatchEpisodeProgress, bool, error)
 	SaveRewatchEpisodeProgress(ctx context.Context, progress RewatchEpisodeProgress) (RewatchEpisodeProgress, error)
 	CreateLibraryActivity(ctx context.Context, activity LibraryActivity) error
-	FindRecentEpisodeActivity(ctx context.Context, actorID string, activityType string, mediaID string, libraryEntryID string, seasonNumber int, since time.Time) (EpisodeActivity, bool, error)
-	UpdateEpisodeActivity(ctx context.Context, activityID string, postID string, body string, metadata string, firstEpisodeNumber int) error
+	// UpsertEpisodeRangeActivity atomically merges the activity into a recent
+	// episode activity for the same entry/season (created at or after since),
+	// or creates it as-is when none exists. merge receives the existing episode
+	// numbers and returns the updated body, metadata, and first episode number.
+	// Returns the body of the resulting post.
+	UpsertEpisodeRangeActivity(ctx context.Context, activity LibraryActivity, since time.Time, merge func(existingEpisodes []int) (body string, metadata string, firstEpisode int)) (string, error)
 }
 
 type Catalog interface {
@@ -1033,32 +1037,23 @@ func (s *Service) createEpisodeRangeActivity(ctx context.Context, userID string,
 	if len(normalized) == 0 {
 		return nil, nil
 	}
-	recent, ok, err := s.store.FindRecentEpisodeActivity(ctx, userID, activityType, media.ID, entry.ID, seasonNumber, time.Now().UTC().Add(-2*time.Minute))
-	if err != nil {
-		return nil, err
-	}
-	if ok {
-		normalized = normalizeEpisodeNumbers(append(recent.EpisodeNumbers, normalized...))
-		body := episodeRangeBody(action, media, seasonNumber, normalized)
-		metadata := episodeRangeMetadata(seasonNumber, normalized)
-		if err := s.store.UpdateEpisodeActivity(ctx, recent.ID, recent.PostID, body, metadata, normalized[0]); err != nil {
-			return nil, err
-		}
-		return &body, nil
-	}
-	body := episodeRangeBody(action, media, seasonNumber, normalized)
 	firstEpisode := normalized[0]
 	activity := LibraryActivity{
 		ActorID:        userID,
 		ActivityType:   activityType,
 		MediaID:        media.ID,
 		LibraryEntryID: entry.ID,
-		Body:           body,
+		Body:           episodeRangeBody(action, media, seasonNumber, normalized),
 		Metadata:       episodeRangeMetadata(seasonNumber, normalized),
 		SeasonNumber:   &seasonNumber,
 		EpisodeNumber:  &firstEpisode,
 	}
-	if err := s.store.CreateLibraryActivity(ctx, activity); err != nil {
+	since := time.Now().UTC().Add(-2 * time.Minute)
+	body, err := s.store.UpsertEpisodeRangeActivity(ctx, activity, since, func(existing []int) (string, string, int) {
+		merged := normalizeEpisodeNumbers(append(existing, normalized...))
+		return episodeRangeBody(action, media, seasonNumber, merged), episodeRangeMetadata(seasonNumber, merged), merged[0]
+	})
+	if err != nil {
 		return nil, err
 	}
 	return &body, nil

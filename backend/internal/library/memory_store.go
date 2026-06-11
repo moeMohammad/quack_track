@@ -300,43 +300,38 @@ func (s *MemoryStore) CreateLibraryActivity(_ context.Context, activity LibraryA
 	return nil
 }
 
-func (s *MemoryStore) FindRecentEpisodeActivity(_ context.Context, actorID string, activityType string, mediaID string, libraryEntryID string, seasonNumber int, since time.Time) (EpisodeActivity, bool, error) {
+func (s *MemoryStore) UpsertEpisodeRangeActivity(_ context.Context, activity LibraryActivity, since time.Time, merge func(existingEpisodes []int) (body string, metadata string, firstEpisode int)) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i := len(s.activities) - 1; i >= 0; i-- {
-		activity := s.activities[i]
-		if activity.ActorID != actorID ||
-			activity.ActivityType != activityType ||
-			activity.MediaID != mediaID ||
-			activity.LibraryEntryID != libraryEntryID ||
+		existing := s.activities[i]
+		if existing.ActorID != activity.ActorID ||
+			existing.ActivityType != activity.ActivityType ||
+			existing.MediaID != activity.MediaID ||
+			existing.LibraryEntryID != activity.LibraryEntryID ||
+			existing.SeasonNumber == nil ||
 			activity.SeasonNumber == nil ||
-			*activity.SeasonNumber != seasonNumber ||
-			activity.CreatedAt.Before(since) {
+			*existing.SeasonNumber != *activity.SeasonNumber ||
+			existing.CreatedAt.Before(since) {
 			continue
 		}
-		return EpisodeActivity{
-			ID:             activity.ID,
-			PostID:         activity.PostID,
-			EpisodeNumbers: episodeNumbersFromMetadata(activity.Metadata, activity.EpisodeNumber),
-		}, true, nil
-	}
-	return EpisodeActivity{}, false, nil
-}
-
-func (s *MemoryStore) UpdateEpisodeActivity(_ context.Context, activityID string, postID string, body string, metadata string, firstEpisodeNumber int) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for i := range s.activities {
-		if s.activities[i].ID != activityID {
-			continue
-		}
-		s.activities[i].PostID = postID
+		body, metadata, firstEpisode := merge(episodeNumbersFromMetadata(existing.Metadata, existing.EpisodeNumber))
 		s.activities[i].Body = body
 		s.activities[i].Metadata = metadata
-		s.activities[i].EpisodeNumber = &firstEpisodeNumber
-		return nil
+		s.activities[i].EpisodeNumber = &firstEpisode
+		return body, nil
 	}
-	return nil
+	if activity.ID == "" {
+		activity.ID = newID()
+	}
+	if activity.PostID == "" {
+		activity.PostID = newID()
+	}
+	if activity.CreatedAt.IsZero() {
+		activity.CreatedAt = time.Now().UTC()
+	}
+	s.activities = append(s.activities, activity)
+	return activity.Body, nil
 }
 
 func (s *MemoryStore) LibraryActivities() []LibraryActivity {

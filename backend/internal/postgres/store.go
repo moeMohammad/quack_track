@@ -861,8 +861,21 @@ func (s *Store) CreateLibraryActivity(ctx context.Context, activity library.Libr
 	return tx.Commit(ctx)
 }
 
-func (s *Store) FindRecentEpisodeActivity(ctx context.Context, actorID string, activityType string, mediaID string, libraryEntryID string, seasonNumber int, since time.Time) (library.EpisodeActivity, bool, error) {
-	row := s.pool.QueryRow(ctx, `
+func (s *Store) UpsertEpisodeRangeActivity(ctx context.Context, activity library.LibraryActivity, since time.Time, merge func(existingEpisodes []int) (body string, metadata string, firstEpisode int)) (string, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+	// Concurrent episode toggles for the same entry/season must not race the
+	// find-or-create below, or they create duplicate posts / drop episodes.
+	lockKey := activity.ActorID + ":" + activity.LibraryEntryID + ":" + activity.ActivityType + ":" + strconv.Itoa(*activity.SeasonNumber)
+	if _, err := tx.Exec(ctx, `select pg_advisory_xact_lock(hashtextextended($1, 0))`, lockKey); err != nil {
+		return "", err
+	}
+	row := tx.QueryRow(ctx, `
 		select id::text, post_id::text, metadata::text, episode_number
 		from public.activity_events
 		where actor_id = $1::uuid
@@ -874,33 +887,38 @@ func (s *Store) FindRecentEpisodeActivity(ctx context.Context, actorID string, a
 			and post_id is not null
 		order by created_at desc
 		limit 1
-	`, actorID, activityType, mediaID, libraryEntryID, seasonNumber, since)
-	var activity library.EpisodeActivity
-	var metadata string
+	`, activity.ActorID, activity.ActivityType, activity.MediaID, activity.LibraryEntryID, activity.SeasonNumber, since)
+	var activityID, postID, metadata string
 	var episodeNumber pgtype.Int4
-	if err := row.Scan(&activity.ID, &activity.PostID, &metadata, &episodeNumber); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return library.EpisodeActivity{}, false, nil
+	err = row.Scan(&activityID, &postID, &metadata, &episodeNumber)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return "", err
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		if err := tx.QueryRow(ctx, `
+			insert into public.posts (user_id, media_id, body)
+			values ($1::uuid, $2::uuid, $3)
+			returning id::text
+		`, activity.ActorID, activity.MediaID, activity.Body).Scan(&postID); err != nil {
+			return "", err
 		}
-		return library.EpisodeActivity{}, false, err
+		if _, err := tx.Exec(ctx, `
+			insert into public.activity_events (
+				actor_id, activity_type, media_id, library_entry_id, post_id, metadata,
+				season_number, episode_number
+			)
+			values ($1::uuid, $2::public.activity_type, $3::uuid, $4::uuid, $5::uuid, $6::jsonb, $7, $8)
+		`, activity.ActorID, activity.ActivityType, activity.MediaID, activity.LibraryEntryID, postID, activity.Metadata, activity.SeasonNumber, activity.EpisodeNumber); err != nil {
+			return "", err
+		}
+		return activity.Body, tx.Commit(ctx)
 	}
 	var fallback *int
 	if episodeNumber.Valid {
 		value := int(episodeNumber.Int32)
 		fallback = &value
 	}
-	activity.EpisodeNumbers = postgresEpisodeNumbersFromMetadata(metadata, fallback)
-	return activity, true, nil
-}
-
-func (s *Store) UpdateEpisodeActivity(ctx context.Context, activityID string, postID string, body string, metadata string, firstEpisodeNumber int) error {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		_ = tx.Rollback(ctx)
-	}()
+	body, mergedMetadata, firstEpisode := merge(postgresEpisodeNumbersFromMetadata(metadata, fallback))
 	if _, err := tx.Exec(ctx, `
 		update public.posts
 		set body = $2,
@@ -908,17 +926,17 @@ func (s *Store) UpdateEpisodeActivity(ctx context.Context, activityID string, po
 		where id = $1::uuid
 			and deleted_at is null
 	`, postID, body); err != nil {
-		return err
+		return "", err
 	}
 	if _, err := tx.Exec(ctx, `
 		update public.activity_events
 		set episode_number = $2,
 			metadata = $3::jsonb
 		where id = $1::uuid
-	`, activityID, firstEpisodeNumber, metadata); err != nil {
-		return err
+	`, activityID, firstEpisode, mergedMetadata); err != nil {
+		return "", err
 	}
-	return tx.Commit(ctx)
+	return body, tx.Commit(ctx)
 }
 
 func postgresEpisodeNumbersFromMetadata(metadata string, fallback *int) []int {

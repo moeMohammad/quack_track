@@ -3,6 +3,7 @@ package library
 import (
 	"context"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -829,6 +830,63 @@ func TestEpisodeProgressMergesRecentEpisodeActivity(t *testing.T) {
 		t.Fatalf("activity = %#v, want merged episode activity", activity)
 	}
 	if activity.Metadata != `{"scope":"episode_range","seasonNumber":1,"episodeNumbers":[1,2]}` {
+		t.Fatalf("metadata = %q, want merged episode metadata", activity.Metadata)
+	}
+}
+
+func TestEpisodeProgressConcurrentTogglesMergeIntoOneActivity(t *testing.T) {
+	store := NewMemoryStore()
+	service := NewService(store, &fakeCatalog{
+		details: map[string]catalog.MediaDetail{
+			"tv:202": {ID: 202, MediaType: "tv", Title: "Northwind", ReleaseDate: pointer("2025-01-10")},
+		},
+		episodes: map[string][]catalog.SeasonEpisode{
+			"tv:202:1": {
+				{EpisodeNumber: 1, Title: "Pilot", AirDate: pointer("2026-04-01")},
+				{EpisodeNumber: 2, Title: "Second", AirDate: pointer("2026-04-08")},
+				{EpisodeNumber: 3, Title: "Third", AirDate: pointer("2026-04-15")},
+				{EpisodeNumber: 4, Title: "Fourth", AirDate: pointer("2026-04-22")},
+				{EpisodeNumber: 5, Title: "Fifth", AirDate: pointer("2026-04-29")},
+				{EpisodeNumber: 6, Title: "Sixth", AirDate: pointer("2026-05-06")},
+			},
+		},
+	})
+
+	if _, err := service.SetEpisodeWatched(context.Background(), "user-id", "tv", 202, 1, 1, "main", EpisodeProgressRequest{Watched: true}); err != nil {
+		t.Fatalf("SetEpisodeWatched episode 1 returned error: %v", err)
+	}
+
+	var wg sync.WaitGroup
+	errs := make([]error, 4)
+	for i, episode := range []int{2, 3, 4, 5} {
+		wg.Add(1)
+		go func(i int, episode int) {
+			defer wg.Done()
+			_, errs[i] = service.SetEpisodeWatched(context.Background(), "user-id", "tv", 202, 1, episode, "main", EpisodeProgressRequest{Watched: true})
+		}(i, episode)
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent SetEpisodeWatched %d returned error: %v", i, err)
+		}
+	}
+
+	activities := store.LibraryActivities()
+	episodeActivities := []LibraryActivity{}
+	for _, activity := range activities {
+		if activity.ActivityType == "episode_watched" {
+			episodeActivities = append(episodeActivities, activity)
+		}
+	}
+	if len(episodeActivities) != 1 {
+		t.Fatalf("episode activities = %#v, want a single merged activity", episodeActivities)
+	}
+	activity := episodeActivities[0]
+	if activity.Body != "Watched Season 1 Episodes 1-5 of Northwind" {
+		t.Fatalf("body = %q, want all episodes merged into one range", activity.Body)
+	}
+	if activity.Metadata != `{"scope":"episode_range","seasonNumber":1,"episodeNumbers":[1,2,3,4,5]}` {
 		t.Fatalf("metadata = %q, want merged episode metadata", activity.Metadata)
 	}
 }
