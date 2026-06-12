@@ -159,6 +159,11 @@ export function EpisodePage({ mediaTypeOverride, mediaVariantOverride = 'main' }
                       : 'Not watched yet.'
                     : 'Log in to track this episode.'}
               </div>
+              {loggedIn && setEpisodeWatched.error && (
+                <div role="alert" style={{ marginTop: 6, fontSize: 12, color: '#f2a4a4' }}>
+                  Could not save your progress: {setEpisodeWatched.error.message}
+                </div>
+              )}
             </div>
             {loggedIn ? (
               <button
