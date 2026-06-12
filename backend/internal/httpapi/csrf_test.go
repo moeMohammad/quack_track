@@ -33,6 +33,51 @@ func TestCsrfEndpointIssuesCookieAndHeaderPayload(t *testing.T) {
 	}
 }
 
+func TestCsrfEndpointReusesExistingCookieToken(t *testing.T) {
+	server := NewServer(ServerConfig{
+		CSRFCookieName: "qt_csrf",
+		CSRFHeaderName: "X-XSRF-TOKEN",
+	})
+
+	existing := randomToken()
+	request := httptest.NewRequest(http.MethodGet, "/api/auth/csrf", nil)
+	request.AddCookie(&http.Cookie{Name: "qt_csrf", Value: existing})
+	response := httptest.NewRecorder()
+	server.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusOK)
+	}
+	if body := response.Body.String(); !strings.Contains(body, `"token":"`+existing+`"`) {
+		t.Fatalf("body = %s, want reused token %s", body, existing)
+	}
+	if setCookie := response.Header().Get("Set-Cookie"); !strings.Contains(setCookie, "qt_csrf="+existing) {
+		t.Fatalf("Set-Cookie = %q, want reused token", setCookie)
+	}
+}
+
+func TestCsrfEndpointReplacesMalformedCookieToken(t *testing.T) {
+	server := NewServer(ServerConfig{
+		CSRFCookieName: "qt_csrf",
+		CSRFHeaderName: "X-XSRF-TOKEN",
+	})
+
+	request := httptest.NewRequest(http.MethodGet, "/api/auth/csrf", nil)
+	request.AddCookie(&http.Cookie{Name: "qt_csrf", Value: "attacker-supplied-value"})
+	response := httptest.NewRecorder()
+	server.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusOK)
+	}
+	if body := response.Body.String(); strings.Contains(body, "attacker-supplied-value") {
+		t.Fatalf("body = %s, must not echo malformed cookie value", body)
+	}
+	if body := response.Body.String(); !strings.Contains(body, `"token":"`) {
+		t.Fatalf("body = %s, want a fresh token", body)
+	}
+}
+
 func TestCsrfProtectionRejectsMutatingAPIRequestsWithoutMatchingToken(t *testing.T) {
 	app := &fakeApp{}
 	server := NewServer(ServerConfig{

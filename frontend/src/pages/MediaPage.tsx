@@ -350,6 +350,8 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
       : 'This season has not premiered yet.';
   const mediaRatingDisabledReason = isSpecialsPage ? seasonUnavailableReason : mediaUnavailableReason;
   const seasonRatingDisabledReason = seasonUnavailableReason;
+  const episodeSaveError =
+    (episodeMode === 'rewatch' ? setRewatchEpisodeWatched.error : setEpisodeWatched.error)?.message ?? null;
 
   const handleShowStatusChange = (value: string) => {
     if (!value) return;
@@ -1252,6 +1254,12 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
                       </div>
                     )}
                   </section>
+                )}
+
+                {loggedIn && episodeSaveError && (
+                  <div role="alert" style={{ marginBottom: 12, fontSize: 12.5, color: '#f2a4a4' }}>
+                    Could not save your episode progress, so the checkboxes were reverted: {episodeSaveError}
+                  </div>
                 )}
 
                 <div className="card" style={{ overflow: 'hidden' }}>

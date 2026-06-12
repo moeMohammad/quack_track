@@ -530,8 +530,17 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("PUT /api/library/{mediaType}/{tmdbID}/seasons/{seasonNumber}/rewatch/episodes", s.handleLibrarySetRewatchEpisodeBatch)
 }
 
-func (s *Server) handleCSRF(w http.ResponseWriter, _ *http.Request) {
-	token := randomToken()
+func (s *Server) handleCSRF(w http.ResponseWriter, r *http.Request) {
+	// Reuse the existing cookie token when present: rotating it here would
+	// invalidate the token other open tabs still hold in memory, making all
+	// of their writes fail CSRF checks until a reload.
+	token := ""
+	if cookie, err := r.Cookie(s.config.CSRFCookieName); err == nil && isWellFormedCSRFToken(cookie.Value) {
+		token = cookie.Value
+	}
+	if token == "" {
+		token = randomToken()
+	}
 	cookie := &http.Cookie{
 		Name:     s.config.CSRFCookieName,
 		Value:    token,
@@ -559,6 +568,17 @@ func (s *Server) checkCSRF(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	return true
+}
+
+// isWellFormedCSRFToken accepts only values this server could have minted
+// (32 random bytes, raw URL-safe base64) so an attacker-supplied cookie is
+// never echoed back into the response body.
+func isWellFormedCSRFToken(value string) bool {
+	if len(value) != 43 {
+		return false
+	}
+	decoded, err := base64.RawURLEncoding.DecodeString(value)
+	return err == nil && len(decoded) == 32
 }
 
 func randomToken() string {

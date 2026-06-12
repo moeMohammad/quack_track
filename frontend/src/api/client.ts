@@ -31,35 +31,59 @@ let csrfTokenPromise: Promise<CsrfTokenPayload> | null = null;
 export async function apiFetch<T>(path: string, init: ApiFetchInit = {}): Promise<T> {
   const { parseError, ...requestInit } = init;
   const method = (requestInit.method ?? 'GET').toUpperCase();
-  const headers: Record<string, string> = {
-    Accept: 'application/json',
-    ...normalizeHeaders(requestInit.headers),
-  };
-  if (requestInit.body && !hasHeader(headers, 'Content-Type') && isJsonBody(requestInit.body)) {
-    headers['Content-Type'] = 'application/json';
+  const attachCsrf = shouldAttachCsrf(path, method);
+
+  for (let attempt = 0; ; attempt += 1) {
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+      ...normalizeHeaders(requestInit.headers),
+    };
+    if (requestInit.body && !hasHeader(headers, 'Content-Type') && isJsonBody(requestInit.body)) {
+      headers['Content-Type'] = 'application/json';
+    }
+
+    if (attachCsrf) {
+      const csrf = await getCsrfToken();
+      headers[csrf.headerName] = csrf.token;
+    }
+
+    const response = await fetch(apiUrl(path), {
+      ...requestInit,
+      credentials: 'include',
+      headers,
+    });
+
+    if (!response.ok) {
+      // The cached token can drift from the qt_csrf cookie: another tab
+      // rotates the shared cookie via /api/auth/csrf, or the cookie expires
+      // while this tab stays open. Refresh the token and replay the request
+      // once before surfacing the failure.
+      if (attachCsrf && attempt === 0 && (await isCsrfRejection(response))) {
+        csrfToken = null;
+        continue;
+      }
+      throw await buildError(response, parseError);
+    }
+
+    if (response.status === 204) {
+      return undefined as T;
+    }
+
+    const text = await response.text();
+    return (text ? JSON.parse(text) : undefined) as T;
   }
+}
 
-  if (shouldAttachCsrf(path, method)) {
-    const csrf = await getCsrfToken();
-    headers[csrf.headerName] = csrf.token;
+async function isCsrfRejection(response: Response): Promise<boolean> {
+  if (response.status !== 403) {
+    return false;
   }
-
-  const response = await fetch(apiUrl(path), {
-    ...requestInit,
-    credentials: 'include',
-    headers,
-  });
-
-  if (!response.ok) {
-    throw await buildError(response, parseError);
+  try {
+    const payload = (await response.clone().json()) as { message?: unknown };
+    return typeof payload.message === 'string' && payload.message.toLowerCase().includes('csrf');
+  } catch {
+    return false;
   }
-
-  if (response.status === 204) {
-    return undefined as T;
-  }
-
-  const text = await response.text();
-  return (text ? JSON.parse(text) : undefined) as T;
 }
 
 export function apiUrl(path: string): string {

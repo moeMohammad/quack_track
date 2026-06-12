@@ -98,6 +98,38 @@ type BatchMutationOptions<T> = {
   onError?: (error: Error) => void;
 };
 
+// Queued episode toggles travel with the season/title they were clicked on:
+// the debounce can outlive a season switch (or a navigation to another show),
+// and flushing against the hook's current parameters would post the changes
+// to the wrong endpoint and roll back the wrong cache entry.
+type EpisodeBatchTarget = {
+  mediaType: MediaType;
+  tmdbId: number;
+  season: number;
+  mediaVariant: MediaVariant;
+};
+
+type EpisodeBatch<TPrevious, TResult> = EpisodeBatchTarget & {
+  changes: EpisodeProgressChange[];
+  previous: TPrevious | undefined;
+  callbacks: BatchMutationOptions<TResult>[];
+};
+
+type PendingEpisodeBatch<TPrevious, TResult> = EpisodeBatchTarget & {
+  changes: Map<number, boolean>;
+  previous: TPrevious | undefined;
+  callbacks: BatchMutationOptions<TResult>[];
+};
+
+function sameBatchTarget(pending: EpisodeBatchTarget, target: EpisodeBatchTarget) {
+  return (
+    pending.mediaType === target.mediaType &&
+    pending.tmdbId === target.tmdbId &&
+    pending.season === target.season &&
+    pending.mediaVariant === target.mediaVariant
+  );
+}
+
 function isBeforeIso(left: string | null | undefined, right: string | null | undefined) {
   if (!left || !right) return false;
   const leftTime = Date.parse(left);
@@ -427,24 +459,21 @@ export function useSetRewatchEpisodeWatched(mediaType: MediaType, tmdbId: number
   const qc = useQueryClient();
   const me = useMe();
   const key = seasonRewatchKey(mediaType, tmdbId, season, mediaVariant);
-  const pendingRef = useRef<Map<number, boolean>>(new Map());
-  const previousRef = useRef<RewatchProgress | undefined>(undefined);
-  const callbackRef = useRef<BatchMutationOptions<RewatchEpisodeProgressBatchResult>[]>([]);
+  const pendingRef = useRef<PendingEpisodeBatch<RewatchProgress, RewatchEpisodeProgressBatchResult> | null>(null);
   const timerRef = useRef<number | null>(null);
   const [queuedCount, setQueuedCount] = useState(0);
   const mutation = useMutation({
-    mutationFn: (changes: EpisodeProgressChange[]) =>
-      setRewatchEpisodeWatchedBatch(mediaType, tmdbId, season, changes, mediaVariant),
-    onError: (error) => {
-      if (previousRef.current) {
-        qc.setQueryData(key, previousRef.current);
+    mutationFn: (batch: EpisodeBatch<RewatchProgress, RewatchEpisodeProgressBatchResult>) =>
+      setRewatchEpisodeWatchedBatch(batch.mediaType, batch.tmdbId, batch.season, batch.changes, batch.mediaVariant),
+    onError: (error, batch) => {
+      if (batch.previous) {
+        qc.setQueryData(seasonRewatchKey(batch.mediaType, batch.tmdbId, batch.season, batch.mediaVariant), batch.previous);
       }
-      callbackRef.current.forEach((options) => options.onError?.(error));
-      callbackRef.current = [];
-      previousRef.current = undefined;
+      batch.callbacks.forEach((options) => options.onError?.(error));
     },
-    onSuccess: (data) => {
-      qc.setQueryData<RewatchProgress>(key, (previous) => {
+    onSuccess: (data, batch) => {
+      const batchKey = seasonRewatchKey(batch.mediaType, batch.tmdbId, batch.season, batch.mediaVariant);
+      qc.setQueryData<RewatchProgress>(batchKey, (previous) => {
         if (!previous) return previous;
         return {
           ...previous,
@@ -454,44 +483,60 @@ export function useSetRewatchEpisodeWatched(mediaType: MediaType, tmdbId: number
           episodes: mergeEpisodeItems(previous.episodes, data.accepted),
         };
       });
-      callbackRef.current.forEach((options) => options.onSuccess?.(data));
-      callbackRef.current = [];
-      previousRef.current = undefined;
-      qc.invalidateQueries({ queryKey: libraryKey(mediaType, tmdbId, mediaVariant) });
-      qc.invalidateQueries({ queryKey: ['library-season', mediaType, tmdbId, season, mediaVariant] });
+      batch.callbacks.forEach((options) => options.onSuccess?.(data));
+      qc.invalidateQueries({ queryKey: libraryKey(batch.mediaType, batch.tmdbId, batch.mediaVariant) });
+      qc.invalidateQueries({ queryKey: ['library-season', batch.mediaType, batch.tmdbId, batch.season, batch.mediaVariant] });
       invalidateUserDerived(qc, me.data?.username ?? null);
     },
   });
-
-  useEffect(() => () => {
-    if (timerRef.current !== null) {
-      window.clearTimeout(timerRef.current);
-    }
-  }, []);
 
   const flush = () => {
     if (timerRef.current !== null) {
       window.clearTimeout(timerRef.current);
       timerRef.current = null;
     }
-    const changes = Array.from(pendingRef.current.entries()).map(([episodeNumber, watched]) => ({
-      episodeNumber,
-      watched,
-    }));
-    pendingRef.current.clear();
+    const pending = pendingRef.current;
+    pendingRef.current = null;
     setQueuedCount(0);
-    if (changes.length > 0) {
-      mutation.mutate(changes);
-    }
+    if (!pending || pending.changes.size === 0) return;
+    mutation.mutate({
+      mediaType: pending.mediaType,
+      tmdbId: pending.tmdbId,
+      season: pending.season,
+      mediaVariant: pending.mediaVariant,
+      changes: Array.from(pending.changes.entries()).map(([episodeNumber, watched]) => ({
+        episodeNumber,
+        watched,
+      })),
+      previous: pending.previous,
+      callbacks: pending.callbacks,
+    });
   };
+
+  const flushRef = useRef(flush);
+  useEffect(() => {
+    flushRef.current = flush;
+  });
+
+  // Flush instead of dropping queued toggles when the page unmounts.
+  useEffect(() => () => flushRef.current(), []);
 
   const mutate = (
     { episodeNumber, watched }: EpisodeProgressChange,
     options?: BatchMutationOptions<RewatchEpisodeProgressBatchResult>,
   ) => {
     void qc.cancelQueries({ queryKey: key });
-    if (!previousRef.current) {
-      previousRef.current = qc.getQueryData<RewatchProgress>(key);
+    const target: EpisodeBatchTarget = { mediaType, tmdbId, season, mediaVariant };
+    if (pendingRef.current && !sameBatchTarget(pendingRef.current, target)) {
+      flush();
+    }
+    if (!pendingRef.current) {
+      pendingRef.current = {
+        ...target,
+        changes: new Map(),
+        previous: qc.getQueryData<RewatchProgress>(key),
+        callbacks: [],
+      };
     }
     const previous = qc.getQueryData<RewatchProgress>(key);
     if (previous) {
@@ -501,10 +546,10 @@ export function useSetRewatchEpisodeWatched(mediaType: MediaType, tmdbId: number
       });
     }
     if (options) {
-      callbackRef.current.push(options);
+      pendingRef.current.callbacks.push(options);
     }
-    pendingRef.current.set(episodeNumber, watched);
-    setQueuedCount(pendingRef.current.size);
+    pendingRef.current.changes.set(episodeNumber, watched);
+    setQueuedCount(pendingRef.current.changes.size);
     if (options?.onSuccess || options?.onError) {
       flush();
       return;
@@ -591,72 +636,85 @@ export function useSetEpisodeWatched(mediaType: MediaType, tmdbId: number, seaso
   const qc = useQueryClient();
   const me = useMe();
   const key = episodeProgressKey(mediaType, tmdbId, season, mediaVariant);
-  const pendingRef = useRef<Map<number, boolean>>(new Map());
-  const previousRef = useRef<EpisodeProgress | undefined>(undefined);
-  const callbackRef = useRef<BatchMutationOptions<EpisodeProgressBatchResult>[]>([]);
+  const pendingRef = useRef<PendingEpisodeBatch<EpisodeProgress, EpisodeProgressBatchResult> | null>(null);
   const timerRef = useRef<number | null>(null);
   const [queuedCount, setQueuedCount] = useState(0);
   const mutation = useMutation({
-    mutationFn: (changes: EpisodeProgressChange[]) =>
-      setEpisodeWatchedBatch(mediaType, tmdbId, season, changes, mediaVariant),
-    onError: (error) => {
-      if (previousRef.current) {
-        qc.setQueryData(key, previousRef.current);
+    mutationFn: (batch: EpisodeBatch<EpisodeProgress, EpisodeProgressBatchResult>) =>
+      setEpisodeWatchedBatch(batch.mediaType, batch.tmdbId, batch.season, batch.changes, batch.mediaVariant),
+    onError: (error, batch) => {
+      if (batch.previous) {
+        qc.setQueryData(episodeProgressKey(batch.mediaType, batch.tmdbId, batch.season, batch.mediaVariant), batch.previous);
       }
-      callbackRef.current.forEach((options) => options.onError?.(error));
-      callbackRef.current = [];
-      previousRef.current = undefined;
+      batch.callbacks.forEach((options) => options.onError?.(error));
     },
-    onSuccess: (data) => {
-      qc.setQueryData<EpisodeProgress>(key, {
-        mediaType,
-        mediaVariant,
-        tmdbId,
-        seasonNumber: season,
+    onSuccess: (data, batch) => {
+      const batchKey = episodeProgressKey(batch.mediaType, batch.tmdbId, batch.season, batch.mediaVariant);
+      qc.setQueryData<EpisodeProgress>(batchKey, {
+        mediaType: batch.mediaType,
+        mediaVariant: batch.mediaVariant,
+        tmdbId: batch.tmdbId,
+        seasonNumber: batch.season,
         episodes: mergeEpisodeItems(
-          qc.getQueryData<EpisodeProgress>(key)?.episodes ?? [],
+          qc.getQueryData<EpisodeProgress>(batchKey)?.episodes ?? [],
           data.accepted,
         ),
       });
-      callbackRef.current.forEach((options) => options.onSuccess?.(data));
-      callbackRef.current = [];
-      previousRef.current = undefined;
-      qc.invalidateQueries({ queryKey: libraryKey(mediaType, tmdbId, mediaVariant) });
-      qc.invalidateQueries({ queryKey: ['library-season', mediaType, tmdbId, season, mediaVariant] });
-      qc.invalidateQueries({ queryKey: nextEpisodeKey(mediaType, tmdbId, mediaVariant) });
+      batch.callbacks.forEach((options) => options.onSuccess?.(data));
+      qc.invalidateQueries({ queryKey: libraryKey(batch.mediaType, batch.tmdbId, batch.mediaVariant) });
+      qc.invalidateQueries({ queryKey: ['library-season', batch.mediaType, batch.tmdbId, batch.season, batch.mediaVariant] });
+      qc.invalidateQueries({ queryKey: nextEpisodeKey(batch.mediaType, batch.tmdbId, batch.mediaVariant) });
       invalidateUserDerived(qc, me.data?.username ?? null);
     },
   });
-
-  useEffect(() => () => {
-    if (timerRef.current !== null) {
-      window.clearTimeout(timerRef.current);
-    }
-  }, []);
 
   const flush = () => {
     if (timerRef.current !== null) {
       window.clearTimeout(timerRef.current);
       timerRef.current = null;
     }
-    const changes = Array.from(pendingRef.current.entries()).map(([episodeNumber, watched]) => ({
-      episodeNumber,
-      watched,
-    }));
-    pendingRef.current.clear();
+    const pending = pendingRef.current;
+    pendingRef.current = null;
     setQueuedCount(0);
-    if (changes.length > 0) {
-      mutation.mutate(changes);
-    }
+    if (!pending || pending.changes.size === 0) return;
+    mutation.mutate({
+      mediaType: pending.mediaType,
+      tmdbId: pending.tmdbId,
+      season: pending.season,
+      mediaVariant: pending.mediaVariant,
+      changes: Array.from(pending.changes.entries()).map(([episodeNumber, watched]) => ({
+        episodeNumber,
+        watched,
+      })),
+      previous: pending.previous,
+      callbacks: pending.callbacks,
+    });
   };
+
+  const flushRef = useRef(flush);
+  useEffect(() => {
+    flushRef.current = flush;
+  });
+
+  // Flush instead of dropping queued toggles when the page unmounts.
+  useEffect(() => () => flushRef.current(), []);
 
   const mutate = (
     { episodeNumber, watched }: EpisodeProgressChange,
     options?: BatchMutationOptions<EpisodeProgressBatchResult>,
   ) => {
     void qc.cancelQueries({ queryKey: key });
-    if (!previousRef.current) {
-      previousRef.current = qc.getQueryData<EpisodeProgress>(key);
+    const target: EpisodeBatchTarget = { mediaType, tmdbId, season, mediaVariant };
+    if (pendingRef.current && !sameBatchTarget(pendingRef.current, target)) {
+      flush();
+    }
+    if (!pendingRef.current) {
+      pendingRef.current = {
+        ...target,
+        changes: new Map(),
+        previous: qc.getQueryData<EpisodeProgress>(key),
+        callbacks: [],
+      };
     }
     const current = qc.getQueryData<EpisodeProgress>(key);
     qc.setQueryData<EpisodeProgress>(key, {
@@ -667,10 +725,10 @@ export function useSetEpisodeWatched(mediaType: MediaType, tmdbId: number, seaso
       episodes: mergeEpisodeItems(current?.episodes ?? [], [{ episodeNumber, watched }]),
     });
     if (options) {
-      callbackRef.current.push(options);
+      pendingRef.current.callbacks.push(options);
     }
-    pendingRef.current.set(episodeNumber, watched);
-    setQueuedCount(pendingRef.current.size);
+    pendingRef.current.changes.set(episodeNumber, watched);
+    setQueuedCount(pendingRef.current.changes.size);
     if (timerRef.current !== null) {
       window.clearTimeout(timerRef.current);
     }
