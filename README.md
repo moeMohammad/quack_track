@@ -1,141 +1,129 @@
 # QuackTrack
 
-Monorepo scaffold for the QuackTrack application with a React + TypeScript + Vite frontend in `frontend/` and a Go backend in `backend/`.
+QuackTrack is a movie and TV tracking app with social features. Users can track watch progress, write reviews, build collections, follow other viewers, and browse catalog data powered by TMDB.
 
-The previous Spring Boot backend is preserved under `legacy/backend/`.
+## Features
 
-## Local Setup
+- **Library** — Track movies and shows with statuses, episode progress, scores, favorites, rewatches, and completion dates
+- **Reviews** — Write and vote on reviews for movies, shows, seasons, and episodes
+- **Collections** — Group titles into named, ordered, public or private collections
+- **Social** — Profiles, follows, feeds, posts, comments, likes, and notifications
+- **Catalog** — Search, browse, and view TMDB-backed media, people, and watch-provider data
+- **Recommendations** — Personalized suggestions based on watch history and follows
+- **Profiles** — Bio, avatar, and banner editing with Cloudflare R2 media storage
+- **Moderation & admin** — Reports, warnings, suspensions, announcements, and admin dashboard tools
+- **SEO** — Sitemaps, crawler snapshots, and structured data for public pages
 
-### Prerequisites
+## Architecture
+
+This repo is a monorepo with three main parts:
+
+| Layer | Stack | Location |
+| --- | --- | --- |
+| Frontend | React 19, TypeScript, Vite, TanStack Query, React Router | `frontend/` |
+| Backend | Go 1.26, standard library HTTP API | `backend/` |
+| Database | PostgreSQL via Supabase (migrations only; no client-side Supabase auth) | `supabase/` |
+
+Production deployment:
+
+- **Frontend** — Cloudflare Pages (`frontend/functions/_middleware.js` proxies SEO assets and serves crawler HTML snapshots)
+- **Backend** — Google Cloud Run (`cloudbuild.yaml`, region `europe-west3`)
+- **Database** — Supabase Postgres
+- **Profile media** — Cloudflare R2 (`cdn.quacktrack.tv`)
+- **Email** — Resend (password reset and email verification)
+- **Shared rate limiting** — Upstash Redis (required in production; in-memory fallback locally)
+
+The frontend talks only to the Go backend over HTTP. The backend owns authentication, authorization, and all database access.
+
+## Repository Structure
+
+```
+quack_track/
+├── backend/              Go API (cmd/quacktrack, internal services, Dockerfile)
+├── frontend/             React SPA (Vite, Vitest, Cloudflare Pages middleware)
+├── supabase/             Local Supabase config and SQL migrations
+├── scripts/              Dev helpers (npm run backend)
+├── docs/                 Design references and planning docs
+├── cloudbuild.yaml       Cloud Run deploy pipeline
+└── .github/workflows/    CI (frontend lint/test/build, backend test/build)
+```
+
+## Prerequisites
 
 - Go 1.26
-- Node.js 20+
+- Node.js 20+ (CI uses Node 24)
 - Docker Desktop, OrbStack, or another Docker-compatible runtime
 - Supabase CLI, or run CLI commands through `npx supabase`
 
-### Environment Files
+Optional for full local functionality:
 
-For local development, create these files from the development examples:
+- [TMDB](https://www.themoviedb.org/settings/api) read access token (catalog routes)
+- Resend API key (password reset and email verification emails)
+- Cloudflare R2 credentials (profile avatar/banner uploads)
+
+## Local Setup
+
+### 1. Environment files
+
+Copy the development examples:
 
 ```bash
 cp backend/.env.development.example backend/.env
 cp frontend/.env.development.example frontend/.env
 ```
 
-For production, use these templates in your deployment host:
+Production templates:
 
 - `backend/.env.production.example`
 - `frontend/.env.production.example`
 
-The plain `.env.example` files are local-development defaults for tools that expect that conventional filename.
+Plain `.env.example` files exist for tools that expect that filename.
 
-### Local Supabase DB
+### 2. Start local Supabase
 
-The local Supabase project is configured in `supabase/config.toml`, and schema migrations live in `supabase/migrations/`.
-
-Start Docker or OrbStack first, then start the Supabase stack from the repo root:
+Schema migrations live in `supabase/migrations/`. Start Docker first, then from the repo root:
 
 ```bash
 npx supabase start
 ```
 
-The local database connection used by `backend/.env.development.example` is:
+Local Postgres URL used by the backend:
 
 ```properties
 DATABASE_URL=postgres://postgres:postgres@localhost:54322/postgres?sslmode=disable
 ```
 
-Useful local Supabase commands:
+Useful commands:
 
 ```bash
 npx supabase status
-npx supabase db reset
+npx supabase db reset   # wipe local data and reapply all migrations
 npx supabase stop
 ```
 
-`npx supabase db reset` wipes local data and reapplies every migration in `supabase/migrations/`.
+### 3. Start the backend
 
-### Backend
-
-The backend needs direct Postgres credentials, cookie/session auth settings, optional Cloudflare R2 credentials for profile uploads, and TMDB credentials for the live catalog routes.
-Password reset emails are sent through Resend when those credentials are configured.
-
-`backend/.env`
-
-```properties
-DATABASE_URL=postgres://postgres:postgres@localhost:54322/postgres?sslmode=disable
-APP_AUTH_COOKIE_NAME=qt_session
-APP_AUTH_COOKIE_DOMAIN=
-APP_AUTH_COOKIE_SECURE=false
-APP_AUTH_COOKIE_SAME_SITE=Lax
-APP_AUTH_SESSION_DAYS=14
-APP_AUTH_PASSWORD_PEPPER=replace_with_a_long_random_local_dev_secret
-APP_CSRF_ENABLED=true
-APP_CSRF_COOKIE_NAME=qt_csrf
-APP_CSRF_HEADER_NAME=X-XSRF-TOKEN
-APP_CSRF_COOKIE_SECURE=false
-APP_CSRF_COOKIE_SAME_SITE=Lax
-APP_RATE_LIMIT_ENABLED=true
-APP_TRUST_FORWARDED_HEADERS=false
-APP_HSTS_ENABLED=false
-APP_PASSWORD_RESET_FRONTEND_BASE_URL=http://localhost:5173
-APP_PASSWORD_RESET_TOKEN_MINUTES=30
-RESEND_API_KEY=
-RESEND_FROM_EMAIL=
-PROFILE_MEDIA_R2_ENDPOINT=
-PROFILE_MEDIA_R2_REGION=auto
-PROFILE_MEDIA_R2_BUCKET=
-PROFILE_MEDIA_R2_ACCESS_KEY_ID=
-PROFILE_MEDIA_R2_SECRET_ACCESS_KEY=
-PROFILE_MEDIA_PUBLIC_BASE_URL=
-PROFILE_MEDIA_UPLOAD_EXPIRY_SECONDS=600
-PROFILE_MEDIA_AVATAR_MAX_BYTES=2097152
-PROFILE_MEDIA_BANNER_MAX_BYTES=5242880
-TMDB_READ_ACCESS_TOKEN=your_tmdb_read_access_token_here
-TMDB_BASE_URL=https://api.themoviedb.org/3
-TMDB_LANGUAGE=en-US
-SERVER_PORT=8080
-APP_CORS_ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
-```
-
-Start it from the repo root:
+From the repo root:
 
 ```powershell
 npm run backend
 ```
 
-`npm run go` is kept as an alias for the same Go backend runner.
+`npm run go` is an alias for the same runner. The server listens on port `8080` by default.
 
-### Authentication Model
-
-QuackTrack uses backend-owned auth in the Go API.
-
-- Email and profile data live in `public.users`
-- Password hashes live in `private.user_credentials`
-- Browser sessions live in `private.user_sessions`
-- Password reset tokens live in `private.password_reset_tokens` as hashes only
-- The frontend talks only to the backend API with HTTP-only cookies
-- Cloudflare R2 stores public profile avatars and banners
-
-For local frontend development, the only environment value needed is:
+Minimum local backend config in `backend/.env`:
 
 ```properties
-VITE_API_BASE_URL=http://localhost:8080
+DATABASE_URL=postgres://postgres:postgres@localhost:54322/postgres?sslmode=disable
+SERVER_PORT=8080
+APP_AUTH_PASSWORD_PEPPER=replace_with_a_long_random_local_dev_secret
+TMDB_READ_ACCESS_TOKEN=your_tmdb_read_access_token_here
+APP_CORS_ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
 ```
 
-When the frontend calls the backend directly on another port, the backend also needs to allow that browser origin. By default the app allows common local Vite origins (`http://localhost:5173`, `http://127.0.0.1:5173`, `http://localhost:4173`, and `http://127.0.0.1:4173`). Override `APP_CORS_ALLOWED_ORIGINS` in `backend/.env` if you use a different frontend origin.
+See `backend/.env.development.example` for auth, CSRF, rate limiting, email, R2, recommendations, moderation, and SEO settings.
 
-### Frontend
-
-The frontend talks only to the backend API and includes credentials on requests so the browser can send the session cookie.
-
-`frontend/.env`
-
-```properties
-VITE_API_BASE_URL=http://localhost:8080
-```
-
-Start it from the `frontend/` folder:
+### 4. Start the frontend
 
 ```powershell
 cd frontend
@@ -143,22 +131,88 @@ npm install
 npm run dev
 ```
 
-## Supabase Schema
-
-The QuackTrack database schema lives in `supabase/migrations/`. No Supabase client auth keys are required for the app architecture in this repo because the frontend only talks to the Go backend.
-
-For production backend access, configure the backend `DATABASE_URL` secret. The current Cloud Run deployment uses the direct Supabase connection URL with SSL enabled:
+Minimum local frontend config in `frontend/.env`:
 
 ```properties
-DATABASE_URL=postgresql://postgres:<url_encoded_supabase_password>@db.exdchcgyvzyqvlskriri.supabase.co:5432/postgres?sslmode=require
+VITE_API_BASE_URL=http://localhost:8080
+VITE_PUBLIC_SITE_URL=http://localhost:5173
 ```
 
-The app does not require Supabase Data API access. Keep using the Go backend as the only data path and disable/avoid exposing the Supabase Data API for app tables in the Supabase project settings when available.
+The Vite dev server runs on `http://localhost:5173` by default. The backend allows common local Vite origins out of the box; override `APP_CORS_ALLOWED_ORIGINS` if you use a different port.
 
-If the backend is deployed to Cloud Run with the current in-memory rate limiter, cap the service to one instance for globally consistent limits:
+## Authentication
+
+QuackTrack uses backend-owned session auth in the Go API:
+
+- Email and profile data live in `public.users`
+- Password hashes live in `private.user_credentials`
+- Browser sessions live in `private.user_sessions`
+- Password reset and email verification tokens are stored as hashes only
+- The frontend sends credentials on requests so the browser can use HTTP-only session cookies
+- CSRF protection is enabled for mutating requests
+
+Email flows (password reset, verification) are sent through Resend when configured.
+
+## Database Schema
+
+All schema changes belong in `supabase/migrations/`. Apply them locally with `npx supabase db reset` or through your Supabase project in production.
+
+No Supabase client auth keys are required for this architecture. Keep the Supabase Data API disabled or restricted for app tables; the Go backend is the only data path.
+
+For production, set the backend `DATABASE_URL` to the direct Supabase Postgres connection with SSL:
+
+```properties
+DATABASE_URL=postgresql://postgres:<url_encoded_password>@db.<project>.supabase.co:5432/postgres?sslmode=require
+```
+
+## Testing and CI
+
+Frontend (from `frontend/`):
 
 ```bash
-gcloud run services update <service> --max-instances=1
+npm run lint
+npm test
+npm run build
 ```
 
-Before raising Cloud Run above one instance, move rate limiting to Redis, Valkey, or another shared store.
+Backend (from `backend/`):
+
+```bash
+go test ./...
+go build -o dist/quacktrack ./cmd/quacktrack
+```
+
+GitHub Actions runs both suites on pull requests and pushes to `main` (see `.github/workflows/ci.yml`).
+
+## Production Deployment
+
+### Backend (Cloud Run)
+
+`cloudbuild.yaml` builds `backend/Dockerfile`, pushes to Artifact Registry, and deploys to Cloud Run as `quacktrack-api`.
+
+Secrets are loaded from Google Secret Manager:
+
+- `supabase-db-url`
+- `tmdb-api-key`
+- `app-auth-password-pepper`
+- `resend-api-key`
+- `upstash-redis-url`
+- `profile-media-r2-access-key-id`
+- `profile-media-r2-secret-access-key`
+
+Production enables `APP_REDIS_ENABLED=true` so rate limits are consistent across Cloud Run instances (up to 3). Locally, leave `APP_REDIS_ENABLED=false` to use the in-memory fallback.
+
+See `backend/.env.production.example` for the full production environment shape.
+
+### Frontend (Cloudflare Pages)
+
+Build the frontend with production env vars, then deploy the `frontend/dist` output. The Pages middleware in `frontend/functions/_middleware.js`:
+
+- Proxies `robots.txt` and sitemap XML to the backend
+- Renders HTML snapshots for search-engine crawlers on public routes
+
+Set `SEO_BACKEND_ORIGIN` in the Pages environment if the API host differs from the default.
+
+## Catalog Attribution
+
+QuackTrack uses [TMDB](https://www.themoviedb.org/) for movie and TV metadata and images. It is not endorsed, certified, or otherwise approved by TMDB. User-created library entries, progress, posts, reviews, comments, collections, follows, votes, and profile content are QuackTrack data.
