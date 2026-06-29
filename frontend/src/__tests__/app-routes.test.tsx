@@ -215,6 +215,54 @@ describe('catalog routes', () => {
     expect(await screen.findByText('Live search failed.')).toBeInTheDocument();
   });
 
+  test('navbar search caps the dropdown and links to the full results page', async () => {
+    mockApi();
+    const user = userEvent.setup();
+
+    renderAt('/browse');
+
+    await user.type(screen.getByPlaceholderText('Search shows and movies…'), 'galaxy');
+
+    expect(await screen.findByText('Galaxy 1')).toBeInTheDocument();
+    expect(screen.getByText('Galaxy 6')).toBeInTheDocument();
+    expect(screen.queryByText('Galaxy 7')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Show all results' }));
+
+    expect(await screen.findByRole('heading', { name: /Results for/ })).toBeInTheDocument();
+    expect(await screen.findByText('Galaxy 7')).toBeInTheDocument();
+  });
+
+  test('search results page paginates through results', async () => {
+    mockApi();
+    const user = userEvent.setup();
+
+    renderAt('/search?q=galaxy');
+
+    expect(await screen.findByRole('heading', { name: /Results for/ })).toBeInTheDocument();
+    expect(await screen.findByText('Galaxy 1')).toBeInTheDocument();
+    expect(screen.getByText('Galaxy 8')).toBeInTheDocument();
+    expect(screen.getByText('Page 1 of 3')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Previous' })).toBeDisabled();
+
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+
+    expect(await screen.findByText('Page 2 of 3')).toBeInTheDocument();
+    expect(await screen.findByText('Galaxy 9')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(([input]) => {
+          const url = requestUrl(input);
+          return (
+            url.pathname === '/api/search/multi' &&
+            url.searchParams.get('q') === 'galaxy' &&
+            url.searchParams.get('page') === '2'
+          );
+        }),
+      ).toBe(true);
+    });
+  });
+
   test('media route renders detail and episodes from the backend', async () => {
     mockApi();
 
@@ -1110,6 +1158,31 @@ function mockApi(options: {
           totalElements: 1,
           totalPages: 1,
           last: true,
+        });
+      }
+
+      if (query.includes('galaxy')) {
+        const requestedPage = Number(url.searchParams.get('page') || '1');
+        const content = Array.from({ length: 8 }, (_, index) => {
+          const number = (requestedPage - 1) * 8 + index + 1;
+          return {
+            resultType: 'media',
+            id: 900 + number,
+            mediaType: 'tv',
+            title: `Galaxy ${number}`,
+            releaseYear: 2020,
+            posterPath: null,
+            rating10: 7.5,
+            communityScore100: 75,
+          };
+        });
+        return jsonResponse({
+          content,
+          page: requestedPage,
+          size: 8,
+          totalElements: 24,
+          totalPages: 3,
+          last: requestedPage >= 3,
         });
       }
 

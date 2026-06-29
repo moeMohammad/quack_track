@@ -13,6 +13,7 @@ import { pathForPage } from './routes';
 const HomePage = lazy(() => import('./pages/HomePage').then(({ HomePage }) => ({ default: HomePage })));
 const ProfilePage = lazy(() => import('./pages/ProfilePage').then(({ ProfilePage }) => ({ default: ProfilePage })));
 const BrowsePage = lazy(() => import('./pages/BrowsePage').then(({ BrowsePage }) => ({ default: BrowsePage })));
+const SearchResultsPage = lazy(() => import('./pages/SearchResultsPage').then(({ SearchResultsPage }) => ({ default: SearchResultsPage })));
 const MediaPage = lazy(() => import('./pages/MediaPage').then(({ MediaPage }) => ({ default: MediaPage })));
 const EpisodePage = lazy(() => import('./pages/EpisodePage').then(({ EpisodePage }) => ({ default: EpisodePage })));
 const PersonPage = lazy(() => import('./pages/PersonPage').then(({ PersonPage }) => ({ default: PersonPage })));
@@ -51,7 +52,7 @@ function pageForPath(pathname: string): PageId {
   if (pathname.startsWith('/profile/movies')) return 'movies';
   if (pathname === '/profile' || pathname.startsWith('/profile/')) return 'profile';
   if (pathname.startsWith('/u/') || pathname.startsWith('/user/')) return 'profile';
-  if (pathname === '/browse') return 'browse';
+  if (pathname === '/browse' || pathname === '/search') return 'browse';
   if (pathname === '/social') return 'social';
   if (pathname.startsWith('/admin')) return 'admin';
   if (pathname === '/notifications') return 'notifications';
@@ -195,6 +196,7 @@ function App() {
         <Route path="/shows" element={<Navigate to="/profile/shows" replace />} />
         <Route path="/movies" element={<Navigate to="/profile/movies" replace />} />
         <Route path="/browse" element={<BrowsePage />} />
+        <Route path="/search" element={<SearchResultsPage />} />
         <Route path="/social" element={<SocialPage onNav={nav} />} />
         <Route path="/posts/:postId" element={<PostPage />} />
         <Route path="/reviews/:reviewId" element={<ReviewPage />} />
