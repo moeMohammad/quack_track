@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import {
   discoverMedia,
   getEpisodeDetail,
@@ -13,14 +13,15 @@ import {
 import { resolveBrowserWatchRegion } from './watchRegion';
 import type { MediaType } from '../types';
 
-export function useCatalogSearch(query: string) {
+export function useCatalogSearch(query: string, page = 1, options?: { keepPreviousData?: boolean }) {
   const trimmed = query.trim();
 
   return useQuery({
-    queryKey: ['catalog', 'search', trimmed],
-    queryFn: ({ signal }) => searchMulti(trimmed, 1, { signal }),
+    queryKey: ['catalog', 'search', trimmed, page],
+    queryFn: ({ signal }) => searchMulti(trimmed, page, { signal }),
     enabled: trimmed.length >= 2,
     staleTime: 30_000,
+    placeholderData: options?.keepPreviousData ? keepPreviousData : undefined,
   });
 }
 

@@ -129,6 +129,14 @@ function NavbarContent({ current, theme, onToggleTheme }: Props) {
     setMobileNavOpen(false);
   };
 
+  const handleShowAllResults = () => {
+    const query = deferredSearchQ.trim();
+    if (!query) return;
+    navigate(`/search?q=${encodeURIComponent(query)}`);
+    setSearchQ('');
+    setMobileNavOpen(false);
+  };
+
   return (
     <nav className="navbar">
       <div className="container navbar-inner">
@@ -174,6 +182,7 @@ function NavbarContent({ current, theme, onToggleTheme }: Props) {
           onFocusChange={setSearchFocus}
           onSearchChange={setSearchQ}
           onOpenResult={handleSearchResultOpen}
+          onShowAll={handleShowAllResults}
         />
 
         <div className="navbar-actions">
@@ -399,6 +408,7 @@ function NavbarContent({ current, theme, onToggleTheme }: Props) {
               onFocusChange={setSearchFocus}
               onSearchChange={setSearchQ}
               onOpenResult={handleSearchResultOpen}
+              onShowAll={handleShowAllResults}
             />
 
             <div className="navbar-drawer-links">
@@ -437,6 +447,8 @@ function NavbarContent({ current, theme, onToggleTheme }: Props) {
   );
 }
 
+const MAX_DROPDOWN_RESULTS = 6;
+
 function NavbarSearch({
   className,
   searchFocus,
@@ -447,6 +459,7 @@ function NavbarSearch({
   onFocusChange,
   onSearchChange,
   onOpenResult,
+  onShowAll,
 }: {
   className: string;
   searchFocus: boolean;
@@ -457,7 +470,9 @@ function NavbarSearch({
   onFocusChange: (focused: boolean) => void;
   onSearchChange: (value: string) => void;
   onOpenResult: (result: MediaSearchResult) => void;
+  onShowAll: () => void;
 }) {
+  const visibleResults = results.slice(0, MAX_DROPDOWN_RESULTS);
   return (
     <div className={className}>
       <div className={`navbar-search-box${searchFocus ? ' navbar-search-box-focused' : ''}`}>
@@ -512,7 +527,7 @@ function NavbarSearch({
             <div style={{ padding: 10, fontSize: 12, color: 'var(--text-dim)' }}>No results yet.</div>
           )}
 
-          {results.map((result) => {
+          {visibleResults.map((result) => {
             const imageUrl = tmdbImageUrl(result.posterPath, 'w185');
             const imageDimensions = tmdbImageDimensions('w185', 'poster');
 
@@ -571,6 +586,26 @@ function NavbarSearch({
               </button>
             );
           })}
+
+          {!searchQuery.isLoading && !searchQuery.isError && results.length > 0 && (
+            <button
+              type="button"
+              onMouseDown={onShowAll}
+              style={{
+                display: 'block',
+                width: '100%',
+                marginTop: 4,
+                padding: '8px 10px',
+                borderTop: '1px solid var(--border-soft)',
+                color: 'var(--accent)',
+                fontSize: 12,
+                fontWeight: 700,
+                textAlign: 'center',
+              }}
+            >
+              Show all results
+            </button>
+          )}
         </div>
       )}
     </div>
