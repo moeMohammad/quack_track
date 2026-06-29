@@ -369,6 +369,60 @@ describe('catalog routes', () => {
     });
   });
 
+  test('watching tv media route defaults to the continuation season', async () => {
+    mockApi({ authenticated: true, manySeasons: true, nextEpisodeSeason: 2 });
+
+    renderAt('/tv/202-northwind');
+
+    expect(await screen.findByRole('heading', { name: 'Northwind' })).toBeInTheDocument();
+    expect(await screen.findByText('Second Season Return')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(([input]) => {
+          const url = requestUrl(input);
+          return url.pathname === '/api/media/tv/202/episodes' && url.searchParams.get('season') === '2';
+        }),
+      ).toBe(true);
+    });
+  });
+
+  test('explicit season query wins over the continuation season', async () => {
+    mockApi({ authenticated: true, manySeasons: true, nextEpisodeSeason: 2 });
+
+    renderAt('/tv/202-northwind?season=1');
+
+    expect(await screen.findByRole('heading', { name: 'Northwind' })).toBeInTheDocument();
+    expect(await screen.findByText('Pilot')).toBeInTheDocument();
+    expect(screen.queryByText('Second Season Return')).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(([input]) => {
+          const url = requestUrl(input);
+          return url.pathname === '/api/media/tv/202/episodes' && url.searchParams.get('season') === '1';
+        }),
+      ).toBe(true);
+    });
+  });
+
+  test('non-watching tv media route keeps the season one default', async () => {
+    mockApi({ authenticated: true, manySeasons: true, nextEpisodeSeason: 2, showStatus: 'planning' });
+
+    renderAt('/tv/202-northwind');
+
+    expect(await screen.findByRole('heading', { name: 'Northwind' })).toBeInTheDocument();
+    expect(await screen.findByText('Pilot')).toBeInTheDocument();
+    expect(screen.queryByText('Second Season Return')).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(([input]) => {
+          const url = requestUrl(input);
+          return url.pathname === '/api/media/tv/202/episodes' && url.searchParams.get('season') === '1';
+        }),
+      ).toBe(true);
+    });
+    expect(fetchMock.mock.calls.some(([input]) => requestPath(input) === '/api/library/tv/202/next-episode')).toBe(false);
+  });
+
   test('tv media route adds vertical spacing before season reviews', async () => {
     mockApi();
 
@@ -1087,6 +1141,7 @@ function mockApi(options: {
   movieNextMovie?: boolean;
   movieStatus?: 'completed' | 'planning';
   showStatus?: 'watching' | 'completed' | 'planning';
+  nextEpisodeSeason?: number;
   completedShow?: boolean;
 } = {}) {
   let tvLibraryCleared = false;
@@ -1907,6 +1962,21 @@ function mockApi(options: {
       });
     }
 
+    if (url.pathname === '/api/library/tv/202/next-episode') {
+      const nextEpisodeSeason = options.nextEpisodeSeason ?? 1;
+      return jsonResponse({
+        canAdvance: true,
+        nextEpisode: {
+          seasonNumber: nextEpisodeSeason,
+          episodeNumber: nextEpisodeSeason === 2 ? 1 : 2,
+        },
+        lastWatched: {
+          seasonNumber: nextEpisodeSeason === 2 ? 1 : nextEpisodeSeason,
+          episodeNumber: nextEpisodeSeason === 2 ? 8 : 1,
+        },
+      });
+    }
+
     if (url.pathname === '/api/media/movie/101/reviews' || url.pathname === '/api/media/tv/202/reviews') {
       if (url.searchParams.get('target') === 'episode') {
         return jsonResponse(reviewPage());
@@ -1922,6 +1992,21 @@ function mockApi(options: {
     }
 
     if (url.pathname === '/api/media/tv/202/episodes') {
+      if (url.searchParams.get('season') === '2') {
+        return jsonResponse([
+          {
+            id: 21,
+            episodeNumber: 1,
+            title: 'Second Season Return',
+            airDate: '2025-02-10',
+            runtime: 50,
+            rating10: 8.1,
+            stillPath: '/s2e1.jpg',
+            episodeType: 'standard',
+          },
+        ]);
+      }
+
       if (options.includeSpecials && url.searchParams.get('season') === '0') {
         return jsonResponse([
           {
@@ -2019,6 +2104,22 @@ function mockApi(options: {
       });
     }
 
+    if (url.pathname === '/api/library/tv/202/seasons/2') {
+      return jsonResponse({
+        mediaType: 'tv',
+        tmdbId: 202,
+        seasonNumber: 2,
+        status: 'watching',
+        score: null,
+        watchedEpisodeCount: 0,
+        totalEpisodeCount: 8,
+        isCompleted: false,
+        startedAt: null,
+        completedAt: null,
+        rewatches: 0,
+      });
+    }
+
     if (url.pathname === '/api/library/tv/202/seasons/0') {
       return jsonResponse({
         mediaType: 'tv',
@@ -2040,6 +2141,20 @@ function mockApi(options: {
         mediaType: 'tv',
         tmdbId: 202,
         seasonNumber: 1,
+        status: null,
+        startedAt: null,
+        completedAt: null,
+        seasonRewatches: 0,
+        showRewatches: 0,
+        episodes: [],
+      });
+    }
+
+    if (url.pathname === '/api/library/tv/202/seasons/2/rewatch') {
+      return jsonResponse({
+        mediaType: 'tv',
+        tmdbId: 202,
+        seasonNumber: 2,
         status: null,
         startedAt: null,
         completedAt: null,

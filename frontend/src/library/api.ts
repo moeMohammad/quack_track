@@ -250,6 +250,7 @@ export function markNextEpisode(mediaType: MediaType, tmdbId: number, mediaVaria
 
 export interface NextEpisodeInfo {
   canAdvance: boolean;
+  nextEpisode: { seasonNumber: number; episodeNumber: number } | null;
   lastWatched: { seasonNumber: number; episodeNumber: number } | null;
 }
 
