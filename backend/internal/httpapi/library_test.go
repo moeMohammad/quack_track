@@ -207,6 +207,7 @@ func TestLibraryNextEpisodeRoutes(t *testing.T) {
 	libraryApp := &fakeLibrary{
 		next: library.NextEpisodeInfoResponse{
 			CanAdvance:  true,
+			NextEpisode: &library.EpisodePosition{SeasonNumber: 1, EpisodeNumber: 2},
 			LastWatched: &library.EpisodePosition{SeasonNumber: 1, EpisodeNumber: 1},
 		},
 		episode: library.EpisodeProgressEntry{
@@ -224,7 +225,7 @@ func TestLibraryNextEpisodeRoutes(t *testing.T) {
 	get.AddCookie(&http.Cookie{Name: "qt_session", Value: "session-token"})
 	getResponse := httptest.NewRecorder()
 	server.ServeHTTP(getResponse, get)
-	if getResponse.Code != http.StatusOK || !strings.Contains(getResponse.Body.String(), `"canAdvance":true`) {
+	if getResponse.Code != http.StatusOK || !strings.Contains(getResponse.Body.String(), `"canAdvance":true`) || !strings.Contains(getResponse.Body.String(), `"nextEpisode":{"seasonNumber":1,"episodeNumber":2}`) {
 		t.Fatalf("get response status=%d body=%s, want next episode info", getResponse.Code, getResponse.Body.String())
 	}
 	if libraryApp.userID != "user-id" || libraryApp.mediaType != "tv" || libraryApp.tmdbID != 202 || libraryApp.variant != "specials" {

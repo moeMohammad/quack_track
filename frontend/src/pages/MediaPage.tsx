@@ -18,6 +18,7 @@ import {
   useEpisodeProgress,
   useLibraryItem,
   useLogMovieRewatch,
+  useNextAiredEpisode,
   useSeasonEntry,
   useSetEpisodeWatched,
   useSetRewatchEpisodeWatched,
@@ -145,6 +146,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
   const [searchParams] = useSearchParams();
   const mediaType = mediaTypeOverride ?? (isMediaType(params.mediaType) ? params.mediaType : null);
   const mediaVariant: MediaVariant = mediaTypeOverride === 'tv' ? mediaVariantOverride : 'main';
+  const isTv = mediaType === 'tv';
   const isSpecialsPage = mediaVariant === 'specials';
   const parsedMediaSlug = parseIdSlug(params.mediaSlug ?? params.tmdbId);
   const tmdbId = parsedMediaSlug?.id ?? null;
@@ -163,33 +165,106 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
   const detailQuery = isSpecialsPage ? specialsDetailQuery : mainDetailQuery;
   const detail = detailQuery.data;
   const seasonOneNumber = isSpecialsPage ? null : detail?.seasons.find((season) => season.seasonNumber === 1)?.seasonNumber ?? null;
+  const libraryQuery = useLibraryItem(mediaType, tmdbId, mediaVariant);
+  const libraryItem = libraryQuery.data;
+  const showStatus = libraryItem?.status ?? '';
 
   const [manualSeasonSelection, setManualSeasonSelection] = useState<SeasonSelection | null>(null);
+  const [autoSeasonSelection, setAutoSeasonSelection] = useState<SeasonSelection | null>(null);
   const [episodeMode, setEpisodeMode] = useState<'first' | 'rewatch'>('first');
 
   const seasonSelectionKey = detail ? `${mediaType}:${tmdbId}:${seasonParam ?? ''}:${detail.id}` : null;
-  const defaultSelectedSeason = (() => {
+  const hasExplicitSeasonParam = seasonParam !== null && seasonParam !== '';
+  const explicitSelectedSeason = (() => {
     if (isSpecialsPage) {
       return 0;
     }
     if (detail?.seasons?.length) {
-      const requestedSeason = seasonParam !== null && seasonParam !== '' ? Number(seasonParam) : NaN;
-      const season =
-        detail.seasons.find((entry) => entry.seasonNumber === requestedSeason) ??
-        detail.seasons.find((entry) => entry.seasonNumber === 1) ??
-        detail.seasons[0];
-      return season.seasonNumber;
+      const requestedSeason = hasExplicitSeasonParam ? Number(seasonParam) : NaN;
+      const season = detail.seasons.find((entry) => entry.seasonNumber === requestedSeason);
+      return season?.seasonNumber ?? null;
     }
     return null;
   })();
+  const fallbackSelectedSeason = (() => {
+    if (isSpecialsPage) {
+      return 0;
+    }
+    if (!detail?.seasons?.length) {
+      return null;
+    }
+    return detail.seasons.find((entry) => entry.seasonNumber === 1)?.seasonNumber ?? detail.seasons[0].seasonNumber;
+  })();
+  const shouldWaitForLibraryStatus =
+    loggedIn && isTv && !isSpecialsPage && !hasExplicitSeasonParam && libraryQuery.isLoading;
+  const shouldLoadContinuationSeason =
+    loggedIn && isTv && !isSpecialsPage && !hasExplicitSeasonParam && showStatus === 'watching';
+  const nextEpisodeQuery = useNextAiredEpisode(
+    mediaType as MediaType,
+    tmdbId as number,
+    shouldLoadContinuationSeason,
+    mediaVariant,
+  );
+  const continuationSelectedSeason = (() => {
+    if (!detail?.seasons?.length) {
+      return null;
+    }
+    const candidateSeason =
+      nextEpisodeQuery.data?.nextEpisode?.seasonNumber ??
+      nextEpisodeQuery.data?.lastWatched?.seasonNumber ??
+      null;
+    if (candidateSeason === null) {
+      return null;
+    }
+    return detail.seasons.some((season) => season.seasonNumber === candidateSeason)
+      ? candidateSeason
+      : null;
+  })();
+
+  useEffect(() => {
+    if (!shouldLoadContinuationSeason || !seasonSelectionKey) {
+      return;
+    }
+    if (manualSeasonSelection?.key === seasonSelectionKey || autoSeasonSelection?.key === seasonSelectionKey) {
+      return;
+    }
+    if (nextEpisodeQuery.isLoading) {
+      return;
+    }
+    const seasonNumber = continuationSelectedSeason ?? fallbackSelectedSeason;
+    if (seasonNumber === null) {
+      return;
+    }
+    setAutoSeasonSelection({ key: seasonSelectionKey, seasonNumber });
+  }, [
+    autoSeasonSelection?.key,
+    continuationSelectedSeason,
+    fallbackSelectedSeason,
+    manualSeasonSelection?.key,
+    nextEpisodeQuery.isLoading,
+    seasonSelectionKey,
+    shouldLoadContinuationSeason,
+  ]);
+
+  const shouldWaitForContinuationSeason =
+    shouldLoadContinuationSeason &&
+    seasonSelectionKey !== null &&
+    manualSeasonSelection?.key !== seasonSelectionKey &&
+    autoSeasonSelection?.key !== seasonSelectionKey &&
+    nextEpisodeQuery.data === undefined &&
+    !nextEpisodeQuery.isError;
   const selectedSeason =
     seasonSelectionKey && manualSeasonSelection?.key === seasonSelectionKey
       ? manualSeasonSelection.seasonNumber
-      : defaultSelectedSeason;
+      : explicitSelectedSeason !== null
+        ? explicitSelectedSeason
+        : seasonSelectionKey && autoSeasonSelection?.key === seasonSelectionKey
+          ? autoSeasonSelection.seasonNumber
+          : shouldWaitForLibraryStatus || shouldWaitForContinuationSeason
+            ? null
+            : fallbackSelectedSeason;
 
   const episodesQuery = useSeasonEpisodes(mediaType, tmdbId, selectedSeason);
-  const libraryQuery = useLibraryItem(mediaType, tmdbId, mediaVariant);
-  const libraryItem = libraryQuery.data;
   const upsertLibrary = useUpsertLibraryItem(mediaType as MediaType, tmdbId as number, mediaVariant);
   const favoriteMutation = useToggleFavorite(mediaType as MediaType, tmdbId as number, mediaVariant);
   const clearLibraryMutation = useRemoveLibraryItem(mediaType as MediaType, tmdbId as number, mediaVariant);
@@ -274,7 +349,6 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
     );
   }
 
-  const isTv = mediaType === 'tv';
   const canonicalPath = buildMediaHrefFromTmdb(mediaType, tmdbId, detail.parentTitle ?? detail.title, mediaVariant);
   const selectedSeasonDetail =
     isTv && selectedSeason !== null
@@ -327,7 +401,6 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
   const seasonDateIsCompleted = Boolean(seasonEntry?.isCompleted || seasonEntry?.status === 'completed');
   const activeSeasonRewatch = rewatchQuery.data?.status === 'active';
   const rewatchSeasonCount = rewatchQuery.data?.seasonRewatches ?? seasonRewatches;
-  const showStatus = libraryItem?.status ?? '';
   const showScore = libraryItem?.score ?? 0;
   const showStartedAt = libraryItem?.startedAt ?? seasonOneEntryQuery.data?.startedAt;
   const showStartedDateEditable = Boolean(showStatus) && showStatus !== 'planning';
@@ -1263,7 +1336,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
                 )}
 
                 <div className="card" style={{ overflow: 'hidden' }}>
-                  {episodesQuery.isLoading && (
+                  {(episodesQuery.isLoading || selectedSeason === null) && (
                     <div style={{ padding: 18, color: 'var(--text-dim)' }}>Loading season episodes…</div>
                   )}
 

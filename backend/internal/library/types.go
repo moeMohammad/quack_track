@@ -96,6 +96,7 @@ type SeasonEntryResponse struct {
 
 type NextEpisodeInfoResponse struct {
 	CanAdvance  bool             `json:"canAdvance"`
+	NextEpisode *EpisodePosition `json:"nextEpisode"`
 	LastWatched *EpisodePosition `json:"lastWatched"`
 }
 

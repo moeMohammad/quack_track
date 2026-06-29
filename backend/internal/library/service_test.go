@@ -1228,6 +1228,48 @@ func TestPeekNextEpisodeFindsNextAiredEpisodeAndLastWatched(t *testing.T) {
 	if !response.CanAdvance {
 		t.Fatalf("CanAdvance = false, want true")
 	}
+	if response.NextEpisode == nil || response.NextEpisode.SeasonNumber != 1 || response.NextEpisode.EpisodeNumber != 2 {
+		t.Fatalf("NextEpisode = %#v, want S1E2", response.NextEpisode)
+	}
+	if response.LastWatched == nil || response.LastWatched.SeasonNumber != 1 || response.LastWatched.EpisodeNumber != 1 {
+		t.Fatalf("LastWatched = %#v, want S1E1", response.LastWatched)
+	}
+}
+
+func TestPeekNextEpisodeReturnsContinuationSeason(t *testing.T) {
+	service := NewService(NewMemoryStore(), &fakeCatalog{
+		details: map[string]catalog.MediaDetail{
+			"tv:202": {
+				ID:        202,
+				MediaType: "tv",
+				Title:     "Northwind",
+				Seasons: []catalog.MediaSeason{
+					{SeasonNumber: 1, Name: "Season 1"},
+					{SeasonNumber: 2, Name: "Season 2"},
+				},
+			},
+		},
+		episodes: map[string][]catalog.SeasonEpisode{
+			"tv:202:1": {
+				{EpisodeNumber: 1, Title: "Pilot", AirDate: pointer("2026-04-01")},
+			},
+			"tv:202:2": {
+				{EpisodeNumber: 1, Title: "Return", AirDate: pointer("2026-04-08")},
+			},
+		},
+	})
+	if _, err := service.SetEpisodeWatched(context.Background(), "user-id", "tv", 202, 1, 1, "main", EpisodeProgressRequest{Watched: true}); err != nil {
+		t.Fatalf("SetEpisodeWatched returned error: %v", err)
+	}
+
+	response, err := service.PeekNextEpisode(context.Background(), "user-id", "tv", 202, "main")
+	if err != nil {
+		t.Fatalf("PeekNextEpisode returned error: %v", err)
+	}
+
+	if response.NextEpisode == nil || response.NextEpisode.SeasonNumber != 2 || response.NextEpisode.EpisodeNumber != 1 {
+		t.Fatalf("NextEpisode = %#v, want S2E1", response.NextEpisode)
+	}
 	if response.LastWatched == nil || response.LastWatched.SeasonNumber != 1 || response.LastWatched.EpisodeNumber != 1 {
 		t.Fatalf("LastWatched = %#v, want S1E1", response.LastWatched)
 	}

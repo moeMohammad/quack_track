@@ -1227,7 +1227,11 @@ func (s *Service) PeekNextEpisode(ctx context.Context, userID string, mediaType 
 	if lastOK {
 		lastWatched = &EpisodePosition{SeasonNumber: last.SeasonNumber, EpisodeNumber: last.EpisodeNumber}
 	}
-	return NextEpisodeInfoResponse{CanAdvance: ok && next != nil, LastWatched: lastWatched}, nil
+	var nextEpisode *EpisodePosition
+	if ok && next != nil {
+		nextEpisode = next
+	}
+	return NextEpisodeInfoResponse{CanAdvance: nextEpisode != nil, NextEpisode: nextEpisode, LastWatched: lastWatched}, nil
 }
 
 func (s *Service) MarkNextEpisode(ctx context.Context, userID string, mediaType string, tmdbID int64, variant string) (EpisodeProgressEntry, bool, error) {
