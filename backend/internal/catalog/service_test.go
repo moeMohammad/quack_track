@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strconv"
+	"sync"
 	"testing"
 )
 
@@ -604,6 +605,7 @@ func TestSpecialsSeasonEpisodesAndPersonDetailAreMapped(t *testing.T) {
 
 type stubGateway struct {
 	search           json.RawMessage
+	searchByQuery    map[string]json.RawMessage
 	trending         json.RawMessage
 	discover         json.RawMessage
 	movieGenres      json.RawMessage
@@ -612,9 +614,21 @@ type stubGateway struct {
 	collectionDetail json.RawMessage
 	season           json.RawMessage
 	person           json.RawMessage
+
+	mu            sync.Mutex
+	searchQueries []string
 }
 
-func (s *stubGateway) SearchMulti(_ context.Context, _ string, _ int) (json.RawMessage, error) {
+func (s *stubGateway) SearchMulti(_ context.Context, query string, _ int) (json.RawMessage, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.searchQueries = append(s.searchQueries, query)
+	if s.searchByQuery != nil {
+		if payload, ok := s.searchByQuery[query]; ok {
+			return payload, nil
+		}
+		return json.RawMessage(`{"page":1,"total_pages":0,"total_results":0,"results":[]}`), nil
+	}
 	return s.search, nil
 }
 

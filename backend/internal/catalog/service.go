@@ -52,42 +52,39 @@ func NewService(gateway Gateway, options ...Option) *Service {
 	return service
 }
 
+// SearchMulti searches TMDB with the literal query plus rule-based variants
+// (abbreviation expansion, space collapsing) and re-ranks the merged first
+// page by title similarity so near-miss queries still surface the right
+// result. Later pages pass through the literal query untouched.
 func (s *Service) SearchMulti(ctx context.Context, query string, page int) (PagedResponse[SearchResult], error) {
-	payload, err := s.gateway.SearchMulti(ctx, query, page)
+	variants := searchQueryVariants(query)
+	primary, extra, err := s.fetchSearchPages(ctx, variants, page)
 	if err != nil {
 		return PagedResponse[SearchResult]{}, err
 	}
-	var root tmdbPage[tmdbSearchItem]
-	if err := json.Unmarshal(payload, &root); err != nil {
-		return PagedResponse[SearchResult]{}, err
+	if page > 1 {
+		return pageOf(primary.Page, primary.TotalResults, primary.TotalPages, mapSearchItems(primary.Results)), nil
 	}
 
-	results := make([]SearchResult, 0, len(root.Results))
-	for _, item := range root.Results {
-		switch item.MediaType {
-		case "person":
-			results = append(results, SearchResult{
-				ResultType:         "person",
-				ID:                 item.ID,
-				Title:              item.Name,
-				ProfilePath:        stringPointer(item.ProfilePath),
-				KnownForDepartment: stringPointer(item.KnownForDepartment),
-			})
-		case "movie", "tv":
-			results = append(results, SearchResult{
-				ResultType:        "media",
-				ID:                item.ID,
-				MediaType:         stringPointer(item.MediaType),
-				Title:             mediaTitle(item),
-				ReleaseYear:       releaseYear(item),
-				PosterPath:        stringPointer(item.PosterPath),
-				Rating10:          item.VoteAverage,
-				CommunityScore100: communityScore100(item.VoteAverage),
-				VoteCount:         item.VoteCount,
-			})
-		}
+	queryForms := searchQueryForms(variants)
+	ranked := rankSearchItems(mergeSearchItems(primary.Results, extra, queryForms), queryForms)
+	if len(ranked) > searchPageSize {
+		ranked = ranked[:searchPageSize]
 	}
-	return pageOf(root.Page, root.TotalResults, root.TotalPages, results), nil
+
+	pageNumber := primary.Page
+	if pageNumber == 0 {
+		pageNumber = 1
+	}
+	totalElements := primary.TotalResults
+	if int64(len(ranked)) > totalElements {
+		totalElements = int64(len(ranked))
+	}
+	totalPages := primary.TotalPages
+	if totalPages < 1 && len(ranked) > 0 {
+		totalPages = 1
+	}
+	return pageOf(pageNumber, totalElements, totalPages, mapSearchItems(ranked)), nil
 }
 
 func (s *Service) Trending(ctx context.Context, mediaType string, window string, page int) (PagedResponse[MediaSummary], error) {
@@ -368,6 +365,7 @@ type tmdbSearchItem struct {
 	ProfilePath        string   `json:"profile_path"`
 	VoteAverage        *float64 `json:"vote_average"`
 	VoteCount          *int     `json:"vote_count"`
+	Popularity         *float64 `json:"popularity"`
 	KnownForDepartment string   `json:"known_for_department"`
 }
 
