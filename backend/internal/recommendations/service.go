@@ -185,13 +185,24 @@ func (s *Service) generate(ctx context.Context, userID string, rejected map[stri
 	if err != nil {
 		return nil, err
 	}
+	impressionWindow := now.AddDate(0, 0, -impressionFatigueWindowDays)
+	impressionCounts := map[string]int{}
+	engagedKeys := map[string]bool{}
 	for _, event := range events {
+		key := mediaKey(event.MediaType, event.TMDBID)
 		if negativeEventTypes[event.EventType] {
-			excluded[mediaKey(event.MediaType, event.TMDBID)] = true
+			excluded[key] = true
 			continue
 		}
-		if isPositiveEventType(event.EventType) && !mediaKeyIn(likedKeys, event.MediaType, event.TMDBID) {
-			likedKeys = append(likedKeys, MediaKey{MediaType: event.MediaType, TMDBID: event.TMDBID})
+		if event.EventType == "impression" && !event.CreatedAt.Before(impressionWindow) {
+			impressionCounts[key]++
+			continue
+		}
+		if isPositiveEventType(event.EventType) {
+			engagedKeys[key] = true
+			if !mediaKeyIn(likedKeys, event.MediaType, event.TMDBID) {
+				likedKeys = append(likedKeys, MediaKey{MediaType: event.MediaType, TMDBID: event.TMDBID})
+			}
 		}
 	}
 	profile := tasteProfile{
@@ -200,6 +211,8 @@ func (s *Service) generate(ctx context.Context, userID string, rejected map[stri
 		negativeKeys:     excluded,
 		likedKeys:        likedKeys,
 		maxWeight:        maxWeight(weights),
+		impressionCounts: impressionCounts,
+		engagedKeys:      engagedKeys,
 	}
 	candidates, err := s.store.LoadRecommendationCatalogCandidates(ctx, 80)
 	if err != nil {
@@ -352,6 +365,8 @@ type tasteProfile struct {
 	negativeKeys     map[string]bool
 	likedKeys        []MediaKey
 	maxWeight        float64
+	impressionCounts map[string]int
+	engagedKeys      map[string]bool
 }
 
 type hybridCandidate struct {
@@ -591,7 +606,27 @@ func hybridScore(candidate hybridCandidate, profile tasteProfile, globalMean flo
 	freshness := clamp01(candidate.freshnessScore)
 	exploration := clamp01(candidate.explorationScore)
 	base := 100.0 * (0.38*taste + 0.27*collaborative + 0.17*quality + 0.10*social + 0.05*freshness + 0.03*exploration)
-	return base - lowConfidencePenalty(candidate.item.VoteCount)
+	return base - lowConfidencePenalty(candidate.item.VoteCount) - impressionFatiguePenalty(profile, mediaKey(candidate.item.MediaType, candidate.item.TMDBID))
+}
+
+const (
+	impressionFatigueWindowDays    = 30
+	impressionFatigueFreeCount     = 2
+	impressionFatiguePerImpression = 1.5
+	impressionFatigueMaxPenalty    = 6.0
+)
+
+// impressionFatiguePenalty demotes items the user has repeatedly seen in
+// recommendations without ever opening, adding, or favoriting them.
+func impressionFatiguePenalty(profile tasteProfile, key string) float64 {
+	if profile.engagedKeys[key] {
+		return 0
+	}
+	count := profile.impressionCounts[key]
+	if count <= impressionFatigueFreeCount {
+		return 0
+	}
+	return math.Min(impressionFatigueMaxPenalty, impressionFatiguePerImpression*float64(count-impressionFatigueFreeCount))
 }
 
 func isExcludedHybrid(candidate hybridCandidate, profile tasteProfile) bool {

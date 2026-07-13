@@ -376,6 +376,80 @@ func TestHybridGenerationUsesProviderFallbackWhenLocalPoolIsSmall(t *testing.T) 
 	}
 }
 
+func setupImpressionFatigueStore(t *testing.T, impressionAge time.Duration) *MemoryStore {
+	t.Helper()
+	now := time.Date(2026, 5, 2, 12, 0, 0, 0, time.UTC)
+	store := NewMemoryStore()
+	store.SetNow(now)
+	score := 9.0
+	strongRating := 8.2
+	weakerRating := 7.2
+	votes := 600
+	store.SaveTasteItem(TasteItem{Genres: []string{"Drama"}, Status: "completed", Score: &score, Favorite: true})
+	store.SaveCatalogCandidate(CandidateItem{MediaType: "movie", TMDBID: 301, Title: "Fatigued Drama", GenreNames: []string{"Drama"}, Rating10: &strongRating, VoteCount: &votes})
+	store.SaveCatalogCandidate(CandidateItem{MediaType: "movie", TMDBID: 302, Title: "Fresh Drama", GenreNames: []string{"Drama"}, Rating10: &weakerRating, VoteCount: &votes})
+	for i := 0; i < 5; i++ {
+		store.SaveRecentEvent(RecommendationEventSignal{
+			EventType: "impression",
+			MediaType: "movie",
+			TMDBID:    301,
+			CreatedAt: now.Add(-impressionAge - time.Duration(i)*time.Hour),
+		})
+	}
+	return store
+}
+
+func TestRepeatedUnengagedImpressionsDemoteAnItem(t *testing.T) {
+	store := setupImpressionFatigueStore(t, 24*time.Hour)
+	service := NewService(store)
+
+	response, err := service.Browse(context.Background(), "user-id")
+	if err != nil {
+		t.Fatalf("Browse returned error: %v", err)
+	}
+
+	titles := recommendationTitles(response.RecommendedForYou)
+	if len(titles) != 2 || titles[0] != "Fresh Drama" || titles[1] != "Fatigued Drama" {
+		t.Fatalf("personal = %#v, want higher-rated Fatigued Drama demoted below Fresh Drama", titles)
+	}
+}
+
+func TestEngagedItemIsNotPenalizedForImpressions(t *testing.T) {
+	store := setupImpressionFatigueStore(t, 24*time.Hour)
+	store.SaveRecentEvent(RecommendationEventSignal{
+		EventType: "open",
+		MediaType: "movie",
+		TMDBID:    301,
+		CreatedAt: store.Now().Add(-time.Hour),
+	})
+	service := NewService(store)
+
+	response, err := service.Browse(context.Background(), "user-id")
+	if err != nil {
+		t.Fatalf("Browse returned error: %v", err)
+	}
+
+	titles := recommendationTitles(response.RecommendedForYou)
+	if len(titles) == 0 || titles[0] != "Fatigued Drama" {
+		t.Fatalf("personal = %#v, want opened item to keep its higher rank", titles)
+	}
+}
+
+func TestOldImpressionsDoNotCauseFatiguePenalty(t *testing.T) {
+	store := setupImpressionFatigueStore(t, 40*24*time.Hour)
+	service := NewService(store)
+
+	response, err := service.Browse(context.Background(), "user-id")
+	if err != nil {
+		t.Fatalf("Browse returned error: %v", err)
+	}
+
+	titles := recommendationTitles(response.RecommendedForYou)
+	if len(titles) != 2 || titles[0] != "Fatigued Drama" {
+		t.Fatalf("personal = %#v, want no penalty for impressions outside the window", titles)
+	}
+}
+
 func TestRecordEventValidatesNormalizesAndIgnoresDuplicateImpressions(t *testing.T) {
 	store := NewMemoryStore()
 	service := NewService(store)
