@@ -45,6 +45,7 @@ type Store interface {
 	LoadRecommendationTasteItems(context.Context, string) ([]TasteItem, error)
 	LoadRecommendationViewerLibraryKeys(context.Context, string) ([]MediaKey, error)
 	LoadRecommendationCatalogCandidates(context.Context, int) ([]CandidateItem, error)
+	LoadRecommendationGenreCandidates(context.Context, []string, int) ([]CandidateItem, error)
 	LoadRecommendationCollaborativeCandidates(context.Context, []MediaKey, map[string]bool, int) ([]CollaborativeCandidate, error)
 	LoadRecommendationSocialCandidates(context.Context, string) ([]SocialCandidate, error)
 	RecommendationGlobalAverageRating(context.Context) (float64, error)
@@ -214,7 +215,7 @@ func (s *Service) generate(ctx context.Context, userID string, rejected map[stri
 		impressionCounts: impressionCounts,
 		engagedKeys:      engagedKeys,
 	}
-	candidates, err := s.store.LoadRecommendationCatalogCandidates(ctx, 80)
+	candidates, err := s.loadContentCandidates(ctx, weights)
 	if err != nil {
 		return nil, err
 	}
@@ -284,6 +285,23 @@ func (s *Service) generate(ctx context.Context, userID string, rejected map[stri
 	items = append(items, personal...)
 	items = append(items, social...)
 	return items, nil
+}
+
+const (
+	contentGenreLimit          = 5
+	contentCandidateFetchLimit = 320
+)
+
+// loadContentCandidates retrieves content-based candidates matched to the
+// user's strongest genres, so retrieval is personalized instead of everyone
+// scoring the same global most-voted list. Users without a taste profile
+// keep the popularity-ranked catalog list.
+func (s *Service) loadContentCandidates(ctx context.Context, weights map[string]float64) ([]CandidateItem, error) {
+	genres := topGenres(weights, contentGenreLimit)
+	if len(genres) == 0 {
+		return s.store.LoadRecommendationCatalogCandidates(ctx, 80)
+	}
+	return s.store.LoadRecommendationGenreCandidates(ctx, genres, contentCandidateFetchLimit)
 }
 
 func (s *Service) now() time.Time {

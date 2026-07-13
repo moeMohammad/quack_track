@@ -3306,6 +3306,46 @@ func (s *Store) LoadRecommendationCatalogCandidates(ctx context.Context, limit i
 	return candidates, rows.Err()
 }
 
+func (s *Store) LoadRecommendationGenreCandidates(ctx context.Context, genres []string, limit int) ([]recommendations.CandidateItem, error) {
+	if len(genres) == 0 || limit <= 0 {
+		return []recommendations.CandidateItem{}, nil
+	}
+	rows, err := s.pool.Query(ctx, `
+		select m.media_type::text as media_type,
+			m.tmdb_id,
+			m.title,
+			m.release_year,
+			m.poster_path,
+			m.backdrop_path,
+			coalesce(m.genres, array[]::text[]) as genre_names,
+			m.rating_10::float8,
+			case when m.rating_10 is null then null else round(m.rating_10 * 10)::integer end as community_score_100,
+			m.vote_count
+		from public.media m
+		where m.media_variant = 'main'::public.media_variant
+			and coalesce(m.is_adult, false) = false
+			and m.genres && $1::text[]
+		order by coalesce(m.vote_count, 0) desc,
+			coalesce(m.rating_10, 0) desc,
+			m.updated_at desc,
+			m.id desc
+		limit $2
+	`, genres, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	candidates := []recommendations.CandidateItem{}
+	for rows.Next() {
+		candidate, err := scanRecommendationCandidate(rows)
+		if err != nil {
+			return nil, err
+		}
+		candidates = append(candidates, candidate)
+	}
+	return candidates, rows.Err()
+}
+
 func (s *Store) LoadRecommendationCollaborativeCandidates(ctx context.Context, seedKeys []recommendations.MediaKey, excluded map[string]bool, limit int) ([]recommendations.CollaborativeCandidate, error) {
 	if len(seedKeys) == 0 || limit <= 0 {
 		return []recommendations.CollaborativeCandidate{}, nil
@@ -3419,6 +3459,9 @@ func (s *Store) LoadRecommendationSocialCandidates(ctx context.Context, userID s
 			)
 		group by m.id, m.media_type, m.tmdb_id, m.title, m.release_year, m.poster_path,
 			m.backdrop_path, m.genres, m.rating_10, m.vote_count
+		order by count(distinct le.user_id) desc,
+			max(le.last_interacted_at) desc,
+			m.id desc
 		limit 100
 	`, userID)
 	if err != nil {

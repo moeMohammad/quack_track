@@ -153,6 +153,33 @@ func (s *MemoryStore) LoadRecommendationCatalogCandidates(_ context.Context, lim
 	return candidates, nil
 }
 
+func (s *MemoryStore) LoadRecommendationGenreCandidates(_ context.Context, genres []string, limit int) ([]CandidateItem, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	candidates := []CandidateItem{}
+	for _, candidate := range s.catalogCandidates {
+		if !genresOverlap(candidate.GenreNames, genres) {
+			continue
+		}
+		candidates = append(candidates, candidate)
+		if limit > 0 && len(candidates) >= limit {
+			break
+		}
+	}
+	return candidates, nil
+}
+
+func genresOverlap(left []string, right []string) bool {
+	for _, a := range left {
+		for _, b := range right {
+			if a == b {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (s *MemoryStore) LoadRecommendationCollaborativeCandidates(_ context.Context, _ []MediaKey, excluded map[string]bool, limit int) ([]CollaborativeCandidate, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
