@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestTMDBClientBuildsSearchRequestWithBearerTokenAndBaseParams(t *testing.T) {
@@ -88,6 +89,41 @@ func TestTMDBClientBuildsDiscoverAndDetailPaths(t *testing.T) {
 		if !strings.Contains(joined, fragment) {
 			t.Fatalf("seen URLs:\n%s\nmissing %s", joined, fragment)
 		}
+	}
+}
+
+func TestTMDBClientGuardsRatingAndReleaseDateSorts(t *testing.T) {
+	var seen []*http.Request
+	httpClient := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		seen = append(seen, r)
+		return jsonResponse(`{}`), nil
+	})}
+	client := NewTMDBClient(TMDBClientConfig{
+		BaseURL:         "https://tmdb.test",
+		ReadAccessToken: "read-token",
+	}, httpClient)
+	today := time.Now().UTC().Format("2006-01-02")
+
+	_, _ = client.Discover(context.Background(), "movie", "vote_average.desc", nil, nil, 1)
+	_, _ = client.Discover(context.Background(), "tv", "vote_average.desc", nil, nil, 1)
+	_, _ = client.Discover(context.Background(), "movie", "primary_release_date.desc", nil, nil, 1)
+	_, _ = client.Discover(context.Background(), "movie", "popularity.desc", nil, nil, 1)
+
+	topRatedMovie := seen[0].URL.Query()
+	if topRatedMovie.Get("vote_count.gte") != "200" || topRatedMovie.Get("primary_release_date.lte") != today {
+		t.Fatalf("top-rated movie params = %v, want vote floor and release date bound", topRatedMovie)
+	}
+	topRatedTV := seen[1].URL.Query()
+	if topRatedTV.Get("vote_count.gte") != "200" || topRatedTV.Get("first_air_date.lte") != today {
+		t.Fatalf("top-rated tv params = %v, want vote floor and air date bound", topRatedTV)
+	}
+	recentMovie := seen[2].URL.Query()
+	if recentMovie.Get("primary_release_date.lte") != today || recentMovie.Get("vote_count.gte") != "" {
+		t.Fatalf("recent movie params = %v, want release date bound without vote floor", recentMovie)
+	}
+	popular := seen[3].URL.Query()
+	if popular.Get("vote_count.gte") != "" || popular.Get("primary_release_date.lte") != "" {
+		t.Fatalf("popularity params = %v, want no rating guards", popular)
 	}
 }
 

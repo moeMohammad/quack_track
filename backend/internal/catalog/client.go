@@ -53,12 +53,29 @@ func (c *TMDBClient) Trending(ctx context.Context, mediaType string, window stri
 	return c.get(ctx, "/trending/"+mediaType+"/"+window, c.baseParams(page))
 }
 
+// topRatedMinVoteCount keeps rating sorts meaningful: without a floor, TMDB
+// ranks a single 10/10 vote above a million-vote 9, so obscure and unreleased
+// titles dominate. Matches the threshold TMDB uses for its own Top Rated chart.
+const topRatedMinVoteCount = 200
+
 func (c *TMDBClient) Discover(ctx context.Context, mediaType string, sort string, genre *int, year *int, page int) (json.RawMessage, error) {
 	values := c.baseParams(page)
 	if sort == "" {
 		sort = "popularity.desc"
 	}
 	values.Set("sort_by", sort)
+	releaseDateKey := "first_air_date"
+	if mediaType == "movie" {
+		releaseDateKey = "primary_release_date"
+	}
+	today := time.Now().UTC().Format("2006-01-02")
+	switch {
+	case strings.HasPrefix(sort, "vote_average."):
+		values.Set("vote_count.gte", strconv.Itoa(topRatedMinVoteCount))
+		values.Set(releaseDateKey+".lte", today)
+	case sort == "primary_release_date.desc" || sort == "first_air_date.desc":
+		values.Set(releaseDateKey+".lte", today)
+	}
 	if genre != nil {
 		values.Set("with_genres", strconv.Itoa(*genre))
 	}
