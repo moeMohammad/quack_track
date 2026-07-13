@@ -311,15 +311,15 @@ func TestHybridDiversityKeepsTopTenFromSingleGenreDominating(t *testing.T) {
 	score := 9.0
 	votes := 2000
 	store.SaveTasteItem(TasteItem{Genres: []string{"Drama"}, Status: "completed", Score: &score, Favorite: true})
-	store.SaveTasteItem(TasteItem{Genres: []string{"Mystery"}, Status: "completed", Score: &score})
 	rating := 9.0
 	for i := int64(1); i <= 8; i++ {
 		store.SaveCatalogCandidate(CandidateItem{MediaType: "movie", TMDBID: 400 + i, Title: "Drama " + strconv.FormatInt(i, 10), GenreNames: []string{"Drama"}, Rating10: &rating, VoteCount: &votes})
 	}
-	altGenres := []string{"Mystery", "Comedy", "Action", "Sci-Fi", "Fantasy", "Thriller", "History"}
+	altGenres := []string{"Mystery", "Comedy", "Action", "Fantasy"}
 	for i, genre := range altGenres {
 		store.SaveTasteItem(TasteItem{Genres: []string{genre}, Status: "completed", Score: &score})
-		store.SaveCatalogCandidate(CandidateItem{MediaType: "tv", TMDBID: int64(501 + i), Title: genre + " 1", GenreNames: []string{genre}, Rating10: &rating, VoteCount: &votes})
+		store.SaveCatalogCandidate(CandidateItem{MediaType: "tv", TMDBID: int64(501 + i*2), Title: genre + " 1", GenreNames: []string{genre}, Rating10: &rating, VoteCount: &votes})
+		store.SaveCatalogCandidate(CandidateItem{MediaType: "tv", TMDBID: int64(502 + i*2), Title: genre + " 2", GenreNames: []string{genre}, Rating10: &rating, VoteCount: &votes})
 	}
 	service := NewService(store)
 
@@ -339,6 +339,30 @@ func TestHybridDiversityKeepsTopTenFromSingleGenreDominating(t *testing.T) {
 	}
 	if !contains(recommendationTitles(response.RecommendedForYou), "Mystery 1") {
 		t.Fatalf("personal = %#v, want other genres admitted by diversity reranker", response.RecommendedForYou)
+	}
+}
+
+func TestContentRetrievalOnlyConsidersTopGenreCandidates(t *testing.T) {
+	now := time.Date(2026, 5, 2, 12, 0, 0, 0, time.UTC)
+	store := NewMemoryStore()
+	store.SetNow(now)
+	score := 9.0
+	rating := 8.5
+	hugeVotes := 50000
+	votes := 600
+	store.SaveTasteItem(TasteItem{Genres: []string{"Drama"}, Status: "completed", Score: &score, Favorite: true})
+	store.SaveCatalogCandidate(CandidateItem{MediaType: "movie", TMDBID: 901, Title: "Blockbuster Action", GenreNames: []string{"Action"}, Rating10: &rating, VoteCount: &hugeVotes})
+	store.SaveCatalogCandidate(CandidateItem{MediaType: "movie", TMDBID: 902, Title: "Niche Drama", GenreNames: []string{"Drama"}, Rating10: &rating, VoteCount: &votes})
+	service := NewService(store)
+
+	response, err := service.Browse(context.Background(), "user-id")
+	if err != nil {
+		t.Fatalf("Browse returned error: %v", err)
+	}
+
+	titles := recommendationTitles(response.RecommendedForYou)
+	if contains(titles, "Blockbuster Action") || !contains(titles, "Niche Drama") {
+		t.Fatalf("personal = %#v, want only candidates matching the user's top genres", titles)
 	}
 }
 
