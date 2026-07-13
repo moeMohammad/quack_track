@@ -73,6 +73,35 @@ func TestCatalogCandidateProviderReturnsEmptyWhenGenreIsUnknown(t *testing.T) {
 	}
 }
 
+func TestCatalogCandidateProviderDiscoversPopularWithoutGenre(t *testing.T) {
+	rating := 7.8
+	votes := 4200
+	catalogService := &fakeRecommendationCatalog{
+		genreIDs: map[string]int{},
+		results: map[string]catalog.PagedResponse[catalog.MediaSummary]{
+			"tv:0": {
+				Content: []catalog.MediaSummary{
+					{ID: 801, MediaType: "tv", Title: "Trending Show", GenreNames: []string{"Drama"}, Rating10: &rating, VoteCount: &votes},
+					{ID: 0, MediaType: "tv", Title: "Broken Row"},
+				},
+			},
+		},
+	}
+	provider := NewCatalogCandidateProvider(catalogService)
+
+	items, err := provider.DiscoverPopular(context.Background(), "tv")
+	if err != nil {
+		t.Fatalf("DiscoverPopular returned error: %v", err)
+	}
+
+	if len(items) != 1 || items[0].TMDBID != 801 || items[0].Title != "Trending Show" {
+		t.Fatalf("items = %#v, want single mapped popular candidate", items)
+	}
+	if catalogService.discoverCalls[0] != "tv:0" {
+		t.Fatalf("discover calls = %#v, want tv:0 (nil genre)", catalogService.discoverCalls)
+	}
+}
+
 type fakeRecommendationCatalog struct {
 	genreIDs      map[string]int
 	results       map[string]catalog.PagedResponse[catalog.MediaSummary]

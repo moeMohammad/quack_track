@@ -57,6 +57,7 @@ type Store interface {
 
 type CandidateProvider interface {
 	Discover(context.Context, string, string) ([]CandidateItem, error)
+	DiscoverPopular(context.Context, string) ([]CandidateItem, error)
 }
 
 type Service struct {
@@ -166,9 +167,7 @@ func (s *Service) generate(ctx context.Context, userID string, rejected map[stri
 		return nil, err
 	}
 	weights := buildGenreWeights(tasteItems)
-	if !hasPositiveWeights(weights) {
-		return []CacheItem{}, nil
-	}
+	hasTaste := hasPositiveWeights(weights)
 	suppressedGenres := suppressedGenres(tasteItems)
 	libraryKeys, err := s.store.LoadRecommendationViewerLibraryKeys(ctx, userID)
 	if err != nil {
@@ -212,12 +211,18 @@ func (s *Service) generate(ctx context.Context, userID string, rejected map[stri
 	}
 	personalPool := map[string]hybridCandidate{}
 	for _, candidate := range candidates {
+		reason := "Popular with QuackTrack viewers"
+		reasonCode := "because_popular"
+		if hasTaste {
+			reason = "Because you like " + defaultString(strongestGenre(candidate.GenreNames, weights), "your taste")
+			reasonCode = "because_genre"
+		}
 		putBestHybrid(personalPool, hybridCandidate{
 			item:           candidate,
 			sourceTypes:    map[string]bool{"content": true},
 			freshnessScore: freshnessScore(candidate.ReleaseYear, now),
-			reason:         "Because you like " + defaultString(strongestGenre(candidate.GenreNames, weights), "your taste"),
-			reasonCode:     "because_genre",
+			reason:         reason,
+			reasonCode:     reasonCode,
 		}, profile)
 	}
 	collaborative, err := s.store.LoadRecommendationCollaborativeCandidates(ctx, likedKeys, excluded, 80)
@@ -407,7 +412,11 @@ func mediaKeyIn(keys []MediaKey, mediaType string, tmdbID int64) bool {
 }
 
 func (s *Service) addProviderFallbackCandidates(ctx context.Context, pool map[string]hybridCandidate, profile tasteProfile) error {
-	for _, genre := range topGenres(profile.weights, 3) {
+	genres := topGenres(profile.weights, 3)
+	if len(genres) == 0 {
+		return s.addProviderPopularCandidates(ctx, pool, profile)
+	}
+	for _, genre := range genres {
 		for _, mediaType := range fallbackMediaTypes {
 			candidates, err := s.provider.Discover(ctx, mediaType, genre)
 			if err != nil {
@@ -432,6 +441,25 @@ func (s *Service) addProviderFallbackCandidates(ctx context.Context, pool map[st
 					reasonCode:       reasonCode,
 				}, profile)
 			}
+		}
+	}
+	return nil
+}
+
+func (s *Service) addProviderPopularCandidates(ctx context.Context, pool map[string]hybridCandidate, profile tasteProfile) error {
+	for _, mediaType := range fallbackMediaTypes {
+		candidates, err := s.provider.DiscoverPopular(ctx, mediaType)
+		if err != nil {
+			return err
+		}
+		for _, candidate := range candidates {
+			putBestHybrid(pool, hybridCandidate{
+				item:           candidate,
+				sourceTypes:    map[string]bool{"tmdb": true},
+				freshnessScore: freshnessScore(candidate.ReleaseYear, s.now()),
+				reason:         "Popular right now",
+				reasonCode:     "because_popular",
+			}, profile)
 		}
 	}
 	return nil

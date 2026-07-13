@@ -68,7 +68,7 @@ func TestFreshCacheIsReturnedAndRejectedItemsAreFiltered(t *testing.T) {
 	}
 }
 
-func TestStaleCacheWithNoTasteReturnsEmptySections(t *testing.T) {
+func TestStaleCacheWithNoTasteAndNoCandidatesReturnsEmptySections(t *testing.T) {
 	now := time.Date(2026, 5, 2, 12, 0, 0, 0, time.UTC)
 	store := NewMemoryStore()
 	store.SetNow(now)
@@ -91,6 +91,92 @@ func TestStaleCacheWithNoTasteReturnsEmptySections(t *testing.T) {
 	}
 	if !store.replaced {
 		t.Fatalf("stale cache should be replaced with current empty cache")
+	}
+}
+
+func TestColdStartGeneratesPopularRecommendations(t *testing.T) {
+	now := time.Date(2026, 5, 2, 12, 0, 0, 0, time.UTC)
+	store := NewMemoryStore()
+	store.SetNow(now)
+	rating := 8.4
+	votes := 3000
+	store.SaveCatalogCandidate(CandidateItem{MediaType: "movie", TMDBID: 501, Title: "Big Hit", GenreNames: []string{"Action"}, Rating10: &rating, VoteCount: &votes})
+	store.SaveCatalogCandidate(CandidateItem{MediaType: "tv", TMDBID: 502, Title: "Big Show", GenreNames: []string{"Drama"}, Rating10: &rating, VoteCount: &votes})
+	service := NewService(store)
+
+	response, err := service.Browse(context.Background(), "user-id")
+	if err != nil {
+		t.Fatalf("Browse returned error: %v", err)
+	}
+
+	if len(response.RecommendedForYou) != 2 {
+		t.Fatalf("personal = %#v, want popular fallback for cold-start user", response.RecommendedForYou)
+	}
+	first := response.RecommendedForYou[0]
+	if first.Reason != "Popular with QuackTrack viewers" || first.ReasonCode == nil || *first.ReasonCode != "because_popular" {
+		t.Fatalf("first = %#v, want popular reason", first)
+	}
+}
+
+func TestColdStartUsesProviderPopularDiscoveryWhenLocalPoolIsSmall(t *testing.T) {
+	now := time.Date(2026, 5, 2, 12, 0, 0, 0, time.UTC)
+	store := NewMemoryStore()
+	store.SetNow(now)
+	rating := 7.9
+	votes := 900
+	provider := &fakeCandidateProvider{
+		items: map[string][]CandidateItem{
+			"movie:popular": {
+				{MediaType: "movie", TMDBID: 601, Title: "Trending Movie", GenreNames: []string{"Action"}, Rating10: &rating, VoteCount: &votes},
+			},
+			"tv:popular": {
+				{MediaType: "tv", TMDBID: 602, Title: "Trending Show", GenreNames: []string{"Drama"}, Rating10: &rating, VoteCount: &votes},
+			},
+		},
+	}
+	service := NewService(store, provider)
+
+	response, err := service.Browse(context.Background(), "user-id")
+	if err != nil {
+		t.Fatalf("Browse returned error: %v", err)
+	}
+
+	titles := recommendationTitles(response.RecommendedForYou)
+	if !contains(titles, "Trending Movie") || !contains(titles, "Trending Show") {
+		t.Fatalf("personal = %#v, want provider popular items", titles)
+	}
+	first := response.RecommendedForYou[0]
+	if first.Reason != "Popular right now" || first.ReasonCode == nil || *first.ReasonCode != "because_popular" || !contains(first.SourceTypes, "tmdb") {
+		t.Fatalf("first = %#v, want tmdb popular metadata", first)
+	}
+	if !contains(provider.calls, "movie:popular") || !contains(provider.calls, "tv:popular") {
+		t.Fatalf("provider calls = %#v, want popular discovery for both media types", provider.calls)
+	}
+}
+
+func TestColdStartStillGeneratesFollowedWatchedRecommendations(t *testing.T) {
+	now := time.Date(2026, 5, 2, 12, 0, 0, 0, time.UTC)
+	store := NewMemoryStore()
+	store.SetNow(now)
+	rating := 8.4
+	votes := 1200
+	average := 8.0
+	lastInteracted := now.AddDate(0, 0, -3)
+	store.SaveSocialCandidate(SocialCandidate{
+		Item:             CandidateItem{MediaType: "tv", TMDBID: 202, Title: "Friend Mystery", GenreNames: []string{"Mystery"}, Rating10: &rating, VoteCount: &votes},
+		Sources:          []SocialSource{{UserID: "friend-id", Username: "Goose Fan"}},
+		AverageScore:     &average,
+		LastInteractedAt: &lastInteracted,
+	})
+	service := NewService(store)
+
+	response, err := service.Browse(context.Background(), "user-id")
+	if err != nil {
+		t.Fatalf("Browse returned error: %v", err)
+	}
+
+	if len(response.PeopleYouFollowWatched) != 1 || response.PeopleYouFollowWatched[0].Title != "Friend Mystery" || response.PeopleYouFollowWatched[0].Reason != "Watched by Goose Fan" {
+		t.Fatalf("social = %#v, want followed watched section despite empty library", response.PeopleYouFollowWatched)
 	}
 }
 
@@ -391,6 +477,12 @@ type fakeCandidateProvider struct {
 
 func (f *fakeCandidateProvider) Discover(_ context.Context, mediaType string, genreName string) ([]CandidateItem, error) {
 	key := mediaType + ":" + genreName
+	f.calls = append(f.calls, key)
+	return f.items[key], nil
+}
+
+func (f *fakeCandidateProvider) DiscoverPopular(_ context.Context, mediaType string) ([]CandidateItem, error) {
+	key := mediaType + ":popular"
 	f.calls = append(f.calls, key)
 	return f.items[key], nil
 }

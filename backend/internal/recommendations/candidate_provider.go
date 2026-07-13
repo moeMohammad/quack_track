@@ -31,6 +31,18 @@ func (p *CatalogCandidateProvider) Discover(ctx context.Context, mediaType strin
 	if err != nil {
 		return nil, err
 	}
+	return mapCandidateItems(mediaType, page), nil
+}
+
+func (p *CatalogCandidateProvider) DiscoverPopular(ctx context.Context, mediaType string) ([]CandidateItem, error) {
+	page, err := p.catalog.Discover(ctx, mediaType, "popularity.desc", nil, nil, 1)
+	if err != nil {
+		return nil, err
+	}
+	return mapCandidateItems(mediaType, page), nil
+}
+
+func mapCandidateItems(mediaType string, page catalog.PagedResponse[catalog.MediaSummary]) []CandidateItem {
 	items := make([]CandidateItem, 0, len(page.Content))
 	for _, item := range page.Content {
 		itemMediaType := item.MediaType
@@ -53,5 +65,5 @@ func (p *CatalogCandidateProvider) Discover(ctx context.Context, mediaType strin
 			VoteCount:         item.VoteCount,
 		})
 	}
-	return items, nil
+	return items
 }
