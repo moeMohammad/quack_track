@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -31,6 +32,7 @@ type Store interface {
 	ListReportEntries(context.Context, string, string) ([]ReportEntry, error)
 	CountAuditLog(context.Context, *string, *string) (int64, error)
 	ListAuditLog(context.Context, *string, *string, int, int) ([]AuditLogEntry, error)
+	RefreshRecommendationItemNeighbors(context.Context) (int, error)
 }
 
 type EmailSender interface {
@@ -401,6 +403,25 @@ func (s *Service) ReportGroups(ctx context.Context, rawStatus string, rawTargetT
 		responses = append(responses, mapReportGroup(group, target, owner, entries))
 	}
 	return pageResponse(responses, safePage, safeSize, total), nil
+}
+
+func (s *Service) RefreshRecommendationNeighbors(ctx context.Context, actorID string, actorRole string) (RecommendationNeighborsRefreshResponse, error) {
+	if err := requireAdminRole(actorRole); err != nil {
+		return RecommendationNeighborsRefreshResponse{}, err
+	}
+	count, err := s.store.RefreshRecommendationItemNeighbors(ctx)
+	if err != nil {
+		return RecommendationNeighborsRefreshResponse{}, err
+	}
+	if err := s.recordAudit(ctx, actorID, actorRole, "refresh_recommendation_neighbors", "system", "recommendation_item_neighbors", "Manual recommendation neighbors refresh", map[string]string{
+		"neighborCount": strconv.Itoa(count),
+	}); err != nil {
+		return RecommendationNeighborsRefreshResponse{}, err
+	}
+	return RecommendationNeighborsRefreshResponse{
+		NeighborCount: count,
+		RefreshedAt:   formatTime(s.now()),
+	}, nil
 }
 
 func (s *Service) AuditLog(ctx context.Context, actorRole string, rawActionType string, rawTargetType string, page int, size int) (PagedResponse[AuditLogResponse], error) {

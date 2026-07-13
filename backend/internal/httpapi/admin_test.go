@@ -59,6 +59,43 @@ func TestAdminStatsRoutePassesPeriod(t *testing.T) {
 	}
 }
 
+func TestAdminRefreshRecommendationNeighborsRoute(t *testing.T) {
+	app := &fakeApp{authUser: AuthUser{ID: "admin-id", Username: "admin", Role: "admin"}}
+	adminApp := &fakeAdmin{
+		neighborsRefresh: admin.RecommendationNeighborsRefreshResponse{
+			NeighborCount: 42,
+			RefreshedAt:   "2026-07-13T08:00:00Z",
+		},
+	}
+	server := NewServer(ServerConfig{SessionCookieName: "qt_session", App: app, Admin: adminApp})
+
+	request := httptest.NewRequest(http.MethodPost, "/api/admin/recommendations/refresh-neighbors", nil)
+	request.AddCookie(&http.Cookie{Name: "qt_session", Value: "raw-session-token"})
+	response := httptest.NewRecorder()
+	server.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"neighborCount":42`) {
+		t.Fatalf("status=%d body=%s, want refresh response", response.Code, response.Body.String())
+	}
+	if adminApp.neighborsActorID != "admin-id" || adminApp.neighborsActorRole != "admin" {
+		t.Fatalf("refresh args actor=%q role=%q", adminApp.neighborsActorID, adminApp.neighborsActorRole)
+	}
+}
+
+func TestAdminRefreshRecommendationNeighborsRouteRequiresAdminRole(t *testing.T) {
+	app := &fakeApp{authUser: AuthUser{ID: "moderator-id", Username: "mod", Role: "moderator"}}
+	server := NewServer(ServerConfig{SessionCookieName: "qt_session", App: app, Admin: &fakeAdmin{}})
+
+	request := httptest.NewRequest(http.MethodPost, "/api/admin/recommendations/refresh-neighbors", nil)
+	request.AddCookie(&http.Cookie{Name: "qt_session", Value: "raw-session-token"})
+	response := httptest.NewRecorder()
+	server.ServeHTTP(response, request)
+
+	if response.Code != http.StatusForbidden || !strings.Contains(response.Body.String(), "Admin role is required") {
+		t.Fatalf("status=%d body=%s, want admin role error", response.Code, response.Body.String())
+	}
+}
+
 func TestAdminReportGroupActionRoutePassesActorAndRequest(t *testing.T) {
 	app := &fakeApp{authUser: AuthUser{ID: "admin-id", Username: "admin", Role: "admin"}}
 	adminApp := &fakeAdmin{}
@@ -225,6 +262,10 @@ type fakeAdmin struct {
 	auditTargetType string
 	auditPage       int
 	auditSize       int
+
+	neighborsRefresh   admin.RecommendationNeighborsRefreshResponse
+	neighborsActorID   string
+	neighborsActorRole string
 }
 
 func (f *fakeAdmin) Stats(_ context.Context, period string) (admin.StatsResponse, error) {
@@ -279,6 +320,12 @@ func (f *fakeAdmin) ReportGroups(_ context.Context, status string, targetType st
 	f.reportPage = page
 	f.reportSize = size
 	return f.reportGroups, nil
+}
+
+func (f *fakeAdmin) RefreshRecommendationNeighbors(_ context.Context, actorID string, actorRole string) (admin.RecommendationNeighborsRefreshResponse, error) {
+	f.neighborsActorID = actorID
+	f.neighborsActorRole = actorRole
+	return f.neighborsRefresh, nil
 }
 
 func (f *fakeAdmin) AuditLog(_ context.Context, actorRole string, actionType string, targetType string, page int, size int) (admin.PagedResponse[admin.AuditLogResponse], error) {

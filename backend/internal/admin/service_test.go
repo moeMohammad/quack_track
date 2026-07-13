@@ -235,6 +235,38 @@ func TestLookupUserNormalizesIdentifierAndMapsDetail(t *testing.T) {
 	assertHTTPError(t, err, http.StatusBadRequest, "identifier is required")
 }
 
+func TestRefreshRecommendationNeighborsRefreshesAndAudits(t *testing.T) {
+	store := NewMemoryStore()
+	store.SaveNeighborRefreshResult(37)
+	service := NewService(store)
+
+	response, err := service.RefreshRecommendationNeighbors(context.Background(), "admin-id", "admin")
+	if err != nil {
+		t.Fatalf("RefreshRecommendationNeighbors returned error: %v", err)
+	}
+
+	if store.NeighborRefreshCount() != 1 {
+		t.Fatalf("refresh count = %d, want 1", store.NeighborRefreshCount())
+	}
+	if response.NeighborCount != 37 || response.RefreshedAt == "" {
+		t.Fatalf("response = %#v, want 37 neighbors with timestamp", response)
+	}
+	if len(store.auditEvents) != 1 || store.auditEvents[0].ActionType != "refresh_recommendation_neighbors" || store.auditEvents[0].Metadata["neighborCount"] != "37" {
+		t.Fatalf("auditEvents = %#v, want refresh audit with count", store.auditEvents)
+	}
+}
+
+func TestRefreshRecommendationNeighborsRequiresAdminRole(t *testing.T) {
+	store := NewMemoryStore()
+	service := NewService(store)
+
+	_, err := service.RefreshRecommendationNeighbors(context.Background(), "mod-id", "moderator")
+	assertHTTPError(t, err, http.StatusForbidden, "Admin role is required")
+	if store.NeighborRefreshCount() != 0 {
+		t.Fatalf("refresh count = %d, want 0", store.NeighborRefreshCount())
+	}
+}
+
 func TestWarnUserCreatesWarningNotificationAndAudit(t *testing.T) {
 	store := NewMemoryStore()
 	store.SaveTargetUser(TargetUser{ID: "target-id", Email: "user@example.com", Username: "target", Role: "user", AccountStatus: "active"})

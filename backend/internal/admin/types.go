@@ -241,6 +241,11 @@ type UserDetailResponse struct {
 	ActiveSessionCount int64   `json:"activeSessionCount"`
 }
 
+type RecommendationNeighborsRefreshResponse struct {
+	NeighborCount int    `json:"neighborCount"`
+	RefreshedAt   string `json:"refreshedAt"`
+}
+
 type TargetUser struct {
 	ID            string
 	Email         string

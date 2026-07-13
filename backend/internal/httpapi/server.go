@@ -210,6 +210,7 @@ type AdminApp interface {
 	ChangeRole(context.Context, string, string, string, string, string) error
 	ReportGroups(context.Context, string, string, int, int) (admin.PagedResponse[admin.ReportGroupResponse], error)
 	AuditLog(context.Context, string, string, string, int, int) (admin.PagedResponse[admin.AuditLogResponse], error)
+	RefreshRecommendationNeighbors(context.Context, string, string) (admin.RecommendationNeighborsRefreshResponse, error)
 }
 
 type RecommendationApp interface {
@@ -500,6 +501,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/admin/announcements/{announcementID}/publish", s.handleAdminAnnouncementPublish)
 	s.mux.HandleFunc("POST /api/admin/announcements/{announcementID}/unpublish", s.handleAdminAnnouncementUnpublish)
 	s.mux.HandleFunc("GET /api/admin/audit-log", s.handleAdminAuditLog)
+	s.mux.HandleFunc("POST /api/admin/recommendations/refresh-neighbors", s.handleAdminRefreshRecommendationNeighbors)
 	s.mux.HandleFunc("GET /api/recommendations/browse", s.handleRecommendationBrowse)
 	s.mux.HandleFunc("POST /api/recommendations/events", s.handleRecommendationEvent)
 	s.mux.HandleFunc("GET /api/seo/render", s.handleSEORender)
@@ -1341,6 +1343,19 @@ func (s *Server) handleAdminStats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response, err := s.requireAdmin().Stats(r.Context(), r.URL.Query().Get("period"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
+func (s *Server) handleAdminRefreshRecommendationNeighbors(w http.ResponseWriter, r *http.Request) {
+	user, ok := s.requireAdminUser(w, r)
+	if !ok {
+		return
+	}
+	response, err := s.requireAdmin().RefreshRecommendationNeighbors(r.Context(), user.ID, user.Role)
 	if err != nil {
 		writeError(w, err)
 		return

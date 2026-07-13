@@ -3458,6 +3458,12 @@ func (s *Store) RecommendationFollowFingerprint(ctx context.Context, userID stri
 	return fingerprint, err
 }
 
+func (s *Store) RefreshRecommendationItemNeighbors(ctx context.Context) (int, error) {
+	var count int
+	err := s.pool.QueryRow(ctx, `select public.refresh_recommendation_item_neighbors()`).Scan(&count)
+	return count, err
+}
+
 func (s *Store) ReplaceRecommendationCache(ctx context.Context, userID string, generatedAt time.Time, expiresAt time.Time, tasteFingerprint string, followFingerprint string, items []recommendations.CacheItem) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {

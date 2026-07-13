@@ -35,6 +35,9 @@ type MemoryStore struct {
 	deletedTargets       []adminDeletedTarget
 	reportStatusUpdates  []adminReportStatusUpdate
 	auditEvents          []AuditEvent
+
+	neighborRefreshResult int
+	neighborRefreshCount  int
 }
 
 func NewMemoryStore() *MemoryStore {
@@ -240,6 +243,25 @@ func (s *MemoryStore) UpdateReportGroupStatus(_ context.Context, targetType stri
 	defer s.mu.Unlock()
 	s.reportStatusUpdates = append(s.reportStatusUpdates, adminReportStatusUpdate{targetType: targetType, targetID: targetID, status: status})
 	return nil
+}
+
+func (s *MemoryStore) RefreshRecommendationItemNeighbors(_ context.Context) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.neighborRefreshCount++
+	return s.neighborRefreshResult, nil
+}
+
+func (s *MemoryStore) SaveNeighborRefreshResult(count int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.neighborRefreshResult = count
+}
+
+func (s *MemoryStore) NeighborRefreshCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.neighborRefreshCount
 }
 
 func (s *MemoryStore) RecordAdminAudit(_ context.Context, event AuditEvent) error {
