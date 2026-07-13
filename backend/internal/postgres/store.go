@@ -3459,6 +3459,9 @@ func (s *Store) LoadRecommendationSocialCandidates(ctx context.Context, userID s
 			)
 		group by m.id, m.media_type, m.tmdb_id, m.title, m.release_year, m.poster_path,
 			m.backdrop_path, m.genres, m.rating_10, m.vote_count
+		order by count(distinct le.user_id) desc,
+			max(le.last_interacted_at) desc,
+			m.id desc
 		limit 100
 	`, userID)
 	if err != nil {
