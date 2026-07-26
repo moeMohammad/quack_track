@@ -34,6 +34,10 @@ type NotificationResponse struct {
 	CreatedAt        string        `json:"createdAt"`
 }
 
+type UnreadCountResponse struct {
+	UnreadCount int64 `json:"unreadCount"`
+}
+
 type PageResponse struct {
 	Content       []NotificationResponse `json:"content"`
 	Page          int                    `json:"page"`

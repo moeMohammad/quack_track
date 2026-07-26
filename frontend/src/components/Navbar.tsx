@@ -13,7 +13,12 @@ import {
   tmdbImageUrl,
 } from '../catalog/utils';
 import { useLogout, useMe } from '../auth/queryHooks';
-import { useNotifications, useMarkAllNotificationsRead, useMarkNotificationRead } from '../notifications/queryHooks';
+import {
+  useNotifications,
+  useMarkAllNotificationsRead,
+  useMarkNotificationRead,
+  useUnreadNotificationCount,
+} from '../notifications/queryHooks';
 import {
   createEmailVerificationNotification,
   isEmailVerificationNotification,
@@ -57,17 +62,18 @@ function NavbarContent({ current, theme, onToggleTheme }: Props) {
 
   const meQuery = useMe();
   const logoutMutation = useLogout();
-  const notifications = useNotifications({ enabled: Boolean(meQuery.data), size: 5 });
-  const markNotificationRead = useMarkNotificationRead();
-  const markAllNotificationsRead = useMarkAllNotificationsRead();
   const [menuOpen, setMenuOpen] = useState(false);
   const [notificationOpen, setNotificationOpen] = useState(false);
   const [verificationDialogOpen, setVerificationDialogOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const unreadQuery = useUnreadNotificationCount({ enabled: Boolean(meQuery.data) });
+  const notifications = useNotifications({ enabled: Boolean(meQuery.data) && notificationOpen, size: 5 });
+  const markNotificationRead = useMarkNotificationRead();
+  const markAllNotificationsRead = useMarkAllNotificationsRead();
   const menuRef = useRef<HTMLDivElement>(null);
   const notificationRef = useRef<HTMLDivElement>(null);
   const emailVerificationNotification = createEmailVerificationNotification(meQuery.data);
-  const serverUnreadCount = notifications.data?.unreadCount ?? 0;
+  const serverUnreadCount = unreadQuery.data?.unreadCount ?? 0;
   const displayUnreadCount = serverUnreadCount + (emailVerificationNotification ? 1 : 0);
   const canAccessAdmin = meQuery.data?.role === 'admin' || meQuery.data?.role === 'owner';
   const isSignedOut = !meQuery.isPending && !meQuery.data;

@@ -166,6 +166,7 @@ type CollectionApp interface {
 
 type NotificationApp interface {
 	ListNotifications(context.Context, string, int, int) (notifications.PageResponse, error)
+	UnreadCount(context.Context, string) (notifications.UnreadCountResponse, error)
 	MarkRead(context.Context, string, string) error
 	MarkAllRead(context.Context, string) error
 }
@@ -473,6 +474,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("DELETE /api/collections/{collectionID}/items/{itemID}", s.handleCollectionRemoveItem)
 	s.mux.HandleFunc("PUT /api/collections/{collectionID}/items/order", s.handleCollectionReorderItems)
 	s.mux.HandleFunc("GET /api/notifications", s.handleNotificationList)
+	s.mux.HandleFunc("GET /api/notifications/unread-count", s.handleNotificationUnreadCount)
 	s.mux.HandleFunc("PATCH /api/notifications/{notificationID}/read", s.handleNotificationMarkRead)
 	s.mux.HandleFunc("PATCH /api/notifications/read-all", s.handleNotificationMarkAllRead)
 	s.mux.HandleFunc("GET /api/feed", s.handleFeedList)
@@ -1166,6 +1168,19 @@ func (s *Server) handleNotificationList(w http.ResponseWriter, r *http.Request) 
 		queryInt(r, "page", 0),
 		queryInt(r, "size", 10),
 	)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
+func (s *Server) handleNotificationUnreadCount(w http.ResponseWriter, r *http.Request) {
+	user, ok := s.requireAuthenticatedUser(w, r)
+	if !ok {
+		return
+	}
+	response, err := s.requireNotifications().UnreadCount(r.Context(), user.ID)
 	if err != nil {
 		writeError(w, err)
 		return

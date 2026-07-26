@@ -48,6 +48,22 @@ func TestListNotificationsPaginatesAndIncludesUnreadCount(t *testing.T) {
 	}
 }
 
+func TestUnreadCountReturnsViewerUnreadOnly(t *testing.T) {
+	store := NewMemoryStore()
+	store.SaveNotification(Notification{ID: "notification-1", RecipientID: "viewer-id", NotificationType: "post_liked", CreatedAt: parseTime("2026-04-25T08:00:00Z")})
+	store.SaveNotification(Notification{ID: "notification-2", RecipientID: "viewer-id", NotificationType: "comment_replied", ReadAt: pointer(parseTime("2026-04-25T09:00:00Z")), CreatedAt: parseTime("2026-04-24T08:00:00Z")})
+	store.SaveNotification(Notification{ID: "other-notification", RecipientID: "other-id", NotificationType: "post_liked", CreatedAt: parseTime("2026-04-26T08:00:00Z")})
+	service := NewService(store)
+
+	response, err := service.UnreadCount(context.Background(), "viewer-id")
+	if err != nil {
+		t.Fatalf("UnreadCount returned error: %v", err)
+	}
+	if response.UnreadCount != 1 {
+		t.Fatalf("UnreadCount = %d, want 1", response.UnreadCount)
+	}
+}
+
 func TestMarkReadAndMarkAllRead(t *testing.T) {
 	store := NewMemoryStore()
 	store.SaveNotification(Notification{ID: "notification-1", RecipientID: "viewer-id", NotificationType: "post_liked", CreatedAt: parseTime("2026-04-25T08:00:00Z")})

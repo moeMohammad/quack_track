@@ -64,6 +64,14 @@ func (s *Service) ListNotifications(ctx context.Context, viewerID string, page i
 	}, nil
 }
 
+func (s *Service) UnreadCount(ctx context.Context, viewerID string) (UnreadCountResponse, error) {
+	unread, err := s.store.CountUnreadNotifications(ctx, viewerID)
+	if err != nil {
+		return UnreadCountResponse{}, err
+	}
+	return UnreadCountResponse{UnreadCount: unread}, nil
+}
+
 func (s *Service) MarkRead(ctx context.Context, viewerID string, notificationID string) error {
 	updated, err := s.store.MarkNotificationRead(ctx, viewerID, notificationID, time.Now().UTC())
 	if err != nil {
