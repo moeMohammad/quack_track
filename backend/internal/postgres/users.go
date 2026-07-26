@@ -1,0 +1,302 @@
+package postgres
+
+import (
+	"context"
+	"errors"
+	"quacktrack/backend/internal/app"
+	"quacktrack/backend/internal/httpapi"
+	"quacktrack/backend/internal/profilemedia"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
+)
+
+func (s *Store) CreateUser(ctx context.Context, user app.User, passwordHash string) (app.User, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return app.User{}, err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	row := tx.QueryRow(ctx, `
+		insert into public.users (email, username, bio, avatar_url, banner_url, age_confirmed_at, terms_accepted_at)
+		values ($1, $2, $3, $4, $5, now(), now())
+		returning id::text, email, username, role::text, bio, avatar_url, banner_url,
+			email_verified_at, is_active, account_status::text, created_at, profile_visibility::text
+	`, user.Email, user.Username, user.Bio, user.AvatarURL, user.BannerURL)
+	created, err := scanUser(row)
+	if err != nil {
+		return app.User{}, mapCreateUserError(err)
+	}
+
+	if _, err = tx.Exec(ctx, `
+		insert into private.user_credentials (user_id, password_hash)
+		values ($1::uuid, $2)
+	`, created.ID, passwordHash); err != nil {
+		return app.User{}, err
+	}
+
+	if err = tx.Commit(ctx); err != nil {
+		return app.User{}, err
+	}
+	return created, nil
+}
+
+func (s *Store) FindUserByIdentifier(ctx context.Context, identifier string) (app.User, app.Credential, error) {
+	identifier = strings.TrimSpace(identifier)
+	column := "username"
+	if strings.Contains(identifier, "@") {
+		column = "email"
+	}
+	row := s.pool.QueryRow(ctx, `
+		select u.id::text, u.email, u.username, u.role::text, u.bio, u.avatar_url, u.banner_url,
+			u.email_verified_at, u.is_active, u.account_status::text, u.created_at,
+			u.profile_visibility::text, c.password_hash
+		from public.users u
+		join private.user_credentials c on c.user_id = u.id
+		where lower(`+column+`) = lower($1)
+		limit 1
+	`, identifier)
+	user, credential, err := scanUserCredential(row)
+	if err != nil {
+		return app.User{}, app.Credential{}, err
+	}
+	return user, credential, nil
+}
+
+func (s *Store) FindUserByEmail(ctx context.Context, email string) (app.User, error) {
+	row := s.pool.QueryRow(ctx, `
+		select id::text, email, username, role::text, bio, avatar_url, banner_url,
+			email_verified_at, is_active, account_status::text, created_at, profile_visibility::text
+		from public.users
+		where lower(email) = lower($1)
+		limit 1
+	`, strings.TrimSpace(email))
+	return scanUser(row)
+}
+
+func (s *Store) FindUserByID(ctx context.Context, userID string) (app.User, error) {
+	row := s.pool.QueryRow(ctx, `
+		select id::text, email, username, role::text, bio, avatar_url, banner_url,
+			email_verified_at, is_active, account_status::text, created_at, profile_visibility::text
+		from public.users
+		where id = $1::uuid
+		limit 1
+	`, strings.TrimSpace(userID))
+	return scanUser(row)
+}
+
+func (s *Store) FindUser(ctx context.Context, userID string) (profilemedia.User, bool, error) {
+	user, err := s.FindUserByID(ctx, userID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return profilemedia.User{}, false, nil
+	}
+	if err != nil {
+		return profilemedia.User{}, false, err
+	}
+	return profileMediaUserFromApp(user), true, nil
+}
+
+func (s *Store) FindUserByUsername(ctx context.Context, username string) (app.User, error) {
+	row := s.pool.QueryRow(ctx, `
+		select id::text, email, username, role::text, bio, avatar_url, banner_url,
+			email_verified_at, is_active, account_status::text, created_at, profile_visibility::text
+		from public.users
+		where lower(username) = lower($1)
+		limit 1
+	`, strings.TrimSpace(username))
+	return scanUser(row)
+}
+
+func (s *Store) FindCredentialByUserID(ctx context.Context, userID string) (app.Credential, error) {
+	row := s.pool.QueryRow(ctx, `
+		select user_id::text, password_hash
+		from private.user_credentials
+		where user_id = $1::uuid
+	`, userID)
+	var credential app.Credential
+	if err := row.Scan(&credential.UserID, &credential.PasswordHash); err != nil {
+		return app.Credential{}, err
+	}
+	return credential, nil
+}
+
+func (s *Store) UpsertCredential(ctx context.Context, credential app.Credential) error {
+	_, err := s.pool.Exec(ctx, `
+		insert into private.user_credentials (user_id, password_hash)
+		values ($1::uuid, $2)
+		on conflict (user_id) do update set password_hash = excluded.password_hash
+	`, credential.UserID, credential.PasswordHash)
+	return err
+}
+
+func (s *Store) UpdateUserProfile(ctx context.Context, userID string, bio *string) (app.User, error) {
+	row := s.pool.QueryRow(ctx, `
+		update public.users
+		set bio = coalesce($2, bio),
+			updated_at = now()
+		where id = $1::uuid
+		returning id::text, email, username, role::text, bio, avatar_url, banner_url,
+			email_verified_at, is_active, account_status::text, created_at, profile_visibility::text
+	`, userID, bio)
+	return scanUser(row)
+}
+
+func (s *Store) UpdateAvatarURL(ctx context.Context, userID string, publicURL string) (profilemedia.User, error) {
+	row := s.pool.QueryRow(ctx, `
+		update public.users
+		set avatar_url = $2,
+			updated_at = now()
+		where id = $1::uuid
+		returning id::text, email, username, role::text, bio, avatar_url, banner_url,
+			email_verified_at, is_active, account_status::text, created_at, profile_visibility::text
+	`, userID, publicURL)
+	user, err := scanUser(row)
+	if err != nil {
+		return profilemedia.User{}, err
+	}
+	return profileMediaUserFromApp(user), nil
+}
+
+func (s *Store) UpdateBannerURL(ctx context.Context, userID string, publicURL string) (profilemedia.User, error) {
+	row := s.pool.QueryRow(ctx, `
+		update public.users
+		set banner_url = $2,
+			updated_at = now()
+		where id = $1::uuid
+		returning id::text, email, username, role::text, bio, avatar_url, banner_url,
+			email_verified_at, is_active, account_status::text, created_at, profile_visibility::text
+	`, userID, publicURL)
+	user, err := scanUser(row)
+	if err != nil {
+		return profilemedia.User{}, err
+	}
+	return profileMediaUserFromApp(user), nil
+}
+
+func (s *Store) MarkUserEmailVerified(ctx context.Context, userID string, verifiedAt time.Time) error {
+	_, err := s.pool.Exec(ctx, `
+		update public.users
+		set email_verified_at = coalesce(email_verified_at, $2),
+			updated_at = now()
+		where id = $1::uuid
+	`, userID, verifiedAt)
+	return err
+}
+
+func (s *Store) DeleteUser(ctx context.Context, userID string) error {
+	_, err := s.pool.Exec(ctx, `
+		delete from public.users
+		where id = $1::uuid
+	`, userID)
+	return err
+}
+
+func scanUser(row rowScanner) (app.User, error) {
+	var user app.User
+	var emailVerifiedAt pgtype.Timestamptz
+	var createdAt pgtype.Timestamptz
+	err := row.Scan(
+		&user.ID,
+		&user.Email,
+		&user.Username,
+		&user.Role,
+		&user.Bio,
+		&user.AvatarURL,
+		&user.BannerURL,
+		&emailVerifiedAt,
+		&user.IsActive,
+		&user.AccountStatus,
+		&createdAt,
+		&user.ProfileVisibility,
+	)
+	if err != nil {
+		return app.User{}, err
+	}
+	if emailVerifiedAt.Valid {
+		user.EmailVerifiedAt = &emailVerifiedAt.Time
+	}
+	if createdAt.Valid {
+		user.CreatedAt = createdAt.Time
+	}
+	return user, nil
+}
+
+func scanUserCredential(row rowScanner) (app.User, app.Credential, error) {
+	var user app.User
+	var credential app.Credential
+	var emailVerifiedAt pgtype.Timestamptz
+	var createdAt pgtype.Timestamptz
+	err := row.Scan(
+		&user.ID,
+		&user.Email,
+		&user.Username,
+		&user.Role,
+		&user.Bio,
+		&user.AvatarURL,
+		&user.BannerURL,
+		&emailVerifiedAt,
+		&user.IsActive,
+		&user.AccountStatus,
+		&createdAt,
+		&user.ProfileVisibility,
+		&credential.PasswordHash,
+	)
+	if err != nil {
+		return app.User{}, app.Credential{}, err
+	}
+	if emailVerifiedAt.Valid {
+		user.EmailVerifiedAt = &emailVerifiedAt.Time
+	}
+	if createdAt.Valid {
+		user.CreatedAt = createdAt.Time
+	}
+	credential.UserID = user.ID
+	return user, credential, nil
+}
+
+func profileMediaUserFromApp(user app.User) profilemedia.User {
+	return profilemedia.User{
+		ID:            user.ID,
+		Email:         user.Email,
+		Username:      user.Username,
+		Role:          defaultString(user.Role, "user"),
+		Bio:           user.Bio,
+		AvatarURL:     user.AvatarURL,
+		BannerURL:     user.BannerURL,
+		EmailVerified: user.EmailVerifiedAt != nil,
+	}
+}
+
+func scanUsers(rows pgx.Rows) ([]app.User, error) {
+	users := []app.User{}
+	for rows.Next() {
+		user, err := scanUser(rows)
+		if err != nil {
+			return nil, err
+		}
+		users = append(users, user)
+	}
+	return users, rows.Err()
+}
+
+func mapCreateUserError(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		switch pgErr.ConstraintName {
+		case "users_email_lower_unique_idx":
+			return httpapi.NewHTTPError(409, "Email is already in use")
+		case "users_username_lower_unique_idx":
+			return httpapi.NewHTTPError(409, "Username is already taken")
+		}
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	return err
+}

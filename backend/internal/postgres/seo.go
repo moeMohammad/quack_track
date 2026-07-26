@@ -1,0 +1,108 @@
+package postgres
+
+import (
+	"context"
+	"quacktrack/backend/internal/seo"
+
+	"github.com/jackc/pgx/v5/pgtype"
+)
+
+func (s *Store) CountSitemapMedia(mediaType string) (int64, error) {
+	var count int64
+	err := s.pool.QueryRow(context.Background(), `
+		select count(*)
+		from public.media
+		where media_type::text = $1
+	`, mediaType).Scan(&count)
+	return count, err
+}
+
+func (s *Store) ListSitemapMedia(mediaType string, limit int, offset int) ([]seo.SitemapMedia, error) {
+	rows, err := s.pool.Query(context.Background(), `
+		select media_type::text, tmdb_id, title, media_variant::text, updated_at
+		from public.media
+		where media_type::text = $1
+		order by updated_at desc
+		limit $2 offset $3
+	`, mediaType, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []seo.SitemapMedia{}
+	for rows.Next() {
+		var item seo.SitemapMedia
+		var updatedAt pgtype.Timestamptz
+		if err := rows.Scan(&item.MediaType, &item.TMDBID, &item.Title, &item.Variant, &updatedAt); err != nil {
+			return nil, err
+		}
+		if updatedAt.Valid {
+			item.UpdatedAt = updatedAt.Time
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (s *Store) CountSitemapUsers() (int64, error) {
+	var count int64
+	err := s.pool.QueryRow(context.Background(), `
+		select count(*)
+		from public.users u
+		where u.is_active = true
+			and coalesce(u.profile_visibility::text, 'public') = 'public'
+			and (
+				select count(*)
+				from public.library_entries le
+				where le.user_id = u.id
+			) >= 5
+			and exists (
+				select 1
+				from public.reviews r
+				where r.user_id = u.id
+					and r.deleted_at is null
+					and char_length(btrim(r.body)) > 0
+			)
+	`).Scan(&count)
+	return count, err
+}
+
+func (s *Store) ListSitemapUsers(limit int, offset int) ([]seo.SitemapUser, error) {
+	rows, err := s.pool.Query(context.Background(), `
+		select u.username, u.updated_at
+		from public.users u
+		where u.is_active = true
+			and coalesce(u.profile_visibility::text, 'public') = 'public'
+			and (
+				select count(*)
+				from public.library_entries le
+				where le.user_id = u.id
+			) >= 5
+			and exists (
+				select 1
+				from public.reviews r
+				where r.user_id = u.id
+					and r.deleted_at is null
+					and char_length(btrim(r.body)) > 0
+			)
+		order by u.updated_at desc
+		limit $1 offset $2
+	`, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []seo.SitemapUser{}
+	for rows.Next() {
+		var item seo.SitemapUser
+		var updatedAt pgtype.Timestamptz
+		if err := rows.Scan(&item.Username, &updatedAt); err != nil {
+			return nil, err
+		}
+		if updatedAt.Valid {
+			item.UpdatedAt = updatedAt.Time
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
