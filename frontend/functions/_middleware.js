@@ -7,12 +7,19 @@ const SEO_RENDER_REQUEST_HEADERS = ['accept-language', 'user-agent'];
 const CRAWLER_USER_AGENT_PATTERN =
   /\b(?:googlebot|google-inspectiontool|bingbot|duckduckbot|baiduspider|yandexbot|slurp|facebookexternalhit|twitterbot|linkedinbot|slackbot|discordbot|whatsapp|telegrambot|pinterestbot)\b/i;
 const URL_FIELD_NAMES = new Set(['@id', 'href', 'image', 'logo', 'url']);
+const MEDIA_PATH_PATTERN = /^\/(?:movie|tv)\/([^/]+)(?:\/|$)/;
+const MEDIA_ID_SLUG_PATTERN = /^\d+(?:-.*)?$/;
 
 export async function onRequest(context) {
   const url = new URL(context.request.url);
 
   if (SEO_ASSET_PATH_PATTERN.test(url.pathname)) {
     return proxySeoAsset(context, url);
+  }
+
+  const mediaPathMatch = MEDIA_PATH_PATTERN.exec(url.pathname);
+  if (mediaPathMatch && !MEDIA_ID_SLUG_PATTERN.test(mediaPathMatch[1])) {
+    return notFoundSpaFallback(context);
   }
 
   if (
@@ -23,6 +30,16 @@ export async function onRequest(context) {
   }
 
   return context.next();
+}
+
+async function notFoundSpaFallback(context) {
+  const response = await context.next();
+  const headers = new Headers(response.headers);
+  headers.set('x-robots-tag', 'noindex');
+  return new Response(response.body, {
+    status: 404,
+    headers,
+  });
 }
 
 async function proxySeoAsset(context, url) {

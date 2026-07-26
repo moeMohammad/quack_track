@@ -57,6 +57,10 @@ func (s *Service) RobotsTxt() string {
 		"Disallow: /api/\n" +
 		"Disallow: /private/\n" +
 		"Disallow: /search?*\n" +
+		"\n" +
+		"User-agent: meta-externalagent\n" +
+		"Disallow: /\n" +
+		"\n" +
 		"Sitemap: " + s.config.SiteURL + "/sitemap_index.xml\n"
 }
 

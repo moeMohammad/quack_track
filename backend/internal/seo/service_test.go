@@ -20,6 +20,9 @@ func TestRobotsAndSitemapIndex(t *testing.T) {
 	if !strings.Contains(robots, "Disallow: /api/") || !strings.Contains(robots, "Sitemap: https://quacktrack.test/sitemap_index.xml") {
 		t.Fatalf("robots = %q, want disallow rules and sitemap", robots)
 	}
+	if !strings.Contains(robots, "User-agent: meta-externalagent\nDisallow: /\n") {
+		t.Fatalf("robots = %q, want meta-externalagent disallowed", robots)
+	}
 
 	xml, err := service.SitemapIndex(context.Background())
 	if err != nil {

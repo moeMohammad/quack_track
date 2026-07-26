@@ -152,6 +152,49 @@ describe('Cloudflare Pages SEO proxy', () => {
     expect(html).not.toContain('spa fallback');
   });
 
+  test('returns 404 with the SPA fallback for malformed media ids', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { onRequest } = await import(pathToFileURL(`${process.cwd()}/functions/_middleware.js`).href) as SeoProxyModule;
+    for (const path of ['/movie/null', '/tv/null', '/movie/undefined', '/tv/null/season/1']) {
+      const response = await onRequest({
+        request: new Request(`https://quacktrack.tv${path}`, {
+          headers: {
+            accept: 'text/html',
+            'user-agent':
+              'Mozilla/5.0 (compatible; meta-externalagent/1.1 (+https://developers.facebook.com/docs/sharing/webmasters/crawler))',
+          },
+        }),
+        next: async () => new Response('spa fallback'),
+      });
+
+      expect(response.status).toBe(404);
+      expect(response.headers.get('x-robots-tag')).toBe('noindex');
+      expect(await response.text()).toBe('spa fallback');
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  test('keeps serving valid media ids without a slug suffix', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { onRequest } = await import(pathToFileURL(`${process.cwd()}/functions/_middleware.js`).href) as SeoProxyModule;
+    const response = await onRequest({
+      request: new Request('https://quacktrack.tv/movie/514999', {
+        headers: {
+          accept: 'text/html',
+          'user-agent': 'Mozilla/5.0',
+        },
+      }),
+      next: async () => new Response('spa fallback'),
+    });
+
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe('spa fallback');
+  });
+
   test('redirects crawler requests when the SEO payload has a canonical redirect path', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({
       title: 'The Quiet Hour (2024) - Cast, Reviews & Watchlist | QuackTrack',
