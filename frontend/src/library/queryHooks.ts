@@ -18,6 +18,8 @@ import type {
   SeasonEntry,
   SeasonEntryInput,
 } from './api';
+
+export const EMPTY_LIBRARY_ENTRIES: LibraryEntryDetail[] = [];
 import {
   getEpisodeProgress,
   getLibraryItem,
