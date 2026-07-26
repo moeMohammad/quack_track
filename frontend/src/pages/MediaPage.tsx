@@ -221,30 +221,20 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
       : null;
   })();
 
-  useEffect(() => {
-    if (!shouldLoadContinuationSeason || !seasonSelectionKey) {
-      return;
-    }
-    if (manualSeasonSelection?.key === seasonSelectionKey || autoSeasonSelection?.key === seasonSelectionKey) {
-      return;
-    }
-    if (nextEpisodeQuery.isLoading) {
-      return;
-    }
+  // Latch the continuation season once per media key during render so later
+  // next-episode refetches don't move the selector under the user.
+  if (
+    shouldLoadContinuationSeason &&
+    seasonSelectionKey !== null &&
+    manualSeasonSelection?.key !== seasonSelectionKey &&
+    autoSeasonSelection?.key !== seasonSelectionKey &&
+    !nextEpisodeQuery.isLoading
+  ) {
     const seasonNumber = continuationSelectedSeason ?? fallbackSelectedSeason;
-    if (seasonNumber === null) {
-      return;
+    if (seasonNumber !== null) {
+      setAutoSeasonSelection({ key: seasonSelectionKey, seasonNumber });
     }
-    setAutoSeasonSelection({ key: seasonSelectionKey, seasonNumber });
-  }, [
-    autoSeasonSelection?.key,
-    continuationSelectedSeason,
-    fallbackSelectedSeason,
-    manualSeasonSelection?.key,
-    nextEpisodeQuery.isLoading,
-    seasonSelectionKey,
-    shouldLoadContinuationSeason,
-  ]);
+  }
 
   const shouldWaitForContinuationSeason =
     shouldLoadContinuationSeason &&

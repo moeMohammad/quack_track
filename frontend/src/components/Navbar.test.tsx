@@ -49,6 +49,14 @@ describe('Navbar', () => {
         );
       }
 
+      if (url.pathname === '/api/notifications/unread-count') {
+        return new Response(JSON.stringify({ unreadCount: 0 }), {
+          headers: {
+            'Content-Type': 'application/json',
+          },
+        });
+      }
+
       if (url.pathname === '/api/notifications') {
         return new Response(
           JSON.stringify({
@@ -111,6 +119,10 @@ describe('Navbar', () => {
           avatarUrl: null,
           bannerUrl: null,
         });
+      }
+
+      if (url.pathname === '/api/notifications/unread-count') {
+        return jsonResponse({ unreadCount: 1 });
       }
 
       if (url.pathname === '/api/notifications') {
@@ -180,6 +192,10 @@ describe('Navbar', () => {
           bannerUrl: null,
           emailVerified: false,
         });
+      }
+
+      if (url.pathname === '/api/notifications/unread-count') {
+        return jsonResponse({ unreadCount: 0 });
       }
 
       if (url.pathname === '/api/notifications') {
@@ -408,6 +424,10 @@ function mockSignedInNavbarApi(options: { role?: string } = {}) {
         avatarUrl: null,
         bannerUrl: null,
       });
+    }
+
+    if (url.pathname === '/api/notifications/unread-count') {
+      return jsonResponse({ unreadCount: 0 });
     }
 
     if (url.pathname === '/api/notifications') {

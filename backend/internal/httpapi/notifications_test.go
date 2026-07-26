@@ -44,6 +44,17 @@ func TestNotificationRoutesUseAuthenticatedViewer(t *testing.T) {
 		t.Fatalf("list args viewer=%q page=%d size=%d, want viewer-id 0/10", notificationApp.listViewerID, notificationApp.listPage, notificationApp.listSize)
 	}
 
+	unread := httptest.NewRequest(http.MethodGet, "/api/notifications/unread-count", nil)
+	unread.AddCookie(&http.Cookie{Name: "qt_session", Value: "raw-session-token"})
+	unreadResponse := httptest.NewRecorder()
+	server.ServeHTTP(unreadResponse, unread)
+	if unreadResponse.Code != http.StatusOK || !strings.Contains(unreadResponse.Body.String(), `"unreadCount":4`) {
+		t.Fatalf("unread-count status=%d body=%s, want unread count", unreadResponse.Code, unreadResponse.Body.String())
+	}
+	if notificationApp.unreadViewerID != "viewer-id" {
+		t.Fatalf("unread-count viewer=%q, want viewer-id", notificationApp.unreadViewerID)
+	}
+
 	mark := httptest.NewRequest(http.MethodPatch, "/api/notifications/notification-id/read", nil)
 	mark.AddCookie(&http.Cookie{Name: "qt_session", Value: "raw-session-token"})
 	markResponse := httptest.NewRecorder()
@@ -66,9 +77,15 @@ type fakeNotifications struct {
 	listViewerID       string
 	listPage           int
 	listSize           int
+	unreadViewerID     string
 	markViewerID       string
 	markNotificationID string
 	markAllViewerID    string
+}
+
+func (f *fakeNotifications) UnreadCount(_ context.Context, viewerID string) (notifications.UnreadCountResponse, error) {
+	f.unreadViewerID = viewerID
+	return notifications.UnreadCountResponse{UnreadCount: f.page.UnreadCount}, nil
 }
 
 func (f *fakeNotifications) ListNotifications(_ context.Context, viewerID string, page int, size int) (notifications.PageResponse, error) {
