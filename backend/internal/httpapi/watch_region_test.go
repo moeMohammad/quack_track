@@ -71,9 +71,9 @@ func TestWatchRegionRejectsInvalidCloudflareCodes(t *testing.T) {
 
 func TestWatchRegionQueryOverrideWhenEnabled(t *testing.T) {
 	server := NewServer(ServerConfig{
-		TrustForwardedHeaders:     true,
-		TMDBWatchRegion:           "US",
-		TMDBWatchRegionOverride:   true,
+		TrustForwardedHeaders:   true,
+		TMDBWatchRegion:         "US",
+		TMDBWatchRegionOverride: true,
 	})
 	request := httptest.NewRequest("GET", "/api/media/tv/1/watch-providers?region=fr", nil)
 	request.Header.Set("CF-IPCountry", "GB")
