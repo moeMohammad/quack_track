@@ -16,6 +16,7 @@ type Store interface {
 	FindMedia(ctx context.Context, mediaType string, tmdbID int64, variant string) (Media, bool, error)
 	FindMediaByID(ctx context.Context, mediaID string) (Media, bool, error)
 	SaveMedia(ctx context.Context, media Media) (Media, error)
+	UpdateMediaReleaseDate(ctx context.Context, mediaType string, tmdbID int64, variant string, releaseDate *time.Time) error
 	FindEntry(ctx context.Context, userID string, mediaID string) (Entry, bool, error)
 	ListEntries(ctx context.Context, userID string, status string) ([]Entry, error)
 	SaveEntry(ctx context.Context, entry Entry) (Entry, error)
@@ -1212,6 +1213,9 @@ func (s *Service) PeekNextEpisode(ctx context.Context, userID string, mediaType 
 		return NextEpisodeInfoResponse{}, nil
 	}
 	if mediaType == "movie" {
+		if entry.Status != "completed" {
+			media = s.refreshMovieMediaIfStale(ctx, media)
+		}
 		return NextEpisodeInfoResponse{CanAdvance: canAdvanceMovie(media, entry)}, nil
 	}
 
@@ -2408,6 +2412,38 @@ func compareOptionalFloats(left *float64, right *float64, desc bool) bool {
 		return *left > *right
 	}
 	return *left < *right
+}
+
+// refreshMovieMediaIfStale re-fetches TMDB detail when the cached release
+// date is missing or still in the future — TMDB can move a release earlier
+// after the row was cached, so a future date cannot be trusted. Past cached
+// dates are trusted without a fetch; a catalog failure falls back to the
+// cached value.
+func (s *Service) refreshMovieMediaIfStale(ctx context.Context, media Media) Media {
+	if media.MediaType != "movie" {
+		return media
+	}
+	if media.ReleaseDate != nil && !media.ReleaseDate.UTC().After(todayUTC()) {
+		return media
+	}
+	detail, err := s.catalog.MediaDetail(ctx, "movie", int(media.TMDBID))
+	if err != nil {
+		return media
+	}
+	fresh := parseDatePointer(detail.ReleaseDate)
+	if sameCalendarDay(fresh, media.ReleaseDate) {
+		return media
+	}
+	media.ReleaseDate = fresh
+	_ = s.store.UpdateMediaReleaseDate(ctx, media.MediaType, media.TMDBID, media.Variant, fresh)
+	return media
+}
+
+func sameCalendarDay(a *time.Time, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a.UTC().Format(time.DateOnly) == b.UTC().Format(time.DateOnly)
 }
 
 func canAdvanceMovie(media Media, entry Entry) bool {

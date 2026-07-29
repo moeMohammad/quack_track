@@ -59,6 +59,19 @@ func (s *MemoryStore) SaveMedia(_ context.Context, media Media) (Media, error) {
 	return media, nil
 }
 
+func (s *MemoryStore) UpdateMediaReleaseDate(_ context.Context, mediaType string, tmdbID int64, variant string, releaseDate *time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := mediaKey(mediaType, tmdbID, variant)
+	media, ok := s.media[key]
+	if !ok {
+		return nil
+	}
+	media.ReleaseDate = releaseDate
+	s.media[key] = media
+	return nil
+}
+
 func (s *MemoryStore) FindEntry(_ context.Context, userID string, mediaID string) (Entry, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

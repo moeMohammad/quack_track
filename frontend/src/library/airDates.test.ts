@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { isEpisodeUnaired, timeUntilAir } from './airDates';
+import { isCatalogDateReleased, isEpisodeUnaired, isTvEndedStatus, timeUntilAir } from './airDates';
 
 describe('airDates', () => {
   test('treats episodes airing today as already aired for local calendar-day gating', () => {
@@ -30,5 +30,25 @@ describe('airDates', () => {
     const now = new Date('2026-04-24T17:30:00Z');
 
     expect(isEpisodeUnaired('2026-04-24T23:00:00+04:00', now)).toBe(true);
+  });
+
+  test('treats a release date matching the UTC day as released, matching the backend', () => {
+    const now = new Date('2026-07-24T00:30:00Z');
+
+    expect(isCatalogDateReleased('2026-07-24', now)).toBe(true);
+    expect(isCatalogDateReleased('2026-07-25', now)).toBe(false);
+  });
+
+  test('rejects missing or malformed release dates', () => {
+    expect(isCatalogDateReleased(null)).toBe(false);
+    expect(isCatalogDateReleased('2026-02-30')).toBe(false);
+    expect(isCatalogDateReleased('soon')).toBe(false);
+  });
+
+  test('matches TV ended status case-insensitively like the backend', () => {
+    expect(isTvEndedStatus('Ended')).toBe(true);
+    expect(isTvEndedStatus(' canceled ')).toBe(true);
+    expect(isTvEndedStatus('Returning Series')).toBe(false);
+    expect(isTvEndedStatus(null)).toBe(false);
   });
 });
