@@ -1377,10 +1377,118 @@ func TestAiringSoonUsesUpcomingEpisodePointer(t *testing.T) {
 	}
 }
 
+func savePeekMovie(t *testing.T, store *MemoryStore, tmdbID int64, releaseDate *time.Time, status string) {
+	t.Helper()
+	media, err := store.SaveMedia(context.Background(), Media{
+		MediaType:   "movie",
+		TMDBID:      tmdbID,
+		Variant:     "main",
+		Title:       "Moved Up",
+		ReleaseDate: releaseDate,
+	})
+	if err != nil {
+		t.Fatalf("SaveMedia returned error: %v", err)
+	}
+	if _, err := store.SaveEntry(context.Background(), Entry{
+		UserID:  "user-id",
+		MediaID: media.ID,
+		Status:  status,
+	}); err != nil {
+		t.Fatalf("SaveEntry returned error: %v", err)
+	}
+}
+
+func TestPeekNextEpisodeRefreshesStaleFutureMovieReleaseDate(t *testing.T) {
+	store := NewMemoryStore()
+	future := time.Now().UTC().AddDate(0, 2, 0)
+	savePeekMovie(t, store, 301, &future, "planning")
+	service := NewService(store, &fakeCatalog{
+		details: map[string]catalog.MediaDetail{
+			"movie:301": {ID: 301, MediaType: "movie", Title: "Moved Up", ReleaseDate: pointer("2024-03-01")},
+		},
+	})
+
+	response, err := service.PeekNextEpisode(context.Background(), "user-id", "movie", 301, "main")
+	if err != nil {
+		t.Fatalf("PeekNextEpisode returned error: %v", err)
+	}
+	if !response.CanAdvance {
+		t.Fatalf("CanAdvance = false, want true after refreshing stale future release date")
+	}
+	saved, _, err := store.FindMedia(context.Background(), "movie", 301, "main")
+	if err != nil {
+		t.Fatalf("FindMedia returned error: %v", err)
+	}
+	if saved.ReleaseDate == nil || saved.ReleaseDate.Format(time.DateOnly) != "2024-03-01" {
+		t.Fatalf("stored ReleaseDate = %v, want 2024-03-01", saved.ReleaseDate)
+	}
+}
+
+func TestPeekNextEpisodeRefreshesMissingMovieReleaseDate(t *testing.T) {
+	store := NewMemoryStore()
+	savePeekMovie(t, store, 301, nil, "planning")
+	service := NewService(store, &fakeCatalog{
+		details: map[string]catalog.MediaDetail{
+			"movie:301": {ID: 301, MediaType: "movie", Title: "Moved Up", ReleaseDate: pointer("2024-03-01")},
+		},
+	})
+
+	response, err := service.PeekNextEpisode(context.Background(), "user-id", "movie", 301, "main")
+	if err != nil {
+		t.Fatalf("PeekNextEpisode returned error: %v", err)
+	}
+	if !response.CanAdvance {
+		t.Fatalf("CanAdvance = false, want true after backfilling missing release date")
+	}
+	saved, _, err := store.FindMedia(context.Background(), "movie", 301, "main")
+	if err != nil {
+		t.Fatalf("FindMedia returned error: %v", err)
+	}
+	if saved.ReleaseDate == nil || saved.ReleaseDate.Format(time.DateOnly) != "2024-03-01" {
+		t.Fatalf("stored ReleaseDate = %v, want 2024-03-01", saved.ReleaseDate)
+	}
+}
+
+func TestPeekNextEpisodeTrustsPastMovieReleaseDateWithoutCatalogFetch(t *testing.T) {
+	store := NewMemoryStore()
+	past := time.Now().UTC().AddDate(0, 0, -1)
+	savePeekMovie(t, store, 301, &past, "planning")
+	catalogFake := &fakeCatalog{}
+	service := NewService(store, catalogFake)
+
+	response, err := service.PeekNextEpisode(context.Background(), "user-id", "movie", 301, "main")
+	if err != nil {
+		t.Fatalf("PeekNextEpisode returned error: %v", err)
+	}
+	if !response.CanAdvance {
+		t.Fatalf("CanAdvance = false, want true for released movie")
+	}
+	if catalogFake.mediaDetailCalls != 0 {
+		t.Fatalf("mediaDetailCalls = %d, want 0 for trusted past release date", catalogFake.mediaDetailCalls)
+	}
+}
+
+func TestPeekNextEpisodeFallsBackToCachedReleaseDateWhenCatalogFails(t *testing.T) {
+	store := NewMemoryStore()
+	future := time.Now().UTC().AddDate(0, 2, 0)
+	savePeekMovie(t, store, 301, &future, "planning")
+	service := NewService(store, &fakeCatalog{detailErr: NewHTTPError(502, "tmdb unavailable")})
+
+	response, err := service.PeekNextEpisode(context.Background(), "user-id", "movie", 301, "main")
+	if err != nil {
+		t.Fatalf("PeekNextEpisode returned error: %v", err)
+	}
+	if response.CanAdvance {
+		t.Fatalf("CanAdvance = true, want false when catalog fails and cache says unreleased")
+	}
+}
+
 type fakeCatalog struct {
-	details  map[string]catalog.MediaDetail
-	specials map[int]catalog.MediaDetail
-	episodes map[string][]catalog.SeasonEpisode
+	details          map[string]catalog.MediaDetail
+	specials         map[int]catalog.MediaDetail
+	episodes         map[string][]catalog.SeasonEpisode
+	detailErr        error
+	mediaDetailCalls int
 }
 
 type storeAssignedRewatchIDStore struct {
@@ -1432,6 +1540,10 @@ func (s *storeAssignedRewatchIDStore) SaveRewatchPass(ctx context.Context, pass 
 }
 
 func (f *fakeCatalog) MediaDetail(_ context.Context, mediaType string, tmdbID int) (catalog.MediaDetail, error) {
+	f.mediaDetailCalls++
+	if f.detailErr != nil {
+		return catalog.MediaDetail{}, f.detailErr
+	}
 	if detail, ok := f.details[mediaType+":"+strconv.Itoa(tmdbID)]; ok {
 		return detail, nil
 	}

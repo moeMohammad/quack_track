@@ -29,7 +29,7 @@ import {
   useUpsertSeasonEntry,
   useRemoveLibraryItem,
 } from '../library/queryHooks';
-import { isEpisodeUnaired } from '../library/airDates';
+import { isCatalogDateReleased, isEpisodeUnaired, isTvEndedStatus, seasonHasPremiered } from '../library/airDates';
 import { ReviewSection } from '../reviews/ReviewSection';
 import type { LibraryStatus } from '../library/api';
 import type { MediaType, MediaVariant } from '../types';
@@ -51,43 +51,6 @@ const STATUS_OPTIONS: Array<{ value: LibraryStatus; label: string }> = [
   { value: 'paused', label: 'Paused' },
   { value: 'dropped', label: 'Dropped' },
 ];
-
-function parseCatalogDate(value: string | null | undefined): Date | null {
-  if (!value) return null;
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  if (!match) return null;
-  const [, year, month, day] = match;
-  const parsed = new Date(Number(year), Number(month) - 1, Number(day));
-  if (
-    Number.isNaN(parsed.getTime()) ||
-    parsed.getFullYear() !== Number(year) ||
-    parsed.getMonth() !== Number(month) - 1 ||
-    parsed.getDate() !== Number(day)
-  ) {
-    return null;
-  }
-  return parsed;
-}
-
-function startOfLocalDay(date: Date): Date {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
-}
-
-function isCatalogDateReleased(value: string | null | undefined, now: Date): boolean {
-  const date = parseCatalogDate(value);
-  return date !== null && date.getTime() <= startOfLocalDay(now).getTime();
-}
-
-function seasonHasPremiered(
-  season: { airDate?: string | null } | null,
-  episodes: Array<{ airDate?: string | null }>,
-  now: Date,
-): boolean {
-  if (season?.airDate) {
-    return isCatalogDateReleased(season.airDate, now);
-  }
-  return episodes.some((episode) => isCatalogDateReleased(episode.airDate, now));
-}
 
 type SeasonSelection = {
   key: string;
@@ -363,9 +326,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
   const seasonTotal = episodes.length;
   const now = new Date();
   const mediaHasReleased = isCatalogDateReleased(detail.releaseDate, now);
-  const showCanBeCompleted = isTv
-    ? detail.status === 'Ended' || detail.status === 'Canceled'
-    : mediaHasReleased;
+  const showCanBeCompleted = isTv ? isTvEndedStatus(detail.status) : mediaHasReleased;
   const hasUnairedEpisode = episodes.some((ep) => isEpisodeUnaired(ep.airDate, now));
   const seasonCanBeCompleted = !hasUnairedEpisode && episodes.length > 0;
   const seasonEntry = seasonEntryQuery.data;
@@ -431,7 +392,15 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
 
   const handleShowScoreChange = (value: number) => {
     if (mediaRatingDisabledReason) return;
-    upsertLibrary.mutate({ score: value });
+    upsertLibrary.mutate(
+      { score: value },
+      {
+        onError: (err) => {
+          const message = err instanceof Error ? err.message : 'Could not save rating';
+          window.alert(message);
+        },
+      },
+    );
   };
 
   const handleShowStartedDateChange = (value: string) => {
@@ -473,7 +442,15 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
   const handleSeasonScoreChange = (value: number) => {
     if (!isTv || selectedSeason === null) return;
     if (seasonRatingDisabledReason) return;
-    upsertSeason.mutate({ score: value });
+    upsertSeason.mutate(
+      { score: value },
+      {
+        onError: (err) => {
+          const message = err instanceof Error ? err.message : 'Could not save season rating';
+          window.alert(message);
+        },
+      },
+    );
   };
 
   const handleSeasonStartedDateChange = (value: string) => {

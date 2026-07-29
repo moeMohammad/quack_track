@@ -24,6 +24,7 @@ type Gateway interface {
 type Service struct {
 	gateway        Gateway
 	communityStats CommunityStatsProvider
+	mediaCache     MediaCacheRefresher
 }
 
 type Option func(*Service)
@@ -41,6 +42,18 @@ type CommunityStats struct {
 func WithCommunityStats(provider CommunityStatsProvider) Option {
 	return func(service *Service) {
 		service.communityStats = provider
+	}
+}
+
+// MediaCacheRefresher keeps locally cached media rows in sync with what TMDB
+// currently reports, so release-date gates never act on stale data.
+type MediaCacheRefresher interface {
+	UpdateMediaReleaseDate(ctx context.Context, mediaType string, tmdbID int64, variant string, releaseDate *time.Time) error
+}
+
+func WithMediaCacheRefresher(refresher MediaCacheRefresher) Option {
+	return func(service *Service) {
+		service.mediaCache = refresher
 	}
 }
 
@@ -138,6 +151,7 @@ func (s *Service) MediaDetail(ctx context.Context, mediaType string, tmdbID int)
 		return MediaDetail{}, err
 	}
 	detail := mapMediaDetail(root, mediaType)
+	s.refreshCachedReleaseDate(ctx, mediaType, int64(tmdbID), "main", detail.ReleaseDate)
 	if err := s.applyCommunityStats(ctx, &detail, int64(tmdbID), "main"); err != nil {
 		return MediaDetail{}, err
 	}
@@ -198,10 +212,24 @@ func (s *Service) SpecialsDetail(ctx context.Context, tmdbID int) (MediaDetail, 
 		MediaVariant:         "specials",
 		ParentTitle:          stringPointer(parentTitle),
 	}
+	s.refreshCachedReleaseDate(ctx, "tv", int64(tmdbID), "specials", detail.ReleaseDate)
 	if err := s.applyCommunityStats(ctx, &detail, int64(tmdbID), "specials"); err != nil {
 		return MediaDetail{}, err
 	}
 	return detail, nil
+}
+
+// refreshCachedReleaseDate is best-effort: a cache write failure must never
+// fail the detail response.
+func (s *Service) refreshCachedReleaseDate(ctx context.Context, mediaType string, tmdbID int64, variant string, releaseDate *string) {
+	if s.mediaCache == nil {
+		return
+	}
+	var parsed *time.Time
+	if releaseDate != nil {
+		parsed = parseDate(*releaseDate)
+	}
+	_ = s.mediaCache.UpdateMediaReleaseDate(ctx, mediaType, tmdbID, variant, parsed)
 }
 
 func (s *Service) SeasonEpisodes(ctx context.Context, mediaType string, tmdbID int, seasonNumber int) ([]SeasonEpisode, error) {

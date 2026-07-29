@@ -4,10 +4,12 @@ type ParsedAirDate =
 
 const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
+const CATALOG_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
+
 function parseAirDate(airDate: string | null | undefined): ParsedAirDate | null {
   if (!airDate) return null;
 
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(airDate);
+  const match = CATALOG_DATE_PATTERN.exec(airDate);
   if (match) {
     const [, year, month, day] = match;
     const parsed = new Date(Number(year), Number(month) - 1, Number(day));
@@ -26,8 +28,49 @@ function parseAirDate(airDate: string | null | undefined): ParsedAirDate | null 
   return Number.isNaN(parsed.getTime()) ? null : { precision: 'dateTime', date: parsed };
 }
 
-function startOfLocalDay(date: Date): Date {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
+// Release gating compares calendar dates in UTC to match the backend
+// (todayUTC), so the client never allows an action the server rejects.
+function utcDateString(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
+
+function normalizeCatalogDate(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const match = CATALOG_DATE_PATTERN.exec(value);
+  if (!match) return null;
+  const [, year, month, day] = match;
+  const utc = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
+  if (
+    utc.getUTCFullYear() !== Number(year) ||
+    utc.getUTCMonth() !== Number(month) - 1 ||
+    utc.getUTCDate() !== Number(day)
+  ) {
+    return null;
+  }
+  return value;
+}
+
+export function isCatalogDateReleased(value: string | null | undefined, now: Date = new Date()): boolean {
+  const normalized = normalizeCatalogDate(value);
+  return normalized !== null && normalized <= utcDateString(now);
+}
+
+export function seasonHasPremiered(
+  season: { airDate?: string | null } | null,
+  episodes: Array<{ airDate?: string | null }>,
+  now: Date = new Date(),
+): boolean {
+  if (season?.airDate) {
+    return isCatalogDateReleased(season.airDate, now);
+  }
+  return episodes.some((episode) => isCatalogDateReleased(episode.airDate, now));
+}
+
+// Mirrors the backend's isTVEnded so the "can complete" gate agrees with the
+// API regardless of how TMDB cases the status string.
+export function isTvEndedStatus(status: string | null | undefined): boolean {
+  const value = (status ?? '').trim().toLowerCase();
+  return value === 'ended' || value === 'canceled';
 }
 
 function sameLocalDay(a: Date, b: Date): boolean {
@@ -61,14 +104,15 @@ function preciseTimeUntil(target: Date, now: Date): string {
 export function isEpisodeUnaired(airDate: string | null | undefined, now: Date = new Date()): boolean {
   if (!airDate) return true;
 
-  const parsed = parseAirDate(airDate);
-  if (!parsed) return false;
-
-  if (parsed.precision === 'dateTime') {
-    return parsed.date.getTime() > now.getTime();
+  if (CATALOG_DATE_PATTERN.test(airDate)) {
+    const normalized = normalizeCatalogDate(airDate);
+    if (!normalized) return false;
+    return normalized > utcDateString(now);
   }
 
-  return parsed.date.getTime() > startOfLocalDay(now).getTime();
+  const parsed = new Date(airDate);
+  if (Number.isNaN(parsed.getTime())) return false;
+  return parsed.getTime() > now.getTime();
 }
 
 export function timeUntilAir(airDate: string | null | undefined, now: Date = new Date()): string {

@@ -84,6 +84,20 @@ func (s *Store) SaveMedia(ctx context.Context, media library.Media) (library.Med
 	return scanLibraryMedia(row)
 }
 
+func (s *Store) UpdateMediaReleaseDate(ctx context.Context, mediaType string, tmdbID int64, variant string, releaseDate *time.Time) error {
+	// Existing rows only: catalog browsing of media nobody has saved must not
+	// create rows. `is distinct from` is null-safe and skips no-op writes.
+	_, err := s.pool.Exec(ctx, `
+		update public.media
+		set release_date = $4::date, updated_at = now()
+		where media_type = $1::public.media_type
+			and tmdb_id = $2
+			and media_variant = $3::public.media_variant
+			and release_date is distinct from $4::date
+	`, mediaType, tmdbID, variant, dateOnlyString(releaseDate))
+	return err
+}
+
 func (s *Store) EnsureMedia(ctx context.Context, mediaType string, tmdbID int64, variant string, detail catalog.MediaDetail) error {
 	if _, ok, err := s.FindMedia(ctx, mediaType, tmdbID, variant); err != nil || ok {
 		return err

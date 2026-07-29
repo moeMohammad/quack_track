@@ -3,9 +3,11 @@ package catalog
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestSearchMultiMapsMovieTVAndPersonResults(t *testing.T) {
@@ -417,6 +419,49 @@ func TestMediaDetailAppliesCommunityStats(t *testing.T) {
 	}
 }
 
+func TestMediaDetailRefreshesCachedReleaseDate(t *testing.T) {
+	gateway := &stubGateway{
+		movieDetail: json.RawMessage(`{
+			"id": 101,
+			"title": "The Quiet Hour",
+			"release_date": "2024-03-01",
+			"genres": []
+		}`),
+		tvDetail: json.RawMessage(`{
+			"id": 202,
+			"name": "Northwind",
+			"first_air_date": "2025-01-10",
+			"genres": [],
+			"seasons": [
+				{
+					"season_number": 0,
+					"episode_count": 1,
+					"name": "Specials",
+					"air_date": "2025-06-01"
+				}
+			]
+		}`),
+	}
+	refresher := &fakeMediaCacheRefresher{}
+	service := NewService(gateway, WithMediaCacheRefresher(refresher))
+
+	if _, err := service.MediaDetail(context.Background(), "movie", 101); err != nil {
+		t.Fatalf("MediaDetail returned error: %v", err)
+	}
+	if _, err := service.SpecialsDetail(context.Background(), 202); err != nil {
+		t.Fatalf("SpecialsDetail returned error: %v", err)
+	}
+	want := []string{"movie:101:main:2024-03-01", "tv:202:specials:2025-06-01"}
+	if !sameStrings(refresher.calls, want) {
+		t.Fatalf("refresher calls = %#v, want %#v", refresher.calls, want)
+	}
+
+	failing := NewService(gateway, WithMediaCacheRefresher(&fakeMediaCacheRefresher{err: errors.New("db down")}))
+	if _, err := failing.MediaDetail(context.Background(), "movie", 101); err != nil {
+		t.Fatalf("MediaDetail with failing refresher returned error: %v, want nil", err)
+	}
+}
+
 func TestMovieDetailMapsNextLaterMovieFromCollection(t *testing.T) {
 	gateway := &stubGateway{
 		movieDetail: json.RawMessage(`{
@@ -669,6 +714,20 @@ func (s *stubGateway) WatchProviders(_ context.Context, _ string, _ int, _ strin
 
 func pointer[T any](value T) *T {
 	return &value
+}
+
+type fakeMediaCacheRefresher struct {
+	err   error
+	calls []string
+}
+
+func (f *fakeMediaCacheRefresher) UpdateMediaReleaseDate(_ context.Context, mediaType string, tmdbID int64, variant string, releaseDate *time.Time) error {
+	date := "nil"
+	if releaseDate != nil {
+		date = releaseDate.Format(time.DateOnly)
+	}
+	f.calls = append(f.calls, mediaType+":"+strconv.FormatInt(tmdbID, 10)+":"+variant+":"+date)
+	return f.err
 }
 
 type fakeCommunityStats struct {
