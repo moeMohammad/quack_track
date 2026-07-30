@@ -6,6 +6,19 @@ import './index.css';
 import App from './App.tsx';
 import { markClientBuild } from './buildInfo';
 
+// After a deploy, hashed chunk URLs from a stale index.html can 404 (and the
+// SPA fallback caches HTML under them). Reload once to pick up the new build
+// instead of white-screening; the flag prevents a reload loop.
+window.addEventListener('vite:preloadError', (event) => {
+  const reloadedAt = Number(sessionStorage.getItem('chunk-reload-at') || 0);
+  if (Date.now() - reloadedAt < 60_000) {
+    return;
+  }
+  sessionStorage.setItem('chunk-reload-at', String(Date.now()));
+  event.preventDefault();
+  window.location.reload();
+});
+
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
