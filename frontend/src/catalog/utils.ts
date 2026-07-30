@@ -1,6 +1,6 @@
 import type { MediaSummary, MediaType, PersonSearchResult, SearchResult } from '../types';
 import { posterHatch } from '../utils';
-import { buildMediaHref } from '../routing/seoUrls';
+import { buildIdSlug, buildMediaHref } from '../routing/seoUrls';
 
 const TMDB_IMAGE_BASE = 'https://image.tmdb.org/t/p';
 export type TmdbImageSize = 'w45' | 'w92' | 'w185' | 'w342' | 'w500' | 'w780';
@@ -104,8 +104,8 @@ export function getMediaHref(media: Pick<MediaSummary, 'id' | 'mediaType'> & { t
   return buildMediaHref(media);
 }
 
-export function getPersonHref(personId: number) {
-  return `/people/${personId}`;
+export function getPersonHref(personId: number, name?: string | null) {
+  return name ? `/people/${buildIdSlug(personId, name)}` : `/people/${personId}`;
 }
 
 export function isMediaType(value: string | undefined): value is MediaType {
@@ -133,7 +133,7 @@ export function searchResultPosterStyle(result: SearchResult) {
 }
 
 export function searchResultHref(result: SearchResult) {
-  return result.resultType === 'person' ? getPersonHref(result.id) : getMediaHref(result);
+  return result.resultType === 'person' ? getPersonHref(result.id, result.title) : getMediaHref(result);
 }
 
 export function isPersonResult(result: SearchResult): result is PersonSearchResult {

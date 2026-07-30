@@ -22,7 +22,7 @@ func (s *Store) ListSitemapMedia(mediaType string, limit int, offset int) ([]seo
 		select media_type::text, tmdb_id, title, media_variant::text, updated_at
 		from public.media
 		where media_type::text = $1
-		order by updated_at desc
+		order by created_at asc, id asc
 		limit $2 offset $3
 	`, mediaType, limit, offset)
 	if err != nil {
@@ -85,7 +85,7 @@ func (s *Store) ListSitemapUsers(limit int, offset int) ([]seo.SitemapUser, erro
 					and r.deleted_at is null
 					and char_length(btrim(r.body)) > 0
 			)
-		order by u.updated_at desc
+		order by u.created_at asc, u.id asc
 		limit $1 offset $2
 	`, limit, offset)
 	if err != nil {

@@ -4,6 +4,7 @@ import { usePersonDetail } from '../catalog/queryHooks';
 import { personProfileImageAlt, tmdbImageDimensions, tmdbImageUrl } from '../catalog/utils';
 import { posterHatch } from '../utils';
 import { Seo } from '../seo/Seo';
+import { buildIdSlug } from '../routing/seoUrls';
 
 export function PersonPage() {
   const params = useParams();
@@ -35,7 +36,7 @@ export function PersonPage() {
       <Seo
         title={`${person.name} - Credits & Biography | QuackTrack`}
         description={person.biography}
-        canonicalPath={`/people/${person.id}`}
+        canonicalPath={`/people/${buildIdSlug(person.id, person.name)}`}
         imageUrl={profileUrl}
         type="article"
       />

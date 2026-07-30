@@ -1502,7 +1502,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
                   {detail.cast.map((person, index) => (
                     <Link
                       key={`${person.id}-${person.name}`}
-                      to={getPersonHref(person.id)}
+                      to={getPersonHref(person.id, person.name)}
                       className="card"
                       style={{
                         padding: 12,
