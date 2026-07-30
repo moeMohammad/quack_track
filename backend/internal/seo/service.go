@@ -224,6 +224,12 @@ func (s *Service) RenderForPath(ctx context.Context, rawPath string) (RenderResp
 	if len(segments) == 3 && (segments[0] == "user" || segments[0] == "u") && segments[2] == "reviews" {
 		return s.profileReviewsRender(ctx, decodeSegment(segments[1]), path, reviewPageNumber(rawPath))
 	}
+	if len(segments) == 3 && (segments[0] == "user" || segments[0] == "u") && isProfileTab(segments[2]) {
+		// Tab views duplicate the profile; canonicalize them to /user/:username
+		// instead of redirecting or returning 404 for a real SPA route.
+		username := decodeSegment(segments[1])
+		return s.profileRender(ctx, username, canonicalProfilePath(username))
+	}
 	if len(segments) == 4 && segments[0] == "user" && segments[2] == "collection" {
 		return s.collectionRender(ctx, decodeSegment(segments[1]), decodeSegment(segments[3]), path)
 	}
@@ -277,7 +283,7 @@ func (s *Service) personRender(ctx context.Context, personID int, requestedPath 
 	if err != nil {
 		return RenderResponse{}, err
 	}
-	canonicalPath := "/people/" + strconv.Itoa(person.ID) + "-" + slugify(person.Name)
+	canonicalPath := canonicalPersonPath(person.ID, person.Name)
 	description := summaryPointerOrFallback(person.Biography, fmt.Sprintf("Discover filmography, biography, and credits for %s on %s.", person.Name, siteName))
 	imageURL := tmdbImage(person.ProfilePath, "h632")
 	facts := []string{}
@@ -325,7 +331,7 @@ func (s *Service) personRender(ctx context.Context, personID int, requestedPath 
 			Type:        "person",
 			Label:       "Person",
 			Title:       person.Name,
-			Description: description,
+			Description: fullPointerOrFallback(person.Biography, description),
 			ImageURL:    imageURL,
 			ImageAlt:    person.Name + " Profile",
 			Facts:       facts,
@@ -484,7 +490,7 @@ func (s *Service) mediaRender(ctx context.Context, mediaType string, tmdbID int,
 		Robots:         indexRobots,
 		ImageURL:       imageURL,
 		StructuredData: []map[string]any{mediaSchema(kind, detail, canonicalPath, imageURL), breadcrumb("Home", "/browse", detail.Title, canonicalPath)},
-		Snapshot:       mediaSnapshot(kind, detail, description, imageURL),
+		Snapshot:       mediaSnapshot(kind, detail, fullPointerOrFallback(detail.Overview, description), imageURL),
 	}, nil
 }
 
@@ -536,7 +542,7 @@ func (s *Service) specialsRender(ctx context.Context, tmdbID int, requestedPath 
 			Type:        "media",
 			Label:       "TV Specials",
 			Title:       detail.Title,
-			Description: description,
+			Description: fullPointerOrFallback(detail.Overview, description),
 			ImageURL:    imageURL,
 			ImageAlt:    detail.Title + " Poster",
 			Facts: compactFacts(
@@ -610,7 +616,7 @@ func (s *Service) episodeRender(ctx context.Context, tmdbID int, seasonNumber in
 			Type:        "episode",
 			Label:       "TV Episode",
 			Title:       episode.Title,
-			Description: description,
+			Description: fullPointerOrFallback(episode.Overview, description),
 			ImageURL:    imageURL,
 			ImageAlt:    episode.Title + " Episode Still",
 			Facts: compactFacts(
@@ -903,7 +909,7 @@ func mediaSnapshot(kind string, detail catalog.MediaDetail, description string, 
 		if len(links) >= 8 {
 			break
 		}
-		links = append(links, SnapshotLink{Label: castLabel(person), Href: "/people/" + strconv.Itoa(person.ID)})
+		links = append(links, SnapshotLink{Label: castLabel(person), Href: canonicalPersonPath(person.ID, person.Name)})
 	}
 	return Snapshot{
 		Type:        "media",
@@ -966,6 +972,20 @@ func parseMediaKind(mediaType string) (string, error) {
 
 func isPublicMediaType(value string) bool {
 	return value == "movie" || value == "tv"
+}
+
+var profileTabs = map[string]bool{
+	"overview":    true,
+	"movies":      true,
+	"shows":       true,
+	"stats":       true,
+	"followers":   true,
+	"following":   true,
+	"collections": true,
+}
+
+func isProfileTab(value string) bool {
+	return profileTabs[value]
 }
 
 func parseIDSlug(raw string, label string) (int, error) {
@@ -1049,6 +1069,10 @@ func canonicalEpisodePath(tmdbID int, showTitle string, seasonNumber int, episod
 	return canonicalMediaPath("tv", tmdbID, showTitle) + "/season/" + strconv.Itoa(seasonNumber) + "/episode/" + strconv.Itoa(episodeNumber) + "-" + slugify(episodeTitle)
 }
 
+func canonicalPersonPath(personID int, name string) string {
+	return "/people/" + strconv.Itoa(personID) + "-" + slugify(name)
+}
+
 func canonicalProfilePath(username string) string {
 	return "/user/" + url.PathEscape(username)
 }
@@ -1062,6 +1086,13 @@ func redirectPath(requestedPath string, canonicalPath string) *string {
 		return nil
 	}
 	return &canonicalPath
+}
+
+func fullPointerOrFallback(raw *string, fallback string) string {
+	if raw == nil || strings.TrimSpace(*raw) == "" {
+		return fallback
+	}
+	return strings.TrimSpace(*raw)
 }
 
 func summaryPointerOrFallback(raw *string, fallback string) string {

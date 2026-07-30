@@ -207,6 +207,25 @@ func TestProfileRenderNoindexesThinProfiles(t *testing.T) {
 	}
 }
 
+func TestProfileTabRenderCanonicalizesToProfile(t *testing.T) {
+	service := NewService(Config{}, &fakeStore{}, Dependencies{Profiles: &fakeProfiles{profile: Profile{
+		Username:   "duckfan",
+		Visibility: "public",
+		Stats:      ProfileStats{TotalMovies: 5, TotalShows: 2, ReviewsWritten: 3},
+	}}})
+
+	response, err := service.RenderForPath(context.Background(), "/user/duckfan/followers")
+	if err != nil {
+		t.Fatalf("RenderForPath returned error: %v", err)
+	}
+	if response.CanonicalPath != "/user/duckfan" || response.RedirectPath != nil {
+		t.Fatalf("response = %#v, want tab canonicalized to profile without redirect", response)
+	}
+
+	_, err = service.RenderForPath(context.Background(), "/user/duckfan/not-a-tab")
+	assertHTTPError(t, err, http.StatusNotFound, "SEO payload not available for this route")
+}
+
 func TestCollectionAndReviewRenderVisibilityRobots(t *testing.T) {
 	description := "Private favorites."
 	poster := "/poster.png"

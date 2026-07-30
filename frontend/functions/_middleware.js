@@ -71,10 +71,20 @@ async function renderCrawlerSnapshot(context, url) {
     });
   }
 
-  const payload = await fetchSeoPayload(context, url);
-  if (!payload) {
-    return context.next();
+  const upstream = await fetchSeoPayload(context, url);
+  if (upstream.status === 'not-found') {
+    return notFoundSpaFallback(context);
   }
+  if (upstream.status === 'error') {
+    return new Response('Snapshot temporarily unavailable', {
+      status: 503,
+      headers: {
+        'retry-after': '300',
+        'cache-control': 'no-store',
+      },
+    });
+  }
+  const payload = upstream.payload;
 
   if (payload.redirectPath) {
     return new Response(null, {
@@ -113,12 +123,15 @@ async function fetchSeoPayload(context, url) {
       method: 'GET',
       headers: seoRenderHeaders(context.request.headers),
     }));
-    if (!upstreamResponse.ok) {
-      return null;
+    if (upstreamResponse.status === 404 || upstreamResponse.status === 410) {
+      return { status: 'not-found' };
     }
-    return await upstreamResponse.json();
+    if (!upstreamResponse.ok) {
+      return { status: 'error' };
+    }
+    return { status: 'ok', payload: await upstreamResponse.json() };
   } catch {
-    return null;
+    return { status: 'error' };
   }
 }
 
@@ -133,7 +146,7 @@ function renderSeoHtml(payload, origin) {
     : [];
   const snapshot = payload.snapshot || {};
   const snapshotTitle = snapshot.title || title;
-  const snapshotSummary = snapshot.summary || description;
+  const snapshotSummary = snapshot.description || description;
 
   return `<!doctype html>
 <html lang="en">
@@ -166,7 +179,7 @@ function renderSeoHtml(payload, origin) {
   </head>
   <body>
     <main>
-      ${snapshot.eyebrow ? `<p class="eyebrow">${escapeHtml(snapshot.eyebrow)}</p>` : ''}
+      ${snapshot.label ? `<p class="eyebrow">${escapeHtml(snapshot.label)}</p>` : ''}
       <h1>${escapeHtml(snapshotTitle)}</h1>
       ${imageUrl ? `<img src="${escapeAttribute(imageUrl)}" alt="${escapeAttribute(snapshot.imageAlt || `${snapshotTitle} poster`)}">` : ''}
       <p class="summary">${escapeHtml(snapshotSummary)}</p>
