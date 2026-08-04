@@ -1,18 +1,34 @@
-import { Link, useParams } from 'react-router-dom';
+import { useEffect } from 'react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { CatalogPosterCard } from '../components/CatalogPosterCard';
 import { usePersonDetail } from '../catalog/queryHooks';
-import { personProfileImageAlt, tmdbImageDimensions, tmdbImageUrl } from '../catalog/utils';
+import { getPersonHref, personProfileImageAlt, tmdbImageDimensions, tmdbImageUrl } from '../catalog/utils';
 import { posterHatch } from '../utils';
 import { Seo } from '../seo/Seo';
-import { buildIdSlug } from '../routing/seoUrls';
+import { parseIdSlug } from '../routing/seoUrls';
 
 export function PersonPage() {
   const params = useParams();
-  const personId = params.personId ? Number(params.personId) : null;
+  const location = useLocation();
+  const navigate = useNavigate();
+  const parsedPersonSlug = parseIdSlug(params.personId);
+  const personId = parsedPersonSlug?.id ?? null;
   const personQuery = usePersonDetail(personId);
   const person = personQuery.data;
   const profileUrl = tmdbImageUrl(person?.profilePath, 'w500');
   const profileDimensions = tmdbImageDimensions('w500', 'profile');
+  const canonicalPath = person ? getPersonHref(person.id, person.name) : null;
+
+  useEffect(() => {
+    if (!canonicalPath) {
+      return;
+    }
+    const current = `${location.pathname}${location.search}${location.hash}`;
+    const canonical = `${canonicalPath}${location.search}${location.hash}`;
+    if (current !== canonical) {
+      navigate(canonical, { replace: true });
+    }
+  }, [canonicalPath, location.hash, location.pathname, location.search, navigate]);
 
   if (!personId) {
     return <PersonState title="That person page doesn't exist." description="Try the search bar to jump to a real TMDB person result." />;
@@ -22,7 +38,7 @@ export function PersonPage() {
     return <PersonState title="Loading person profile…" description="Pulling biography and credits from TMDB." />;
   }
 
-  if (personQuery.isError || !person) {
+  if (personQuery.isError || !person || !canonicalPath) {
     return (
       <PersonState
         title="We couldn't load that person."
@@ -36,7 +52,7 @@ export function PersonPage() {
       <Seo
         title={`${person.name} - Credits & Biography | QuackTrack`}
         description={person.biography}
-        canonicalPath={`/people/${buildIdSlug(person.id, person.name)}`}
+        canonicalPath={canonicalPath}
         imageUrl={profileUrl}
         type="article"
       />

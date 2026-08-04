@@ -1031,6 +1031,17 @@ describe('catalog routes', () => {
     expect(await screen.findByText('Northwind')).toBeInTheDocument();
   });
 
+  test('person route accepts SEO id-slug urls from cast links', async () => {
+    mockApi();
+
+    renderAt('/people/303-elaine-vosse');
+
+    expect(await screen.findByRole('heading', { name: 'Elaine Vosse' })).toBeInTheDocument();
+    expect(await screen.findByText('Award-winning actor.')).toBeInTheDocument();
+    expect(await screen.findByText('Northwind')).toBeInTheDocument();
+    expect(screen.queryByText("That person page doesn't exist.")).not.toBeInTheDocument();
+  });
+
   test('navbar search supports media navigation only', async () => {
     mockApi();
     const user = userEvent.setup();
