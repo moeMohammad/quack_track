@@ -7,6 +7,8 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import { CollectionPage } from '../collections/CollectionPage';
 import { BrowsePage } from '../pages/BrowsePage';
 import { MediaPage } from '../pages/MediaPage';
+import { NotFoundPage } from '../pages/NotFoundPage';
+import { PersonPage } from '../pages/PersonPage';
 import { ProfilePage } from '../pages/ProfilePage';
 import { ReviewPage } from '../pages/ReviewPage';
 
@@ -93,7 +95,7 @@ describe('route metadata', () => {
 
     expect(await screen.findByRole('heading', { name: 'Duck Fan' })).toBeInTheDocument();
     expect(meta('robots')).toBe('noindex,follow');
-    expect(canonical()).toMatch(/\/user\/Duck%20Fan\/reviews$/);
+    expect(canonical()).toMatch(/\/user\/Duck%20Fan$/);
   });
 
   test('restricted collection page sets noindex robots metadata', async () => {
@@ -125,6 +127,22 @@ describe('route metadata', () => {
 
     expect(await screen.findByText('Private review body')).toBeInTheDocument();
     expect(meta('robots')).toBe('noindex,follow');
+  });
+
+  test('not found page sets noindex and noarchive robots metadata', async () => {
+    renderAt('/invalid-route', <Route path="/invalid-route" element={<NotFoundPage />} />);
+
+    expect(await screen.findByRole('heading', { name: 'Page Not Found' })).toBeInTheDocument();
+    expect(document.title).toBe('Page Not Found | QuackTrack');
+    expect(meta('robots')).toBe('noindex,noarchive');
+  });
+
+  test('media page error state sets noindex and noarchive robots metadata', async () => {
+    mockApiWithCatalogFailures();
+    renderAt('/movie/999999-missing', <Route path="/movie/:mediaSlug" element={<MediaPage mediaTypeOverride="movie" />} />);
+
+    expect(await screen.findByText("We couldn't load that title.")).toBeInTheDocument();
+    expect(meta('robots')).toBe('noindex,noarchive');
   });
 });
 
@@ -375,7 +393,7 @@ function mockApiWithCatalogFailures() {
     if (url.pathname === '/api/media/trending' || url.pathname === '/api/media/discover') {
       return new Response('', { status: 503 });
     }
-    return json({});
+    return new Response('Not found', { status: 404 });
   });
 }
 

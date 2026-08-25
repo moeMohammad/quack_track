@@ -12,6 +12,7 @@ type SEOApp interface {
 	CacheSeconds() int64
 	RobotsTxt() string
 	SitemapIndex(context.Context) (string, error)
+	PagesSitemap() (string, error)
 	MediaSitemap(context.Context, string, int) (string, error)
 	UserSitemap(context.Context, int) (string, error)
 	RenderForPath(context.Context, string) (seo.RenderResponse, error)
@@ -42,6 +43,13 @@ func (s *Server) handleSitemapIndex(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSEOFile(w http.ResponseWriter, r *http.Request) {
 	file := r.PathValue("seoFile")
 	switch {
+	case file == "sitemap_pages.xml":
+		body, err := s.requireSEO().PagesSitemap()
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		s.writeCachedText(w, "application/xml; charset=utf-8", body)
 	case strings.HasPrefix(file, "sitemap_movies_") && strings.HasSuffix(file, ".xml"):
 		s.handleMediaSitemapFile(w, r, "movie", file, "sitemap_movies_")
 	case strings.HasPrefix(file, "sitemap_tv_") && strings.HasSuffix(file, ".xml"):

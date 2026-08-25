@@ -31,7 +31,7 @@ export function PersonPage() {
   }, [canonicalPath, location.hash, location.pathname, location.search, navigate]);
 
   if (!personId) {
-    return <PersonState title="That person page doesn't exist." description="Try the search bar to jump to a real TMDB person result." />;
+    return <PersonState title="That person page doesn't exist." description="Try the search bar to jump to a real TMDB person result." robots="noindex,noarchive" />;
   }
 
   if (personQuery.isLoading) {
@@ -43,6 +43,7 @@ export function PersonPage() {
       <PersonState
         title="We couldn't load that person."
         description="The TMDB request failed before we could render their profile."
+        robots="noindex,noarchive"
       />
     );
   }
@@ -116,9 +117,10 @@ export function PersonPage() {
   );
 }
 
-function PersonState({ title, description }: { title: string; description: string }) {
+function PersonState({ title, description, robots }: { title: string; description: string; robots?: string }) {
   return (
     <div className="container page-shell">
+      {robots && <Seo title={`${title} | QuackTrack`} robots={robots} />}
       <div className="card" style={{ padding: 28, maxWidth: 640, margin: '0 auto', textAlign: 'center' }}>
         <h1 style={{ margin: 0, fontSize: 28, letterSpacing: '-0.02em' }}>{title}</h1>
         <p style={{ margin: '10px 0 0', color: 'var(--text-dim)', lineHeight: 1.6 }}>{description}</p>

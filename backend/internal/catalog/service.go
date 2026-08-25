@@ -172,7 +172,7 @@ func (s *Service) SpecialsDetail(ctx context.Context, tmdbID int) (MediaDetail, 
 	}
 	special := specialSeason(root.Seasons)
 	if special == nil {
-		return MediaDetail{}, fmt.Errorf("specials not found")
+		return MediaDetail{}, NotFoundError{Resource: "Specials"}
 	}
 	parentTitle := mediaDetailTitle(root, "tv")
 	title := parentTitle + ": Specials"
@@ -280,7 +280,7 @@ func (s *Service) SeasonEpisode(ctx context.Context, mediaType string, tmdbID in
 			}, nil
 		}
 	}
-	return EpisodeDetail{}, fmt.Errorf("episode not found")
+	return EpisodeDetail{}, NotFoundError{Resource: "Episode"}
 }
 
 func (s *Service) PersonDetail(ctx context.Context, personID int) (PersonDetail, error) {

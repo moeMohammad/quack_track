@@ -127,7 +127,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
   const specialsDetailQuery = useSpecialsDetail(isSpecialsPage ? tmdbId : null);
   const detailQuery = isSpecialsPage ? specialsDetailQuery : mainDetailQuery;
   const detail = detailQuery.data;
-  const seasonOneNumber = isSpecialsPage ? null : detail?.seasons.find((season) => season.seasonNumber === 1)?.seasonNumber ?? null;
+  const seasonOneNumber = isSpecialsPage ? null : detail?.seasons?.find((season) => season.seasonNumber === 1)?.seasonNumber ?? null;
   const libraryQuery = useLibraryItem(mediaType, tmdbId, mediaVariant);
   const libraryItem = libraryQuery.data;
   const showStatus = libraryItem?.status ?? '';
@@ -293,11 +293,12 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
     return <CenteredState title="Loading title page…" description="Pulling the latest catalog details from TMDB." />;
   }
 
-  if (detailQuery.isError || !detail) {
+  if (detailQuery.isError || !detail || !detail.title) {
     return (
       <CenteredState
         title="We couldn't load that title."
         description="The TMDB detail request failed, so the page doesn't have enough data to render yet."
+        robots="noindex,noarchive"
       />
     );
   }
@@ -509,7 +510,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
   const breadcrumbJsonLd = buildBreadcrumbJsonLd([
     { name: 'Home', path: '/browse' },
     { name: isTv ? 'TV Shows' : 'Movies', path: `/browse?format=${mediaType}` },
-    ...(detail.genres[0] ? [{ name: detail.genres[0], path: `/browse?genre=${encodeURIComponent(detail.genres[0])}` }] : []),
+    ...(detail.genres?.[0] ? [{ name: detail.genres[0], path: `/browse?genre=${encodeURIComponent(detail.genres[0])}` }] : []),
     { name: detail.title, path: canonicalPath },
   ]);
 
@@ -779,13 +780,13 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
                   <p style={{ margin: 0, fontSize: 12, color: 'var(--text-mute)' }}>
                     Streaming availability is unavailable right now.
                   </p>
-                ) : (watchProvidersQuery.data?.flatrate.length ?? 0) === 0 ? (
+                ) : (watchProvidersQuery.data?.flatrate?.length ?? 0) === 0 ? (
                   <p style={{ margin: 0, fontSize: 12, color: 'var(--text-mute)' }}>
                     Not available to stream in your region.
                   </p>
                 ) : (
                   <div style={{ display: 'grid', gap: 8 }}>
-                    {watchProvidersQuery.data?.flatrate.map((provider) => {
+                    {watchProvidersQuery.data?.flatrate?.map((provider) => {
                       const logoUrl = tmdbImageUrl(provider.logoPath, 'w45');
                       return (
                         <div
@@ -814,7 +815,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
           <div style={{ minWidth: 0 }}>
             <div style={{ marginTop: 32, marginBottom: 28 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10, flexWrap: 'wrap' }}>
-                <span className="pill pill-accent">{detail.mediaType.toUpperCase()}</span>
+                <span className="pill pill-accent">{(detail.mediaType ?? mediaType).toUpperCase()}</span>
                 <span className="pill">{detail.status || 'Catalog'}</span>
                 <span style={{ fontSize: 12, color: 'var(--text-mute)', fontFamily: 'var(--font-mono)' }}>
                   {detail.releaseYear || 'TBA'}
@@ -1695,12 +1696,13 @@ function MetricCard({ label, value, accent = false }: { label: string; value: st
 }
 
 function InvalidState({ title }: { title: string }) {
-  return <CenteredState title={title} description="Try browsing the catalog again from the navigation bar." />;
+  return <CenteredState title={title} description="Try browsing the catalog again from the navigation bar." robots="noindex,noarchive" />;
 }
 
-function CenteredState({ title, description }: { title: string; description: string }) {
+function CenteredState({ title, description, robots }: { title: string; description: string; robots?: string }) {
   return (
     <main className="container page-shell">
+      {robots && <Seo title={`${title} | QuackTrack`} robots={robots} />}
       <div className="card" style={{ padding: 28, maxWidth: 640, margin: '0 auto', textAlign: 'center' }}>
         <h1 style={{ margin: 0, fontSize: 28, letterSpacing: '-0.02em' }}>{title}</h1>
         <p style={{ margin: '10px 0 0', color: 'var(--text-dim)', lineHeight: 1.6 }}>{description}</p>

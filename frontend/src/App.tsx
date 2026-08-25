@@ -32,6 +32,7 @@ const ReviewPage = lazy(() => import('./pages/ReviewPage').then(({ ReviewPage })
 const NotificationsPage = lazy(() => import('./pages/NotificationsPage').then(({ NotificationsPage }) => ({ default: NotificationsPage })));
 const CollectionPage = lazy(() => import('./collections/CollectionPage').then(({ CollectionPage }) => ({ default: CollectionPage })));
 const AdminShell = lazy(() => import('./admin/AdminShell').then(({ AdminShell }) => ({ default: AdminShell })));
+const NotFoundPage = lazy(() => import('./pages/NotFoundPage').then(({ NotFoundPage }) => ({ default: NotFoundPage })));
 
 const STORAGE_THEME = 'qt-theme';
 const ACCENT_HUE = 60;
@@ -249,7 +250,7 @@ function App() {
             </RequireAuth>
           }
         />
-        <Route path="*" element={<Navigate to="/" replace />} />
+        <Route path="*" element={<NotFoundPage />} />
       </Routes>
       </Suspense>
 

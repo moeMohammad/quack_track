@@ -55,9 +55,12 @@ export function ReviewPage() {
           Loading review...
         </div>
       ) : review.isError ? (
-        <div className="card" style={{ padding: 18, color: 'var(--text-dim)' }}>
-          Review not found.
-        </div>
+        <>
+          <Seo title="Review Not Found | QuackTrack" robots="noindex,noarchive" />
+          <div className="card" style={{ padding: 18, color: 'var(--text-dim)' }}>
+            Review not found.
+          </div>
+        </>
       ) : review.data ? (
         <ReviewCard review={review.data} showMedia linkCardToTarget={false} />
       ) : null}

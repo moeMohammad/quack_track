@@ -13,6 +13,48 @@ import (
 	"time"
 )
 
+type APIError struct {
+	StatusCode int
+	Message    string
+}
+
+func (e APIError) Error() string {
+	return fmt.Sprintf("TMDB request failed (%d): %s", e.StatusCode, e.Message)
+}
+
+func (e APIError) HTTPStatus() int {
+	if e.StatusCode == http.StatusNotFound {
+		return http.StatusNotFound
+	}
+	if e.StatusCode >= 400 && e.StatusCode < 500 {
+		return http.StatusBadRequest
+	}
+	return http.StatusBadGateway
+}
+
+func (e APIError) HTTPMessage() string {
+	if e.StatusCode == http.StatusNotFound {
+		return "Catalog resource not found"
+	}
+	return e.Message
+}
+
+type NotFoundError struct {
+	Resource string
+}
+
+func (e NotFoundError) Error() string {
+	return e.Resource + " not found"
+}
+
+func (e NotFoundError) HTTPStatus() int {
+	return http.StatusNotFound
+}
+
+func (e NotFoundError) HTTPMessage() string {
+	return e.Resource + " not found"
+}
+
 type TMDBClientConfig struct {
 	BaseURL         string
 	ReadAccessToken string
@@ -152,7 +194,7 @@ func (c *TMDBClient) get(ctx context.Context, path string, values url.Values) (j
 		return nil, err
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return nil, fmt.Errorf("TMDB request failed: %s", response.Status)
+		return nil, APIError{StatusCode: response.StatusCode, Message: response.Status}
 	}
 	return json.RawMessage(body), nil
 }

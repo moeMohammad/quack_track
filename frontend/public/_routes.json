@@ -3,9 +3,12 @@
   "include": [
     "/robots.txt",
     "/sitemap_index.xml",
+    "/sitemap_pages.xml",
     "/sitemap_movies_*",
     "/sitemap_tv_*",
     "/sitemap_users_*",
+    "/",
+    "/browse",
     "/movie/*",
     "/tv/*",
     "/people/*",

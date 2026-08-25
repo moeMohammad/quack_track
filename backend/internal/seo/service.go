@@ -14,6 +14,10 @@ import (
 	"time"
 	"unicode"
 
+	"golang.org/x/text/runes"
+	"golang.org/x/text/transform"
+	"golang.org/x/text/unicode/norm"
+
 	"quacktrack/backend/internal/catalog"
 )
 
@@ -82,10 +86,42 @@ func (s *Service) SitemapIndex(ctx context.Context) (string, error) {
 		Xmlns    string              `xml:"xmlns,attr"`
 		Sitemaps []sitemapIndexEntry `xml:"sitemap"`
 	}{Xmlns: "http://www.sitemaps.org/schemas/sitemap/0.9"}
+	root.Sitemaps = append(root.Sitemaps, sitemapIndexEntry{Loc: s.config.SiteURL + "/sitemap_pages.xml"})
 	root.Sitemaps = appendSitemapPages(root.Sitemaps, s.config.SiteURL, "sitemap_movies", movies, s.config.SitemapPageSize)
 	root.Sitemaps = appendSitemapPages(root.Sitemaps, s.config.SiteURL, "sitemap_tv", tv, s.config.SitemapPageSize)
 	root.Sitemaps = appendSitemapPages(root.Sitemaps, s.config.SiteURL, "sitemap_users", users, s.config.SitemapPageSize)
 	return xmlString(root)
+}
+
+func (s *Service) PagesSitemap() (string, error) {
+	urls := []sitemapURL{
+		{
+			Loc:        s.config.SiteURL + "/browse",
+			ChangeFreq: "daily",
+			Priority:   "1.0",
+		},
+		{
+			Loc:        s.config.SiteURL + "/about",
+			ChangeFreq: "monthly",
+			Priority:   "0.5",
+		},
+		{
+			Loc:        s.config.SiteURL + "/contact",
+			ChangeFreq: "monthly",
+			Priority:   "0.5",
+		},
+		{
+			Loc:        s.config.SiteURL + "/privacy",
+			ChangeFreq: "monthly",
+			Priority:   "0.3",
+		},
+		{
+			Loc:        s.config.SiteURL + "/terms",
+			ChangeFreq: "monthly",
+			Priority:   "0.3",
+		},
+	}
+	return urlSetXML(urls)
 }
 
 func (s *Service) MediaSitemap(ctx context.Context, mediaType string, page int) (string, error) {
@@ -854,14 +890,28 @@ func mediaSchema(kind string, detail catalog.MediaDetail, canonicalPath string, 
 	if len(detail.Genres) > 0 {
 		schema["genre"] = detail.Genres
 	}
+	if detail.ReleaseDate != nil && strings.TrimSpace(*detail.ReleaseDate) != "" {
+		schema["datePublished"] = strings.TrimSpace(*detail.ReleaseDate)
+	}
 	if detail.Certification != nil && strings.TrimSpace(*detail.Certification) != "" {
 		schema["contentRating"] = *detail.Certification
+	}
+	if detail.Runtime != nil && *detail.Runtime > 0 {
+		schema["duration"] = fmt.Sprintf("PT%dM", *detail.Runtime)
 	}
 	if detail.CommunityRating10 != nil && detail.CommunityRatingCount > 0 {
 		schema["aggregateRating"] = map[string]any{
 			"@type":       "AggregateRating",
-			"ratingValue": *detail.CommunityRating10,
+			"ratingValue": math.Round(*detail.CommunityRating10*10) / 10,
 			"ratingCount": detail.CommunityRatingCount,
+			"bestRating":  10,
+			"worstRating": 1,
+		}
+	} else if detail.Rating10 != nil && detail.VoteCount != nil && *detail.VoteCount > 0 {
+		schema["aggregateRating"] = map[string]any{
+			"@type":       "AggregateRating",
+			"ratingValue": math.Round(*detail.Rating10*10) / 10,
+			"ratingCount": *detail.VoteCount,
 			"bestRating":  10,
 			"worstRating": 1,
 		}
@@ -894,10 +944,21 @@ func mediaSnapshot(kind string, detail catalog.MediaDetail, description string, 
 		label = "TV"
 		altSuffix = " TV Poster"
 	}
+	genreStr := ""
+	if len(detail.Genres) > 0 {
+		genreStr = strings.Join(detail.Genres, ", ")
+	}
+	runtimeStr := ""
+	if detail.Runtime != nil && *detail.Runtime > 0 {
+		runtimeStr = fmt.Sprintf("%d mins", *detail.Runtime)
+	}
 	facts := compactFacts(
 		label,
 		stringValue(detail.Status),
 		stringValue(detail.Certification),
+		stringValue(detail.ReleaseDate),
+		runtimeStr,
+		genreStr,
 		stringValue(detail.NetworkOrStudio),
 		ratingFact(detail.CommunityRating10),
 	)
@@ -1255,23 +1316,14 @@ func mediaPath(item SitemapMedia) string {
 var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)
 
 func slugify(value string) string {
-	value = strings.ToLower(removeMarks(strings.ReplaceAll(value, "&", " and ")))
-	value = strings.Trim(nonSlug.ReplaceAllString(value, "-"), "-")
-	if value == "" {
+	t := transform.Chain(norm.NFD, runes.Remove(runes.In(unicode.Mn)), norm.NFC)
+	normalized, _, _ := transform.String(t, value)
+	normalized = strings.ToLower(strings.ReplaceAll(normalized, "&", " and "))
+	slug := strings.Trim(nonSlug.ReplaceAllString(normalized, "-"), "-")
+	if slug == "" {
 		return "untitled"
 	}
-	return value
-}
-
-func removeMarks(value string) string {
-	var builder strings.Builder
-	for _, r := range value {
-		if unicode.IsMark(r) {
-			continue
-		}
-		builder.WriteRune(r)
-	}
-	return builder.String()
+	return slug
 }
 
 func normalizePath(raw string) string {

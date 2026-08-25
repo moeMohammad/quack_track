@@ -28,7 +28,7 @@ export function CollectionPage() {
   }
 
   if (query.isError || !query.data || !decodedUsername || !collectionSlug) {
-    return <CenteredState title="Collection not found." />;
+    return <CenteredState title="Collection not found." robots="noindex,noarchive" />;
   }
 
   return <CollectionDetailView username={decodedUsername} collectionSlug={collectionSlug} />;
@@ -538,9 +538,10 @@ function CollectionPosterCard({
   );
 }
 
-function CenteredState({ title }: { title: string }) {
+function CenteredState({ title, robots }: { title: string; robots?: string }) {
   return (
     <div className="container page-shell" style={{ color: 'var(--text-dim)', fontSize: 14 }}>
+      {robots && <Seo title={`${title} | QuackTrack`} robots={robots} />}
       {title}
     </div>
   );

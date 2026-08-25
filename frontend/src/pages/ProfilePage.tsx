@@ -244,7 +244,7 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
   const reviewPageNumber = Number.isFinite(reviewPageParam) ? Math.max(1, reviewPageParam) : 1;
   const robots = profile ? reviewPageRobots(tab === 'reviews' ? reviewPageNumber : 1, profileRobots(profile)) : undefined;
   const profileBasePath = username && user ? buildUserHref(user.username) : '/profile';
-  const canonicalPath = username && tab !== 'overview' ? `${profileBasePath}/${tab}` : profileBasePath;
+  const canonicalPath = profileBasePath;
   const profileTabContent = profileContentLoading ? (
     <ProfileTabLoadingSkeleton key={`loading:${tab}:${profileContentKey}`} tab={tab} />
   ) : tab === 'overview' ? (
@@ -275,6 +275,24 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
   ) : (
     <ReviewsTab key={`reviews:${profileContentKey}`} username={targetUsername} />
   );
+
+  if (showingExternalProfile && !profileIdentityLoading && (profileQuery.isError || !profile)) {
+    return (
+      <main className="container page-shell" style={{ textAlign: 'center', padding: '60px 20px' }}>
+        <Seo
+          title="Profile Not Found | QuackTrack"
+          description="The requested user profile does not exist on QuackTrack."
+          robots="noindex,noarchive"
+        />
+        <div className="card" style={{ padding: 40, maxWidth: 540, margin: '0 auto' }}>
+          <h1 style={{ margin: 0, fontSize: 28, letterSpacing: '-0.02em' }}>User Not Found</h1>
+          <p style={{ margin: '12px 0 0', color: 'var(--text-dim)', lineHeight: 1.6 }}>
+            The profile for &ldquo;{targetUsername}&rdquo; doesn't exist or is unavailable.
+          </p>
+        </div>
+      </main>
+    );
+  }
 
   return (
     <main>

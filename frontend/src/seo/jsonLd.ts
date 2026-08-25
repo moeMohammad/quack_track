@@ -73,7 +73,7 @@ export function buildMediaJsonLd(media: MediaDetail, options: MediaJsonLdOptions
   if (options.imageUrl) {
     schema.image = absoluteSeoUrl(options.imageUrl);
   }
-  if (media.genres.length > 0) {
+  if (media.genres && media.genres.length > 0) {
     schema.genre = media.genres;
   }
   if (media.certification) {
@@ -94,7 +94,7 @@ export function buildMediaJsonLd(media: MediaDetail, options: MediaJsonLdOptions
       name: media.country,
     };
   }
-  if (media.cast.length > 0) {
+  if (media.cast && media.cast.length > 0) {
     schema.actor = media.cast.slice(0, 12).map((member) => ({
       '@type': 'Person',
       name: member.name,

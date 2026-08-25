@@ -55,7 +55,7 @@ export function EpisodePage({ mediaTypeOverride, mediaVariantOverride = 'main' }
   }, [detail, episode, episodeNumber, location.hash, location.pathname, location.search, mediaType, mediaVariant, navigate, selectedSeasonNumber, tmdbId]);
 
   if (mediaType !== 'tv' || !tmdbId || selectedSeasonNumber === null || !episodeNumber) {
-    return <EpisodeState title="That episode page does not exist." />;
+    return <EpisodeState title="That episode page does not exist." robots="noindex,noarchive" />;
   }
 
   if (mediaQuery.isLoading || episodeQuery.isLoading) {
@@ -63,7 +63,7 @@ export function EpisodePage({ mediaTypeOverride, mediaVariantOverride = 'main' }
   }
 
   if (mediaQuery.isError || episodeQuery.isError || !detail || !episode) {
-    return <EpisodeState title="We could not load that episode." />;
+    return <EpisodeState title="We could not load that episode." robots="noindex,noarchive" />;
   }
 
   const loggedIn = Boolean(me.data);
@@ -210,9 +210,10 @@ export function EpisodePage({ mediaTypeOverride, mediaVariantOverride = 'main' }
   );
 }
 
-function EpisodeState({ title }: { title: string }) {
+function EpisodeState({ title, robots }: { title: string; robots?: string }) {
   return (
     <main className="container page-shell">
+      {robots && <Seo title={`${title} | QuackTrack`} robots={robots} />}
       <div className="card" style={{ padding: 28, maxWidth: 640, margin: '0 auto', textAlign: 'center' }}>
         <h1 style={{ margin: 0, fontSize: 28, letterSpacing: '-0.02em' }}>{title}</h1>
       </div>

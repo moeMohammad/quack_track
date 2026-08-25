@@ -29,9 +29,12 @@ describe('Cloudflare Pages SEO proxy', () => {
       include: [
         '/robots.txt',
         '/sitemap_index.xml',
+        '/sitemap_pages.xml',
         '/sitemap_movies_*',
         '/sitemap_tv_*',
         '/sitemap_users_*',
+        '/',
+        '/browse',
         '/movie/*',
         '/tv/*',
         '/people/*',
@@ -65,6 +68,31 @@ describe('Cloudflare Pages SEO proxy', () => {
     const { onRequest } = await import(pathToFileURL(`${process.cwd()}/functions/_middleware.js`).href) as SeoProxyModule;
     const response = await onRequest({
       request: new Request('https://quacktrack.tv/sitemap_movies_2.xml'),
+      next: async () => new Response('spa fallback'),
+    });
+
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(response.headers.get('content-type')).toBe('application/xml');
+    expect(await response.text()).toBe('<urlset />');
+  });
+
+  test('proxies static pages sitemap requests to the API XML endpoint', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const request = input instanceof Request ? input : new Request(input);
+
+      expect(request.url).toBe('https://api.quacktrack.tv/sitemap_pages.xml');
+
+      return new Response('<urlset />', {
+        headers: {
+          'content-type': 'application/xml',
+        },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { onRequest } = await import(pathToFileURL(`${process.cwd()}/functions/_middleware.js`).href) as SeoProxyModule;
+    const response = await onRequest({
+      request: new Request('https://quacktrack.tv/sitemap_pages.xml'),
       next: async () => new Response('spa fallback'),
     });
 
@@ -193,6 +221,48 @@ describe('Cloudflare Pages SEO proxy', () => {
 
     expect(response.status).toBe(200);
     expect(await response.text()).toBe('spa fallback');
+  });
+
+  test('renders static SEO HTML for crawler requests to /browse', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const request = input instanceof Request ? input : new Request(input);
+      expect(request.url).toBe('https://api.quacktrack.tv/api/seo/render?path=%2Fbrowse');
+      return Response.json({
+        title: 'Browse Movies, TV Shows & Specials | QuackTrack',
+        description: 'Track, review, and organize everything you watch with QuackTrack.',
+        canonicalPath: '/browse',
+        redirectPath: null,
+        robots: 'index,follow',
+        imageUrl: null,
+        structuredData: [],
+        snapshot: {
+          eyebrow: 'Browse',
+          title: 'Browse Movies, TV Shows & Specials',
+          summary: 'Track, review, and organize everything you watch with QuackTrack.',
+          imageUrl: null,
+          imageAlt: null,
+          facts: ['QuackTrack'],
+          links: [],
+        },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { onRequest } = await import(pathToFileURL(`${process.cwd()}/functions/_middleware.js`).href) as SeoProxyModule;
+    const response = await onRequest({
+      request: new Request('https://quacktrack.tv/browse', {
+        headers: {
+          accept: 'text/html',
+          'user-agent': 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
+        },
+      }),
+      next: async () => new Response('spa fallback'),
+    });
+
+    expect(response.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    const html = await response.text();
+    expect(html).toContain('Browse Movies, TV Shows &amp; Specials');
   });
 
   test('redirects crawler requests when the SEO payload has a canonical redirect path', async () => {

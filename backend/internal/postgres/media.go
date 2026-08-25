@@ -99,8 +99,23 @@ func (s *Store) UpdateMediaReleaseDate(ctx context.Context, mediaType string, tm
 }
 
 func (s *Store) EnsureMedia(ctx context.Context, mediaType string, tmdbID int64, variant string, detail catalog.MediaDetail) error {
-	if _, ok, err := s.FindMedia(ctx, mediaType, tmdbID, variant); err != nil || ok {
+	existing, ok, err := s.FindMedia(ctx, mediaType, tmdbID, variant)
+	if err != nil {
 		return err
+	}
+	expectedTitle := defaultTitle(detail.Title)
+	if ok {
+		if existing.Title != expectedTitle {
+			existing.Title = expectedTitle
+			existing.ReleaseYear = detail.ReleaseYear
+			existing.PosterPath = detail.PosterPath
+			existing.BackdropPath = detail.BackdropPath
+			existing.Rating10 = detail.Rating10
+			existing.Genres = nonNilStrings(detail.Genres)
+			_, err := s.SaveMedia(ctx, existing)
+			return err
+		}
+		return nil
 	}
 	media := library.Media{
 		MediaType:    mediaType,
@@ -138,7 +153,7 @@ func (s *Store) EnsureMedia(ctx context.Context, mediaType string, tmdbID int64,
 		media.ParentMediaID = &parent.ID
 		media.VariantSeasonNumber = &seasonNumber
 	}
-	_, err := s.SaveMedia(ctx, media)
+	_, err = s.SaveMedia(ctx, media)
 	return err
 }
 

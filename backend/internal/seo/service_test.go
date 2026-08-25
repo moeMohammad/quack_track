@@ -28,13 +28,23 @@ func TestRobotsAndSitemapIndex(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SitemapIndex returned error: %v", err)
 	}
-	for _, fragment := range []string{"sitemap_movies_1.xml", "sitemap_movies_2.xml", "sitemap_tv_1.xml"} {
+	for _, fragment := range []string{"sitemap_pages.xml", "sitemap_movies_1.xml", "sitemap_movies_2.xml", "sitemap_tv_1.xml"} {
 		if !strings.Contains(xml, fragment) {
 			t.Fatalf("sitemap index = %s, missing %s", xml, fragment)
 		}
 	}
 	if strings.Contains(xml, "sitemap_users_1.xml") {
 		t.Fatalf("sitemap index = %s, should omit empty user sitemap", xml)
+	}
+
+	pagesXML, err := service.PagesSitemap()
+	if err != nil {
+		t.Fatalf("PagesSitemap returned error: %v", err)
+	}
+	for _, page := range []string{"/browse", "/about", "/contact", "/privacy", "/terms"} {
+		if !strings.Contains(pagesXML, "https://quacktrack.test"+page) {
+			t.Fatalf("pages sitemap = %s, missing %s", pagesXML, page)
+		}
 	}
 }
 
@@ -372,5 +382,26 @@ func assertHTTPError(t *testing.T, err error, status int, message string) {
 	}
 	if httpErr.HTTPStatus() != status || httpErr.HTTPMessage() != message {
 		t.Fatalf("error = (%d, %q), want (%d, %q)", httpErr.HTTPStatus(), httpErr.HTTPMessage(), status, message)
+	}
+}
+
+func TestSlugify(t *testing.T) {
+	cases := []struct {
+		input string
+		want  string
+	}{
+		{"Pokémon", "pokemon"},
+		{"Amélie", "amelie"},
+		{"WALL·E & Eve", "wall-e-and-eve"},
+		{"The Lord of the Rings: The Fellowship of the Ring", "the-lord-of-the-rings-the-fellowship-of-the-ring"},
+		{"   ", "untitled"},
+		{"---", "untitled"},
+		{"A & B & C", "a-and-b-and-c"},
+	}
+	for _, tc := range cases {
+		got := slugify(tc.input)
+		if got != tc.want {
+			t.Errorf("slugify(%q) = %q, want %q", tc.input, got, tc.want)
+		}
 	}
 }
