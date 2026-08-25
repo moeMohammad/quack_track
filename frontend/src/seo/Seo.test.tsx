@@ -8,7 +8,6 @@ import { CollectionPage } from '../collections/CollectionPage';
 import { BrowsePage } from '../pages/BrowsePage';
 import { MediaPage } from '../pages/MediaPage';
 import { NotFoundPage } from '../pages/NotFoundPage';
-import { PersonPage } from '../pages/PersonPage';
 import { ProfilePage } from '../pages/ProfilePage';
 import { ReviewPage } from '../pages/ReviewPage';
 
