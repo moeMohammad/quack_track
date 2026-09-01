@@ -697,7 +697,18 @@ func diversityRerank(candidates []rankedHybridCandidate, limit int) []rankedHybr
 		return []rankedHybridCandidate{}
 	}
 	sorted := append([]rankedHybridCandidate{}, candidates...)
-	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].score > sorted[j].score })
+	// Candidates arrive from map iteration, so equal scores need an explicit
+	// tie-break to keep selection deterministic across runs.
+	sort.SliceStable(sorted, func(i, j int) bool {
+		if sorted[i].score != sorted[j].score {
+			return sorted[i].score > sorted[j].score
+		}
+		left, right := sorted[i].candidate.item, sorted[j].candidate.item
+		if left.MediaType != right.MediaType {
+			return left.MediaType < right.MediaType
+		}
+		return left.TMDBID < right.TMDBID
+	})
 	mixedMediaTypes := hasMixedMediaTypes(sorted)
 	selected := []rankedHybridCandidate{}
 	selectedKeys := map[string]bool{}
