@@ -167,7 +167,7 @@ func (s *Service) UserSitemap(ctx context.Context, page int) (string, error) {
 func (s *Service) RenderForPath(ctx context.Context, rawPath string) (RenderResponse, error) {
 	path := normalizePath(rawPath)
 	if path == "/" || path == "/browse" {
-		return s.browseRender(path), nil
+		return s.browseRender(), nil
 	}
 	if path == "/about" {
 		return s.aboutRender(path), nil
@@ -183,7 +183,7 @@ func (s *Service) RenderForPath(ctx context.Context, rawPath string) (RenderResp
 	}
 	segments := pathSegments(path)
 	if len(segments) == 0 {
-		return s.browseRender("/browse"), nil
+		return s.browseRender(), nil
 	}
 	if len(segments) == 2 && segments[0] == "people" {
 		personID, err := parseIDSlug(segments[1], "personId")
@@ -282,7 +282,10 @@ func (s *Service) RenderForPath(ctx context.Context, rawPath string) (RenderResp
 	return RenderResponse{}, NewHTTPError(http.StatusNotFound, "SEO payload not available for this route")
 }
 
-func (s *Service) browseRender(path string) RenderResponse {
+// browseRender serves "/" and "/browse" with a 200 and a canonical link
+// instead of a 301: redirecting "/" turns the site's main crawler entry
+// point into a "Page with redirect" in Search Console.
+func (s *Service) browseRender() RenderResponse {
 	description := "Track movies and TV shows on QuackTrack, discover what to watch next, follow community reviews, and keep your watchlist in one place."
 	website := map[string]any{
 		"@context":    "https://schema.org",
@@ -294,7 +297,7 @@ func (s *Service) browseRender(path string) RenderResponse {
 		Title:          "QuackTrack | Track Movies, TV Shows & Discover What to Watch",
 		Description:    description,
 		CanonicalPath:  "/browse",
-		RedirectPath:   redirectPath(path, "/browse"),
+		RedirectPath:   nil,
 		Robots:         indexRobots,
 		ImageURL:       stringPointer("/favicon.svg"),
 		StructuredData: []map[string]any{website},
@@ -508,7 +511,7 @@ func (s *Service) mediaRender(ctx context.Context, mediaType string, tmdbID int,
 	if err != nil {
 		return RenderResponse{}, err
 	}
-	if err := s.store.EnsureMedia(ctx, kind, int64(tmdbID), "main", detail); err != nil {
+	if err := s.store.SyncMedia(ctx, kind, int64(tmdbID), "main", detail); err != nil {
 		return RenderResponse{}, err
 	}
 	titleWithYear := detail.Title
@@ -538,7 +541,7 @@ func (s *Service) specialsRender(ctx context.Context, tmdbID int, requestedPath 
 	if err != nil {
 		return RenderResponse{}, err
 	}
-	if err := s.store.EnsureMedia(ctx, "tv", int64(tmdbID), "specials", detail); err != nil {
+	if err := s.store.SyncMedia(ctx, "tv", int64(tmdbID), "specials", detail); err != nil {
 		return RenderResponse{}, err
 	}
 	parentTitle := detail.Title
@@ -600,7 +603,7 @@ func (s *Service) episodeRender(ctx context.Context, tmdbID int, seasonNumber in
 	if err != nil {
 		return RenderResponse{}, err
 	}
-	if err := s.store.EnsureMedia(ctx, "tv", int64(tmdbID), "main", show); err != nil {
+	if err := s.store.SyncMedia(ctx, "tv", int64(tmdbID), "main", show); err != nil {
 		return RenderResponse{}, err
 	}
 	episode, err := s.deps.Catalog.SeasonEpisode(ctx, "tv", tmdbID, seasonNumber, episodeNumber)

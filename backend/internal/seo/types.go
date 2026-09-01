@@ -46,7 +46,7 @@ type Store interface {
 	ListSitemapMedia(mediaType string, limit int, offset int) ([]SitemapMedia, error)
 	CountSitemapUsers() (int64, error)
 	ListSitemapUsers(limit int, offset int) ([]SitemapUser, error)
-	EnsureMedia(context.Context, string, int64, string, catalog.MediaDetail) error
+	SyncMedia(context.Context, string, int64, string, catalog.MediaDetail) error
 }
 
 type SitemapMedia struct {

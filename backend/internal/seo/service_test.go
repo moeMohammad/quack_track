@@ -86,6 +86,9 @@ func TestBrowseRender(t *testing.T) {
 	if response.CanonicalPath != "/browse" || response.Robots != "index,follow" || response.Snapshot.Type != "website" {
 		t.Fatalf("response = %#v, want browse SEO payload", response)
 	}
+	if response.RedirectPath != nil {
+		t.Fatalf("RedirectPath = %q, want nil: the homepage must serve a 200 with a canonical link, not a 301", *response.RedirectPath)
+	}
 
 	_, err = service.RenderForPath(context.Background(), "/unknown")
 	assertHTTPError(t, err, http.StatusNotFound, "SEO payload not available for this route")
@@ -123,7 +126,7 @@ func TestMediaRenderUsesCatalogAndCanonicalSlug(t *testing.T) {
 	}
 }
 
-func TestMediaRenderEnsuresLocalMediaRow(t *testing.T) {
+func TestMediaRenderSyncsLocalMediaRow(t *testing.T) {
 	year := 2026
 	poster := "/poster.png"
 	overview := "A precise overview."
@@ -142,12 +145,12 @@ func TestMediaRenderEnsuresLocalMediaRow(t *testing.T) {
 		t.Fatalf("RenderForPath returned error: %v", err)
 	}
 
-	if len(store.ensuredMedia) != 1 {
-		t.Fatalf("ensuredMedia = %#v, want one ensured media row", store.ensuredMedia)
+	if len(store.syncedMedia) != 1 {
+		t.Fatalf("syncedMedia = %#v, want one synced media row", store.syncedMedia)
 	}
-	ensured := store.ensuredMedia[0]
-	if ensured.mediaType != "movie" || ensured.tmdbID != 101 || ensured.variant != "main" || ensured.title != "Duck & Cover" {
-		t.Fatalf("ensured = %#v, want main movie media", ensured)
+	synced := store.syncedMedia[0]
+	if synced.mediaType != "movie" || synced.tmdbID != 101 || synced.variant != "main" || synced.title != "Duck & Cover" {
+		t.Fatalf("synced = %#v, want main movie media", synced)
 	}
 }
 
@@ -285,10 +288,10 @@ type fakeStore struct {
 	userCount    int64
 	media        []SitemapMedia
 	users        []SitemapUser
-	ensuredMedia []ensuredMedia
+	syncedMedia []syncedMedia
 }
 
-type ensuredMedia struct {
+type syncedMedia struct {
 	mediaType string
 	tmdbID    int64
 	variant   string
@@ -361,8 +364,8 @@ func (f *fakeStore) ListSitemapUsers(int, int) ([]SitemapUser, error) {
 	return f.users, nil
 }
 
-func (f *fakeStore) EnsureMedia(_ context.Context, mediaType string, tmdbID int64, variant string, detail catalog.MediaDetail) error {
-	f.ensuredMedia = append(f.ensuredMedia, ensuredMedia{
+func (f *fakeStore) SyncMedia(_ context.Context, mediaType string, tmdbID int64, variant string, detail catalog.MediaDetail) error {
+	f.syncedMedia = append(f.syncedMedia, syncedMedia{
 		mediaType: mediaType,
 		tmdbID:    tmdbID,
 		variant:   variant,
