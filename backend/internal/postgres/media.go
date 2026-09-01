@@ -98,62 +98,27 @@ func (s *Store) UpdateMediaReleaseDate(ctx context.Context, mediaType string, tm
 	return err
 }
 
-func (s *Store) EnsureMedia(ctx context.Context, mediaType string, tmdbID int64, variant string, detail catalog.MediaDetail) error {
+// SyncMedia refreshes the stored title and display metadata for media that
+// already exists, so sitemap slugs keep tracking TMDB renames. It never
+// inserts: it is only called from crawler-triggered SEO renders, and
+// inserting there lets crawls grow public.media without bound. User flows
+// (library, reviews, collections) create media rows on demand themselves.
+func (s *Store) SyncMedia(ctx context.Context, mediaType string, tmdbID int64, variant string, detail catalog.MediaDetail) error {
 	existing, ok, err := s.FindMedia(ctx, mediaType, tmdbID, variant)
-	if err != nil {
+	if err != nil || !ok {
 		return err
 	}
 	expectedTitle := defaultTitle(detail.Title)
-	if ok {
-		if existing.Title != expectedTitle {
-			existing.Title = expectedTitle
-			existing.ReleaseYear = detail.ReleaseYear
-			existing.PosterPath = detail.PosterPath
-			existing.BackdropPath = detail.BackdropPath
-			existing.Rating10 = detail.Rating10
-			existing.Genres = nonNilStrings(detail.Genres)
-			_, err := s.SaveMedia(ctx, existing)
-			return err
-		}
+	if existing.Title == expectedTitle {
 		return nil
 	}
-	media := library.Media{
-		MediaType:    mediaType,
-		TMDBID:       tmdbID,
-		Variant:      variant,
-		Title:        defaultTitle(detail.Title),
-		ReleaseDate:  parseDateOnlyPointer(detail.ReleaseDate),
-		ReleaseYear:  detail.ReleaseYear,
-		PosterPath:   detail.PosterPath,
-		BackdropPath: detail.BackdropPath,
-		Rating10:     detail.Rating10,
-		Genres:       nonNilStrings(detail.Genres),
-	}
-	if variant == "specials" {
-		parent, ok, err := s.FindMedia(ctx, mediaType, tmdbID, "main")
-		if err != nil {
-			return err
-		}
-		if !ok {
-			parentTitle := strings.TrimSuffix(defaultTitle(detail.Title), ": Specials")
-			if detail.ParentTitle != nil && strings.TrimSpace(*detail.ParentTitle) != "" {
-				parentTitle = strings.TrimSpace(*detail.ParentTitle)
-			}
-			parent, err = s.SaveMedia(ctx, library.Media{
-				MediaType: mediaType,
-				TMDBID:    tmdbID,
-				Variant:   "main",
-				Title:     defaultTitle(parentTitle),
-			})
-			if err != nil {
-				return err
-			}
-		}
-		seasonNumber := 0
-		media.ParentMediaID = &parent.ID
-		media.VariantSeasonNumber = &seasonNumber
-	}
-	_, err = s.SaveMedia(ctx, media)
+	existing.Title = expectedTitle
+	existing.ReleaseYear = detail.ReleaseYear
+	existing.PosterPath = detail.PosterPath
+	existing.BackdropPath = detail.BackdropPath
+	existing.Rating10 = detail.Rating10
+	existing.Genres = nonNilStrings(detail.Genres)
+	_, err = s.SaveMedia(ctx, existing)
 	return err
 }
 
@@ -245,17 +210,6 @@ func dateOnlyString(value *time.Time) *string {
 	}
 	formatted := value.Format(time.DateOnly)
 	return &formatted
-}
-
-func parseDateOnlyPointer(value *string) *time.Time {
-	if value == nil || strings.TrimSpace(*value) == "" {
-		return nil
-	}
-	parsed, err := time.Parse(time.DateOnly, strings.TrimSpace(*value))
-	if err != nil {
-		return nil
-	}
-	return &parsed
 }
 
 func nonNilStrings(values []string) []string {

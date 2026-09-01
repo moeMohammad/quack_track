@@ -13,15 +13,40 @@ func (s *Store) CountSitemapMedia(mediaType string) (int64, error) {
 		select count(*)
 		from public.media
 		where media_type::text = $1
+			and `+sitemapMediaEngagedCondition+`
 	`, mediaType).Scan(&count)
 	return count, err
 }
+
+// sitemapMediaEngagedCondition keeps the sitemap limited to media real users
+// have interacted with. Crawler snapshot renders insert every visited title
+// into public.media (EnsureMedia), so without this filter the sitemap grows
+// with every crawl and fills up with thin, zero-engagement pages.
+const sitemapMediaEngagedCondition = `(
+		exists (
+			select 1
+			from public.library_entries le
+			where le.media_id = media.id
+		)
+		or exists (
+			select 1
+			from public.reviews r
+			where r.media_id = media.id
+				and r.deleted_at is null
+		)
+		or exists (
+			select 1
+			from public.collection_items ci
+			where ci.media_id = media.id
+		)
+	)`
 
 func (s *Store) ListSitemapMedia(mediaType string, limit int, offset int) ([]seo.SitemapMedia, error) {
 	rows, err := s.pool.Query(context.Background(), `
 		select media_type::text, tmdb_id, title, media_variant::text, updated_at
 		from public.media
 		where media_type::text = $1
+			and `+sitemapMediaEngagedCondition+`
 		order by created_at asc, id asc
 		limit $2 offset $3
 	`, mediaType, limit, offset)
