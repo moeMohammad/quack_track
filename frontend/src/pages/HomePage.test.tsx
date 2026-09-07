@@ -8,6 +8,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { FeedItem } from '../feed/api';
 import { HomePage } from './HomePage';
+import type { AiringSoonItem } from '../library/api';
 
 const indexCss = readFileSync('src/index.css', 'utf8');
 const fetchMock = vi.fn<typeof fetch>();
@@ -16,10 +17,12 @@ describe('HomePage status composer', () => {
   beforeEach(() => {
     vi.stubGlobal('fetch', fetchMock);
     vi.stubGlobal('matchMedia', createMatchMedia(false));
+    localStorage.clear();
   });
 
   afterEach(() => {
     fetchMock.mockReset();
+    localStorage.clear();
   });
 
   test('submits a markdown post, clears the draft, and refreshes the feed on success', async () => {
@@ -216,6 +219,80 @@ describe('HomePage status composer', () => {
 
     expect(announcement.compareDocumentPosition(airingSoon)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(screen.getByText('QuackTrack will be read-only tonight.')).toBeInTheDocument();
+  });
+
+  test('hides airing soon cards outside the selected range', async () => {
+    const user = userEvent.setup();
+    mockHomeApi({
+      airingSoon: [
+        {
+          mediaType: 'tv',
+          tmdbId: 101,
+          title: 'Northwind',
+          posterPath: '/northwind.jpg',
+          seasonNumber: 1,
+          episodeNumber: 2,
+          airDate: localDateOnly(7),
+        },
+        {
+          mediaType: 'tv',
+          tmdbId: 102,
+          title: 'Silo',
+          posterPath: '/silo.jpg',
+          seasonNumber: 4,
+          episodeNumber: 1,
+          airDate: localDateOnly(400),
+        },
+      ],
+    });
+
+    renderHomePage();
+
+    const range = await screen.findByRole('combobox', { name: 'Airing soon range' });
+    expect(range).toHaveValue('month');
+    expect(await screen.findByAltText('Northwind TV Poster')).toBeInTheDocument();
+    expect(screen.getByText('S1 E2')).toBeInTheDocument();
+    expect(screen.queryByAltText('Silo TV Poster')).not.toBeInTheDocument();
+    expect(screen.queryByText('S4 E1')).not.toBeInTheDocument();
+
+    await user.selectOptions(range, 'all');
+
+    expect(range).toHaveValue('all');
+    expect(screen.getByAltText('Silo TV Poster')).toBeInTheDocument();
+    expect(screen.getByText('S4 E1')).toBeInTheDocument();
+    expect(localStorage.getItem('qt-airing-soon-horizon')).toBe('all');
+  });
+
+  test('uses the stored airing soon range on load', async () => {
+    localStorage.setItem('qt-airing-soon-horizon', 'week');
+    mockHomeApi({
+      airingSoon: [
+        {
+          mediaType: 'tv',
+          tmdbId: 101,
+          title: 'Northwind',
+          posterPath: '/northwind.jpg',
+          seasonNumber: 1,
+          episodeNumber: 2,
+          airDate: localDateOnly(3),
+        },
+        {
+          mediaType: 'tv',
+          tmdbId: 103,
+          title: 'Harbor',
+          posterPath: '/harbor.jpg',
+          seasonNumber: 2,
+          episodeNumber: 1,
+          airDate: localDateOnly(20),
+        },
+      ],
+    });
+
+    renderHomePage();
+
+    expect(await screen.findByRole('combobox', { name: 'Airing soon range' })).toHaveValue('week');
+    expect(await screen.findByAltText('Northwind TV Poster')).toBeInTheDocument();
+    expect(screen.queryByAltText('Harbor TV Poster')).not.toBeInTheDocument();
   });
 
   test('lets the home page scroll as one document instead of pinning either column', async () => {
@@ -686,6 +763,15 @@ function renderHomePage() {
   );
 }
 
+function localDateOnly(daysFromToday: number): string {
+  const date = new Date();
+  date.setDate(date.getDate() + daysFromToday);
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
 function mockHomeApi(options: {
   failPostMessage?: string;
   avatarUrl?: string | null;
@@ -694,6 +780,7 @@ function mockHomeApi(options: {
   completedRewatchEpisode?: number;
   nextEpisode?: { seasonNumber: number; episodeNumber: number } | null;
   homeAnnouncements?: unknown[];
+  airingSoon?: AiringSoonItem[];
 } = {}) {
   let feedItems = [...(options.feedItems ?? [])];
 
@@ -797,7 +884,7 @@ function mockHomeApi(options: {
     }
 
     if (url.pathname === '/api/library/airing-soon') {
-      return jsonResponse([]);
+      return jsonResponse(options.airingSoon ?? []);
     }
 
     if (url.pathname === '/api/library/tv/202/next-episode') {

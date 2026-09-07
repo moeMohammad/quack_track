@@ -21,7 +21,14 @@ import {
   useUserLibrary,
 } from '../library/queryHooks';
 import type { AiringSoonItem, LibraryEntryDetail } from '../library/api';
-import { timeUntilAir } from '../library/airDates';
+import {
+  isAiringHorizon,
+  isAiringWithinHorizon,
+  readStoredAiringHorizon,
+  timeUntilAir,
+  writeStoredAiringHorizon,
+  type AiringHorizon,
+} from '../library/airDates';
 import { mediaImageAlt, tmdbImageDimensions, tmdbImageUrl } from '../catalog/utils';
 import { buildMediaHrefFromTmdb } from '../routing/seoUrls';
 import { Seo } from '../seo/Seo';
@@ -339,12 +346,29 @@ function InProgressSection({ username, onNav }: { username: string; onNav: NavFn
 
 function AiringSoonSection({ username }: { username: string }) {
   const query = useAiringSoon(Boolean(username));
-  const items = query.data ?? [];
+  const [horizon, setHorizon] = useState<AiringHorizon>(readStoredAiringHorizon);
+  const items = (query.data ?? []).filter((item) => isAiringWithinHorizon(item.airDate, horizon));
 
   return (
     <section>
       <div className="section-head">
         <h2>Airing soon</h2>
+        <select
+          className="airing-horizon-select"
+          aria-label="Airing soon range"
+          value={horizon}
+          onChange={(event) => {
+            const next = event.currentTarget.value;
+            if (!isAiringHorizon(next)) return;
+            setHorizon(next);
+            writeStoredAiringHorizon(next);
+          }}
+        >
+          <option value="week">Week</option>
+          <option value="month">Month</option>
+          <option value="year">Year</option>
+          <option value="all">All</option>
+        </select>
       </div>
       {query.isLoading && items.length === 0 ? (
         <div
