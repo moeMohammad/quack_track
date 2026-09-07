@@ -125,3 +125,67 @@ export function timeUntilAir(airDate: string | null | undefined, now: Date = new
 
   return preciseTimeUntil(target.date, now);
 }
+
+export type AiringHorizon = 'week' | 'month' | 'year' | 'all';
+
+export const AIRING_HORIZON_STORAGE_KEY = 'qt-airing-soon-horizon';
+export const DEFAULT_AIRING_HORIZON: AiringHorizon = 'month';
+
+const AIRING_HORIZONS: readonly AiringHorizon[] = ['week', 'month', 'year', 'all'];
+
+export function isAiringHorizon(value: string): value is AiringHorizon {
+  return (AIRING_HORIZONS as readonly string[]).includes(value);
+}
+
+export function readStoredAiringHorizon(): AiringHorizon {
+  if (typeof window === 'undefined') return DEFAULT_AIRING_HORIZON;
+  try {
+    const stored = window.localStorage.getItem(AIRING_HORIZON_STORAGE_KEY);
+    return stored && isAiringHorizon(stored) ? stored : DEFAULT_AIRING_HORIZON;
+  } catch {
+    return DEFAULT_AIRING_HORIZON;
+  }
+}
+
+export function writeStoredAiringHorizon(horizon: AiringHorizon): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(AIRING_HORIZON_STORAGE_KEY, horizon);
+  } catch {
+    // localStorage can be unavailable in private or restricted browser contexts.
+  }
+}
+
+export function isAiringWithinHorizon(
+  airDate: string | null | undefined,
+  horizon: AiringHorizon,
+  now: Date = new Date(),
+): boolean {
+  if (horizon === 'all') return true;
+
+  const target = parseAirDate(airDate);
+  if (!target) return false;
+
+  if (target.precision === 'date') {
+    const deadline = addHorizon(
+      new Date(now.getFullYear(), now.getMonth(), now.getDate()),
+      horizon,
+    );
+    const candidate = new Date(target.date.getFullYear(), target.date.getMonth(), target.date.getDate());
+    return candidate.getTime() <= deadline.getTime();
+  }
+
+  return target.date.getTime() <= addHorizon(new Date(now.getTime()), horizon).getTime();
+}
+
+function addHorizon(start: Date, horizon: Exclude<AiringHorizon, 'all'>): Date {
+  const deadline = new Date(start.getTime());
+  if (horizon === 'week') {
+    deadline.setDate(deadline.getDate() + 7);
+  } else if (horizon === 'month') {
+    deadline.setMonth(deadline.getMonth() + 1);
+  } else {
+    deadline.setFullYear(deadline.getFullYear() + 1);
+  }
+  return deadline;
+}

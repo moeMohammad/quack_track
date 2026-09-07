@@ -1713,6 +1713,25 @@ img {
   color: var(--accent);
 }
 
+.airing-horizon-select {
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-mute);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  padding: 0;
+  margin: 0;
+  max-width: 92px;
+}
+
+.airing-horizon-select:hover,
+.airing-horizon-select:focus-visible {
+  color: var(--accent);
+  outline: none;
+}
+
 .announcement-stack {
   display: flex;
   flex-direction: column;

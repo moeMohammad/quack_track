@@ -1,7 +1,20 @@
-import { describe, expect, test } from 'vitest';
-import { isCatalogDateReleased, isEpisodeUnaired, isTvEndedStatus, timeUntilAir } from './airDates';
+import { afterEach, describe, expect, test } from 'vitest';
+import {
+  AIRING_HORIZON_STORAGE_KEY,
+  isAiringHorizon,
+  isAiringWithinHorizon,
+  isCatalogDateReleased,
+  isEpisodeUnaired,
+  isTvEndedStatus,
+  readStoredAiringHorizon,
+  timeUntilAir,
+  writeStoredAiringHorizon,
+} from './airDates';
 
 describe('airDates', () => {
+  afterEach(() => {
+    localStorage.removeItem(AIRING_HORIZON_STORAGE_KEY);
+  });
   test('treats episodes airing today as already aired for local calendar-day gating', () => {
     const now = new Date(2026, 3, 22, 23, 0, 0);
 
@@ -30,6 +43,38 @@ describe('airDates', () => {
     const now = new Date('2026-04-24T17:30:00Z');
 
     expect(isEpisodeUnaired('2026-04-24T23:00:00+04:00', now)).toBe(true);
+  });
+
+  test('keeps airing-soon cards within the chosen horizon', () => {
+    const now = new Date(2026, 8, 7, 15, 54, 0);
+
+    expect(isAiringWithinHorizon('2026-09-14', 'week', now)).toBe(true);
+    expect(isAiringWithinHorizon('2026-09-15', 'week', now)).toBe(false);
+    expect(isAiringWithinHorizon('2026-10-07', 'month', now)).toBe(true);
+    expect(isAiringWithinHorizon('2026-10-08', 'month', now)).toBe(false);
+    expect(isAiringWithinHorizon('2027-09-07', 'year', now)).toBe(true);
+    expect(isAiringWithinHorizon('2027-09-08', 'year', now)).toBe(false);
+    expect(isAiringWithinHorizon('2027-07-08', 'all', now)).toBe(true);
+    expect(isAiringWithinHorizon(null, 'all', now)).toBe(true);
+    expect(isAiringWithinHorizon(null, 'month', now)).toBe(false);
+  });
+
+  test('keeps timestamped airing-soon cards within the chosen horizon', () => {
+    const now = new Date('2026-09-07T15:54:00Z');
+
+    expect(isAiringWithinHorizon('2026-10-07T15:54:00Z', 'month', now)).toBe(true);
+    expect(isAiringWithinHorizon('2026-10-07T15:54:01Z', 'month', now)).toBe(false);
+    expect(isAiringWithinHorizon('2026-09-14T15:54:00Z', 'week', now)).toBe(true);
+    expect(isAiringWithinHorizon('2026-09-14T15:54:01Z', 'week', now)).toBe(false);
+  });
+
+  test('reads and writes the airing-soon horizon preference', () => {
+    expect(readStoredAiringHorizon()).toBe('month');
+    writeStoredAiringHorizon('year');
+    expect(localStorage.getItem(AIRING_HORIZON_STORAGE_KEY)).toBe('year');
+    expect(readStoredAiringHorizon()).toBe('year');
+    expect(isAiringHorizon('week')).toBe(true);
+    expect(isAiringHorizon('soon')).toBe(false);
   });
 
   test('treats a release date matching the UTC day as released, matching the backend', () => {
