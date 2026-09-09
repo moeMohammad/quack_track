@@ -99,7 +99,7 @@ func TestLoadTrimsEnvironmentValues(t *testing.T) {
 
 func TestLoadNormalizesDirectDatabaseURLUserinfo(t *testing.T) {
 	rawPassword := "pa@ss%word"
-	t.Setenv("DATABASE_URL", "postgresql://postgres:"+rawPassword+"@db.exdchcgyvzyqvlskriri.supabase.co:5432/postgres?sslmode=require")
+	t.Setenv("DATABASE_URL", "postgresql://postgres:"+rawPassword+"@db.example.supabase.co:5432/postgres?sslmode=require")
 
 	cfg, err := Load()
 	if err != nil {
@@ -110,7 +110,7 @@ func TestLoadNormalizesDirectDatabaseURLUserinfo(t *testing.T) {
 	if err != nil {
 		t.Fatalf("normalized DatabaseURL did not parse: %v", err)
 	}
-	if parsed.Host != "db.exdchcgyvzyqvlskriri.supabase.co:5432" {
+	if parsed.Host != "db.example.supabase.co:5432" {
 		t.Fatalf("DatabaseURL host = %q, want Supabase direct host", parsed.Host)
 	}
 	if gotPassword, ok := parsed.User.Password(); !ok || gotPassword != rawPassword {

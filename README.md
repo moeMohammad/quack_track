@@ -2,6 +2,9 @@
 
 QuackTrack is a movie and TV tracking app with social features. Users can track watch progress, write reviews, build collections, follow other viewers, and browse catalog data powered by TMDB.
 
+- **Live site:** [quacktrack.tv](https://quacktrack.tv)
+- **Source:** this repository (frontend, Go API, and Postgres migrations)
+
 ## Features
 
 - **Library** — Track movies and shows with statuses, episode progress, scores, favorites, rewatches, and completion dates
@@ -10,7 +13,7 @@ QuackTrack is a movie and TV tracking app with social features. Users can track 
 - **Social** — Profiles, follows, feeds, posts, comments, likes, and notifications
 - **Catalog** — Search, browse, and view TMDB-backed media, people, and watch-provider data
 - **Recommendations** — Personalized suggestions based on watch history and follows
-- **Profiles** — Bio, avatar, and banner editing with Cloudflare R2 media storage
+- **Profiles** — Bio, avatar, and banner editing with object-storage media uploads
 - **Moderation & admin** — Reports, warnings, suspensions, announcements, and admin dashboard tools
 - **SEO** — Sitemaps, crawler snapshots, and structured data for public pages
 
@@ -24,12 +27,12 @@ This repo is a monorepo with three main parts:
 | Backend | Go 1.26, standard library HTTP API | `backend/` |
 | Database | PostgreSQL via Supabase (migrations only; no client-side Supabase auth) | `supabase/` |
 
-Production deployment:
+Production deployment for [quacktrack.tv](https://quacktrack.tv):
 
 - **Frontend** — Cloudflare Pages (`frontend/functions/_middleware.js` proxies SEO assets and serves crawler HTML snapshots)
-- **Backend** — Google Cloud Run (`cloudbuild.yaml`, region `europe-west3`)
+- **Backend** — Google Cloud Run
 - **Database** — Supabase Postgres
-- **Profile media** — Cloudflare R2 (`cdn.quacktrack.tv`)
+- **Profile media** — Cloudflare R2
 - **Email** — Resend (password reset and email verification)
 - **Shared rate limiting** — Upstash Redis (required in production; in-memory fallback locally)
 
@@ -43,10 +46,12 @@ quack_track/
 ├── frontend/             React SPA (Vite, Vitest, Cloudflare Pages middleware)
 ├── supabase/             Local Supabase config and SQL migrations
 ├── scripts/              Dev helpers (npm run backend)
-├── docs/                 Design references and planning docs
+├── docs/                 Design references and historical planning notes
 ├── cloudbuild.yaml       Cloud Run deploy pipeline
 └── .github/workflows/    CI (frontend lint/test/build, backend test/build)
 ```
+
+`docs/` includes older design and planning notes. Treat the code and this README as the source of truth if they disagree.
 
 ## Prerequisites
 
@@ -59,7 +64,7 @@ Optional for full local functionality:
 
 - [TMDB](https://www.themoviedb.org/settings/api) read access token (catalog routes)
 - Resend API key (password reset and email verification emails)
-- Cloudflare R2 credentials (profile avatar/banner uploads)
+- S3-compatible object storage credentials (profile avatar/banner uploads)
 
 ## Local Setup
 
@@ -72,7 +77,7 @@ cp backend/.env.development.example backend/.env
 cp frontend/.env.development.example frontend/.env
 ```
 
-Production templates:
+Production templates (placeholders only; do not put real secrets in git):
 
 - `backend/.env.production.example`
 - `frontend/.env.production.example`
@@ -105,7 +110,7 @@ npx supabase stop
 
 From the repo root:
 
-```powershell
+```bash
 npm run backend
 ```
 
@@ -121,11 +126,11 @@ TMDB_READ_ACCESS_TOKEN=your_tmdb_read_access_token_here
 APP_CORS_ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
 ```
 
-See `backend/.env.development.example` for auth, CSRF, rate limiting, email, R2, recommendations, moderation, and SEO settings.
+See `backend/.env.development.example` for auth, CSRF, rate limiting, email, object storage, recommendations, moderation, and SEO settings.
 
 ### 4. Start the frontend
 
-```powershell
+```bash
 cd frontend
 npm install
 npm run dev
@@ -159,10 +164,10 @@ All schema changes belong in `supabase/migrations/`. Apply them locally with `np
 
 No Supabase client auth keys are required for this architecture. Keep the Supabase Data API disabled or restricted for app tables; the Go backend is the only data path.
 
-For production, set the backend `DATABASE_URL` to the direct Supabase Postgres connection with SSL:
+For a hosted Postgres database, set `DATABASE_URL` to a direct connection with SSL:
 
 ```properties
-DATABASE_URL=postgresql://postgres:<url_encoded_password>@db.<project>.supabase.co:5432/postgres?sslmode=require
+DATABASE_URL=postgresql://postgres:<url_encoded_password>@db.<project-ref>.supabase.co:5432/postgres?sslmode=require
 ```
 
 ## Testing and CI
@@ -186,11 +191,13 @@ GitHub Actions runs both suites on pull requests and pushes to `main` (see `.git
 
 ## Production Deployment
 
+This section describes how [quacktrack.tv](https://quacktrack.tv) is deployed. Forks should use their own hosts, secrets, and project IDs.
+
 ### Backend (Cloud Run)
 
-`cloudbuild.yaml` builds `backend/Dockerfile`, pushes to Artifact Registry, and deploys to Cloud Run as `quacktrack-api`.
+`cloudbuild.yaml` builds `backend/Dockerfile`, pushes to Artifact Registry, and deploys to Cloud Run.
 
-Secrets are loaded from Google Secret Manager:
+Secrets belong in Google Secret Manager (or the equivalent for your host), not in git. Typical secret names:
 
 - `supabase-db-url`
 - `tmdb-api-key`
@@ -200,7 +207,7 @@ Secrets are loaded from Google Secret Manager:
 - `profile-media-r2-access-key-id`
 - `profile-media-r2-secret-access-key`
 
-Production enables `APP_REDIS_ENABLED=true` so rate limits are consistent across Cloud Run instances (up to 3). Locally, leave `APP_REDIS_ENABLED=false` to use the in-memory fallback.
+Production enables `APP_REDIS_ENABLED=true` so rate limits are consistent across Cloud Run instances. Locally, leave `APP_REDIS_ENABLED=false` to use the in-memory fallback.
 
 See `backend/.env.production.example` for the full production environment shape.
 
@@ -212,6 +219,27 @@ Build the frontend with production env vars, then deploy the `frontend/dist` out
 - Renders HTML snapshots for search-engine crawlers on public routes
 
 Set `SEO_BACKEND_ORIGIN` in the Pages environment if the API host differs from the default.
+
+## Contributing
+
+Issues and pull requests are welcome.
+
+1. Fork the repo and create a branch from `main`.
+2. Use the local setup above.
+3. Keep changes focused. Frontend work should still pass `npm run lint`, `npm test`, and `npm run build` in `frontend/`. Backend work should still pass `go test ./...` in `backend/`.
+4. Open a PR against `main`. CI must pass before merge.
+
+Please do not open issues or PRs that ask for help bypassing authentication, rate limits, or moderation.
+
+## Security
+
+If you find a vulnerability, please **do not** open a public GitHub issue.
+
+Email [support@quacktrack.tv](mailto:support@quacktrack.tv) with steps to reproduce. See [SECURITY.md](SECURITY.md) for details.
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).
 
 ## Catalog Attribution
 

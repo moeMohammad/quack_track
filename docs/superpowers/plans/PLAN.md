@@ -1,6 +1,6 @@
 # Cloud Run Performance and Redis Roadmap
 
-**Save target:** `/Users/mohammad/coding/quack_track/docs/superpowers/plans/2026-05-13-cloud-run-performance-redis-roadmap.md`
+**Save target:** `docs/superpowers/plans/2026-05-13-cloud-run-performance-redis-roadmap.md`
 
 **Status:** save this Markdown when execution mode is available. Plan Mode prevents repo file writes right now.
 
