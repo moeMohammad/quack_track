@@ -3,6 +3,7 @@ package seo
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -41,9 +42,10 @@ func TestRobotsAndSitemapIndex(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PagesSitemap returned error: %v", err)
 	}
-	for _, page := range []string{"/browse", "/about", "/contact", "/privacy", "/terms"} {
-		if !strings.Contains(pagesXML, "https://quacktrack.test"+page) {
-			t.Fatalf("pages sitemap = %s, missing %s", pagesXML, page)
+	for _, page := range []string{"/", "/browse", "/about", "/contact", "/privacy", "/terms"} {
+		expected := "https://quacktrack.test" + page
+		if !strings.Contains(pagesXML, expected) {
+			t.Fatalf("pages sitemap = %s, missing %s", pagesXML, expected)
 		}
 	}
 }
@@ -83,11 +85,19 @@ func TestBrowseRender(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RenderForPath returned error: %v", err)
 	}
-	if response.CanonicalPath != "/browse" || response.Robots != "index,follow" || response.Snapshot.Type != "website" {
-		t.Fatalf("response = %#v, want browse SEO payload", response)
+	if response.CanonicalPath != "/" || response.Robots != "index,follow" || response.Snapshot.Type != "website" {
+		t.Fatalf("response = %#v, want home SEO payload with canonical /", response)
 	}
 	if response.RedirectPath != nil {
 		t.Fatalf("RedirectPath = %q, want nil: the homepage must serve a 200 with a canonical link, not a 301", *response.RedirectPath)
+	}
+
+	browseResp, err := service.RenderForPath(context.Background(), "/browse")
+	if err != nil {
+		t.Fatalf("RenderForPath(/browse) returned error: %v", err)
+	}
+	if browseResp.CanonicalPath != "/browse" || browseResp.Robots != "index,follow" {
+		t.Fatalf("browseResp = %#v, want browse SEO payload with canonical /browse", browseResp)
 	}
 
 	_, err = service.RenderForPath(context.Background(), "/unknown")
@@ -282,13 +292,68 @@ func TestCollectionAndReviewRenderVisibilityRobots(t *testing.T) {
 	}
 }
 
+func TestMediaRenderRobotsEngagedVsUnengaged(t *testing.T) {
+	year := 2026
+	poster := "/poster.png"
+	overview := "An overview."
+	catalogDep := Dependencies{Catalog: &fakeCatalog{media: catalog.MediaDetail{
+		ID:          101,
+		MediaType:   "movie",
+		Title:       "Duck & Cover",
+		Overview:    &overview,
+		ReleaseYear: &year,
+		PosterPath:  &poster,
+	}}}
+
+	// Unengaged media gets noindex,follow
+	unengagedStore := &fakeStore{}
+	unengagedService := NewService(Config{}, unengagedStore, catalogDep)
+	resp, err := unengagedService.RenderForPath(context.Background(), "/movie/101-duck-and-cover")
+	if err != nil {
+		t.Fatalf("RenderForPath returned error: %v", err)
+	}
+	if resp.Robots != "noindex,follow" {
+		t.Fatalf("unengaged media robots = %q, want noindex,follow", resp.Robots)
+	}
+
+	// Engaged media gets index,follow
+	engagedStore := &fakeStore{engagedMedia: map[string]bool{"movie:101:main": true}}
+	engagedService := NewService(Config{}, engagedStore, catalogDep)
+	engagedResp, err := engagedService.RenderForPath(context.Background(), "/movie/101-duck-and-cover")
+	if err != nil {
+		t.Fatalf("RenderForPath returned error: %v", err)
+	}
+	if engagedResp.Robots != "index,follow" {
+		t.Fatalf("engaged media robots = %q, want index,follow", engagedResp.Robots)
+	}
+}
+
+func TestPersonRenderRobotsNoindex(t *testing.T) {
+	bio := "An actor bio."
+	service := NewService(Config{}, &fakeStore{}, Dependencies{Catalog: &fakeCatalog{
+		person: catalog.PersonDetail{
+			ID:        501,
+			Name:      "Donald Duck",
+			Biography: &bio,
+		},
+	}})
+	resp, err := service.RenderForPath(context.Background(), "/people/501-donald-duck")
+	if err != nil {
+		t.Fatalf("RenderForPath returned error: %v", err)
+	}
+	if resp.Robots != "noindex,follow" {
+		t.Fatalf("person robots = %q, want noindex,follow", resp.Robots)
+	}
+}
+
 type fakeStore struct {
 	movieCount   int64
 	tvCount      int64
 	userCount    int64
 	media        []SitemapMedia
 	users        []SitemapUser
-	syncedMedia []syncedMedia
+	syncedMedia  []syncedMedia
+	engagedMedia map[string]bool
 }
 
 type syncedMedia struct {
@@ -372,6 +437,14 @@ func (f *fakeStore) SyncMedia(_ context.Context, mediaType string, tmdbID int64,
 		title:     detail.Title,
 	})
 	return nil
+}
+
+func (f *fakeStore) IsMediaEngaged(_ context.Context, mediaType string, tmdbID int64, variant string) (bool, error) {
+	if f.engagedMedia != nil {
+		key := mediaType + ":" + strconv.FormatInt(tmdbID, 10) + ":" + variant
+		return f.engagedMedia[key], nil
+	}
+	return false, nil
 }
 
 func assertHTTPError(t *testing.T, err error, status int, message string) {

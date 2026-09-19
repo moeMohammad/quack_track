@@ -170,6 +170,7 @@ describe('Cloudflare Pages SEO proxy', () => {
     expect(seoRequest.headers.get('accept')).toBe('application/json');
     expect(seoRequest.headers.get('user-agent')).toContain('Googlebot');
     expect(response.headers.get('content-type')).toContain('text/html');
+    expect(response.headers.get('cache-control')).toBe('public, max-age=3600, s-maxage=86400');
     expect(response.headers.get('vary')).toBe('Accept, User-Agent');
     expect(html).toContain('<title>Murder Mystery (2019) - Cast, Reviews &amp; Watchlist | QuackTrack</title>');
     expect(html).toContain('<meta name="description" content="A New York City cop and his wife solve a baffling murder aboard a yacht.">');

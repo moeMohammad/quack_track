@@ -6,6 +6,7 @@ import type { MediaSearchResult, MediaSummary, SearchResult } from '../types';
 import { useBrowseRecommendations } from '../recommendations/queryHooks';
 import { recordRecommendationEvent } from '../recommendations/api';
 import { Seo } from '../seo/Seo';
+import { useLocation } from 'react-router-dom';
 
 type RecommendationSectionKey = 'personal' | 'followed_watched';
 type BrowseMediaItem = MediaSummary & {
@@ -18,6 +19,8 @@ const EMPTY_BROWSE_ITEMS: BrowseMediaItem[] = [];
 const EMPTY_MEDIA_ITEMS: MediaSummary[] = [];
 
 export function BrowsePage() {
+  const location = useLocation();
+  const canonicalPath = location.pathname === '/' ? '/' : '/browse';
   const queryClient = useQueryClient();
   const recommendationsQuery = useBrowseRecommendations();
   const trendingQuery = useTrendingCatalog('movie');
@@ -173,7 +176,7 @@ export function BrowsePage() {
       <Seo
         title="QuackTrack | Track Movies, TV Shows & Discover What to Watch"
         description="Track movies and TV shows on QuackTrack, discover what to watch next, follow community reviews, and keep your watchlist in one place."
-        canonicalPath="/browse"
+        canonicalPath={canonicalPath}
         type="website"
       />
       <BrowseToolbar

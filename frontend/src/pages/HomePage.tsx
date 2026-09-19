@@ -76,7 +76,7 @@ export function HomePage({ onNav }: Props) {
       <Seo
         title="QuackTrack | Track Movies, TV Shows & Discover What to Watch"
         description="Track movies and TV shows on QuackTrack, discover what to watch next, follow community reviews, and keep your watchlist in one place."
-        canonicalPath="/browse"
+        canonicalPath="/"
         type="website"
       />
       <div className="home-layout">

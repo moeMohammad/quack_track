@@ -96,9 +96,14 @@ func (s *Service) SitemapIndex(ctx context.Context) (string, error) {
 func (s *Service) PagesSitemap() (string, error) {
 	urls := []sitemapURL{
 		{
-			Loc:        s.config.SiteURL + "/browse",
+			Loc:        s.config.SiteURL + "/",
 			ChangeFreq: "daily",
 			Priority:   "1.0",
+		},
+		{
+			Loc:        s.config.SiteURL + "/browse",
+			ChangeFreq: "daily",
+			Priority:   "0.9",
 		},
 		{
 			Loc:        s.config.SiteURL + "/about",
@@ -166,7 +171,10 @@ func (s *Service) UserSitemap(ctx context.Context, page int) (string, error) {
 
 func (s *Service) RenderForPath(ctx context.Context, rawPath string) (RenderResponse, error) {
 	path := normalizePath(rawPath)
-	if path == "/" || path == "/browse" {
+	if path == "/" {
+		return s.homeRender(), nil
+	}
+	if path == "/browse" {
 		return s.browseRender(), nil
 	}
 	if path == "/about" {
@@ -183,7 +191,7 @@ func (s *Service) RenderForPath(ctx context.Context, rawPath string) (RenderResp
 	}
 	segments := pathSegments(path)
 	if len(segments) == 0 {
-		return s.browseRender(), nil
+		return s.homeRender(), nil
 	}
 	if len(segments) == 2 && segments[0] == "people" {
 		personID, err := parseIDSlug(segments[1], "personId")
@@ -282,21 +290,50 @@ func (s *Service) RenderForPath(ctx context.Context, rawPath string) (RenderResp
 	return RenderResponse{}, NewHTTPError(http.StatusNotFound, "SEO payload not available for this route")
 }
 
-// browseRender serves "/" and "/browse" with a 200 and a canonical link
-// instead of a 301: redirecting "/" turns the site's main crawler entry
-// point into a "Page with redirect" in Search Console.
+func (s *Service) homeRender() RenderResponse {
+	return s.landingRender("/")
+}
+
 func (s *Service) browseRender() RenderResponse {
+	return s.landingRender("/browse")
+}
+
+func (s *Service) landingRender(canonicalPath string) RenderResponse {
 	description := "Track movies and TV shows on QuackTrack, discover what to watch next, follow community reviews, and keep your watchlist in one place."
 	website := map[string]any{
 		"@context":    "https://schema.org",
 		"@type":       "WebSite",
 		"name":        siteName,
 		"description": description,
+		"url":         s.config.SiteURL + "/",
 	}
+
+	links := []SnapshotLink{
+		{Label: "Browse movies and TV", Href: "/browse"},
+	}
+	if s.store != nil {
+		if movies, err := s.store.ListSitemapMedia("movie", 6, 0); err == nil {
+			for _, m := range movies {
+				links = append(links, SnapshotLink{
+					Label: m.Title,
+					Href:  mediaPath(m),
+				})
+			}
+		}
+		if shows, err := s.store.ListSitemapMedia("tv", 6, 0); err == nil {
+			for _, show := range shows {
+				links = append(links, SnapshotLink{
+					Label: show.Title,
+					Href:  mediaPath(show),
+				})
+			}
+		}
+	}
+
 	return RenderResponse{
 		Title:          "QuackTrack | Track Movies, TV Shows & Discover What to Watch",
 		Description:    description,
-		CanonicalPath:  "/browse",
+		CanonicalPath:  canonicalPath,
 		RedirectPath:   nil,
 		Robots:         indexRobots,
 		ImageURL:       stringPointer("/favicon.svg"),
@@ -309,7 +346,7 @@ func (s *Service) browseRender() RenderResponse {
 			ImageURL:    stringPointer("/favicon.svg"),
 			ImageAlt:    "QuackTrack",
 			Facts:       []string{"Movies", "TV Shows", "Reviews", "Watchlists"},
-			Links:       []SnapshotLink{{Label: "Browse movies and TV", Href: "/browse"}},
+			Links:       links,
 		},
 	}
 }
@@ -363,7 +400,7 @@ func (s *Service) personRender(ctx context.Context, personID int, requestedPath 
 		Description:    description,
 		CanonicalPath:  canonicalPath,
 		RedirectPath:   redirectPath(requestedPath, canonicalPath),
-		Robots:         indexRobots,
+		Robots:         noindexRobots,
 		ImageURL:       imageURL,
 		StructuredData: []map[string]any{personSchema, breadcrumb("Home", "/browse", person.Name, canonicalPath)},
 		Snapshot: Snapshot{
@@ -521,12 +558,18 @@ func (s *Service) mediaRender(ctx context.Context, mediaType string, tmdbID int,
 	description := summaryPointerOrFallback(detail.Overview, fmt.Sprintf("Track %s on %s. View cast, ratings, community reviews, and watchlist details.", detail.Title, siteName))
 	imageURL := tmdbImage(detail.PosterPath, "w500")
 	canonicalPath := canonicalMediaPath(kind, tmdbID, detail.Title)
+	robots := noindexRobots
+	if s.store != nil {
+		if engaged, err := s.store.IsMediaEngaged(ctx, kind, int64(tmdbID), "main"); err == nil && engaged {
+			robots = indexRobots
+		}
+	}
 	return RenderResponse{
 		Title:          fmt.Sprintf("%s - Cast, Reviews & Watchlist | %s", titleWithYear, siteName),
 		Description:    description,
 		CanonicalPath:  canonicalPath,
 		RedirectPath:   redirectPath(requestedPath, canonicalPath),
-		Robots:         indexRobots,
+		Robots:         robots,
 		ImageURL:       imageURL,
 		StructuredData: []map[string]any{mediaSchema(kind, detail, canonicalPath, imageURL), breadcrumb("Home", "/browse", detail.Title, canonicalPath)},
 		Snapshot:       mediaSnapshot(kind, detail, fullPointerOrFallback(detail.Overview, description), imageURL),
@@ -569,12 +612,18 @@ func (s *Service) specialsRender(ctx context.Context, tmdbID int, requestedPath 
 	if imageURL != nil {
 		schema["image"] = *imageURL
 	}
+	robots := noindexRobots
+	if s.store != nil {
+		if engaged, err := s.store.IsMediaEngaged(ctx, "tv", int64(tmdbID), "specials"); err == nil && engaged {
+			robots = indexRobots
+		}
+	}
 	return RenderResponse{
 		Title:          fmt.Sprintf("%s: Specials - Reviews & Watchlist | %s", parentTitle, siteName),
 		Description:    description,
 		CanonicalPath:  canonicalPath,
 		RedirectPath:   redirectPath(requestedPath, canonicalPath),
-		Robots:         indexRobots,
+		Robots:         robots,
 		ImageURL:       imageURL,
 		StructuredData: []map[string]any{schema, breadcrumb("Home", "/browse", parentTitle, parentPath, "Specials", canonicalPath)},
 		Snapshot: Snapshot{
@@ -643,12 +692,18 @@ func (s *Service) episodeRender(ctx context.Context, tmdbID int, seasonNumber in
 	if imageURL != nil {
 		schema["image"] = *imageURL
 	}
+	robots := noindexRobots
+	if s.store != nil {
+		if engaged, err := s.store.IsMediaEngaged(ctx, "tv", int64(tmdbID), "main"); err == nil && engaged {
+			robots = indexRobots
+		}
+	}
 	return RenderResponse{
 		Title:          fmt.Sprintf("%s - %s S%d E%d | %s", episode.Title, show.Title, seasonNumber, episodeNumber, siteName),
 		Description:    description,
 		CanonicalPath:  canonicalPath,
 		RedirectPath:   redirectPath(requestedPath, canonicalPath),
-		Robots:         indexRobots,
+		Robots:         robots,
 		ImageURL:       fallbackImage,
 		StructuredData: []map[string]any{schema, breadcrumb("Home", "/browse", parentLabel, parentPath, episode.Title, canonicalPath)},
 		Snapshot: Snapshot{

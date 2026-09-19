@@ -69,6 +69,21 @@ func (s *Store) ListSitemapMedia(mediaType string, limit int, offset int) ([]seo
 	return items, rows.Err()
 }
 
+func (s *Store) IsMediaEngaged(ctx context.Context, mediaType string, tmdbID int64, variant string) (bool, error) {
+	var engaged bool
+	err := s.pool.QueryRow(ctx, `
+		select exists (
+			select 1
+			from public.media
+			where media_type = $1::public.media_type
+				and tmdb_id = $2
+				and media_variant = $3::public.media_variant
+				and `+sitemapMediaEngagedCondition+`
+		)
+	`, mediaType, tmdbID, variant).Scan(&engaged)
+	return engaged, err
+}
+
 func (s *Store) CountSitemapUsers() (int64, error) {
 	var count int64
 	err := s.pool.QueryRow(context.Background(), `

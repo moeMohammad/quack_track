@@ -97,6 +97,17 @@ function LegacyCollectionRoute() {
   return <Navigate to={buildCollectionHref(username, collectionSlug)} replace />;
 }
 
+function RootRoute({ onNav }: { onNav: (page: PageId) => void }) {
+  const me = useMe();
+  if (me.isLoading) {
+    return null;
+  }
+  if (!me.data) {
+    return <BrowsePage />;
+  }
+  return <HomePage onNav={onNav} />;
+}
+
 function RequireAuth({ children }: { children: React.ReactElement }) {
   const me = useMe();
   if (me.isLoading) {
@@ -173,11 +184,7 @@ function App() {
       <Routes>
         <Route
           path="/"
-          element={
-            <RequireAuth>
-              <HomePage onNav={nav} />
-            </RequireAuth>
-          }
+          element={<RootRoute onNav={nav} />}
         />
         <Route
           path="/profile"
