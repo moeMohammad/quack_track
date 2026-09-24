@@ -174,8 +174,12 @@ export function BrowsePage() {
   return (
     <main className="container page-shell" aria-busy={filtersPending}>
       <Seo
-        title="QuackTrack | Track Movies, TV Shows & Discover What to Watch"
-        description="Track movies and TV shows on QuackTrack, discover what to watch next, follow community reviews, and keep your watchlist in one place."
+        title={canonicalPath === '/' ? 'QuackTrack | Track Movies, TV Shows & Discover What to Watch' : 'Browse Movies & TV Shows | QuackTrack'}
+        description={
+          canonicalPath === '/'
+            ? 'Track movies and TV shows on QuackTrack, discover what to watch next, follow community reviews, and keep your watchlist in one place.'
+            : 'Browse the movies and TV shows QuackTrack members are tracking, rating, and reviewing, and add them to your watchlist.'
+        }
         canonicalPath={canonicalPath}
         type="website"
       />

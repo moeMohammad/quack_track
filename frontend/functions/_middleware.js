@@ -1,5 +1,5 @@
 const DEFAULT_SEO_BACKEND_ORIGIN = 'https://api.quacktrack.tv';
-const SEO_ASSET_PATH_PATTERN = /^\/(?:robots\.txt|sitemap_(?:index|pages|movies_\d+|tv_\d+|users_\d+)\.xml)$/;
+const SEO_ASSET_PATH_PATTERN = /^\/(?:robots\.txt|sitemap_(?:index|pages|movies_\d+|tv_\d+|users_\d+|reviews_\d+)\.xml)$/;
 const PUBLIC_SEO_PATH_PATTERN = /^\/(?:movie|tv|people|media|reviews|user|u)\/.+$/;
 const STATIC_SEO_PATH_PATTERN = /^\/(?:browse|about|contact|privacy|terms)?$/;
 const PROXIED_REQUEST_HEADERS = ['accept', 'accept-language', 'if-modified-since', 'if-none-match', 'user-agent'];
@@ -147,6 +147,7 @@ function renderSeoHtml(payload, origin) {
   const snapshot = payload.snapshot || {};
   const snapshotTitle = snapshot.title || title;
   const snapshotSummary = snapshot.description || description;
+  const ogType = snapshot.type === 'website' ? 'website' : 'article';
 
   return `<!doctype html>
 <html lang="en">
@@ -158,7 +159,7 @@ function renderSeoHtml(payload, origin) {
     <meta name="robots" content="${escapeAttribute(robots)}">
     <link rel="canonical" href="${escapeAttribute(canonicalUrl)}">
     <meta property="og:site_name" content="QuackTrack">
-    <meta property="og:type" content="article">
+    <meta property="og:type" content="${ogType}">
     <meta property="og:title" content="${escapeAttribute(title)}">
     <meta property="og:description" content="${escapeAttribute(description)}">
     <meta property="og:url" content="${escapeAttribute(canonicalUrl)}">
@@ -174,7 +175,10 @@ function renderSeoHtml(payload, origin) {
       img { max-width: 220px; width: 100%; height: auto; border-radius: 8px; }
       a { color: #f7df72; }
       .eyebrow { color: #f7df72; font-size: 0.78rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
-      .summary { color: #dadad0; line-height: 1.65; }
+      .summary, section p, blockquote { color: #dadad0; line-height: 1.65; }
+      blockquote { margin: 8px 0 0; white-space: pre-line; }
+      article { border-top: 1px solid #2c2f28; padding: 12px 0; }
+      .meta { color: #a5a69c; font-size: 0.85rem; margin: 0; }
     </style>
   </head>
   <body>
@@ -184,6 +188,8 @@ function renderSeoHtml(payload, origin) {
       ${imageUrl ? `<img src="${escapeAttribute(imageUrl)}" alt="${escapeAttribute(snapshot.imageAlt || `${snapshotTitle} poster`)}">` : ''}
       <p class="summary">${escapeHtml(snapshotSummary)}</p>
       ${renderList(snapshot.facts)}
+      ${renderSections(snapshot.sections, origin)}
+      ${renderReviews(snapshot.reviews, snapshot.reviewsHeading, origin)}
       ${renderLinks(snapshot.links, origin)}
       <p><a href="${escapeAttribute(canonicalUrl)}">Open this page on QuackTrack</a></p>
     </main>
@@ -199,10 +205,15 @@ function renderList(items) {
 }
 
 function renderLinks(links, origin) {
+  const items = renderLinkItems(links, origin);
+  return items ? `<nav aria-label="Related links"><ul>${items}</ul></nav>` : '';
+}
+
+function renderLinkItems(links, origin) {
   if (!Array.isArray(links) || links.length === 0) {
     return '';
   }
-  const items = links
+  return links
     .map((link) => {
       if (!link?.label || !link?.href) {
         return '';
@@ -211,8 +222,51 @@ function renderLinks(links, origin) {
     })
     .filter(Boolean)
     .join('');
+}
 
-  return items ? `<nav aria-label="Related links"><ul>${items}</ul></nav>` : '';
+function renderSections(sections, origin) {
+  if (!Array.isArray(sections) || sections.length === 0) {
+    return '';
+  }
+  return sections
+    .map((section) => {
+      if (!section?.heading) {
+        return '';
+      }
+      const paragraphs = Array.isArray(section.paragraphs)
+        ? section.paragraphs.filter(Boolean).map((paragraph) => `<p>${escapeHtml(paragraph)}</p>`).join('')
+        : '';
+      const links = renderLinkItems(section.links, origin);
+      if (!paragraphs && !links) {
+        return '';
+      }
+      return `<section><h2>${escapeHtml(section.heading)}</h2>${paragraphs}${links ? `<ul>${links}</ul>` : ''}</section>`;
+    })
+    .join('');
+}
+
+function renderReviews(reviews, heading, origin) {
+  if (!Array.isArray(reviews) || reviews.length === 0) {
+    return '';
+  }
+  const items = reviews
+    .map((review) => {
+      if (!review?.author || !review?.body) {
+        return '';
+      }
+      const byline = [
+        review.subject ? `${review.author} on ${review.subject}` : review.author,
+        review.sentiment,
+        review.date,
+      ].filter(Boolean).join(' · ');
+      const link = review.href
+        ? `<p class="meta"><a href="${escapeAttribute(absoluteUrl(review.href, origin))}">Read the full review</a></p>`
+        : '';
+      return `<article><p class="meta">${escapeHtml(byline)}</p><blockquote>${escapeHtml(review.body)}</blockquote>${link}</article>`;
+    })
+    .filter(Boolean)
+    .join('');
+  return items ? `<section><h2>${escapeHtml(heading || 'Community reviews')}</h2>${items}</section>` : '';
 }
 
 function absolutizeStructuredData(value, origin, key = '') {

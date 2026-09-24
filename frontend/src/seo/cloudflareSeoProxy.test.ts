@@ -33,6 +33,7 @@ describe('Cloudflare Pages SEO proxy', () => {
         '/sitemap_movies_*',
         '/sitemap_tv_*',
         '/sitemap_users_*',
+        '/sitemap_reviews_*',
         '/',
         '/browse',
         '/movie/*',
@@ -264,6 +265,83 @@ describe('Cloudflare Pages SEO proxy', () => {
     expect(fetchMock).toHaveBeenCalledOnce();
     const html = await response.text();
     expect(html).toContain('Browse Movies, TV Shows &amp; Specials');
+  });
+
+  test('proxies review sitemap requests to the API XML endpoint', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const request = input instanceof Request ? input : new Request(input);
+      expect(request.url).toBe('https://api.quacktrack.tv/sitemap_reviews_1.xml');
+      return new Response('<urlset />', { headers: { 'content-type': 'application/xml; charset=utf-8' } });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { onRequest } = await import(pathToFileURL(`${process.cwd()}/functions/_middleware.js`).href) as SeoProxyModule;
+    const response = await onRequest({
+      request: new Request('https://quacktrack.tv/sitemap_reviews_1.xml'),
+      next: async () => new Response('spa fallback'),
+    });
+
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(await response.text()).toBe('<urlset />');
+  });
+
+  test('renders snapshot sections and community reviews as crawlable HTML', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      title: 'QuackTrack | Track Movies, TV Shows & Discover What to Watch',
+      description: 'Track movies and TV shows.',
+      canonicalPath: '/',
+      redirectPath: null,
+      robots: 'index,follow',
+      imageUrl: null,
+      structuredData: [],
+      snapshot: {
+        type: 'website',
+        title: 'QuackTrack',
+        description: 'Track movies and TV shows.',
+        facts: [],
+        links: [],
+        sections: [
+          { heading: 'Track everything you watch', paragraphs: ['Log films <and> shows.'] },
+          { heading: 'Popular movies on QuackTrack', links: [{ label: 'Fight Club', href: '/movie/550-fight-club' }] },
+          { heading: 'Empty section', paragraphs: [], links: [] },
+        ],
+        reviewsHeading: 'Latest community reviews',
+        reviews: [
+          {
+            author: 'duckfan',
+            subject: 'Fight Club',
+            body: 'First rule: <script>alert(1)</script>',
+            sentiment: 'Good',
+            date: 'September 1, 2026',
+            href: '/reviews/55555555-5555-5555-5555-555555555555',
+          },
+          { author: 'brief', body: 'Loved it.' },
+        ],
+      },
+    })));
+
+    const { onRequest } = await import(pathToFileURL(`${process.cwd()}/functions/_middleware.js`).href) as SeoProxyModule;
+    const response = await onRequest({
+      request: new Request('https://quacktrack.tv/', {
+        headers: {
+          accept: 'text/html',
+          'user-agent': 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
+        },
+      }),
+      next: async () => new Response('spa fallback'),
+    });
+    const html = await response.text();
+
+    expect(html).toContain('<meta property="og:type" content="website">');
+    expect(html).toContain('<section><h2>Track everything you watch</h2><p>Log films &lt;and&gt; shows.</p></section>');
+    expect(html).toContain('<h2>Popular movies on QuackTrack</h2><ul><li><a href="https://quacktrack.tv/movie/550-fight-club">Fight Club</a></li></ul>');
+    expect(html).not.toContain('Empty section');
+    expect(html).toContain('<h2>Latest community reviews</h2>');
+    expect(html).toContain('duckfan on Fight Club · Good · September 1, 2026');
+    expect(html).toContain('First rule: &lt;script&gt;alert(1)&lt;/script&gt;');
+    expect(html).not.toContain('<script>alert(1)</script>');
+    expect(html).toContain('<a href="https://quacktrack.tv/reviews/55555555-5555-5555-5555-555555555555">Read the full review</a>');
+    expect(html.match(/Read the full review/g)).toHaveLength(1);
   });
 
   test('redirects crawler requests when the SEO payload has a canonical redirect path', async () => {
