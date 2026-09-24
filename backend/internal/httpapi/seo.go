@@ -15,6 +15,7 @@ type SEOApp interface {
 	PagesSitemap() (string, error)
 	MediaSitemap(context.Context, string, int) (string, error)
 	UserSitemap(context.Context, int) (string, error)
+	ReviewSitemap(context.Context, int) (string, error)
 	RenderForPath(context.Context, string) (seo.RenderResponse, error)
 }
 
@@ -57,6 +58,13 @@ func (s *Server) handleSEOFile(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(file, "sitemap_users_") && strings.HasSuffix(file, ".xml"):
 		page := sitemapPageFromFile(file, "sitemap_users_")
 		body, err := s.requireSEO().UserSitemap(r.Context(), page)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		s.writeCachedText(w, "application/xml; charset=utf-8", body)
+	case strings.HasPrefix(file, "sitemap_reviews_") && strings.HasSuffix(file, ".xml"):
+		body, err := s.requireSEO().ReviewSitemap(r.Context(), sitemapPageFromFile(file, "sitemap_reviews_"))
 		if err != nil {
 			writeError(w, err)
 			return

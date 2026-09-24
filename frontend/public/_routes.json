@@ -7,6 +7,7 @@
     "/sitemap_movies_*",
     "/sitemap_tv_*",
     "/sitemap_users_*",
+    "/sitemap_reviews_*",
     "/",
     "/browse",
     "/movie/*",

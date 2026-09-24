@@ -35,6 +35,7 @@ type ProfileProvider interface {
 
 type ReviewProvider interface {
 	GetReview(context.Context, *string, string) (reviews.ReviewResponse, error)
+	ListReviews(ctx context.Context, viewerID *string, mediaType string, tmdbID int64, variant string, targetType string, seasonNumber *int, episodeNumber *int, sortField string, page int, size int) (reviews.PagedResponse[reviews.ReviewResponse], error)
 }
 
 type CollectionProvider interface {
@@ -48,6 +49,10 @@ type Store interface {
 	ListSitemapUsers(limit int, offset int) ([]SitemapUser, error)
 	SyncMedia(context.Context, string, int64, string, catalog.MediaDetail) error
 	IsMediaEngaged(ctx context.Context, mediaType string, tmdbID int64, variant string) (bool, error)
+	ListPopularMedia(ctx context.Context, mediaType string, limit int) ([]SitemapMedia, error)
+	CountSitemapReviews() (int64, error)
+	ListSitemapReviews(limit int, offset int) ([]SitemapReview, error)
+	ListRecentSitemapReviews(ctx context.Context, limit int) ([]SitemapReview, error)
 }
 
 type SitemapMedia struct {
@@ -56,6 +61,15 @@ type SitemapMedia struct {
 	Title     string
 	Variant   string
 	UpdatedAt time.Time
+}
+
+// SitemapReview is a public review substantial enough to be indexed on its own.
+type SitemapReview struct {
+	ID         string
+	Username   string
+	MediaTitle string
+	Body       string
+	UpdatedAt  time.Time
 }
 
 type SitemapUser struct {
@@ -91,14 +105,36 @@ type RenderResponse struct {
 }
 
 type Snapshot struct {
-	Type        string         `json:"type"`
-	Label       string         `json:"label"`
-	Title       string         `json:"title"`
-	Description string         `json:"description"`
-	ImageURL    *string        `json:"imageUrl"`
-	ImageAlt    string         `json:"imageAlt"`
-	Facts       []string       `json:"facts"`
-	Links       []SnapshotLink `json:"links"`
+	Type        string            `json:"type"`
+	Label       string            `json:"label"`
+	Title       string            `json:"title"`
+	Description string            `json:"description"`
+	ImageURL    *string           `json:"imageUrl"`
+	ImageAlt    string            `json:"imageAlt"`
+	Facts       []string          `json:"facts"`
+	Links       []SnapshotLink    `json:"links"`
+	Sections    []SnapshotSection `json:"sections,omitempty"`
+	// ReviewsHeading overrides the default "Community reviews" heading.
+	ReviewsHeading string           `json:"reviewsHeading,omitempty"`
+	Reviews        []SnapshotReview `json:"reviews,omitempty"`
+}
+
+type SnapshotSection struct {
+	Heading    string         `json:"heading"`
+	Paragraphs []string       `json:"paragraphs,omitempty"`
+	Links      []SnapshotLink `json:"links,omitempty"`
+}
+
+// SnapshotReview is community review text shown on a crawler snapshot. Href is
+// only set when the review is substantial enough for its own page to be indexed.
+type SnapshotReview struct {
+	Author string `json:"author"`
+	// Subject names the reviewed title when the review is shown away from it.
+	Subject   string `json:"subject,omitempty"`
+	Body      string `json:"body"`
+	Sentiment string `json:"sentiment,omitempty"`
+	Date      string `json:"date,omitempty"`
+	Href      string `json:"href,omitempty"`
 }
 
 type SnapshotLink struct {

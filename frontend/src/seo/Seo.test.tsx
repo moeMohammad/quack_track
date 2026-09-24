@@ -29,9 +29,9 @@ describe('route metadata', () => {
     expect(html).toContain(`<meta name="description" content="${HOMEPAGE_DESCRIPTION}" />`);
   });
 
-  test('browse page sets homepage title and social metadata', async () => {
+  test('browse page at the root sets homepage title and social metadata', async () => {
     mockApi();
-    renderAt('/browse', <Route path="/browse" element={<BrowsePage />} />);
+    renderAt('/', <Route path="/" element={<BrowsePage />} />);
 
     expect(await screen.findByText('The Quiet Hour')).toBeInTheDocument();
     expect(screen.getByRole('main')).toHaveAttribute('aria-busy', 'false');
@@ -40,6 +40,16 @@ describe('route metadata', () => {
     expect(meta('robots')).toBe('index,follow');
     expect(property('og:title')).toBe(HOMEPAGE_TITLE);
     expect(meta('twitter:card')).toBe('summary');
+  });
+
+  test('browse page at /browse has its own title so it does not duplicate the homepage', async () => {
+    mockApi();
+    renderAt('/browse', <Route path="/browse" element={<BrowsePage />} />);
+
+    expect(await screen.findByText('The Quiet Hour')).toBeInTheDocument();
+    expect(document.title).toBe('Browse Movies & TV Shows | QuackTrack');
+    expect(meta('description')).not.toBe(HOMEPAGE_DESCRIPTION);
+    expect(property('og:title')).toBe('Browse Movies & TV Shows | QuackTrack');
   });
 
   test('catalog fallback states are excluded from Google snippets', async () => {
