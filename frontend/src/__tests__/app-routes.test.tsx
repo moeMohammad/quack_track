@@ -120,6 +120,19 @@ describe('catalog routes', () => {
     expect(fetchMock.mock.calls.some(([input]) => requestPath(input) === '/api/recommendations/browse')).toBe(false);
   });
 
+  test('root route does not refetch in a loop when the API is unreachable', async () => {
+    fetchMock.mockImplementation(async () => new Response('origin unreachable', { status: 522 }));
+
+    renderAt('/');
+
+    await new Promise((resolve) => setTimeout(resolve, 500));
+
+    const callsTo = (path: string) => fetchMock.mock.calls.filter(([input]) => requestPath(input) === path).length;
+    expect(callsTo('/api/auth/me')).toBeLessThanOrEqual(2);
+    expect(callsTo('/api/media/trending')).toBeLessThanOrEqual(2);
+    expect(callsTo('/api/media/discover')).toBeLessThanOrEqual(6);
+  });
+
   test('browse filters apply to personalized recommendation sections', async () => {
     mockApi({ authenticated: true, recommendations: true });
     const user = userEvent.setup();

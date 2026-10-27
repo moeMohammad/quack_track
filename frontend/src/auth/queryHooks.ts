@@ -29,6 +29,10 @@ export function useMe() {
     queryFn: getMe,
     staleTime: Infinity,
     retry: false,
+    // Routes gate on isLoading and mount children that call useMe again; a
+    // refetch on mount after an error flips the query back to pending, which
+    // unmounts those children and loops forever while the API is down.
+    retryOnMount: false,
   });
 }
 
