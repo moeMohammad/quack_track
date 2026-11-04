@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -84,6 +85,7 @@ type Store interface {
 	UpdateUserProfile(ctx context.Context, userID string, bio *string) (User, error)
 	MarkUserEmailVerified(ctx context.Context, userID string, verifiedAt time.Time) error
 	DeleteUser(ctx context.Context, userID string) error
+	ExportUserData(ctx context.Context, userID string) (map[string]json.RawMessage, error)
 	FindUsersPastBanDeadline(ctx context.Context, now time.Time, limit int) ([]User, error)
 	DeleteBannedUser(ctx context.Context, userID string, now time.Time) (bool, error)
 	CreateSession(ctx context.Context, session Session) error
@@ -356,6 +358,28 @@ func (s *Service) UpdateMe(ctx context.Context, token string, request httpapi.Up
 		return httpapi.AuthUser{}, err
 	}
 	return toAuthUser(updated), nil
+}
+
+// ExportMe returns everything held about the signed-in user, in a form they can
+// keep or take elsewhere.
+func (s *Service) ExportMe(ctx context.Context, token string) (map[string]any, error) {
+	user, err := s.authenticatedUser(ctx, token)
+	if err != nil {
+		return nil, err
+	}
+	sections, err := s.store.ExportUserData(ctx, user.ID)
+	if err != nil {
+		return nil, err
+	}
+	export := map[string]any{
+		"format":     "quacktrack-export",
+		"version":    1,
+		"exportedAt": time.Now().UTC().Format(time.RFC3339),
+	}
+	for name, section := range sections {
+		export[name] = section
+	}
+	return export, nil
 }
 
 func (s *Service) DeleteMe(ctx context.Context, token string, password string) error {

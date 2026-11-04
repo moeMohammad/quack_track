@@ -13,6 +13,8 @@ QuackTrack is a movie and TV tracking app with social features. Users can track 
 - **Social** — Profiles, follows, feeds, posts, comments, likes, and notifications
 - **Catalog** — Search, browse, and view TMDB-backed media, people, and watch-provider data
 - **Recommendations** — Personalized suggestions based on watch history and follows
+- **Import and export** — Import from Letterboxd, IMDb, and Trakt, and download your data as JSON
+- **Calendar and install** — Private iCal feed of upcoming episodes, and an installable web app
 - **Profiles** — Bio, avatar, and banner editing with object-storage media uploads
 - **Moderation & admin** — Reports, warnings, suspensions, announcements, and admin dashboard tools
 - **SEO** — Sitemaps, crawler snapshots, and structured data for public pages

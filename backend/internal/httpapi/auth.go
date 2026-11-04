@@ -25,6 +25,7 @@ type App interface {
 	Unfollow(context.Context, string, string) (UserProfileResponse, error)
 	UpdateMe(context.Context, string, UpdateProfileRequest) (AuthUser, error)
 	DeleteMe(context.Context, string, string) error
+	ExportMe(context.Context, string) (map[string]any, error)
 }
 
 func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {

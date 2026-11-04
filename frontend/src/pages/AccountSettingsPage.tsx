@@ -2,6 +2,9 @@ import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useDeleteMe } from '../auth/queryHooks';
 import { PasswordInput } from '../components/PasswordInput';
+import { CalendarSection } from '../settings/CalendarSection';
+import { ExportSection } from '../settings/ExportSection';
+import { ImportSection } from '../settings/ImportSection';
 
 export function AccountSettingsPage() {
   const navigate = useNavigate();
@@ -30,8 +33,12 @@ export function AccountSettingsPage() {
       <header style={{ marginBottom: 28 }}>
         <p style={eyebrowStyle}>Settings</p>
         <h1 style={titleStyle}>Account settings</h1>
-        <p style={leadStyle}>Manage destructive account actions.</p>
+        <p style={leadStyle}>Move your data in and out of QuackTrack, or delete your account.</p>
       </header>
+
+      <ImportSection />
+      <CalendarSection />
+      <ExportSection />
 
       <section className="card" style={dangerStyle}>
         <div>

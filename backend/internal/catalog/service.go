@@ -19,6 +19,8 @@ type Gateway interface {
 	SeasonDetail(context.Context, int, int) (json.RawMessage, error)
 	PersonDetail(context.Context, int) (json.RawMessage, error)
 	WatchProviders(context.Context, string, int, string) (json.RawMessage, error)
+	FindByIMDbID(context.Context, string) (json.RawMessage, error)
+	SearchTitle(context.Context, string, string, *int) (json.RawMessage, error)
 }
 
 type Service struct {

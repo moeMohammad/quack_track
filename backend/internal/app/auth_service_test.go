@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -395,6 +396,32 @@ func userExists(store *MemoryStore, userID string) bool {
 	defer store.mu.Unlock()
 	_, ok := store.users[userID]
 	return ok
+}
+
+func TestExportMeIncludesTheUsersDataAndFormat(t *testing.T) {
+	service := NewService(ServiceConfig{PasswordPepper: "test-pepper", SessionDays: 14}, NewMemoryStore())
+	registered := registerUser(t, service, "duck")
+
+	export, err := service.ExportMe(context.Background(), registered.SessionToken)
+
+	if err != nil {
+		t.Fatalf("ExportMe() error = %v", err)
+	}
+	if export["format"] != "quacktrack-export" || export["version"] != 1 {
+		t.Fatalf("export = %v, want the format and version", export)
+	}
+	profile, ok := export["profile"].(json.RawMessage)
+	if !ok || !strings.Contains(string(profile), "duck") {
+		t.Fatalf("profile = %v, want the user's profile", export["profile"])
+	}
+}
+
+func TestExportMeRequiresASession(t *testing.T) {
+	service := NewService(ServiceConfig{PasswordPepper: "test-pepper", SessionDays: 14}, NewMemoryStore())
+
+	_, err := service.ExportMe(context.Background(), "not-a-session")
+
+	assertHTTPError(t, err, http.StatusUnauthorized, "Authentication required")
 }
 
 func TestDeleteMeRemovesProfileMediaBeforeTheAccount(t *testing.T) {

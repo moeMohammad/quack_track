@@ -13,6 +13,7 @@
   "dependencies": {
     "@tanstack/react-query": "^5.99.1",
     "countries-and-timezones": "^3.6.0",
+    "fflate": "0.8.3",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
     "react-helmet-async": "^3.0.0",
