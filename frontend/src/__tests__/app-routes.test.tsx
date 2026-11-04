@@ -102,6 +102,17 @@ describe('catalog routes', () => {
     expect(await screen.findByText('The Quiet Hour')).toBeInTheDocument();
   });
 
+  test('email verification server error asks the user to retry instead of blaming the link', async () => {
+    mockApi();
+
+    renderAt('/browse?emailVerification=error');
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent("We couldn't verify your email");
+    expect(alert).not.toHaveTextContent('invalid or expired');
+    expect(await screen.findByText('The Quiet Hour')).toBeInTheDocument();
+  });
+
   test('authenticated browse route shows personalized loading state while recommendations load', async () => {
     mockApi({ authenticated: true, pendingRecommendations: true });
 

@@ -19,8 +19,11 @@ import (
 // These let callers tell a missing record from a failed lookup, so a database
 // outage isn't reported to users as a wrong password or an expired session.
 var (
-	ErrUserNotFound    = errors.New("user not found")
-	ErrSessionNotFound = errors.New("session not found")
+	ErrUserNotFound                   = errors.New("user not found")
+	ErrSessionNotFound                = errors.New("session not found")
+	ErrCredentialNotFound             = errors.New("credential not found")
+	ErrPasswordResetTokenNotFound     = errors.New("password reset token not found")
+	ErrEmailVerificationTokenNotFound = errors.New("email verification token not found")
 )
 
 type ServiceConfig struct {
@@ -236,9 +239,9 @@ func (s *Service) Me(ctx context.Context, token string) (httpapi.AuthUser, error
 }
 
 func (s *Service) PublicUserByUsername(ctx context.Context, username string) (httpapi.AuthUser, error) {
-	user, err := s.store.FindUserByUsername(ctx, username)
-	if err != nil || !user.IsActive {
-		return httpapi.AuthUser{}, httpapi.NewHTTPError(404, "User not found")
+	user, err := s.findProfileUser(ctx, username)
+	if err != nil {
+		return httpapi.AuthUser{}, err
 	}
 	return toAuthUser(user), nil
 }
@@ -344,7 +347,13 @@ func (s *Service) DeleteMe(ctx context.Context, token string, password string) e
 		return httpapi.NewHTTPError(401, "Invalid credentials")
 	}
 	credential, err := s.store.FindCredentialByUserID(ctx, user.ID)
-	if err != nil || !auth.CheckPassword(password, credential.PasswordHash, s.config.PasswordPepper) {
+	if errors.Is(err, ErrCredentialNotFound) {
+		return httpapi.NewHTTPError(401, "Invalid credentials")
+	}
+	if err != nil {
+		return fmt.Errorf("find credential for account deletion: %w", err)
+	}
+	if !auth.CheckPassword(password, credential.PasswordHash, s.config.PasswordPepper) {
 		return httpapi.NewHTTPError(401, "Invalid credentials")
 	}
 	if err := s.store.DeleteUser(ctx, user.ID); err != nil {
@@ -362,8 +371,11 @@ func (s *Service) RequestPasswordReset(ctx context.Context, rawEmail string) err
 		return httpapi.NewHTTPError(400, "Email is required")
 	}
 	user, err := s.store.FindUserByEmail(ctx, email)
-	if err != nil {
+	if errors.Is(err, ErrUserNotFound) {
 		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("find user for password reset: %w", err)
 	}
 	rawToken := randomToken()
 	now := time.Now().UTC()
@@ -389,7 +401,13 @@ func (s *Service) ResetPassword(ctx context.Context, request httpapi.ResetPasswo
 	tokenHash := hashOpaqueToken(strings.TrimSpace(request.Token))
 	now := time.Now().UTC()
 	token, err := s.store.FindPasswordResetToken(ctx, tokenHash)
-	if err != nil || token.UsedAt != nil || !token.ExpiresAt.After(now) {
+	if errors.Is(err, ErrPasswordResetTokenNotFound) {
+		return httpapi.NewHTTPError(400, "Password reset link is invalid or expired")
+	}
+	if err != nil {
+		return fmt.Errorf("find password reset token: %w", err)
+	}
+	if token.UsedAt != nil || !token.ExpiresAt.After(now) {
 		return httpapi.NewHTTPError(400, "Password reset link is invalid or expired")
 	}
 	passwordHash, err := auth.HashPassword(request.NewPassword, s.config.PasswordPepper)
@@ -410,8 +428,11 @@ func (s *Service) ResetPassword(ctx context.Context, request httpapi.ResetPasswo
 
 func (s *Service) ResendVerificationEmail(ctx context.Context, userID string) error {
 	user, err := s.findUserByID(ctx, userID)
-	if err != nil {
+	if errors.Is(err, ErrUserNotFound) {
 		return httpapi.NewHTTPError(404, "User not found")
+	}
+	if err != nil {
+		return fmt.Errorf("find user for verification email: %w", err)
 	}
 	if user.EmailVerifiedAt != nil {
 		return httpapi.NewHTTPError(400, "Email is already verified")
@@ -423,12 +444,18 @@ func (s *Service) VerifyEmail(ctx context.Context, rawToken string) error {
 	tokenHash := hashOpaqueToken(strings.TrimSpace(rawToken))
 	now := time.Now().UTC()
 	token, err := s.store.FindEmailVerificationToken(ctx, tokenHash)
-	if err != nil {
+	if errors.Is(err, ErrEmailVerificationTokenNotFound) {
 		return httpapi.NewHTTPError(400, "Email verification link is invalid or expired")
 	}
-	user, err := s.findUserByID(ctx, token.UserID)
 	if err != nil {
+		return fmt.Errorf("find email verification token: %w", err)
+	}
+	user, err := s.findUserByID(ctx, token.UserID)
+	if errors.Is(err, ErrUserNotFound) {
 		return httpapi.NewHTTPError(400, "Email verification link is invalid or expired")
+	}
+	if err != nil {
+		return fmt.Errorf("find user for email verification: %w", err)
 	}
 	if user.EmailVerifiedAt != nil {
 		return nil
@@ -479,7 +506,13 @@ func (s *Service) findUserByID(ctx context.Context, userID string) (User, error)
 
 func (s *Service) findProfileUser(ctx context.Context, username string) (User, error) {
 	user, err := s.store.FindUserByUsername(ctx, strings.TrimSpace(username))
-	if err != nil || !user.IsActive {
+	if errors.Is(err, ErrUserNotFound) {
+		return User{}, httpapi.NewHTTPError(404, "User not found")
+	}
+	if err != nil {
+		return User{}, fmt.Errorf("find user by username: %w", err)
+	}
+	if !user.IsActive {
 		return User{}, httpapi.NewHTTPError(404, "User not found")
 	}
 	return user, nil

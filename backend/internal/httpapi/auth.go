@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 )
@@ -104,6 +105,14 @@ func (s *Server) handleVerifyEmail(w http.ResponseWriter, r *http.Request) {
 	status := "success"
 	if err := s.requireApp().VerifyEmail(r.Context(), r.URL.Query().Get("token")); err != nil {
 		status = "failed"
+		// This route redirects instead of calling writeError, so a server
+		// failure is logged here and kept apart from a bad link. The token is
+		// still unused, which means the user can retry it.
+		var expected HTTPError
+		if !errors.As(err, &expected) {
+			status = "error"
+			logServerError(w, http.StatusInternalServerError, err)
+		}
 	}
 	baseURL := strings.TrimRight(s.config.EmailVerificationFrontendBaseURL, "/")
 	http.Redirect(w, r, baseURL+"/?emailVerification="+status, http.StatusFound)
