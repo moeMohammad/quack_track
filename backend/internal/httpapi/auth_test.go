@@ -272,6 +272,13 @@ func (f *fakeApp) UpdateMe(_ context.Context, token string, request UpdateProfil
 	return f.authUser, nil
 }
 
+func (f *fakeApp) ExportMe(_ context.Context, token string) (map[string]any, error) {
+	if token == "" {
+		return nil, NewHTTPError(http.StatusUnauthorized, "Authentication required")
+	}
+	return map[string]any{"format": "quacktrack-export", "profile": map[string]string{"username": "duck"}}, nil
+}
+
 func (f *fakeApp) DeleteMe(_ context.Context, token string, password string) error {
 	f.deletedToken = token
 	f.deletedPassword = password

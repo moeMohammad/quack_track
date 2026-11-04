@@ -1489,6 +1489,20 @@ type fakeCatalog struct {
 	episodes         map[string][]catalog.SeasonEpisode
 	detailErr        error
 	mediaDetailCalls int
+	callsMutex       sync.Mutex
+	imdbMatches      map[string]catalog.ExternalMatch
+	imdbErr          error
+	titleMatches     map[string]int
+}
+
+func (f *fakeCatalog) FindByIMDbID(_ context.Context, imdbID string) (catalog.ExternalMatch, bool, error) {
+	match, ok := f.imdbMatches[imdbID]
+	return match, ok, f.imdbErr
+}
+
+func (f *fakeCatalog) MatchTitle(_ context.Context, _ string, title string, _ *int) (int, bool, error) {
+	tmdbID, ok := f.titleMatches[title]
+	return tmdbID, ok, nil
 }
 
 type storeAssignedRewatchIDStore struct {
@@ -1540,7 +1554,9 @@ func (s *storeAssignedRewatchIDStore) SaveRewatchPass(ctx context.Context, pass 
 }
 
 func (f *fakeCatalog) MediaDetail(_ context.Context, mediaType string, tmdbID int) (catalog.MediaDetail, error) {
+	f.callsMutex.Lock()
 	f.mediaDetailCalls++
+	f.callsMutex.Unlock()
 	if f.detailErr != nil {
 		return catalog.MediaDetail{}, f.detailErr
 	}

@@ -7,9 +7,15 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"quacktrack/backend/internal/catalog"
+)
+
+const (
+	maxCalendarEpisodesPerShow = 30
+	maxConcurrentShowLookups   = 8
 )
 
 type Store interface {
@@ -50,6 +56,8 @@ type Catalog interface {
 	MediaDetail(context.Context, string, int) (catalog.MediaDetail, error)
 	SpecialsDetail(context.Context, int) (catalog.MediaDetail, error)
 	SeasonEpisodes(context.Context, string, int, int) ([]catalog.SeasonEpisode, error)
+	FindByIMDbID(context.Context, string) (catalog.ExternalMatch, bool, error)
+	MatchTitle(context.Context, string, string, *int) (int, bool, error)
 }
 
 type Service struct {
@@ -1292,51 +1300,50 @@ func (s *Service) MarkNextEpisode(ctx context.Context, userID string, mediaType 
 }
 
 func (s *Service) AiringSoon(ctx context.Context, userID string) ([]AiringSoonResponse, error) {
+	return s.upcomingForWatchedShows(ctx, userID, 1)
+}
+
+// UpcomingEpisodes lists future episodes of the shows a user is watching, for
+// the calendar feed. Unlike Airing soon it looks past the next episode, so
+// events stay on the calendar ahead of time.
+func (s *Service) UpcomingEpisodes(ctx context.Context, userID string) ([]AiringSoonResponse, error) {
+	return s.upcomingForWatchedShows(ctx, userID, maxCalendarEpisodesPerShow)
+}
+
+func (s *Service) upcomingForWatchedShows(ctx context.Context, userID string, limit int) ([]AiringSoonResponse, error) {
 	entries, err := s.store.ListEntries(ctx, userID, "watching")
 	if err != nil {
 		return nil, err
 	}
-	if len(entries) == 0 {
-		return []AiringSoonResponse{}, nil
-	}
-	now := time.Now().UTC()
-	responses := []AiringSoonResponse{}
+	shows := []Media{}
 	for _, entry := range entries {
 		media, ok, err := s.store.FindMediaByID(ctx, entry.MediaID)
 		if err != nil {
 			return nil, err
 		}
-		if !ok || media.MediaType != "tv" {
-			continue
+		if ok && media.MediaType == "tv" {
+			shows = append(shows, media)
 		}
-		detail, err := s.catalog.MediaDetail(ctx, "tv", int(media.TMDBID))
-		if err != nil {
-			continue
-		}
-		startSeason, startEpisode := lastSeasonNumber(detail.Seasons), 1
-		if detail.NextEpisodeToAir != nil {
-			startSeason = detail.NextEpisodeToAir.SeasonNumber
-			startEpisode = detail.NextEpisodeToAir.EpisodeNumber
-		}
-		if startSeason <= 0 {
-			continue
-		}
-		future, ok, err := s.findUpcomingEpisode(ctx, int(media.TMDBID), detail.Seasons, startSeason, startEpisode, now)
-		if err != nil {
-			return nil, err
-		}
-		if !ok {
-			continue
-		}
-		responses = append(responses, AiringSoonResponse{
-			MediaType:     "tv",
-			TMDBID:        media.TMDBID,
-			Title:         media.Title,
-			PosterPath:    media.PosterPath,
-			SeasonNumber:  future.SeasonNumber,
-			EpisodeNumber: future.EpisodeNumber,
-			AirDate:       future.AirDate,
-		})
+	}
+	now := time.Now().UTC()
+	perShow := make([][]AiringSoonResponse, len(shows))
+	// An import can leave hundreds of watched shows, and each one needs TMDB
+	// calls, so looking them up one at a time would stall the Home page.
+	slots := make(chan struct{}, maxConcurrentShowLookups)
+	var workers sync.WaitGroup
+	for index, media := range shows {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			perShow[index] = s.upcomingForShow(ctx, media, limit, now)
+		}()
+	}
+	workers.Wait()
+	responses := []AiringSoonResponse{}
+	for _, upcoming := range perShow {
+		responses = append(responses, upcoming...)
 	}
 	sort.SliceStable(responses, func(i, j int) bool {
 		left := airingSortKey(responses[i].AirDate)
@@ -1347,6 +1354,36 @@ func (s *Service) AiringSoon(ctx context.Context, userID string) ([]AiringSoonRe
 		return left.Before(*right)
 	})
 	return responses, nil
+}
+
+// upcomingForShow returns nothing when TMDB fails, so one bad title can't take
+// down the whole list.
+func (s *Service) upcomingForShow(ctx context.Context, media Media, limit int, now time.Time) []AiringSoonResponse {
+	detail, err := s.catalog.MediaDetail(ctx, "tv", int(media.TMDBID))
+	if err != nil {
+		return nil
+	}
+	startSeason, startEpisode := lastSeasonNumber(detail.Seasons), 1
+	if detail.NextEpisodeToAir != nil {
+		startSeason = detail.NextEpisodeToAir.SeasonNumber
+		startEpisode = detail.NextEpisodeToAir.EpisodeNumber
+	}
+	if startSeason <= 0 {
+		return nil
+	}
+	upcoming := []AiringSoonResponse{}
+	for _, episode := range s.findUpcomingEpisodes(ctx, int(media.TMDBID), detail.Seasons, startSeason, startEpisode, limit, now) {
+		upcoming = append(upcoming, AiringSoonResponse{
+			MediaType:     "tv",
+			TMDBID:        media.TMDBID,
+			Title:         media.Title,
+			PosterPath:    media.PosterPath,
+			SeasonNumber:  episode.SeasonNumber,
+			EpisodeNumber: episode.EpisodeNumber,
+			AirDate:       episode.AirDate,
+		})
+	}
+	return upcoming
 }
 
 func (s *Service) ensureWatchingEntry(ctx context.Context, userID string, media Media) (Entry, error) {
@@ -1908,40 +1945,45 @@ func (s *Service) silentlyCompleteEverySeason(ctx context.Context, entry Entry, 
 		if season.SeasonNumber <= 0 {
 			continue
 		}
-		now := time.Now().UTC()
 		for episodeNumber := 1; episodeNumber <= season.EpisodeCount; episodeNumber++ {
 			if _, _, err := s.setEpisode(ctx, entry.ID, season.SeasonNumber, episodeNumber, true); err != nil {
 				return err
 			}
 		}
-		progress, err := s.syncSeasonProgressCounts(ctx, entry.ID, season.SeasonNumber)
-		if err != nil {
-			return err
-		}
-		if progress.ID == "" {
-			progress = SeasonProgress{
-				ID:             newID(),
-				LibraryEntryID: entry.ID,
-				SeasonNumber:   season.SeasonNumber,
-				CreatedAt:      now,
-			}
-		}
-		progress.Status = "completed"
-		progress.Completed = true
-		total := season.EpisodeCount
-		if total > 0 {
-			progress.TotalEpisodeCount = &total
-		}
-		if progress.CompletedAtOverride == nil && progress.LastWatchedAt == nil {
-			progress.CompletedAtOverride = &now
-		}
-		clampSeasonStartedOverrideToCompleted(&progress)
-		progress.UpdatedAt = now
-		if _, err := s.store.SaveSeasonProgress(ctx, progress); err != nil {
+		if err := s.silentlyCompleteSeason(ctx, entry.ID, season); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (s *Service) silentlyCompleteSeason(ctx context.Context, libraryEntryID string, season catalog.MediaSeason) error {
+	now := time.Now().UTC()
+	progress, err := s.syncSeasonProgressCounts(ctx, libraryEntryID, season.SeasonNumber)
+	if err != nil {
+		return err
+	}
+	if progress.ID == "" {
+		progress = SeasonProgress{
+			ID:             newID(),
+			LibraryEntryID: libraryEntryID,
+			SeasonNumber:   season.SeasonNumber,
+			CreatedAt:      now,
+		}
+	}
+	progress.Status = "completed"
+	progress.Completed = true
+	total := season.EpisodeCount
+	if total > 0 {
+		progress.TotalEpisodeCount = &total
+	}
+	if progress.CompletedAtOverride == nil && progress.LastWatchedAt == nil {
+		progress.CompletedAtOverride = &now
+	}
+	clampSeasonStartedOverrideToCompleted(&progress)
+	progress.UpdatedAt = now
+	_, err = s.store.SaveSeasonProgress(ctx, progress)
+	return err
 }
 
 func (s *Service) silentlyCompleteSpecials(ctx context.Context, entry Entry, tmdbID int) error {
@@ -2664,7 +2706,10 @@ type upcomingEpisode struct {
 	AirDate       *string
 }
 
-func (s *Service) findUpcomingEpisode(ctx context.Context, tmdbID int, seasons []catalog.MediaSeason, startSeason int, startEpisode int, now time.Time) (upcomingEpisode, bool, error) {
+// findUpcomingEpisodes stops at the first undated episode, since nothing after
+// it can be placed in time either.
+func (s *Service) findUpcomingEpisodes(ctx context.Context, tmdbID int, seasons []catalog.MediaSeason, startSeason int, startEpisode int, limit int, now time.Time) []upcomingEpisode {
+	found := []upcomingEpisode{}
 	for _, season := range seasons {
 		if season.SeasonNumber < startSeason {
 			continue
@@ -2678,14 +2723,18 @@ func (s *Service) findUpcomingEpisode(ctx context.Context, tmdbID int, seasons [
 				continue
 			}
 			if episode.AirDate == nil || strings.TrimSpace(*episode.AirDate) == "" {
-				return upcomingEpisode{SeasonNumber: season.SeasonNumber, EpisodeNumber: episode.EpisodeNumber}, true, nil
+				return append(found, upcomingEpisode{SeasonNumber: season.SeasonNumber, EpisodeNumber: episode.EpisodeNumber})
 			}
-			if airingTimestampAfter(*episode.AirDate, now) {
-				return upcomingEpisode{SeasonNumber: season.SeasonNumber, EpisodeNumber: episode.EpisodeNumber, AirDate: episode.AirDate}, true, nil
+			if !airingTimestampAfter(*episode.AirDate, now) {
+				continue
+			}
+			found = append(found, upcomingEpisode{SeasonNumber: season.SeasonNumber, EpisodeNumber: episode.EpisodeNumber, AirDate: episode.AirDate})
+			if len(found) >= limit {
+				return found
 			}
 		}
 	}
-	return upcomingEpisode{}, false, nil
+	return found
 }
 
 func lastSeasonNumber(seasons []catalog.MediaSeason) int {

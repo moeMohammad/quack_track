@@ -16,6 +16,17 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
+// Each of these routes costs far more than an ordinary request: an import batch
+// and a calendar feed make many TMDB calls, and an export reads a whole account.
+const (
+	importPermits         = 30
+	importWindowSeconds   = 60
+	exportPermits         = 5
+	exportWindowSeconds   = 3600
+	calendarPermits       = 30
+	calendarWindowSeconds = 60
+)
+
 // RateLimiter decides whether the request identified by key may proceed.
 // Implementations return how long the caller should wait when denied.
 type RateLimiter interface {
@@ -185,6 +196,12 @@ func (s *Server) rateLimitFor(r *http.Request) (requestRateLimit, bool) {
 		return s.namedRateLimit("resend_verification", s.config.RateLimitResendVerificationPermits, s.config.RateLimitResendVerificationWindowSeconds, false), true
 	case method == http.MethodPost && strings.HasPrefix(path, "/api/profile-media/"):
 		return s.namedRateLimit("profile_upload", s.config.RateLimitProfileUploadPermits, s.config.RateLimitProfileUploadWindowSeconds, true), true
+	case method == http.MethodPost && path == "/api/library/import":
+		return s.namedRateLimit("import", importPermits, importWindowSeconds, true), true
+	case method == http.MethodGet && path == "/api/auth/me/export":
+		return s.namedRateLimit("export", exportPermits, exportWindowSeconds, true), true
+	case method == http.MethodGet && strings.HasPrefix(path, calendarFeedPrefix):
+		return s.namedRateLimit("calendar", calendarPermits, calendarWindowSeconds, false), true
 	case strings.HasPrefix(path, "/api/admin/"):
 		return s.namedRateLimit("admin", s.config.RateLimitAdminPermits, s.config.RateLimitAdminWindowSeconds, true), true
 	case isMutatingRateLimitMethod(method) && strings.HasPrefix(path, "/api/") && path != "/api/auth/logout":

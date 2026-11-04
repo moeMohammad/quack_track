@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"runtime/debug"
+	"strings"
 )
 
 const requestIDHeader = "X-Request-ID"
@@ -51,7 +52,15 @@ func newRequestWriter(w http.ResponseWriter, r *http.Request) *requestWriter {
 	w.Header().Set(requestIDHeader, requestID)
 	// Only the path is kept: query strings can carry password-reset and
 	// email-verification tokens.
-	return &requestWriter{ResponseWriter: w, method: r.Method, path: r.URL.Path, requestID: requestID}
+	return &requestWriter{ResponseWriter: w, method: r.Method, path: loggablePath(r.URL.Path), requestID: requestID}
+}
+
+// loggablePath hides calendar feed tokens, which are credentials in the path.
+func loggablePath(path string) string {
+	if strings.HasPrefix(path, calendarFeedPrefix) {
+		return calendarFeedPrefix + "[token]"
+	}
+	return path
 }
 
 func newRequestID() string {

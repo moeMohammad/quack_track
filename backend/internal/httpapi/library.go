@@ -13,6 +13,7 @@ type LibraryApp interface {
 	ToggleFavorite(context.Context, string, string, int64, string) (library.FavoriteResponse, error)
 	LogMovieRewatch(context.Context, string, string, int64) (library.RewatchPassResponse, error)
 	AiringSoon(context.Context, string) ([]library.AiringSoonResponse, error)
+	ImportBatch(context.Context, string, library.ImportRequest) (library.ImportResponse, error)
 	ListForUser(context.Context, string, string, string) ([]library.LibraryItemDetailResponse, error)
 	CountsForUser(context.Context, string, string) (library.LibraryStatusCountsResponse, error)
 	PageForUser(context.Context, string, string, string, string, string, int, int) (library.PagedResponse[library.LibraryItemDetailResponse], error)

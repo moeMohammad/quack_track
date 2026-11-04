@@ -689,6 +689,14 @@ func (s *stubGateway) Genres(_ context.Context, _ string) (json.RawMessage, erro
 	return s.movieGenres, nil
 }
 
+func (s *stubGateway) FindByIMDbID(context.Context, string) (json.RawMessage, error) {
+	return json.RawMessage(`{}`), nil
+}
+
+func (s *stubGateway) SearchTitle(context.Context, string, string, *int) (json.RawMessage, error) {
+	return json.RawMessage(`{"results":[]}`), nil
+}
+
 func (s *stubGateway) MediaDetail(_ context.Context, mediaType string, _ int) (json.RawMessage, error) {
 	if mediaType == "movie" {
 		return s.movieDetail, nil

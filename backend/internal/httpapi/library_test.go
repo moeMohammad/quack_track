@@ -362,6 +362,8 @@ func TestUserLibraryProfileRoutesResolveUserAndDelegateToLibrary(t *testing.T) {
 }
 
 type fakeLibrary struct {
+	importUserID     string
+	importItems      int
 	item             library.ItemResponse
 	favorite         library.FavoriteResponse
 	rewatch          library.RewatchPassResponse
@@ -436,6 +438,12 @@ func (f *fakeLibrary) LogMovieRewatch(_ context.Context, userID string, mediaTyp
 	f.rewatchMediaType = mediaType
 	f.rewatchTMDBID = tmdbID
 	return f.rewatch, nil
+}
+
+func (f *fakeLibrary) ImportBatch(_ context.Context, userID string, request library.ImportRequest) (library.ImportResponse, error) {
+	f.importUserID = userID
+	f.importItems = len(request.Items)
+	return library.ImportResponse{Results: []library.ImportResult{{Outcome: library.ImportOutcomeImported}}}, nil
 }
 
 func (f *fakeLibrary) AiringSoon(_ context.Context, userID string) ([]library.AiringSoonResponse, error) {
@@ -596,6 +604,14 @@ func (f *fakeProfileCatalog) SpecialsDetail(context.Context, int) (catalog.Media
 
 func (f *fakeProfileCatalog) SeasonEpisodes(context.Context, string, int, int) ([]catalog.SeasonEpisode, error) {
 	return nil, nil
+}
+
+func (f *fakeProfileCatalog) FindByIMDbID(context.Context, string) (catalog.ExternalMatch, bool, error) {
+	return catalog.ExternalMatch{}, false, nil
+}
+
+func (f *fakeProfileCatalog) MatchTitle(context.Context, string, string, *int) (int, bool, error) {
+	return 0, false, nil
 }
 
 func (f *fakeProfileCatalog) SeasonEpisode(context.Context, string, int, int, int) (catalog.EpisodeDetail, error) {

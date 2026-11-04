@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sort"
 	"strings"
@@ -161,6 +162,16 @@ func (s *MemoryStore) MarkUserEmailVerified(_ context.Context, userID string, ve
 	user.EmailVerifiedAt = &verifiedAt
 	s.users[userID] = user
 	return nil
+}
+
+func (s *MemoryStore) ExportUserData(_ context.Context, userID string) (map[string]json.RawMessage, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	profile, err := json.Marshal(map[string]string{"username": s.users[userID].Username})
+	if err != nil {
+		return nil, err
+	}
+	return map[string]json.RawMessage{"profile": profile}, nil
 }
 
 func (s *MemoryStore) FindUsersPastBanDeadline(_ context.Context, now time.Time, limit int) ([]User, error) {

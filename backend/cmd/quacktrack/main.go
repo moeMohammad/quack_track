@@ -13,6 +13,7 @@ import (
 	"quacktrack/backend/internal/admin"
 	"quacktrack/backend/internal/announcements"
 	"quacktrack/backend/internal/app"
+	"quacktrack/backend/internal/calendar"
 	"quacktrack/backend/internal/catalog"
 	"quacktrack/backend/internal/collections"
 	"quacktrack/backend/internal/config"
@@ -152,6 +153,7 @@ func main() {
 			App:                            service,
 			Catalog:                        catalogService,
 			Library:                        libraryService,
+			Calendar:                       calendar.NewService(store, libraryService, cfg.SEOSiteURL),
 			Reviews:                        reviewService,
 			Collections:                    collectionService,
 			Notifications:                  notificationService,

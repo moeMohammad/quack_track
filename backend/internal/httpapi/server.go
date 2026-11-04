@@ -27,6 +27,7 @@ type ServerConfig struct {
 	App                            App
 	Catalog                        CatalogApp
 	Library                        LibraryApp
+	Calendar                       CalendarApp
 	Reviews                        ReviewApp
 	Collections                    CollectionApp
 	Notifications                  NotificationApp
@@ -194,6 +195,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/auth/me", s.handleMe)
 	s.mux.HandleFunc("PATCH /api/auth/me", s.handleUpdateMe)
 	s.mux.HandleFunc("DELETE /api/auth/me", s.handleDeleteMe)
+	s.mux.HandleFunc("GET /api/auth/me/export", s.handleExportMe)
 	s.mux.HandleFunc("GET /api/search/multi", s.handleSearchMulti)
 	s.mux.HandleFunc("GET /api/media/trending", s.handleTrending)
 	s.mux.HandleFunc("GET /api/media/discover", s.handleDiscover)
@@ -268,6 +270,11 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/users/{username}/library/counts", s.handleUserLibraryCounts)
 	s.mux.HandleFunc("GET /api/users/{username}/library/page", s.handleUserLibraryPage)
 	s.mux.HandleFunc("GET /api/library/airing-soon", s.handleLibraryAiringSoon)
+	s.mux.HandleFunc("POST /api/library/import", s.handleLibraryImport)
+	s.mux.HandleFunc("GET /api/library/calendar-feed", s.handleCalendarFeedStatus)
+	s.mux.HandleFunc("POST /api/library/calendar-feed", s.handleCalendarFeedCreate)
+	s.mux.HandleFunc("DELETE /api/library/calendar-feed", s.handleCalendarFeedDisable)
+	s.mux.HandleFunc("GET /api/calendar/{file}", s.handleCalendarFeed)
 	s.mux.HandleFunc("GET /api/library/{mediaType}/{tmdbID}", s.handleLibraryGetItem)
 	s.mux.HandleFunc("PUT /api/library/{mediaType}/{tmdbID}", s.handleLibraryUpsertItem)
 	s.mux.HandleFunc("DELETE /api/library/{mediaType}/{tmdbID}", s.handleLibraryDeleteItem)

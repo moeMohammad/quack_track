@@ -169,6 +169,25 @@ func (c *TMDBClient) WatchProviders(ctx context.Context, mediaType string, tmdbI
 	return c.get(ctx, path, values)
 }
 
+func (c *TMDBClient) FindByIMDbID(ctx context.Context, imdbID string) (json.RawMessage, error) {
+	values := c.baseParams(1)
+	values.Set("external_source", "imdb_id")
+	return c.get(ctx, "/find/"+url.PathEscape(imdbID), values)
+}
+
+func (c *TMDBClient) SearchTitle(ctx context.Context, mediaType string, title string, year *int) (json.RawMessage, error) {
+	values := c.baseParams(1)
+	values.Set("query", title)
+	if year != nil {
+		if mediaType == "tv" {
+			values.Set("first_air_date_year", strconv.Itoa(*year))
+		} else {
+			values.Set("year", strconv.Itoa(*year))
+		}
+	}
+	return c.get(ctx, "/search/"+mediaType, values)
+}
+
 func (c *TMDBClient) get(ctx context.Context, path string, values url.Values) (json.RawMessage, error) {
 	if c.config.ReadAccessToken == "" {
 		return nil, fmt.Errorf("TMDB read access token is not configured")

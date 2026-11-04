@@ -129,6 +129,11 @@ export function PrivacyPage() {
 
       <Section title="Your Rights">
         <p style={paragraphStyle}>
+          You can download a copy of your data at any time from{' '}
+          <Link to="/settings/account" style={linkStyle}>Account settings</Link>. When you import from another service,
+          your file is read in your browser and only the titles, ratings, dates, and watch progress in it are sent to us.
+        </p>
+        <p style={paragraphStyle}>
           Depending on where you live, you may have rights to access, correct, delete, export, restrict, or object to the
           processing of your personal information. You may also have the right to withdraw consent where processing is based
           on consent, and to complain to your local data protection authority. To make a request, email
