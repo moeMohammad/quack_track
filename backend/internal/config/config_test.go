@@ -29,6 +29,30 @@ func TestLoadPropertiesKeepsEmptyValues(t *testing.T) {
 	}
 }
 
+func TestLoadReadsDatabaseMaxConns(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".env")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatalf("write env: %v", err)
+	}
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load returned error: %v", err)
+	}
+	if cfg.DatabaseMaxConns != 10 {
+		t.Fatalf("default DatabaseMaxConns = %d, want 10", cfg.DatabaseMaxConns)
+	}
+
+	t.Setenv("APP_DB_MAX_CONNS", "6")
+	cfg, err = Load(path)
+	if err != nil {
+		t.Fatalf("Load returned error: %v", err)
+	}
+	if cfg.DatabaseMaxConns != 6 {
+		t.Fatalf("DatabaseMaxConns = %d, want 6", cfg.DatabaseMaxConns)
+	}
+}
+
 func TestLoadReadsTMDBConfig(t *testing.T) {
 	path := filepath.Join(t.TempDir(), ".env")
 	if err := os.WriteFile(path, []byte("TMDB_READ_ACCESS_TOKEN=read-token\nTMDB_BASE_URL=https://tmdb.test/3\nTMDB_LANGUAGE=fr-FR\nRESEND_API_KEY=re_test\nRESEND_FROM_EMAIL=QuackTrack <noreply@quacktrack.test>\nPROFILE_MEDIA_R2_ENDPOINT=https://account.r2.cloudflarestorage.com\nPROFILE_MEDIA_R2_REGION=auto\nPROFILE_MEDIA_R2_BUCKET=quack-media\nPROFILE_MEDIA_R2_ACCESS_KEY_ID=access-key\nPROFILE_MEDIA_R2_SECRET_ACCESS_KEY=secret-key\n"), 0o600); err != nil {

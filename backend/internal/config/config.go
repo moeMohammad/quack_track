@@ -14,6 +14,7 @@ import (
 type Config struct {
 	Addr                           string
 	DatabaseURL                    string
+	DatabaseMaxConns               int
 	PasswordPepper                 string
 	SessionCookieName              string
 	SessionCookieSecure            bool
@@ -118,6 +119,7 @@ func Load(paths ...string) (Config, error) {
 	return Config{
 		Addr:                           ":" + port,
 		DatabaseURL:                    databaseURL,
+		DatabaseMaxConns:               intValue(values["APP_DB_MAX_CONNS"], 10),
 		PasswordPepper:                 values["APP_AUTH_PASSWORD_PEPPER"],
 		SessionCookieName:              valueOrDefault(values["APP_AUTH_COOKIE_NAME"], "qt_session"),
 		SessionCookieSecure:            boolValue(values["APP_AUTH_COOKIE_SECURE"], false),

@@ -69,7 +69,7 @@ func (s *MemoryStore) FindUserByIdentifier(_ context.Context, identifier string)
 			return user, s.credentials[user.ID], nil
 		}
 	}
-	return User{}, Credential{}, errNotFound
+	return User{}, Credential{}, ErrUserNotFound
 }
 
 func (s *MemoryStore) FindUserByEmail(_ context.Context, email string) (User, error) {
@@ -109,11 +109,11 @@ func (s *MemoryStore) FindUserBySessionHash(_ context.Context, sessionHash strin
 	defer s.mu.Unlock()
 	session, ok := s.sessions[sessionHash]
 	if !ok || session.RevokedAt != nil || !session.ExpiresAt.After(now) {
-		return User{}, errNotFound
+		return User{}, ErrSessionNotFound
 	}
 	user, ok := s.users[session.UserID]
 	if !ok {
-		return User{}, errNotFound
+		return User{}, ErrSessionNotFound
 	}
 	return user, nil
 }

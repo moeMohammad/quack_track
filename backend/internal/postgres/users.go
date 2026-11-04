@@ -247,6 +247,9 @@ func scanUserCredential(row rowScanner) (app.User, app.Credential, error) {
 		&user.ProfileVisibility,
 		&credential.PasswordHash,
 	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return app.User{}, app.Credential{}, app.ErrUserNotFound
+	}
 	if err != nil {
 		return app.User{}, app.Credential{}, err
 	}

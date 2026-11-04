@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -13,6 +14,13 @@ import (
 
 	"quacktrack/backend/internal/auth"
 	"quacktrack/backend/internal/httpapi"
+)
+
+// These let callers tell a missing record from a failed lookup, so a database
+// outage isn't reported to users as a wrong password or an expired session.
+var (
+	ErrUserNotFound    = errors.New("user not found")
+	ErrSessionNotFound = errors.New("session not found")
 )
 
 type ServiceConfig struct {
@@ -197,7 +205,13 @@ func (s *Service) Login(ctx context.Context, request httpapi.LoginRequest, info 
 		return httpapi.SessionAuthResult{}, httpapi.NewHTTPError(401, "Invalid credentials")
 	}
 	user, credential, err := s.store.FindUserByIdentifier(ctx, strings.TrimSpace(request.Identifier))
-	if err != nil || !user.IsActive || user.AccountStatus != "active" {
+	if errors.Is(err, ErrUserNotFound) {
+		return httpapi.SessionAuthResult{}, httpapi.NewHTTPError(401, "Invalid credentials")
+	}
+	if err != nil {
+		return httpapi.SessionAuthResult{}, fmt.Errorf("find user for login: %w", err)
+	}
+	if !user.IsActive || user.AccountStatus != "active" {
 		return httpapi.SessionAuthResult{}, httpapi.NewHTTPError(401, "Invalid credentials")
 	}
 	if !auth.CheckPassword(request.Password, credential.PasswordHash, s.config.PasswordPepper) {
@@ -528,7 +542,13 @@ func (s *Service) authenticatedUser(ctx context.Context, token string) (User, er
 	now := time.Now().UTC()
 	sessionHash := hashToken(token)
 	user, err := s.store.FindUserBySessionHash(ctx, sessionHash, now)
-	if err != nil || !user.IsActive || user.AccountStatus != "active" {
+	if errors.Is(err, ErrSessionNotFound) {
+		return User{}, httpapi.NewHTTPError(401, "Authentication required")
+	}
+	if err != nil {
+		return User{}, fmt.Errorf("find user for session: %w", err)
+	}
+	if !user.IsActive || user.AccountStatus != "active" {
 		return User{}, httpapi.NewHTTPError(401, "Authentication required")
 	}
 	// Sliding expiry: activity keeps the session alive, so only an inactive

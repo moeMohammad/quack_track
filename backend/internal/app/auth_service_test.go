@@ -101,6 +101,73 @@ func TestLoginMatchesStoredPasswordAndRejectsInvalidCredentials(t *testing.T) {
 	assertHTTPError(t, err, http.StatusUnauthorized, "Invalid credentials")
 }
 
+type failingLookupStore struct {
+	*MemoryStore
+	err error
+}
+
+func (s failingLookupStore) FindUserByIdentifier(context.Context, string) (User, Credential, error) {
+	return User{}, Credential{}, s.err
+}
+
+func (s failingLookupStore) FindUserBySessionHash(context.Context, string, time.Time) (User, error) {
+	return User{}, s.err
+}
+
+func TestLoginRejectsUnknownUserAsInvalidCredentials(t *testing.T) {
+	service := NewService(ServiceConfig{PasswordPepper: "test-pepper", SessionDays: 14}, NewMemoryStore())
+
+	_, err := service.Login(context.Background(), httpapi.LoginRequest{
+		Identifier: "nobody",
+		Password:   "Strong1!",
+	}, httpapi.RequestInfo{})
+
+	assertHTTPError(t, err, http.StatusUnauthorized, "Invalid credentials")
+}
+
+func TestLoginReturnsLookupFailureInsteadOfInvalidCredentials(t *testing.T) {
+	lookupErr := errors.New("connection refused")
+	store := failingLookupStore{MemoryStore: NewMemoryStore(), err: lookupErr}
+	service := NewService(ServiceConfig{PasswordPepper: "test-pepper", SessionDays: 14}, store)
+
+	_, err := service.Login(context.Background(), httpapi.LoginRequest{
+		Identifier: "duck",
+		Password:   "Strong1!",
+	}, httpapi.RequestInfo{})
+
+	if !errors.Is(err, lookupErr) {
+		t.Fatalf("Login() error = %v, want the lookup failure", err)
+	}
+	var httpErr httpapi.HTTPError
+	if errors.As(err, &httpErr) {
+		t.Fatalf("Login() error = %#v, want an unexpected error that becomes a 500", httpErr)
+	}
+}
+
+func TestMeRejectsUnknownSessionAsUnauthenticated(t *testing.T) {
+	service := NewService(ServiceConfig{PasswordPepper: "test-pepper", SessionDays: 14}, NewMemoryStore())
+
+	_, err := service.Me(context.Background(), "unknown-token")
+
+	assertHTTPError(t, err, http.StatusUnauthorized, "Authentication required")
+}
+
+func TestMeReturnsLookupFailureInsteadOfUnauthenticated(t *testing.T) {
+	lookupErr := errors.New("connection refused")
+	store := failingLookupStore{MemoryStore: NewMemoryStore(), err: lookupErr}
+	service := NewService(ServiceConfig{PasswordPepper: "test-pepper", SessionDays: 14}, store)
+
+	_, err := service.Me(context.Background(), "session-token")
+
+	if !errors.Is(err, lookupErr) {
+		t.Fatalf("Me() error = %v, want the lookup failure", err)
+	}
+	var httpErr httpapi.HTTPError
+	if errors.As(err, &httpErr) {
+		t.Fatalf("Me() error = %#v, want an unexpected error that becomes a 500", httpErr)
+	}
+}
+
 func TestSessionExpirySlidesWithActivity(t *testing.T) {
 	store := NewMemoryStore()
 	service := NewService(ServiceConfig{PasswordPepper: "test-pepper", SessionDays: 7}, store)
