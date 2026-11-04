@@ -335,7 +335,8 @@ img {
   background: color-mix(in srgb, #22c55e 12%, var(--bg-elev));
 }
 
-.email-verification-status-failed {
+.email-verification-status-failed,
+.email-verification-status-error {
   border-color: color-mix(in srgb, #f87171 42%, var(--border));
   background: color-mix(in srgb, #ef4444 10%, var(--bg-elev));
 }

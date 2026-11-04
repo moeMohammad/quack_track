@@ -156,14 +156,18 @@ func scanPasswordResetToken(row rowScanner) (app.PasswordResetToken, error) {
 	var expiresAt pgtype.Timestamptz
 	var usedAt pgtype.Timestamptz
 	var createdAt pgtype.Timestamptz
-	if err := row.Scan(
+	err := row.Scan(
 		&token.ID,
 		&token.UserID,
 		&token.TokenHash,
 		&expiresAt,
 		&usedAt,
 		&createdAt,
-	); err != nil {
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return app.PasswordResetToken{}, app.ErrPasswordResetTokenNotFound
+	}
+	if err != nil {
 		return app.PasswordResetToken{}, err
 	}
 	if expiresAt.Valid {
@@ -181,14 +185,18 @@ func scanEmailVerificationToken(row rowScanner) (app.EmailVerificationToken, err
 	var expiresAt pgtype.Timestamptz
 	var usedAt pgtype.Timestamptz
 	var createdAt pgtype.Timestamptz
-	if err := row.Scan(
+	err := row.Scan(
 		&token.ID,
 		&token.UserID,
 		&token.TokenHash,
 		&expiresAt,
 		&usedAt,
 		&createdAt,
-	); err != nil {
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return app.EmailVerificationToken{}, app.ErrEmailVerificationTokenNotFound
+	}
+	if err != nil {
 		return app.EmailVerificationToken{}, err
 	}
 	if expiresAt.Valid {

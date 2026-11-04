@@ -213,6 +213,48 @@ func TestFailedSessionLookupIsLoggedAsServerError(t *testing.T) {
 	}
 }
 
+type verifyFailingApp struct {
+	*fakeApp
+	err error
+}
+
+func (a verifyFailingApp) VerifyEmail(context.Context, string) error {
+	return a.err
+}
+
+func TestVerifyEmailServerFailureIsLoggedAndNotBlamedOnTheLink(t *testing.T) {
+	logs := captureLogs(t)
+	lookupErr := fmt.Errorf("find email verification token: %w", errors.New("connection refused"))
+	server := NewServer(ServerConfig{App: verifyFailingApp{fakeApp: &fakeApp{}, err: lookupErr}})
+
+	response := httptest.NewRecorder()
+	server.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/auth/verify-email?token=raw-token", nil))
+
+	if location := response.Header().Get("Location"); response.Code != http.StatusFound || !strings.HasSuffix(location, "/?emailVerification=error") {
+		t.Fatalf("status = %d, location = %q, want a redirect reporting a server error", response.Code, location)
+	}
+	entry := parseLogEntry(t, logs)
+	if entry["error"] != lookupErr.Error() || entry["request_id"] != response.Header().Get(requestIDHeader) {
+		t.Fatalf("log entry = %v, want the lookup failure with the request ID", entry)
+	}
+}
+
+func TestVerifyEmailBadLinkIsNotLogged(t *testing.T) {
+	logs := captureLogs(t)
+	badLink := NewHTTPError(http.StatusBadRequest, "Email verification link is invalid or expired")
+	server := NewServer(ServerConfig{App: verifyFailingApp{fakeApp: &fakeApp{}, err: badLink}})
+
+	response := httptest.NewRecorder()
+	server.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/auth/verify-email?token=raw-token", nil))
+
+	if location := response.Header().Get("Location"); response.Code != http.StatusFound || !strings.HasSuffix(location, "/?emailVerification=failed") {
+		t.Fatalf("status = %d, location = %q, want a redirect reporting a bad link", response.Code, location)
+	}
+	if logs.Len() != 0 {
+		t.Fatalf("logs = %q, want nothing logged for a bad link", logs.String())
+	}
+}
+
 func TestViewerLookup(t *testing.T) {
 	unauthenticated := NewHTTPError(http.StatusUnauthorized, "Authentication required")
 	cases := []struct {

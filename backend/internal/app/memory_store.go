@@ -80,7 +80,7 @@ func (s *MemoryStore) FindUserByEmail(_ context.Context, email string) (User, er
 			return user, nil
 		}
 	}
-	return User{}, errNotFound
+	return User{}, ErrUserNotFound
 }
 
 func (s *MemoryStore) FindUserByID(_ context.Context, userID string) (User, error) {
@@ -88,7 +88,7 @@ func (s *MemoryStore) FindUserByID(_ context.Context, userID string) (User, erro
 	defer s.mu.Unlock()
 	user, ok := s.users[userID]
 	if !ok {
-		return User{}, errNotFound
+		return User{}, ErrUserNotFound
 	}
 	return user, nil
 }
@@ -101,7 +101,7 @@ func (s *MemoryStore) FindUserByUsername(_ context.Context, username string) (Us
 			return user, nil
 		}
 	}
-	return User{}, errNotFound
+	return User{}, ErrUserNotFound
 }
 
 func (s *MemoryStore) FindUserBySessionHash(_ context.Context, sessionHash string, now time.Time) (User, error) {
@@ -123,7 +123,7 @@ func (s *MemoryStore) FindCredentialByUserID(_ context.Context, userID string) (
 	defer s.mu.Unlock()
 	credential, ok := s.credentials[userID]
 	if !ok {
-		return Credential{}, errNotFound
+		return Credential{}, ErrCredentialNotFound
 	}
 	return credential, nil
 }
@@ -236,7 +236,7 @@ func (s *MemoryStore) FindPasswordResetToken(_ context.Context, tokenHash string
 			return token, nil
 		}
 	}
-	return PasswordResetToken{}, errNotFound
+	return PasswordResetToken{}, ErrPasswordResetTokenNotFound
 }
 
 func (s *MemoryStore) MarkPasswordResetTokenUsed(_ context.Context, tokenHash string, usedAt time.Time) error {
@@ -276,7 +276,7 @@ func (s *MemoryStore) FindEmailVerificationToken(_ context.Context, tokenHash st
 			return token, nil
 		}
 	}
-	return EmailVerificationToken{}, errNotFound
+	return EmailVerificationToken{}, ErrEmailVerificationTokenNotFound
 }
 
 func (s *MemoryStore) MarkEmailVerificationTokenUsed(_ context.Context, tokenHash string, usedAt time.Time) error {

@@ -39,11 +39,26 @@ const STORAGE_THEME = 'qt-theme';
 const ACCENT_HUE = 60;
 const ACCENT_CHROMA = 0.15;
 
-type EmailVerificationStatus = 'success' | 'failed' | null;
+type EmailVerificationStatus = 'success' | 'failed' | 'error' | null;
+
+const EMAIL_VERIFICATION_MESSAGES = {
+  success: {
+    title: 'Email verified',
+    detail: 'Your account is now marked Verified.',
+  },
+  failed: {
+    title: 'Verification link is invalid or expired',
+    detail: 'Request a new verification email from the notification in your account.',
+  },
+  error: {
+    title: "We couldn't verify your email",
+    detail: 'Something went wrong on our side. Please try the link again in a few minutes.',
+  },
+};
 
 function emailVerificationStatusForSearch(search: string): EmailVerificationStatus {
   const status = new URLSearchParams(search).get('emailVerification');
-  return status === 'success' || status === 'failed' ? status : null;
+  return status === 'success' || status === 'failed' || status === 'error' ? status : null;
 }
 
 function pageForPath(pathname: string): PageId {
@@ -306,19 +321,15 @@ function EmailVerificationStatusBanner({ status }: { status: EmailVerificationSt
     return null;
   }
 
-  const success = status === 'success';
+  const { title, detail } = EMAIL_VERIFICATION_MESSAGES[status];
 
   return (
     <div
       className={`email-verification-status email-verification-status-${status}`}
-      role={success ? 'status' : 'alert'}
+      role={status === 'success' ? 'status' : 'alert'}
     >
-      <strong>{success ? 'Email verified' : 'Verification link is invalid or expired'}</strong>
-      <span>
-        {success
-          ? 'Your account is now marked Verified.'
-          : 'Request a new verification email from the notification in your account.'}
-      </span>
+      <strong>{title}</strong>
+      <span>{detail}</span>
     </div>
   );
 }

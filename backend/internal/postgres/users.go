@@ -14,6 +14,9 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+// pgInvalidTextEncoding is SQLSTATE character_not_in_repertoire.
+const pgInvalidTextEncoding = "22021"
+
 func (s *Store) CreateUser(ctx context.Context, user app.User, passwordHash string) (app.User, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -77,7 +80,7 @@ func (s *Store) FindUserByEmail(ctx context.Context, email string) (app.User, er
 		where lower(email) = lower($1)
 		limit 1
 	`, strings.TrimSpace(email))
-	return scanUser(row)
+	return scanUserLookup(row)
 }
 
 func (s *Store) FindUserByID(ctx context.Context, userID string) (app.User, error) {
@@ -88,12 +91,16 @@ func (s *Store) FindUserByID(ctx context.Context, userID string) (app.User, erro
 		where id = $1::uuid
 		limit 1
 	`, strings.TrimSpace(userID))
-	return scanUser(row)
+	return scanUserLookup(row)
 }
 
 func (s *Store) FindUser(ctx context.Context, userID string) (profilemedia.User, bool, error) {
 	user, err := s.FindUserByID(ctx, userID)
-	if errors.Is(err, pgx.ErrNoRows) {
+	return profileMediaLookup(user, err)
+}
+
+func profileMediaLookup(user app.User, err error) (profilemedia.User, bool, error) {
+	if errors.Is(err, app.ErrUserNotFound) {
 		return profilemedia.User{}, false, nil
 	}
 	if err != nil {
@@ -110,7 +117,7 @@ func (s *Store) FindUserByUsername(ctx context.Context, username string) (app.Us
 		where lower(username) = lower($1)
 		limit 1
 	`, strings.TrimSpace(username))
-	return scanUser(row)
+	return scanUserLookup(row)
 }
 
 func (s *Store) FindCredentialByUserID(ctx context.Context, userID string) (app.Credential, error) {
@@ -119,8 +126,16 @@ func (s *Store) FindCredentialByUserID(ctx context.Context, userID string) (app.
 		from private.user_credentials
 		where user_id = $1::uuid
 	`, userID)
+	return scanCredential(row)
+}
+
+func scanCredential(row rowScanner) (app.Credential, error) {
 	var credential app.Credential
-	if err := row.Scan(&credential.UserID, &credential.PasswordHash); err != nil {
+	err := row.Scan(&credential.UserID, &credential.PasswordHash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return app.Credential{}, app.ErrCredentialNotFound
+	}
+	if err != nil {
 		return app.Credential{}, err
 	}
 	return credential, nil
@@ -227,6 +242,28 @@ func scanUser(row rowScanner) (app.User, error) {
 	return user, nil
 }
 
+// scanUserLookup is for finding a user, where no match is a normal outcome.
+// scanUser itself stays neutral because its other callers give a missing row
+// their own meaning.
+func scanUserLookup(row rowScanner) (app.User, error) {
+	user, err := scanUser(row)
+	if isUserLookupMiss(err) {
+		return app.User{}, app.ErrUserNotFound
+	}
+	return user, err
+}
+
+func isUserLookupMiss(err error) bool {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return true
+	}
+	// Usernames and emails arrive straight from URLs and request bodies. Text
+	// Postgres can't represent, such as a NUL byte, can't belong to any stored
+	// user, so it must not become a logged 500 that anyone can trigger.
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == pgInvalidTextEncoding
+}
+
 func scanUserCredential(row rowScanner) (app.User, app.Credential, error) {
 	var user app.User
 	var credential app.Credential
@@ -247,7 +284,7 @@ func scanUserCredential(row rowScanner) (app.User, app.Credential, error) {
 		&user.ProfileVisibility,
 		&credential.PasswordHash,
 	)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if isUserLookupMiss(err) {
 		return app.User{}, app.Credential{}, app.ErrUserNotFound
 	}
 	if err != nil {

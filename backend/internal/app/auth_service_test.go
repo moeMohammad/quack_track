@@ -114,6 +114,247 @@ func (s failingLookupStore) FindUserBySessionHash(context.Context, string, time.
 	return User{}, s.err
 }
 
+// partialLookupStore fails one named lookup and leaves the rest working, for
+// flows that have to get past an earlier lookup first.
+type partialLookupStore struct {
+	*MemoryStore
+	failing string
+	err     error
+}
+
+func (s partialLookupStore) FindUserByEmail(ctx context.Context, email string) (User, error) {
+	if s.failing == "FindUserByEmail" {
+		return User{}, s.err
+	}
+	return s.MemoryStore.FindUserByEmail(ctx, email)
+}
+
+func (s partialLookupStore) FindUserByID(ctx context.Context, userID string) (User, error) {
+	if s.failing == "FindUserByID" {
+		return User{}, s.err
+	}
+	return s.MemoryStore.FindUserByID(ctx, userID)
+}
+
+func (s partialLookupStore) FindUserByUsername(ctx context.Context, username string) (User, error) {
+	if s.failing == "FindUserByUsername" {
+		return User{}, s.err
+	}
+	return s.MemoryStore.FindUserByUsername(ctx, username)
+}
+
+func (s partialLookupStore) FindCredentialByUserID(ctx context.Context, userID string) (Credential, error) {
+	if s.failing == "FindCredentialByUserID" {
+		return Credential{}, s.err
+	}
+	return s.MemoryStore.FindCredentialByUserID(ctx, userID)
+}
+
+func (s partialLookupStore) FindPasswordResetToken(ctx context.Context, tokenHash string) (PasswordResetToken, error) {
+	if s.failing == "FindPasswordResetToken" {
+		return PasswordResetToken{}, s.err
+	}
+	return s.MemoryStore.FindPasswordResetToken(ctx, tokenHash)
+}
+
+func (s partialLookupStore) FindEmailVerificationToken(ctx context.Context, tokenHash string) (EmailVerificationToken, error) {
+	if s.failing == "FindEmailVerificationToken" {
+		return EmailVerificationToken{}, s.err
+	}
+	return s.MemoryStore.FindEmailVerificationToken(ctx, tokenHash)
+}
+
+// lookupFixture is a registered user plus a live email verification token.
+type lookupFixture struct {
+	store        *MemoryStore
+	service      *Service
+	sessionToken string
+	userID       string
+}
+
+const lookupFixtureVerifyToken = "raw-verify-token"
+
+func newLookupFixture(t *testing.T, store Store, memory *MemoryStore) lookupFixture {
+	t.Helper()
+	service := NewService(ServiceConfig{PasswordPepper: "test-pepper", SessionDays: 14}, store)
+	registered, err := service.Register(context.Background(), httpapi.RegisterRequest{
+		Email:         "duck@example.com",
+		Username:      "duck",
+		Password:      "Strong1!",
+		AgeConfirmed:  true,
+		AcceptedTerms: true,
+	}, httpapi.RequestInfo{})
+	if err != nil {
+		t.Fatalf("Register() error = %v", err)
+	}
+	now := time.Now().UTC()
+	if err := memory.SaveEmailVerificationToken(context.Background(), EmailVerificationToken{
+		ID:        newUUID(),
+		UserID:    registered.User.ID,
+		TokenHash: hashOpaqueToken(lookupFixtureVerifyToken),
+		ExpiresAt: now.Add(time.Hour),
+		CreatedAt: now,
+	}); err != nil {
+		t.Fatalf("SaveEmailVerificationToken() error = %v", err)
+	}
+	return lookupFixture{store: memory, service: service, sessionToken: registered.SessionToken, userID: registered.User.ID}
+}
+
+func (f lookupFixture) deleteMe() error {
+	return f.service.DeleteMe(context.Background(), f.sessionToken, "Strong1!")
+}
+
+func (f lookupFixture) resetPassword() error {
+	return f.service.ResetPassword(context.Background(), httpapi.ResetPasswordRequest{
+		Token:           "unknown-token",
+		NewPassword:     "NewStrong1!",
+		ConfirmPassword: "NewStrong1!",
+	})
+}
+
+func (f lookupFixture) verifyEmail() error {
+	return f.service.VerifyEmail(context.Background(), lookupFixtureVerifyToken)
+}
+
+func (f lookupFixture) publicUser(username string) error {
+	_, err := f.service.PublicUserByUsername(context.Background(), username)
+	return err
+}
+
+func (f lookupFixture) profile(username string) error {
+	_, err := f.service.GetProfile(context.Background(), username, nil)
+	return err
+}
+
+func TestFailedLookupsStayServerErrors(t *testing.T) {
+	cases := []struct {
+		name    string
+		failing string
+		run     func(lookupFixture) error
+	}{
+		{"delete account credential", "FindCredentialByUserID", lookupFixture.deleteMe},
+		{"forgot password user", "FindUserByEmail", func(f lookupFixture) error {
+			return f.service.RequestPasswordReset(context.Background(), "duck@example.com")
+		}},
+		{"reset password token", "FindPasswordResetToken", lookupFixture.resetPassword},
+		{"resend verification user", "FindUserByID", func(f lookupFixture) error {
+			return f.service.ResendVerificationEmail(context.Background(), f.userID)
+		}},
+		{"verify email token", "FindEmailVerificationToken", lookupFixture.verifyEmail},
+		{"verify email user", "FindUserByID", lookupFixture.verifyEmail},
+		{"public user", "FindUserByUsername", func(f lookupFixture) error { return f.publicUser("duck") }},
+		{"profile user", "FindUserByUsername", func(f lookupFixture) error { return f.profile("duck") }},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			lookupErr := errors.New("connection refused")
+			memory := NewMemoryStore()
+			store := partialLookupStore{MemoryStore: memory, failing: tc.failing, err: lookupErr}
+			fixture := newLookupFixture(t, store, memory)
+
+			err := tc.run(fixture)
+
+			// writeError only logs and returns a 500 for an error that isn't an HTTPError.
+			var httpErr httpapi.HTTPError
+			if !errors.Is(err, lookupErr) || errors.As(err, &httpErr) {
+				t.Fatalf("error = %#v, want the lookup failure, not a client error", err)
+			}
+		})
+	}
+}
+
+func TestMissingRecordsKeepTheirClientErrors(t *testing.T) {
+	cases := []struct {
+		name    string
+		prepare func(lookupFixture)
+		run     func(lookupFixture) error
+		status  int
+		message string
+	}{
+		{
+			name:    "delete account without a credential",
+			prepare: func(f lookupFixture) { delete(f.store.credentials, f.userID) },
+			run:     lookupFixture.deleteMe,
+			status:  http.StatusUnauthorized,
+			message: "Invalid credentials",
+		},
+		{
+			name:    "reset password with an unknown token",
+			run:     lookupFixture.resetPassword,
+			status:  http.StatusBadRequest,
+			message: "Password reset link is invalid or expired",
+		},
+		{
+			name: "resend verification for an unknown user",
+			run: func(f lookupFixture) error {
+				return f.service.ResendVerificationEmail(context.Background(), "missing-user")
+			},
+			status:  http.StatusNotFound,
+			message: "User not found",
+		},
+		{
+			name: "verify email with an unknown token",
+			run: func(f lookupFixture) error {
+				return f.service.VerifyEmail(context.Background(), "unknown-token")
+			},
+			status:  http.StatusBadRequest,
+			message: "Email verification link is invalid or expired",
+		},
+		{
+			name:    "verify email for a deleted user",
+			prepare: func(f lookupFixture) { delete(f.store.users, f.userID) },
+			run:     lookupFixture.verifyEmail,
+			status:  http.StatusBadRequest,
+			message: "Email verification link is invalid or expired",
+		},
+		{
+			name:    "public user unknown",
+			run:     func(f lookupFixture) error { return f.publicUser("nobody") },
+			status:  http.StatusNotFound,
+			message: "User not found",
+		},
+		{
+			name: "public user inactive",
+			prepare: func(f lookupFixture) {
+				user := f.store.users[f.userID]
+				user.IsActive = false
+				f.store.users[f.userID] = user
+			},
+			run:     func(f lookupFixture) error { return f.publicUser("duck") },
+			status:  http.StatusNotFound,
+			message: "User not found",
+		},
+		{
+			name:    "profile unknown",
+			run:     func(f lookupFixture) error { return f.profile("nobody") },
+			status:  http.StatusNotFound,
+			message: "User not found",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			memory := NewMemoryStore()
+			fixture := newLookupFixture(t, memory, memory)
+			if tc.prepare != nil {
+				tc.prepare(fixture)
+			}
+
+			assertHTTPError(t, tc.run(fixture), tc.status, tc.message)
+		})
+	}
+}
+
+func TestRequestPasswordResetIgnoresUnknownEmail(t *testing.T) {
+	mailer := &recordingEmailSender{}
+	service := NewService(ServiceConfig{EmailSender: mailer}, NewMemoryStore())
+
+	if err := service.RequestPasswordReset(context.Background(), "nobody@example.com"); err != nil {
+		t.Fatalf("RequestPasswordReset() error = %v, want nil so emails can't be probed", err)
+	}
+}
+
 func TestLoginRejectsUnknownUserAsInvalidCredentials(t *testing.T) {
 	service := NewService(ServiceConfig{PasswordPepper: "test-pepper", SessionDays: 14}, NewMemoryStore())
 
