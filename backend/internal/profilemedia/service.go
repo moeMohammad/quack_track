@@ -3,6 +3,7 @@ package profilemedia
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -107,6 +108,22 @@ func (s *Service) CompleteUpload(ctx context.Context, userID string, request Com
 		_ = s.storage.DeleteObject(previousKey)
 	}
 	return user, nil
+}
+
+// DeleteUserMedia removes the stored objects behind a user's avatar and banner.
+// URLs outside the managed bucket, such as an imported avatar, are skipped.
+func (s *Service) DeleteUserMedia(avatarURL *string, bannerURL *string) error {
+	publicBaseURL := strings.TrimRight(strings.TrimSpace(s.config.PublicBaseURL), "/")
+	if publicBaseURL == "" {
+		return nil
+	}
+	var failures []error
+	for _, publicURL := range []*string{avatarURL, bannerURL} {
+		if objectKey := managedKeyFromPublicURL(publicBaseURL, publicURL); objectKey != "" {
+			failures = append(failures, s.storage.DeleteObject(objectKey))
+		}
+	}
+	return errors.Join(failures...)
 }
 
 type DisabledStorage struct{}

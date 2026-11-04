@@ -14,6 +14,7 @@ import (
 var errNotFound = errors.New("not found")
 
 type MemoryStore struct {
+	banDeadlines            map[string]time.Time
 	mu                      sync.Mutex
 	users                   map[string]User
 	credentials             map[string]Credential
@@ -25,10 +26,11 @@ type MemoryStore struct {
 
 func NewMemoryStore() *MemoryStore {
 	return &MemoryStore{
-		users:       map[string]User{},
-		credentials: map[string]Credential{},
-		sessions:    map[string]Session{},
-		follows:     map[string]time.Time{},
+		users:        map[string]User{},
+		credentials:  map[string]Credential{},
+		sessions:     map[string]Session{},
+		follows:      map[string]time.Time{},
+		banDeadlines: map[string]time.Time{},
 	}
 }
 
@@ -161,10 +163,35 @@ func (s *MemoryStore) MarkUserEmailVerified(_ context.Context, userID string, ve
 	return nil
 }
 
+func (s *MemoryStore) FindUsersPastBanDeadline(_ context.Context, now time.Time, limit int) ([]User, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	users := []User{}
+	for userID, deadline := range s.banDeadlines {
+		user, ok := s.users[userID]
+		if ok && user.AccountStatus == "banned" && !deadline.After(now) && len(users) < limit {
+			users = append(users, user)
+		}
+	}
+	return users, nil
+}
+
+func (s *MemoryStore) DeleteBannedUser(ctx context.Context, userID string, now time.Time) (bool, error) {
+	s.mu.Lock()
+	user, ok := s.users[userID]
+	deadline, banned := s.banDeadlines[userID]
+	s.mu.Unlock()
+	if !ok || !banned || user.AccountStatus != "banned" || deadline.After(now) {
+		return false, nil
+	}
+	return true, s.DeleteUser(ctx, userID)
+}
+
 func (s *MemoryStore) DeleteUser(_ context.Context, userID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.users, userID)
+	delete(s.banDeadlines, userID)
 	delete(s.credentials, userID)
 	for hash, session := range s.sessions {
 		if session.UserID == userID {

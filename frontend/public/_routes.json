@@ -1,26 +1,5 @@
 {
   "version": 1,
-  "include": [
-    "/robots.txt",
-    "/sitemap_index.xml",
-    "/sitemap_pages.xml",
-    "/sitemap_movies_*",
-    "/sitemap_tv_*",
-    "/sitemap_users_*",
-    "/sitemap_reviews_*",
-    "/",
-    "/browse",
-    "/movie/*",
-    "/tv/*",
-    "/people/*",
-    "/media/*",
-    "/reviews/*",
-    "/user/*",
-    "/u/*",
-    "/about",
-    "/contact",
-    "/privacy",
-    "/terms"
-  ],
-  "exclude": []
+  "include": ["/*"],
+  "exclude": ["/assets/*", "/favicon.svg", "/icons.svg"]
 }

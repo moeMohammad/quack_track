@@ -17,38 +17,90 @@ describe('Cloudflare Pages SEO proxy', () => {
     vi.unstubAllGlobals();
   });
 
-  test('limits function invocation to SEO asset and public content routes', () => {
-    const routes = JSON.parse(readFileSync('public/_routes.json', 'utf8')) as {
-      version: number;
-      include: string[];
-      exclude: string[];
-    };
+  test('runs the middleware on every page but not on static assets', () => {
+    const routes = JSON.parse(readFileSync('public/_routes.json', 'utf8')) as unknown;
 
     expect(routes).toEqual({
       version: 1,
-      include: [
-        '/robots.txt',
-        '/sitemap_index.xml',
-        '/sitemap_pages.xml',
-        '/sitemap_movies_*',
-        '/sitemap_tv_*',
-        '/sitemap_users_*',
-        '/sitemap_reviews_*',
-        '/',
-        '/browse',
-        '/movie/*',
-        '/tv/*',
-        '/people/*',
-        '/media/*',
-        '/reviews/*',
-        '/user/*',
-        '/u/*',
-        '/about',
-        '/contact',
-        '/privacy',
-        '/terms',
-      ],
-      exclude: [],
+      include: ['/*'],
+      exclude: ['/assets/*', '/favicon.svg', '/icons.svg'],
+    });
+  });
+
+  describe('security headers', () => {
+    const loadMiddleware = async () =>
+      await import(pathToFileURL(`${process.cwd()}/functions/_middleware.js`).href) as SeoProxyModule;
+    const spaResponse = () => new Response('<!doctype html>', { headers: { 'content-type': 'text/html; charset=utf-8' } });
+    const requestPage = async (path: string) => {
+      const { onRequest } = await loadMiddleware();
+      return onRequest({ request: new Request(`https://quacktrack.tv${path}`), next: async () => spaResponse() });
+    };
+
+    test('protects app pages that crawlers never see', async () => {
+      const response = await requestPage('/login');
+
+      expect(await response.text()).toBe('<!doctype html>');
+      expect(response.headers.get('strict-transport-security')).toBe('max-age=2592000; includeSubDomains');
+      expect(response.headers.get('x-frame-options')).toBe('DENY');
+      expect(response.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(response.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
+    });
+
+    test('does not enforce script rules that would block Cloudflare bot detection', async () => {
+      const response = await requestPage('/browse');
+      const enforced = response.headers.get('content-security-policy') ?? '';
+
+      expect(enforced).not.toContain('script-src');
+      expect(enforced).not.toContain('default-src');
+      expect(response.headers.get('content-security-policy-report-only')).toContain("script-src 'self' 'nonce-");
+    });
+
+    test('reports against every third-party host the app loads from', async () => {
+      const policy = (await requestPage('/browse')).headers.get('content-security-policy-report-only');
+
+      for (const host of [
+        'static.cloudflareinsights.com',
+        'cloudflareinsights.com',
+        'fonts.bunny.net',
+        'cdn.jsdelivr.net',
+        'image.tmdb.org',
+        'cdn.quacktrack.tv',
+        'api.quacktrack.tv',
+        '*.r2.cloudflarestorage.com',
+      ]) {
+        expect(policy).toContain(`https://${host}`);
+      }
+    });
+
+    test('uses a fresh nonce for every response', async () => {
+      const nonceOf = async () => {
+        const policy = (await requestPage('/browse')).headers.get('content-security-policy-report-only') ?? '';
+        return /'nonce-([^']+)'/.exec(policy)?.[1];
+      };
+
+      const [first, second] = [await nonceOf(), await nonceOf()];
+
+      expect(first).toMatch(/^[A-Za-z0-9+/]{22}==$/);
+      expect(first).not.toBe(second);
+    });
+
+    test('keeps the 404 status for unknown media pages', async () => {
+      const response = await requestPage('/movie/not-a-real-title');
+
+      expect(response.status).toBe(404);
+      expect(response.headers.get('x-robots-tag')).toBe('noindex');
+      expect(response.headers.get('x-frame-options')).toBe('DENY');
+    });
+
+    test('leaves non-HTML responses alone', async () => {
+      const { onRequest } = await loadMiddleware();
+      const response = await onRequest({
+        request: new Request('https://quacktrack.tv/some-file.txt'),
+        next: async () => new Response('plain text', { headers: { 'content-type': 'text/plain' } }),
+      });
+
+      expect(response.headers.get('content-security-policy')).toBeNull();
+      expect(response.headers.get('strict-transport-security')).toBeNull();
     });
   });
 

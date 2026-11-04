@@ -10,7 +10,56 @@ const URL_FIELD_NAMES = new Set(['@id', 'href', 'image', 'logo', 'url']);
 const MEDIA_PATH_PATTERN = /^\/(?:movie|tv)\/([^/]+)(?:\/|$)/;
 const MEDIA_ID_SLUG_PATTERN = /^\d+(?:-.*)?$/;
 
+// These can't interfere with Cloudflare's challenges. The enforced policy must
+// not gain script-src or default-src until the report-only policy below is
+// proven clean on production: Bot Fight Mode injects an inline script on every
+// page, and blocking it silently weakens bot detection. Preview deployments
+// can't show this because the zone's bot products don't run on pages.dev.
+const SECURITY_HEADERS = {
+  'content-security-policy': "base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'",
+  'permissions-policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+  'referrer-policy': 'strict-origin-when-cross-origin',
+  'strict-transport-security': 'max-age=2592000; includeSubDomains',
+  'x-content-type-options': 'nosniff',
+  'x-frame-options': 'DENY',
+};
+
+// Cloudflare reads the nonce from the response header and adds it to the scripts
+// it injects, so it has to change per request and can't live in a _headers file.
+function reportOnlyPolicy(nonce) {
+  return [
+    "default-src 'self'",
+    `script-src 'self' 'nonce-${nonce}' https://static.cloudflareinsights.com`,
+    "style-src 'self' 'unsafe-inline' https://fonts.bunny.net",
+    // The Bunny stylesheet points its font files at jsDelivr.
+    "font-src 'self' https://fonts.bunny.net https://cdn.jsdelivr.net",
+    "img-src 'self' data: blob: https://image.tmdb.org https://cdn.quacktrack.tv",
+    "connect-src 'self' https://api.quacktrack.tv https://*.r2.cloudflarestorage.com https://cloudflareinsights.com",
+    "worker-src 'self' blob:",
+  ].join('; ');
+}
+
+function createNonce() {
+  return btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
+}
+
+function withSecurityHeaders(response) {
+  if (!response.headers.get('content-type')?.includes('text/html')) {
+    return response;
+  }
+  const secured = new Response(response.body, response);
+  for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
+    secured.headers.set(name, value);
+  }
+  secured.headers.set('content-security-policy-report-only', reportOnlyPolicy(createNonce()));
+  return secured;
+}
+
 export async function onRequest(context) {
+  return withSecurityHeaders(await routeRequest(context));
+}
+
+async function routeRequest(context) {
   const url = new URL(context.request.url);
 
   if (SEO_ASSET_PATH_PATTERN.test(url.pathname)) {

@@ -2,6 +2,7 @@ package profilemedia
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"testing"
 	"time"
@@ -73,6 +74,8 @@ func (f *fakeStore) UpdateBannerURL(_ context.Context, _ string, publicURL strin
 }
 
 type fakeStorage struct {
+	deletedKeys   []string
+	deleteErr     error
 	uploadURL     string
 	objectKey     string
 	contentType   string
@@ -95,7 +98,46 @@ func (f *fakeStorage) ObjectMetadata(string) (ObjectMetadata, bool, error) {
 
 func (f *fakeStorage) DeleteObject(objectKey string) error {
 	f.deletedKey = objectKey
-	return nil
+	f.deletedKeys = append(f.deletedKeys, objectKey)
+	return f.deleteErr
+}
+
+func TestDeleteUserMediaRemovesManagedObjectsOnly(t *testing.T) {
+	storage := &fakeStorage{}
+	service := NewService(Config{PublicBaseURL: "https://cdn.example.com/"}, &fakeStore{}, storage)
+	avatar := "https://cdn.example.com/users/1/profile/avatar/a.png"
+	banner := "https://elsewhere.example.com/banner.png"
+
+	if err := service.DeleteUserMedia(&avatar, &banner); err != nil {
+		t.Fatalf("DeleteUserMedia() error = %v", err)
+	}
+
+	if len(storage.deletedKeys) != 1 || storage.deletedKeys[0] != "users/1/profile/avatar/a.png" {
+		t.Fatalf("deleted keys = %v, want only the managed avatar", storage.deletedKeys)
+	}
+}
+
+func TestDeleteUserMediaReturnsStorageFailure(t *testing.T) {
+	storageErr := errors.New("r2 unavailable")
+	service := NewService(Config{PublicBaseURL: "https://cdn.example.com"}, &fakeStore{}, &fakeStorage{deleteErr: storageErr})
+	banner := "https://cdn.example.com/users/1/profile/banner/b.png"
+
+	if err := service.DeleteUserMedia(nil, &banner); !errors.Is(err, storageErr) {
+		t.Fatalf("DeleteUserMedia() error = %v, want the storage failure", err)
+	}
+}
+
+func TestDeleteUserMediaWithoutPublicBaseURLDoesNothing(t *testing.T) {
+	storage := &fakeStorage{}
+	service := NewService(Config{}, &fakeStore{}, storage)
+	avatar := "https://cdn.example.com/users/1/profile/avatar/a.png"
+
+	if err := service.DeleteUserMedia(&avatar, nil); err != nil {
+		t.Fatalf("DeleteUserMedia() error = %v", err)
+	}
+	if len(storage.deletedKeys) != 0 {
+		t.Fatalf("deleted keys = %v, want none", storage.deletedKeys)
+	}
 }
 
 func assertHTTPError(t *testing.T, err error, status int, message string) {
