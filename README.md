@@ -215,6 +215,7 @@ See `backend/.env.production.example` for the full production environment shape.
 
 Build the frontend with production env vars, then deploy the `frontend/dist` output. The Pages middleware in `frontend/functions/_middleware.js`:
 
+- Adds security headers to every HTML response
 - Proxies `robots.txt` and sitemap XML to the backend
 - Renders HTML snapshots for search-engine crawlers on public routes
 

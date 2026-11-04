@@ -212,6 +212,46 @@ func (s *Store) DeleteUser(ctx context.Context, userID string) error {
 	return err
 }
 
+func (s *Store) FindUsersPastBanDeadline(ctx context.Context, now time.Time, limit int) ([]app.User, error) {
+	rows, err := s.pool.Query(ctx, `
+		select id::text, email, username, role::text, bio, avatar_url, banner_url,
+			email_verified_at, is_active, account_status::text, created_at, profile_visibility::text
+		from public.users
+		where account_status = 'banned'::public.account_status
+			and ban_delete_after <= $1
+		order by ban_delete_after
+		limit $2
+	`, now, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	users := []app.User{}
+	for rows.Next() {
+		user, err := scanUser(rows)
+		if err != nil {
+			return nil, err
+		}
+		users = append(users, user)
+	}
+	return users, rows.Err()
+}
+
+// DeleteBannedUser rechecks the ban so an appeal granted after the account was
+// selected still keeps it.
+func (s *Store) DeleteBannedUser(ctx context.Context, userID string, now time.Time) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `
+		delete from public.users
+		where id = $1::uuid
+			and account_status = 'banned'::public.account_status
+			and ban_delete_after <= $2
+	`, userID, now)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
 func scanUser(row rowScanner) (app.User, error) {
 	var user app.User
 	var emailVerifiedAt pgtype.Timestamptz

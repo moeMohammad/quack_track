@@ -35,11 +35,26 @@ type ServiceConfig struct {
 	EmailVerificationFrontendBaseURL string
 	EmailVerificationBackendBaseURL  string
 	EmailSender                      EmailSender
+	ProfileMedia                     ProfileMediaDeleter
 }
 
 type Service struct {
 	config ServiceConfig
 	store  Store
+}
+
+// banPurgeBatchSize bounds one purge run; anything left waits for the next.
+const banPurgeBatchSize = 50
+
+// ProfileMediaDeleter removes a user's stored avatar and banner objects.
+type ProfileMediaDeleter interface {
+	DeleteUserMedia(avatarURL *string, bannerURL *string) error
+}
+
+type noProfileMedia struct{}
+
+func (noProfileMedia) DeleteUserMedia(*string, *string) error {
+	return nil
 }
 
 type EmailSender interface {
@@ -69,6 +84,8 @@ type Store interface {
 	UpdateUserProfile(ctx context.Context, userID string, bio *string) (User, error)
 	MarkUserEmailVerified(ctx context.Context, userID string, verifiedAt time.Time) error
 	DeleteUser(ctx context.Context, userID string) error
+	FindUsersPastBanDeadline(ctx context.Context, now time.Time, limit int) ([]User, error)
+	DeleteBannedUser(ctx context.Context, userID string, now time.Time) (bool, error)
 	CreateSession(ctx context.Context, session Session) error
 	TouchSession(ctx context.Context, sessionHash string, now time.Time, expiresAt time.Time) error
 	RevokeSession(ctx context.Context, sessionHash string, now time.Time) error
@@ -160,6 +177,9 @@ func NewService(config ServiceConfig, store Store) *Service {
 	}
 	if config.EmailSender == nil {
 		config.EmailSender = NoopEmailSender{}
+	}
+	if config.ProfileMedia == nil {
+		config.ProfileMedia = noProfileMedia{}
 	}
 	return &Service{config: config, store: store}
 }
@@ -356,6 +376,11 @@ func (s *Service) DeleteMe(ctx context.Context, token string, password string) e
 	if !auth.CheckPassword(password, credential.PasswordHash, s.config.PasswordPepper) {
 		return httpapi.NewHTTPError(401, "Invalid credentials")
 	}
+	// Media goes first: a failure here leaves the account in place to retry,
+	// while the other order would lose the only record of the object keys.
+	if err := s.config.ProfileMedia.DeleteUserMedia(user.AvatarURL, user.BannerURL); err != nil {
+		return fmt.Errorf("delete profile media: %w", err)
+	}
 	if err := s.store.DeleteUser(ctx, user.ID); err != nil {
 		return err
 	}
@@ -363,6 +388,33 @@ func (s *Service) DeleteMe(ctx context.Context, token string, password string) e
 		return s.store.RevokeSession(ctx, hashToken(token), time.Now().UTC())
 	}
 	return nil
+}
+
+// PurgeExpiredBans permanently deletes banned accounts whose appeal deadline
+// has passed, as the ban email promises. One failed account doesn't stop the
+// rest, and it stays in place for the next run.
+func (s *Service) PurgeExpiredBans(ctx context.Context, now time.Time) (int, error) {
+	users, err := s.store.FindUsersPastBanDeadline(ctx, now, banPurgeBatchSize)
+	if err != nil {
+		return 0, fmt.Errorf("find bans past deadline: %w", err)
+	}
+	purged := 0
+	var failures []error
+	for _, user := range users {
+		if err := s.config.ProfileMedia.DeleteUserMedia(user.AvatarURL, user.BannerURL); err != nil {
+			failures = append(failures, fmt.Errorf("delete profile media for user %s: %w", user.ID, err))
+			continue
+		}
+		deleted, err := s.store.DeleteBannedUser(ctx, user.ID, now)
+		if err != nil {
+			failures = append(failures, fmt.Errorf("delete banned user %s: %w", user.ID, err))
+			continue
+		}
+		if deleted {
+			purged++
+		}
+	}
+	return purged, errors.Join(failures...)
 }
 
 func (s *Service) RequestPasswordReset(ctx context.Context, rawEmail string) error {

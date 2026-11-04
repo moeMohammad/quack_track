@@ -355,6 +355,154 @@ func TestRequestPasswordResetIgnoresUnknownEmail(t *testing.T) {
 	}
 }
 
+type recordingMediaDeleter struct {
+	deletedFor []*string
+	err        error
+}
+
+func (d *recordingMediaDeleter) DeleteUserMedia(avatarURL *string, _ *string) error {
+	d.deletedFor = append(d.deletedFor, avatarURL)
+	return d.err
+}
+
+func registerUser(t *testing.T, service *Service, username string) httpapi.SessionAuthResult {
+	t.Helper()
+	result, err := service.Register(context.Background(), httpapi.RegisterRequest{
+		Email:         username + "@example.com",
+		Username:      username,
+		Password:      "Strong1!",
+		AgeConfirmed:  true,
+		AcceptedTerms: true,
+	}, httpapi.RequestInfo{})
+	if err != nil {
+		t.Fatalf("Register() error = %v", err)
+	}
+	return result
+}
+
+func banUser(store *MemoryStore, userID string, deadline time.Time, avatarURL string) {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	user := store.users[userID]
+	user.AccountStatus = "banned"
+	user.AvatarURL = &avatarURL
+	store.users[userID] = user
+	store.banDeadlines[userID] = deadline
+}
+
+func userExists(store *MemoryStore, userID string) bool {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	_, ok := store.users[userID]
+	return ok
+}
+
+func TestDeleteMeRemovesProfileMediaBeforeTheAccount(t *testing.T) {
+	store := NewMemoryStore()
+	media := &recordingMediaDeleter{}
+	service := NewService(ServiceConfig{PasswordPepper: "test-pepper", SessionDays: 14, ProfileMedia: media}, store)
+	registered := registerUser(t, service, "duck")
+
+	if err := service.DeleteMe(context.Background(), registered.SessionToken, "Strong1!"); err != nil {
+		t.Fatalf("DeleteMe() error = %v", err)
+	}
+
+	if len(media.deletedFor) != 1 {
+		t.Fatalf("media deletions = %d, want 1", len(media.deletedFor))
+	}
+	if userExists(store, registered.User.ID) {
+		t.Fatal("account still exists after deletion")
+	}
+}
+
+func TestDeleteMeKeepsAccountWhenMediaDeletionFails(t *testing.T) {
+	store := NewMemoryStore()
+	mediaErr := errors.New("r2 unavailable")
+	media := &recordingMediaDeleter{err: mediaErr}
+	service := NewService(ServiceConfig{PasswordPepper: "test-pepper", SessionDays: 14, ProfileMedia: media}, store)
+	registered := registerUser(t, service, "duck")
+
+	err := service.DeleteMe(context.Background(), registered.SessionToken, "Strong1!")
+
+	if !errors.Is(err, mediaErr) {
+		t.Fatalf("DeleteMe() error = %v, want the media failure", err)
+	}
+	if !userExists(store, registered.User.ID) {
+		t.Fatal("account was deleted even though its media could not be removed")
+	}
+}
+
+func TestPurgeExpiredBansDeletesOnlyAccountsPastTheirDeadline(t *testing.T) {
+	store := NewMemoryStore()
+	media := &recordingMediaDeleter{}
+	service := NewService(ServiceConfig{PasswordPepper: "test-pepper", SessionDays: 14, ProfileMedia: media}, store)
+	now := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)
+	expired := registerUser(t, service, "expired").User.ID
+	appealing := registerUser(t, service, "appealing").User.ID
+	active := registerUser(t, service, "active").User.ID
+	banUser(store, expired, now.Add(-time.Minute), "https://cdn.example.com/expired.png")
+	banUser(store, appealing, now.Add(time.Hour), "https://cdn.example.com/appealing.png")
+
+	purged, err := service.PurgeExpiredBans(context.Background(), now)
+
+	if err != nil {
+		t.Fatalf("PurgeExpiredBans() error = %v", err)
+	}
+	if purged != 1 {
+		t.Fatalf("purged = %d, want 1", purged)
+	}
+	if userExists(store, expired) {
+		t.Fatal("expired ban was not deleted")
+	}
+	if !userExists(store, appealing) || !userExists(store, active) {
+		t.Fatal("deleted an account that was not past its deadline")
+	}
+	if len(media.deletedFor) != 1 || *media.deletedFor[0] != "https://cdn.example.com/expired.png" {
+		t.Fatalf("media deletions = %v, want only the expired account", media.deletedFor)
+	}
+}
+
+func TestPurgeExpiredBansSkipsAccountAfterUnban(t *testing.T) {
+	store := NewMemoryStore()
+	service := NewService(ServiceConfig{PasswordPepper: "test-pepper", SessionDays: 14}, store)
+	now := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)
+	userID := registerUser(t, service, "pardoned").User.ID
+	banUser(store, userID, now.Add(-time.Minute), "https://cdn.example.com/pardoned.png")
+	store.mu.Lock()
+	user := store.users[userID]
+	user.AccountStatus = "active"
+	store.users[userID] = user
+	store.mu.Unlock()
+
+	purged, err := service.PurgeExpiredBans(context.Background(), now)
+
+	if err != nil || purged != 0 {
+		t.Fatalf("PurgeExpiredBans() = %d, %v, want 0, nil", purged, err)
+	}
+	if !userExists(store, userID) {
+		t.Fatal("deleted an account whose ban was lifted")
+	}
+}
+
+func TestPurgeExpiredBansKeepsAccountWhenMediaDeletionFails(t *testing.T) {
+	store := NewMemoryStore()
+	mediaErr := errors.New("r2 unavailable")
+	media := &recordingMediaDeleter{err: mediaErr}
+	service := NewService(ServiceConfig{PasswordPepper: "test-pepper", SessionDays: 14, ProfileMedia: media}, store)
+	now := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)
+	userID := registerUser(t, service, "retry").User.ID
+	banUser(store, userID, now.Add(-time.Minute), "https://cdn.example.com/retry.png")
+
+	purged, err := service.PurgeExpiredBans(context.Background(), now)
+
+	if purged != 0 || !errors.Is(err, mediaErr) {
+		t.Fatalf("PurgeExpiredBans() = %d, %v, want 0 and the media failure", purged, err)
+	}
+	if !userExists(store, userID) {
+		t.Fatal("account was deleted even though its media could not be removed")
+	}
+}
+
 func TestLoginRejectsUnknownUserAsInvalidCredentials(t *testing.T) {
 	service := NewService(ServiceConfig{PasswordPepper: "test-pepper", SessionDays: 14}, NewMemoryStore())
 

@@ -30,6 +30,15 @@ import (
 	"quacktrack/backend/internal/seo"
 )
 
+// Cloud Run freezes idle instances and can stop them after a few minutes, so the
+// purge runs soon after startup as well as hourly. Overlapping runs from several
+// instances are harmless because each delete rechecks the ban.
+const (
+	banPurgeFirstRunDelay = time.Minute
+	banPurgeInterval      = time.Hour
+	banPurgeTimeout       = 2 * time.Minute
+)
+
 func main() {
 	slog.SetDefault(httpapi.NewLogger(os.Stderr))
 
@@ -63,6 +72,27 @@ func main() {
 		moderationEmailSender = resendSender
 		adminEmailSender = resendSender
 	}
+	profileStorage := profilemedia.StorageClient(profilemedia.DisabledStorage{})
+	r2Config := profilemedia.R2Config{
+		Endpoint:        cfg.ProfileMediaR2Endpoint,
+		Region:          cfg.ProfileMediaR2Region,
+		Bucket:          cfg.ProfileMediaR2Bucket,
+		AccessKeyID:     cfg.ProfileMediaR2AccessKeyID,
+		SecretAccessKey: cfg.ProfileMediaR2SecretAccessKey,
+	}
+	if profilemedia.R2Configured(r2Config) {
+		r2Storage, err := profilemedia.NewR2Storage(r2Config)
+		if err != nil {
+			fatal("configure profile media R2 storage", err)
+		}
+		profileStorage = r2Storage
+	}
+	profileMediaService := profilemedia.NewService(profilemedia.Config{
+		PublicBaseURL:       cfg.ProfileMediaPublicBaseURL,
+		UploadExpirySeconds: cfg.ProfileMediaUploadExpirySeconds,
+		AvatarMaxBytes:      cfg.ProfileMediaAvatarMaxBytes,
+		BannerMaxBytes:      cfg.ProfileMediaBannerMaxBytes,
+	}, store, profileStorage)
 	service := app.NewService(app.ServiceConfig{
 		PasswordPepper:                   cfg.PasswordPepper,
 		SessionDays:                      cfg.SessionDays,
@@ -72,6 +102,7 @@ func main() {
 		EmailVerificationBackendBaseURL:  cfg.EmailVerificationBackendBaseURL,
 		EmailVerificationTokenMinutes:    cfg.EmailVerificationTokenMinutes,
 		EmailSender:                      emailSender,
+		ProfileMedia:                     profileMediaService,
 	}, store)
 	catalogService := catalog.NewService(catalog.NewTMDBClient(catalog.TMDBClientConfig{
 		BaseURL:         cfg.TMDBBaseURL,
@@ -106,27 +137,6 @@ func main() {
 		Reviews:     reviewService,
 		Collections: collectionService,
 	})
-	profileStorage := profilemedia.StorageClient(profilemedia.DisabledStorage{})
-	r2Config := profilemedia.R2Config{
-		Endpoint:        cfg.ProfileMediaR2Endpoint,
-		Region:          cfg.ProfileMediaR2Region,
-		Bucket:          cfg.ProfileMediaR2Bucket,
-		AccessKeyID:     cfg.ProfileMediaR2AccessKeyID,
-		SecretAccessKey: cfg.ProfileMediaR2SecretAccessKey,
-	}
-	if profilemedia.R2Configured(r2Config) {
-		r2Storage, err := profilemedia.NewR2Storage(r2Config)
-		if err != nil {
-			fatal("configure profile media R2 storage", err)
-		}
-		profileStorage = r2Storage
-	}
-	profileMediaService := profilemedia.NewService(profilemedia.Config{
-		PublicBaseURL:       cfg.ProfileMediaPublicBaseURL,
-		UploadExpirySeconds: cfg.ProfileMediaUploadExpirySeconds,
-		AvatarMaxBytes:      cfg.ProfileMediaAvatarMaxBytes,
-		BannerMaxBytes:      cfg.ProfileMediaBannerMaxBytes,
-	}, store, profileStorage)
 	server := &http.Server{
 		Addr: cfg.Addr,
 		Handler: httpapi.NewServer(httpapi.ServerConfig{
@@ -185,6 +195,10 @@ func main() {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
+	go runPeriodically(ctx, banPurgeFirstRunDelay, banPurgeInterval, func(ctx context.Context) {
+		purgeExpiredBans(ctx, service)
+	})
+
 	go func() {
 		slog.Info("quacktrack go backend listening", "addr", cfg.Addr)
 		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
@@ -197,6 +211,33 @@ func main() {
 	defer cancel()
 	if err := server.Shutdown(shutdownCtx); err != nil {
 		slog.Error("shutdown", "error", err)
+	}
+}
+
+func purgeExpiredBans(ctx context.Context, service *app.Service) {
+	ctx, cancel := context.WithTimeout(ctx, banPurgeTimeout)
+	defer cancel()
+	purged, err := service.PurgeExpiredBans(ctx, time.Now().UTC())
+	if purged > 0 {
+		slog.Info("purged banned accounts past their appeal deadline", "count", purged)
+	}
+	if err != nil {
+		slog.Error("purge banned accounts", "error", err)
+	}
+}
+
+// runPeriodically waits firstDelay, then runs task every interval until ctx ends.
+func runPeriodically(ctx context.Context, firstDelay time.Duration, interval time.Duration, task func(context.Context)) {
+	timer := time.NewTimer(firstDelay)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+		task(ctx)
+		timer.Reset(interval)
 	}
 }
 
