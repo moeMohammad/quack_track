@@ -2,7 +2,8 @@ package main
 
 import (
 	"context"
-	"log"
+	"errors"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -30,20 +31,22 @@ import (
 )
 
 func main() {
+	slog.SetDefault(httpapi.NewLogger(os.Stderr))
+
 	cfg, err := config.Load(defaultConfigPaths()...)
 	if err != nil {
-		log.Fatalf("load config: %v", err)
+		fatal("load config", err)
 	}
 	if cfg.DatabaseURL == "" {
-		log.Fatal("database URL is required")
+		fatal("load config", errors.New("database URL is required"))
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	pool, err := postgres.Connect(ctx, cfg.DatabaseURL)
+	pool, err := postgres.Connect(ctx, cfg.DatabaseURL, cfg.DatabaseMaxConns)
 	if err != nil {
-		log.Fatalf("connect database: %v", err)
+		fatal("connect database", err)
 	}
 	defer pool.Close()
 
@@ -114,7 +117,7 @@ func main() {
 	if profilemedia.R2Configured(r2Config) {
 		r2Storage, err := profilemedia.NewR2Storage(r2Config)
 		if err != nil {
-			log.Fatalf("configure profile media R2 storage: %v", err)
+			fatal("configure profile media R2 storage", err)
 		}
 		profileStorage = r2Storage
 	}
@@ -183,9 +186,9 @@ func main() {
 	}
 
 	go func() {
-		log.Printf("quacktrack go backend listening on %s", cfg.Addr)
+		slog.Info("quacktrack go backend listening", "addr", cfg.Addr)
 		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("listen: %v", err)
+			fatal("listen", err)
 		}
 	}()
 
@@ -193,8 +196,13 @@ func main() {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := server.Shutdown(shutdownCtx); err != nil {
-		log.Printf("shutdown: %v", err)
+		slog.Error("shutdown", "error", err)
 	}
+}
+
+func fatal(message string, err error) {
+	slog.Error(message, "error", err)
+	os.Exit(1)
 }
 
 func defaultConfigPaths() []string {

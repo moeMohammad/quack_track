@@ -5,6 +5,7 @@ import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } fr
 import type { PageId, Theme } from './types';
 import { Navbar } from './components/Navbar';
 import { DuckMark } from './components/DuckMark';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import type { ProfileTab } from './pages/ProfilePage';
 import { useMe } from './auth/queryHooks';
 import { buildCollectionHref, buildUserHref, buildUserTabHref } from './routing/seoUrls';
@@ -180,6 +181,7 @@ function App() {
     <div>
       <Navbar current={currentPage} theme={theme} onToggleTheme={toggleTheme} />
       <EmailVerificationStatusBanner status={emailVerificationStatus} />
+      <ErrorBoundary resetKey={location.pathname}>
       <Suspense fallback={<RouteFallback />}>
       <Routes>
         <Route
@@ -260,6 +262,7 @@ function App() {
         <Route path="*" element={<NotFoundPage />} />
       </Routes>
       </Suspense>
+      </ErrorBoundary>
 
       <footer
         style={{

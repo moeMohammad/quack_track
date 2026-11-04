@@ -2,9 +2,11 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"quacktrack/backend/internal/app"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
@@ -20,7 +22,15 @@ func (s *Store) FindUserBySessionHash(ctx context.Context, sessionHash string, n
 			and s.expires_at > $2
 		limit 1
 	`, sessionHash, now)
-	return scanUser(row)
+	return scanSessionUser(row)
+}
+
+func scanSessionUser(row rowScanner) (app.User, error) {
+	user, err := scanUser(row)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return app.User{}, app.ErrSessionNotFound
+	}
+	return user, err
 }
 
 func (s *Store) CreateSession(ctx context.Context, session app.Session) error {

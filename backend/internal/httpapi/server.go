@@ -1,13 +1,18 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
-	"log"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
 )
+
+// maxJSONBodyBytes is far above any legitimate request: the largest text fields
+// are capped well under it, and media uploads go straight to object storage.
+const maxJSONBodyBytes = 1 << 20
 
 type ServerConfig struct {
 	CSRFCookieName                 string
@@ -151,7 +156,7 @@ func NewServer(config ServerConfig) *Server {
 	if config.RedisEnabled && config.RedisURL != "" {
 		redisLimits, err := newRedisRateLimiter(config.RedisURL)
 		if err != nil {
-			log.Printf("ERROR rate limit: invalid redis URL, using in-memory limiter: %v", err)
+			slog.Error("invalid redis URL, using in-memory rate limiter", "error", err)
 		} else {
 			server.redisLimits = redisLimits
 		}
@@ -160,7 +165,9 @@ func NewServer(config ServerConfig) *Server {
 	return server
 }
 
-func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (s *Server) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
+	w := newRequestWriter(rw, r)
+	defer w.recoverPanic()
 	s.applySecurityHeaders(w, r)
 	s.applyCacheHeaders(w, r)
 	if s.handleCORS(w, r) {
@@ -449,6 +456,12 @@ func (s *Server) requireOwnerUser(w http.ResponseWriter, r *http.Request) (AuthU
 func (s *Server) viewerIDOrNil(r *http.Request) *string {
 	user, err := s.requireApp().Me(r.Context(), s.readSessionCookie(r))
 	if err != nil {
+		// Public pages still render signed out, but a failed lookup isn't the
+		// same as having no session and must stay visible in the logs.
+		var expected HTTPError
+		if !errors.As(err, &expected) && !errors.Is(err, context.Canceled) {
+			slog.Error("viewer lookup failed", "error", err, "method", r.Method, "path", r.URL.Path)
+		}
 		return nil
 	}
 	return &user.ID
@@ -541,7 +554,13 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, target any) bool {
 	defer r.Body.Close()
-	if err := json.NewDecoder(r.Body).Decode(target); err != nil {
+	body := http.MaxBytesReader(w, r.Body, maxJSONBodyBytes)
+	if err := json.NewDecoder(body).Decode(target); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeError(w, NewHTTPError(http.StatusRequestEntityTooLarge, "Request body is too large"))
+			return false
+		}
 		writeError(w, NewHTTPError(http.StatusBadRequest, "Malformed JSON request"))
 		return false
 	}
@@ -561,6 +580,13 @@ func writeError(w http.ResponseWriter, err error) {
 			httpErr = NewHTTPError(http.StatusInternalServerError, "Unexpected server error")
 		}
 	}
+	if httpErr.Status >= http.StatusInternalServerError {
+		logServerError(w, httpErr.Status, err)
+	}
+	writeHTTPError(w, httpErr)
+}
+
+func writeHTTPError(w http.ResponseWriter, httpErr HTTPError) {
 	writeJSON(w, httpErr.Status, map[string]any{
 		"status":    httpErr.Status,
 		"error":     http.StatusText(httpErr.Status),

@@ -5,7 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"strconv"
@@ -143,7 +143,7 @@ func (s *Server) acquireRateLimit(ctx context.Context, key string, permits int, 
 		if err == nil {
 			return allowed, retryAfter
 		}
-		log.Printf("ERROR rate limit: redis unavailable, falling back to in-memory limiter: %v", err)
+		slog.Error("redis unavailable, falling back to in-memory rate limiter", "error", err)
 	}
 	allowed, retryAfter, _ := s.limits.TryAcquire(ctx, key, permits, window)
 	return allowed, retryAfter
