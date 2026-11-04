@@ -26,6 +26,7 @@ import {
 } from '../notifications/emailVerification';
 import { notificationHref, notificationLabel, timeAgo } from '../notifications/utils';
 import { VerificationEmailDialog } from '../notifications/VerificationEmailDialog';
+import { HomeScreenBackButton } from '../pwa/HomeScreenBackButton';
 import { pathForPage } from '../routes';
 import { DuckMark } from './DuckMark';
 import { Avatar } from './Avatar';
@@ -146,6 +147,7 @@ function NavbarContent({ current, theme, onToggleTheme }: Props) {
   return (
     <nav className="navbar">
       <div className="container navbar-inner">
+        <HomeScreenBackButton />
         <button
           type="button"
           className="btn btn-ghost navbar-menu-button"

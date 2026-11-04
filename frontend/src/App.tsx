@@ -8,6 +8,7 @@ import { DuckMark } from './components/DuckMark';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import type { ProfileTab } from './pages/ProfilePage';
 import { useMe } from './auth/queryHooks';
+import { InstallHint } from './pwa/InstallHint';
 import { buildCollectionHref, buildUserHref, buildUserTabHref } from './routing/seoUrls';
 import { pathForPage } from './routes';
 
@@ -196,6 +197,7 @@ function App() {
     <div>
       <Navbar current={currentPage} theme={theme} onToggleTheme={toggleTheme} />
       <EmailVerificationStatusBanner status={emailVerificationStatus} />
+      <InstallHint />
       <ErrorBoundary resetKey={location.pathname}>
       <Suspense fallback={<RouteFallback />}>
       <Routes>

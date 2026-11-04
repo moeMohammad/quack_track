@@ -230,6 +230,17 @@ img {
   justify-content: center;
 }
 
+.btn.navbar-back-button {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  justify-content: center;
+  flex-shrink: 0;
+  background: transparent;
+  border-color: transparent;
+  color: var(--text);
+}
+
 .navbar-menu-lines {
   display: inline-flex;
   flex-direction: column;
@@ -339,6 +350,45 @@ img {
 .email-verification-status-error {
   border-color: color-mix(in srgb, #f87171 42%, var(--border));
   background: color-mix(in srgb, #ef4444 10%, var(--bg-elev));
+}
+
+.install-hint {
+  max-width: min(900px, calc(100vw - 48px));
+  margin: 14px auto 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 8px 8px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--text-dim);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.install-hint p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.install-hint strong {
+  color: var(--text);
+}
+
+.install-hint-icon {
+  flex-shrink: 0;
+  color: var(--accent);
+}
+
+.btn.install-hint-dismiss {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  justify-content: center;
+  flex-shrink: 0;
+  border-color: transparent;
 }
 
 .footer-inner {
@@ -2645,6 +2695,10 @@ img {
     text-align: left;
   }
 
+  .install-hint {
+    max-width: calc(100vw - 32px);
+  }
+
   .navbar-header-auth {
     display: none;
   }
@@ -2980,4 +3034,14 @@ img {
     grid-template-columns: 1fr;
   }
 
+  .install-hint {
+    max-width: calc(100vw - 24px);
+  }
+
+}
+
+@media (max-width: 360px) {
+  .navbar-back-button ~ .navbar-brand > span:last-child {
+    display: none;
+  }
 }
