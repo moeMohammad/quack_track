@@ -40,7 +40,7 @@ export function PrivacyPage() {
           'Moderation data: reports you submit, reported content references, report reasons, deletion reasons, warnings, restrictions, ban appeal timing, account action notices, and staff audit records.',
           'Recommendation data: generated recommendation cache entries and the signals needed to explain recommendations.',
           'Support communications: email or Discord messages, contact details, and related context you choose to send us.',
-          'Preferences: qt-theme in localStorage stores your light or dark theme preference, qt-profile-list-sort:* stores your own profile list sorting preferences, and qt-airing-soon-horizon stores your Airing soon range on Home.',
+          'Preferences: qt-theme in localStorage stores your light or dark theme preference, qt-profile-list-sort:* stores your own profile list sorting preferences, qt-airing-soon-horizon stores your Airing soon range on Home, and qt-install-hint-dismissed stores that you dismissed the Add to Home Screen hint.',
         ]} />
       </Section>
 
@@ -61,7 +61,8 @@ export function PrivacyPage() {
           QuackTrack uses <strong>qt_csrf</strong> as a necessary HTTP-only CSRF protection cookie for account and write
           actions. QuackTrack also stores <strong>qt-theme</strong> in localStorage so the site remembers your theme
           preference, <strong>qt-profile-list-sort:*</strong> so your own profile list sort preferences persist,
-          and <strong>qt-airing-soon-horizon</strong> so Home remembers your Airing soon range.
+          <strong>qt-airing-soon-horizon</strong> so Home remembers your Airing soon range,
+          and <strong>qt-install-hint-dismissed</strong> so the Add to Home Screen hint stays dismissed.
           We do not currently use advertising cookies, analytics cookies, tracking pixels, or non-essential
           tracking.
         </p>
