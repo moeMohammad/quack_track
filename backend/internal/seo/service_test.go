@@ -3,7 +3,7 @@ package seo
 import (
 	"context"
 	"net/http"
-	"strconv"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -295,39 +295,46 @@ func TestCollectionAndReviewRenderVisibilityRobots(t *testing.T) {
 	}
 }
 
-func TestMediaRenderRobotsEngagedVsUnengaged(t *testing.T) {
+func TestMediaRenderIndexedOnlyWithPublicReviews(t *testing.T) {
 	year := 2026
 	poster := "/poster.png"
 	overview := "An overview."
-	catalogDep := Dependencies{Catalog: &fakeCatalog{media: catalog.MediaDetail{
+	catalogDep := &fakeCatalog{media: catalog.MediaDetail{
 		ID:          101,
 		MediaType:   "movie",
 		Title:       "Duck & Cover",
 		Overview:    &overview,
 		ReleaseYear: &year,
 		PosterPath:  &poster,
-	}}}
+	}}
+	publicReview := reviews.ReviewResponse{ID: "11111111-1111-1111-1111-111111111111", Author: reviews.ActorSummary{Username: "duckfan"}, Body: "Loved it.", Visibility: "public"}
+	privateReview := reviews.ReviewResponse{ID: "22222222-2222-2222-2222-222222222222", Author: reviews.ActorSummary{Username: "secret"}, Body: "Loved it.", Visibility: "private"}
 
-	// Unengaged media gets noindex,follow
-	unengagedStore := &fakeStore{}
-	unengagedService := NewService(Config{}, unengagedStore, catalogDep)
-	resp, err := unengagedService.RenderForPath(context.Background(), "/movie/101-duck-and-cover")
-	if err != nil {
-		t.Fatalf("RenderForPath returned error: %v", err)
+	cases := []struct {
+		name    string
+		path    string
+		reviews []reviews.ReviewResponse
+		want    string
+	}{
+		// A title someone merely tracked is TMDB metadata and nothing else.
+		{"title without reviews", "/movie/101-duck-and-cover", nil, "noindex,follow"},
+		{"title with only private reviews", "/movie/101-duck-and-cover", []reviews.ReviewResponse{privateReview}, "noindex,follow"},
+		{"title with a public review", "/movie/101-duck-and-cover", []reviews.ReviewResponse{privateReview, publicReview}, "index,follow"},
+		{"specials without reviews", "/tv/101-duck-and-cover/specials", nil, "noindex,follow"},
+		{"specials with a public review", "/tv/101-duck-and-cover/specials", []reviews.ReviewResponse{publicReview}, "index,follow"},
 	}
-	if resp.Robots != "noindex,follow" {
-		t.Fatalf("unengaged media robots = %q, want noindex,follow", resp.Robots)
-	}
-
-	// Engaged media gets index,follow
-	engagedStore := &fakeStore{engagedMedia: map[string]bool{"movie:101:main": true}}
-	engagedService := NewService(Config{}, engagedStore, catalogDep)
-	engagedResp, err := engagedService.RenderForPath(context.Background(), "/movie/101-duck-and-cover")
-	if err != nil {
-		t.Fatalf("RenderForPath returned error: %v", err)
-	}
-	if engagedResp.Robots != "index,follow" {
-		t.Fatalf("engaged media robots = %q, want index,follow", engagedResp.Robots)
+	for _, tc := range cases {
+		service := NewService(Config{}, &fakeStore{}, Dependencies{Catalog: catalogDep, Reviews: &fakeReviews{list: tc.reviews}})
+		response, err := service.RenderForPath(context.Background(), tc.path)
+		if err != nil {
+			t.Fatalf("%s: RenderForPath returned error: %v", tc.name, err)
+		}
+		if response.Robots != tc.want {
+			t.Fatalf("%s: Robots = %q, want %q", tc.name, response.Robots, tc.want)
+		}
+		if (response.Robots == "index,follow") != (len(response.Snapshot.Reviews) > 0) {
+			t.Fatalf("%s: Robots = %q with %d snapshot reviews; indexed pages must show the reviews that earned it", tc.name, response.Robots, len(response.Snapshot.Reviews))
+		}
 	}
 }
 
@@ -359,7 +366,8 @@ type fakeStore struct {
 	users        []SitemapUser
 	reviews      []SitemapReview
 	syncedMedia  []syncedMedia
-	engagedMedia map[string]bool
+	// popularLimits records the limit of each ListPopularMedia call.
+	popularLimits []int
 }
 
 type syncedMedia struct {
@@ -463,15 +471,8 @@ func (f *fakeStore) SyncMedia(_ context.Context, mediaType string, tmdbID int64,
 	return nil
 }
 
-func (f *fakeStore) IsMediaEngaged(_ context.Context, mediaType string, tmdbID int64, variant string) (bool, error) {
-	if f.engagedMedia != nil {
-		key := mediaType + ":" + strconv.FormatInt(tmdbID, 10) + ":" + variant
-		return f.engagedMedia[key], nil
-	}
-	return false, nil
-}
-
-func (f *fakeStore) ListPopularMedia(_ context.Context, mediaType string, _ int) ([]SitemapMedia, error) {
+func (f *fakeStore) ListPopularMedia(_ context.Context, mediaType string, limit int) ([]SitemapMedia, error) {
+	f.popularLimits = append(f.popularLimits, limit)
 	items := []SitemapMedia{}
 	for _, item := range f.popularMedia {
 		if item.MediaType == mediaType {
@@ -541,7 +542,7 @@ func TestMediaRenderShowsCommunityContentWithoutPersonLinks(t *testing.T) {
 		{ID: "22222222-2222-2222-2222-222222222222", Author: reviews.ActorSummary{Username: "brief"}, Body: "Loved it.", Visibility: "public"},
 		{ID: "33333333-3333-3333-3333-333333333333", Author: reviews.ActorSummary{Username: "secret"}, Body: longBody, Visibility: "private"},
 	}}
-	service := NewService(Config{}, &fakeStore{engagedMedia: map[string]bool{"tv:101:main": true}}, Dependencies{
+	service := NewService(Config{}, &fakeStore{}, Dependencies{
 		Catalog: &fakeCatalog{media: catalog.MediaDetail{
 			ID:                   101,
 			MediaType:            "tv",
@@ -565,7 +566,7 @@ func TestMediaRenderShowsCommunityContentWithoutPersonLinks(t *testing.T) {
 		t.Fatalf("RenderForPath returned error: %v", err)
 	}
 	if response.Robots != "index,follow" {
-		t.Fatalf("Robots = %q, want engaged title indexed", response.Robots)
+		t.Fatalf("Robots = %q, want reviewed title indexed", response.Robots)
 	}
 	for _, link := range allSnapshotLinks(response.Snapshot) {
 		if strings.HasPrefix(link.Href, "/people/") {
@@ -635,6 +636,9 @@ func TestMediaRenderSurvivesReviewLookupFailure(t *testing.T) {
 	if len(response.Snapshot.Reviews) != 0 {
 		t.Fatalf("Reviews = %#v, want none when the lookup fails", response.Snapshot.Reviews)
 	}
+	if response.Robots != "noindex,follow" {
+		t.Fatalf("Robots = %q, want noindex when no reviews could be shown", response.Robots)
+	}
 }
 
 func TestEpisodeRenderIndexedOnlyWithEpisodeReviews(t *testing.T) {
@@ -643,16 +647,14 @@ func TestEpisodeRenderIndexedOnlyWithEpisodeReviews(t *testing.T) {
 		media:   catalog.MediaDetail{ID: 22, MediaType: "tv", Title: "Pond Show"},
 		episode: catalog.EpisodeDetail{Title: "Pilot", Overview: &overview},
 	}
-	engaged := map[string]bool{"tv:22:main": true}
-
 	withoutReviews := &fakeReviews{}
-	service := NewService(Config{}, &fakeStore{engagedMedia: engaged}, Dependencies{Catalog: catalogDep, Reviews: withoutReviews})
+	service := NewService(Config{}, &fakeStore{}, Dependencies{Catalog: catalogDep, Reviews: withoutReviews})
 	response, err := service.RenderForPath(context.Background(), "/tv/22-pond-show/season/1/episode/1-pilot")
 	if err != nil {
 		t.Fatalf("RenderForPath returned error: %v", err)
 	}
 	if response.Robots != "noindex,follow" {
-		t.Fatalf("Robots = %q, want unreviewed episode of an engaged show noindexed", response.Robots)
+		t.Fatalf("Robots = %q, want unreviewed episode noindexed", response.Robots)
 	}
 	query := withoutReviews.queries[0]
 	if query.variant != "main" || query.targetType != "episode" || *query.seasonNumber != 1 || *query.episodeNumber != 1 {
@@ -660,7 +662,7 @@ func TestEpisodeRenderIndexedOnlyWithEpisodeReviews(t *testing.T) {
 	}
 
 	withReviews := &fakeReviews{list: []reviews.ReviewResponse{{ID: "44444444-4444-4444-4444-444444444444", Author: reviews.ActorSummary{Username: "duckfan"}, Body: "Great pilot.", Visibility: "public"}}}
-	service = NewService(Config{}, &fakeStore{engagedMedia: engaged}, Dependencies{Catalog: catalogDep, Reviews: withReviews})
+	service = NewService(Config{}, &fakeStore{}, Dependencies{Catalog: catalogDep, Reviews: withReviews})
 	response, err = service.RenderForPath(context.Background(), "/tv/22-pond-show/season/1/episode/1-pilot")
 	if err != nil {
 		t.Fatalf("RenderForPath returned error: %v", err)
@@ -670,7 +672,7 @@ func TestEpisodeRenderIndexedOnlyWithEpisodeReviews(t *testing.T) {
 	}
 
 	specials := &fakeReviews{}
-	service = NewService(Config{}, &fakeStore{engagedMedia: engaged}, Dependencies{Catalog: catalogDep, Reviews: specials})
+	service = NewService(Config{}, &fakeStore{}, Dependencies{Catalog: catalogDep, Reviews: specials})
 	if _, err := service.RenderForPath(context.Background(), "/tv/22-pond-show/specials/episode/2-extra"); err != nil {
 		t.Fatalf("RenderForPath returned error: %v", err)
 	}
@@ -760,6 +762,11 @@ func TestHomeAndBrowseRendersAreDistinctAndLinkCommunityContent(t *testing.T) {
 	}
 	if !hrefs["/movie/550-fight-club"] || !hrefs["/tv/1399-game-of-thrones"] {
 		t.Fatalf("browse links = %#v, want popular titles linked", hrefs)
+	}
+	// Home asks for a short list per type, then browse asks for enough to link
+	// every reviewed title, so none is reachable through the sitemap alone.
+	if want := []int{12, 12, browseMediaLimit, browseMediaLimit}; !slices.Equal(store.popularLimits, want) {
+		t.Fatalf("popular media limits = %v, want %v", store.popularLimits, want)
 	}
 }
 

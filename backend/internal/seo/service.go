@@ -37,6 +37,11 @@ const snapshotReviewExcerptChars = 600
 const snapshotCastLimit = 12
 const snapshotSeasonLimit = 30
 
+// browseMediaLimit caps how many reviewed titles of each type /browse links.
+// It is deliberately generous: /browse is the one page meant to link every
+// indexable title, so none of them depends on the sitemap alone.
+const browseMediaLimit = 100
+
 type Service struct {
 	config Config
 	store  Store
@@ -400,14 +405,16 @@ func (s *Service) browseRender(ctx context.Context) RenderResponse {
 			ImageURL:    stringPointer("/favicon.svg"),
 			ImageAlt:    "QuackTrack",
 			Facts:       []string{"Movies", "TV Shows"},
-			Sections:    s.popularMediaSections(ctx, 30, "Most tracked movies", "Most tracked TV shows"),
+			Sections:    s.popularMediaSections(ctx, browseMediaLimit, "Movies members are reviewing", "TV shows members are reviewing"),
 			Links:       []SnapshotLink{{Label: "QuackTrack home", Href: "/"}},
 		},
 	}
 }
 
-// popularMediaSections links crawlers to the indexable titles with the most
-// community activity, which is where internal link equity should flow.
+// popularMediaSections links crawlers to the reviewed, indexable titles with
+// the most community activity, which is where internal link equity should
+// flow. Every indexable title needs a link from here or it is reachable only
+// through the sitemap.
 func (s *Service) popularMediaSections(ctx context.Context, limit int, movieHeading string, tvHeading string) []SnapshotSection {
 	if s.store == nil {
 		return nil
@@ -666,20 +673,15 @@ func (s *Service) mediaRender(ctx context.Context, mediaType string, tmdbID int,
 	description := summaryPointerOrFallback(detail.Overview, fmt.Sprintf("Track %s on %s. View cast, ratings, community reviews, and watchlist details.", detail.Title, siteName))
 	imageURL := tmdbImage(detail.PosterPath, "w500")
 	canonicalPath := canonicalMediaPath(kind, tmdbID, detail.Title)
-	robots := noindexRobots
-	if s.store != nil {
-		if engaged, err := s.store.IsMediaEngaged(ctx, kind, int64(tmdbID), "main"); err == nil && engaged {
-			robots = indexRobots
-		}
-	}
+	mediaReviews := s.publicReviews(ctx, kind, tmdbID, "main", "media", nil, nil)
 	snapshot := mediaSnapshot(kind, detail, fullPointerOrFallback(detail.Overview, description), imageURL)
-	snapshot.Reviews = snapshotReviews(s.publicReviews(ctx, kind, tmdbID, "main", "media", nil, nil))
+	snapshot.Reviews = snapshotReviews(mediaReviews)
 	return RenderResponse{
 		Title:          fmt.Sprintf("%s - Cast, Reviews & Watchlist | %s", titleWithYear, siteName),
 		Description:    description,
 		CanonicalPath:  canonicalPath,
 		RedirectPath:   redirectPath(requestedPath, canonicalPath),
-		Robots:         robots,
+		Robots:         reviewedRobots(mediaReviews),
 		ImageURL:       imageURL,
 		StructuredData: []map[string]any{mediaSchema(kind, detail, canonicalPath, imageURL), breadcrumb("Home", "/", detail.Title, canonicalPath)},
 		Snapshot:       snapshot,
@@ -709,6 +711,18 @@ func (s *Service) publicReviews(ctx context.Context, mediaType string, tmdbID in
 		items = append(items, review)
 	}
 	return items
+}
+
+// reviewedRobots indexes a title, specials, or episode page only when it
+// carries public community reviews. Without them the page is TMDB's metadata
+// and nothing else, which search engines crawl and then decline to index, and
+// offering thousands of such pages drags down how the whole site is judged.
+// Keep this in step with sitemapMediaReviewedCondition in the postgres store.
+func reviewedRobots(items []reviews.ReviewResponse) string {
+	if len(items) == 0 {
+		return noindexRobots
+	}
+	return indexRobots
 }
 
 func snapshotReviews(items []reviews.ReviewResponse) []SnapshotReview {
@@ -766,18 +780,13 @@ func (s *Service) specialsRender(ctx context.Context, tmdbID int, requestedPath 
 	if imageURL != nil {
 		schema["image"] = *imageURL
 	}
-	robots := noindexRobots
-	if s.store != nil {
-		if engaged, err := s.store.IsMediaEngaged(ctx, "tv", int64(tmdbID), "specials"); err == nil && engaged {
-			robots = indexRobots
-		}
-	}
+	specialsReviews := s.publicReviews(ctx, "tv", tmdbID, "specials", "media", nil, nil)
 	return RenderResponse{
 		Title:          fmt.Sprintf("%s: Specials - Reviews & Watchlist | %s", parentTitle, siteName),
 		Description:    description,
 		CanonicalPath:  canonicalPath,
 		RedirectPath:   redirectPath(requestedPath, canonicalPath),
-		Robots:         robots,
+		Robots:         reviewedRobots(specialsReviews),
 		ImageURL:       imageURL,
 		StructuredData: []map[string]any{schema, breadcrumb("Home", "/", parentTitle, parentPath, "Specials", canonicalPath)},
 		Snapshot: Snapshot{
@@ -794,7 +803,7 @@ func (s *Service) specialsRender(ctx context.Context, tmdbID int, requestedPath 
 				ratingFact(detail.CommunityRating10),
 			),
 			Sections: communitySections(detail),
-			Reviews:  snapshotReviews(s.publicReviews(ctx, "tv", tmdbID, "specials", "media", nil, nil)),
+			Reviews:  snapshotReviews(specialsReviews),
 			Links:    []SnapshotLink{{Label: parentTitle, Href: parentPath}},
 		},
 	}, nil
@@ -855,18 +864,12 @@ func (s *Service) episodeRender(ctx context.Context, tmdbID int, seasonNumber in
 	episodeReviews := s.publicReviews(ctx, "tv", tmdbID, reviewVariant, "episode", &seasonNumber, &episodeNumber)
 	// An episode page without community reviews is just TMDB's synopsis, so it
 	// is only indexed once members have reviewed that specific episode.
-	robots := noindexRobots
-	if s.store != nil && len(episodeReviews) > 0 {
-		if engaged, err := s.store.IsMediaEngaged(ctx, "tv", int64(tmdbID), "main"); err == nil && engaged {
-			robots = indexRobots
-		}
-	}
 	return RenderResponse{
 		Title:          fmt.Sprintf("%s - %s S%d E%d | %s", episode.Title, show.Title, seasonNumber, episodeNumber, siteName),
 		Description:    description,
 		CanonicalPath:  canonicalPath,
 		RedirectPath:   redirectPath(requestedPath, canonicalPath),
-		Robots:         robots,
+		Robots:         reviewedRobots(episodeReviews),
 		ImageURL:       fallbackImage,
 		StructuredData: []map[string]any{schema, breadcrumb("Home", "/", parentLabel, parentPath, episode.Title, canonicalPath)},
 		Snapshot: Snapshot{
