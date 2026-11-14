@@ -48,7 +48,6 @@ type Store interface {
 	CountSitemapUsers() (int64, error)
 	ListSitemapUsers(limit int, offset int) ([]SitemapUser, error)
 	SyncMedia(context.Context, string, int64, string, catalog.MediaDetail) error
-	IsMediaEngaged(ctx context.Context, mediaType string, tmdbID int64, variant string) (bool, error)
 	ListPopularMedia(ctx context.Context, mediaType string, limit int) ([]SitemapMedia, error)
 	CountSitemapReviews() (int64, error)
 	ListSitemapReviews(limit int, offset int) ([]SitemapReview, error)
