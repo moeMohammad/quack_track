@@ -1,9 +1,15 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { recoverFromExpiredClearance } from './challengeRecovery';
 import { apiFetch, clearCsrfTokenForTests } from './client';
+
+vi.mock('./challengeRecovery', () => ({
+  recoverFromExpiredClearance: vi.fn(async () => false),
+}));
 
 describe('apiFetch', () => {
   beforeEach(() => {
     clearCsrfTokenForTests();
+    vi.mocked(recoverFromExpiredClearance).mockReset().mockResolvedValue(false);
     vi.stubEnv('VITE_API_BASE_URL', 'http://localhost:8080');
     vi.stubEnv('VITE_TEST_ENABLE_CSRF', 'true');
     global.fetch = vi.fn(async (input: RequestInfo | URL) => {
@@ -141,5 +147,36 @@ describe('apiFetch', () => {
       status: 429,
       retryAfter: 30,
     });
+  });
+
+  test('asks for a reload when Cloudflare challenges the request', async () => {
+    vi.mocked(recoverFromExpiredClearance).mockResolvedValue(true);
+    global.fetch = vi.fn(async () => {
+      throw new TypeError('Failed to fetch');
+    }) as typeof fetch;
+
+    await expect(apiFetch('/api/feed')).rejects.toMatchObject({
+      name: 'ApiError',
+      message: 'Security check expired. Reload the page to continue.',
+      status: 403,
+    });
+  });
+
+  test('rethrows network failures that are not a challenge', async () => {
+    global.fetch = vi.fn(async () => {
+      throw new TypeError('Failed to fetch');
+    }) as typeof fetch;
+
+    await expect(apiFetch('/api/feed')).rejects.toBeInstanceOf(TypeError);
+    expect(recoverFromExpiredClearance).toHaveBeenCalledOnce();
+  });
+
+  test('does not probe for a challenge when the request is aborted', async () => {
+    global.fetch = vi.fn(async () => {
+      throw new DOMException('The operation was aborted.', 'AbortError');
+    }) as typeof fetch;
+
+    await expect(apiFetch('/api/feed')).rejects.toMatchObject({ name: 'AbortError' });
+    expect(recoverFromExpiredClearance).not.toHaveBeenCalled();
   });
 });

@@ -1,3 +1,5 @@
+import { recoverFromExpiredClearance } from './challengeRecovery';
+
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS', 'TRACE']);
 
 interface CsrfTokenPayload {
@@ -47,7 +49,7 @@ export async function apiFetch<T>(path: string, init: ApiFetchInit = {}): Promis
       headers[csrf.headerName] = csrf.token;
     }
 
-    const response = await fetch(apiUrl(path), {
+    const response = await fetchApi(apiUrl(path), {
       ...requestInit,
       credentials: 'include',
       headers,
@@ -117,7 +119,7 @@ async function getCsrfToken(): Promise<CsrfTokenPayload> {
     return csrfToken;
   }
   if (!csrfTokenPromise) {
-    csrfTokenPromise = fetch(apiUrl('/api/auth/csrf'), {
+    csrfTokenPromise = fetchApi(apiUrl('/api/auth/csrf'), {
       credentials: 'include',
     })
       .then(async (response) => {
@@ -137,6 +139,19 @@ async function getCsrfToken(): Promise<CsrfTokenPayload> {
       });
   }
   return csrfTokenPromise;
+}
+
+async function fetchApi(url: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, init);
+  } catch (error) {
+    // fetch() rejects with a TypeError both when the network is down and when
+    // Cloudflare challenges the request; only the latter is recoverable.
+    if (error instanceof TypeError && (await recoverFromExpiredClearance())) {
+      throw new ApiError('Security check expired. Reload the page to continue.', 403);
+    }
+    throw error;
+  }
 }
 
 function isMutatingBackendRequest(path: string, method: string): boolean {
