@@ -422,4 +422,134 @@ describe('Cloudflare Pages SEO proxy', () => {
     expect(response.status).toBe(301);
     expect(response.headers.get('location')).toBe('https://quacktrack.tv/movie/101-the-quiet-hour');
   });
+
+  test('proxies /sitemap.xml and collection sitemaps to the API XML endpoint', async () => {
+    const requestedUrls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const request = input instanceof Request ? input : new Request(input);
+      requestedUrls.push(request.url);
+      return new Response('<urlset />', { headers: { 'content-type': 'application/xml; charset=utf-8' } });
+    }));
+
+    const { onRequest } = await import(pathToFileURL(`${process.cwd()}/functions/_middleware.js`).href) as SeoProxyModule;
+    for (const path of ['/sitemap.xml', '/sitemap_collections_1.xml']) {
+      const response = await onRequest({
+        request: new Request(`https://quacktrack.tv${path}`),
+        next: async () => new Response('spa fallback'),
+      });
+      expect(response.status).toBe(200);
+      expect(await response.text()).toBe('<urlset />');
+    }
+
+    expect(requestedUrls).toEqual([
+      'https://api.quacktrack.tv/sitemap.xml',
+      'https://api.quacktrack.tv/sitemap_collections_1.xml',
+    ]);
+  });
+
+  test('301-redirects non-root trailing slashes while preserving query params', async () => {
+    const { onRequest } = await import(pathToFileURL(`${process.cwd()}/functions/_middleware.js`).href) as SeoProxyModule;
+    const response = await onRequest({
+      request: new Request('https://quacktrack.tv/browse/?ref=nav'),
+      next: async () => new Response('spa fallback', { headers: { 'content-type': 'text/html' } }),
+    });
+
+    expect(response.status).toBe(301);
+    expect(response.headers.get('location')).toBe('https://quacktrack.tv/browse?ref=nav');
+  });
+
+  test('returns HTTP 404 with noindex for unknown HTML routes to prevent soft 404s', async () => {
+    const { onRequest } = await import(pathToFileURL(`${process.cwd()}/functions/_middleware.js`).href) as SeoProxyModule;
+    const response = await onRequest({
+      request: new Request('https://quacktrack.tv/definitely-not-a-route'),
+      next: async () => new Response('<!doctype html>', { headers: { 'content-type': 'text/html; charset=utf-8' } }),
+    });
+
+    expect(response.status).toBe(404);
+    expect(response.headers.get('x-robots-tag')).toBe('noindex');
+  });
+
+  test('marks auth, settings, and admin HTML routes as noindex, nofollow', async () => {
+    const { onRequest } = await import(pathToFileURL(`${process.cwd()}/functions/_middleware.js`).href) as SeoProxyModule;
+    for (const path of ['/login', '/signup', '/settings/account', '/admin/users']) {
+      const response = await onRequest({
+        request: new Request(`https://quacktrack.tv${path}`),
+        next: async () => new Response('<!doctype html>', { headers: { 'content-type': 'text/html; charset=utf-8' } }),
+      });
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    }
+  });
+
+  test('serves crawler snapshots to Applebot, AI search bots, and social unfurlers with raster OG fallback', async () => {
+    const fetchMock = vi.fn(async () => Response.json({
+      title: 'Browse Movies & TV Shows | QuackTrack',
+      description: 'Browse tracked titles.',
+      canonicalPath: '/browse',
+      redirectPath: null,
+      robots: 'index,follow',
+      imageUrl: null,
+      structuredData: [],
+      snapshot: { type: 'website', title: 'Browse Movies & TV Shows', description: 'Browse tracked titles.' },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { onRequest } = await import(pathToFileURL(`${process.cwd()}/functions/_middleware.js`).href) as SeoProxyModule;
+    for (const ua of [
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15 (Applebot/0.1)',
+      'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; PerplexityBot/1.0)',
+      'OAI-SearchBot/1.0',
+      'Cardyb/1.0 (Bluesky)',
+      'redditbot/1.0',
+    ]) {
+      const response = await onRequest({
+        request: new Request('https://quacktrack.tv/browse', {
+          headers: { accept: 'text/html', 'user-agent': ua },
+        }),
+        next: async () => new Response('spa fallback'),
+      });
+      const html = await response.text();
+      expect(response.status).toBe(200);
+      expect(html).toContain('<meta property="og:image" content="https://quacktrack.tv/assets/og-default.png">');
+      expect(html).toContain('<meta property="og:image:width" content="1200">');
+      expect(html).toContain('<nav aria-label="Primary">');
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+  });
+
+  test('caches crawler snapshots in Cloudflare caches.default', async () => {
+    const store = new Map<string, Response>();
+    const cacheMock = {
+      match: vi.fn(async (req: Request) => store.get(req.url)?.clone()),
+      put: vi.fn(async (req: Request, res: Response) => {
+        store.set(req.url, res.clone());
+      }),
+    };
+    vi.stubGlobal('caches', { default: cacheMock });
+    const fetchMock = vi.fn(async () => Response.json({
+      title: 'About Us | QuackTrack',
+      description: 'About QuackTrack.',
+      canonicalPath: '/about',
+      redirectPath: null,
+      robots: 'index,follow',
+      imageUrl: '/assets/og-default.png',
+      structuredData: [],
+      snapshot: { type: 'website', title: 'About QuackTrack', description: 'About QuackTrack.' },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { onRequest } = await import(pathToFileURL(`${process.cwd()}/functions/_middleware.js`).href) as SeoProxyModule;
+    const makeReq = () => new Request('https://quacktrack.tv/about', {
+      headers: { accept: 'text/html', 'user-agent': 'Googlebot/2.1' },
+    });
+
+    const first = await onRequest({ request: makeReq(), next: async () => new Response('spa') });
+    const second = await onRequest({ request: makeReq(), next: async () => new Response('spa') });
+
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(cacheMock.put).toHaveBeenCalledOnce();
+  });
 });

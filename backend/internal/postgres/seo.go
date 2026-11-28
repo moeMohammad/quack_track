@@ -85,6 +85,11 @@ func (s *Store) ListSitemapMedia(mediaType string, limit int, offset int) ([]seo
 	return items, rows.Err()
 }
 
+const sitemapUserReviewFilter = `r.user_id = u.id
+				and r.deleted_at is null
+				and coalesce(r.visibility::text, 'public') = 'public'
+				and char_length(btrim(r.body)) > 0`
+
 func (s *Store) CountSitemapUsers() (int64, error) {
 	var count int64
 	err := s.pool.QueryRow(context.Background(), `
@@ -100,9 +105,7 @@ func (s *Store) CountSitemapUsers() (int64, error) {
 			and exists (
 				select 1
 				from public.reviews r
-				where r.user_id = u.id
-					and r.deleted_at is null
-					and char_length(btrim(r.body)) > 0
+				where `+sitemapUserReviewFilter+`
 			)
 	`).Scan(&count)
 	return count, err
@@ -110,7 +113,15 @@ func (s *Store) CountSitemapUsers() (int64, error) {
 
 func (s *Store) ListSitemapUsers(limit int, offset int) ([]seo.SitemapUser, error) {
 	rows, err := s.pool.Query(context.Background(), `
-		select u.username, u.updated_at
+		select u.username,
+			greatest(
+				u.updated_at,
+				coalesce((
+					select max(r.updated_at)
+					from public.reviews r
+					where `+sitemapUserReviewFilter+`
+				), u.updated_at)
+			)
 		from public.users u
 		where u.is_active = true
 			and coalesce(u.profile_visibility::text, 'public') = 'public'
@@ -122,9 +133,7 @@ func (s *Store) ListSitemapUsers(limit int, offset int) ([]seo.SitemapUser, erro
 			and exists (
 				select 1
 				from public.reviews r
-				where r.user_id = u.id
-					and r.deleted_at is null
-					and char_length(btrim(r.body)) > 0
+				where `+sitemapUserReviewFilter+`
 			)
 		order by u.created_at asc, u.id asc
 		limit $1 offset $2
@@ -235,6 +244,66 @@ func (s *Store) listSitemapReviews(ctx context.Context, orderBy string, limit in
 		var item seo.SitemapReview
 		var updatedAt pgtype.Timestamptz
 		if err := rows.Scan(&item.ID, &item.Username, &item.MediaTitle, &item.Body, &updatedAt); err != nil {
+			return nil, err
+		}
+		if updatedAt.Valid {
+			item.UpdatedAt = updatedAt.Time
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+// sitemapCollectionCondition matches public collections eligible for indexing:
+// public visibility, active owner with a public profile, and at least
+// MinIndexableCollectionItems entries.
+var sitemapCollectionCondition = `
+		u.is_active = true
+		and coalesce(u.profile_visibility::text, 'public') = 'public'
+		and coalesce(c.visibility::text, 'public') = 'public'
+		and (
+			select count(*)
+			from public.collection_items ci
+			where ci.collection_id = c.id
+		) >= ` + strconv.Itoa(seo.MinIndexableCollectionItems)
+
+func (s *Store) CountSitemapCollections() (int64, error) {
+	var count int64
+	err := s.pool.QueryRow(context.Background(), `
+		select count(*)
+		from public.collections c
+		join public.users u on u.id = c.user_id
+		where `+sitemapCollectionCondition+`
+	`).Scan(&count)
+	return count, err
+}
+
+func (s *Store) ListSitemapCollections(limit int, offset int) ([]seo.SitemapCollection, error) {
+	rows, err := s.pool.Query(context.Background(), `
+		select u.username, c.slug,
+			greatest(
+				c.updated_at,
+				coalesce((
+					select max(ci.added_at)
+					from public.collection_items ci
+					where ci.collection_id = c.id
+				), c.updated_at)
+			)
+		from public.collections c
+		join public.users u on u.id = c.user_id
+		where `+sitemapCollectionCondition+`
+		order by c.created_at asc, c.id asc
+		limit $1 offset $2
+	`, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []seo.SitemapCollection{}
+	for rows.Next() {
+		var item seo.SitemapCollection
+		var updatedAt pgtype.Timestamptz
+		if err := rows.Scan(&item.Username, &item.Slug, &updatedAt); err != nil {
 			return nil, err
 		}
 		if updatedAt.Valid {

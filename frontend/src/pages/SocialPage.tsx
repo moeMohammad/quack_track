@@ -12,6 +12,8 @@ import { isAllFeedTypesSelected } from '../feed/filters';
 import { useInfiniteFeed } from '../feed/queryHooks';
 import { useUserSearch } from '../users/queryHooks';
 import type { UserSummary } from '../users/api';
+import { Seo } from '../seo/Seo';
+import { NOINDEX_ROBOTS } from '../seo/robots';
 
 interface Props {
   onNav: NavFn;
@@ -44,6 +46,13 @@ export function SocialPage({ onNav }: Props) {
 
   return (
     <main className="container page-shell" style={{ maxWidth: 860 }}>
+      <Seo
+        title="Community Feed | QuackTrack"
+        description="See what QuackTrack members are watching, rating, reviewing, and discussing."
+        canonicalPath="/social"
+        robots={NOINDEX_ROBOTS}
+        type="website"
+      />
       <div style={{ marginBottom: 22 }}>
         <h1 style={{ margin: 0, fontSize: 22, fontWeight: 600, letterSpacing: '-0.02em' }}>Social</h1>
       </div>

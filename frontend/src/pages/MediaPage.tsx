@@ -40,9 +40,11 @@ import { ShareCopyToast, type ShareCopyToastNotice } from '../moderation/ShareCo
 import { shareOrCopyUrl } from '../moderation/share';
 import { buildMediaHref, buildMediaHrefFromTmdb, buildSpecialsHref, buildTvEpisodeHref, parseIdSlug } from '../routing/seoUrls';
 import { JsonLd } from '../seo/JsonLdScript';
-import { buildBreadcrumbJsonLd, buildMediaJsonLd } from '../seo/jsonLd';
+import { buildBreadcrumbJsonLd, buildMediaJsonLd, buildReviewJsonLd } from '../seo/jsonLd';
+import { isPublicVisibility, reviewedMediaRobots } from '../seo/robots';
 import { Seo } from '../seo/Seo';
 import { mediaSeoTitle, plainTextSummary } from '../seo/utils';
+import { useReviews } from '../reviews/queryHooks';
 
 const STATUS_OPTIONS: Array<{ value: LibraryStatus; label: string }> = [
   { value: 'watching', label: 'Watching' },
@@ -127,6 +129,19 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
   const specialsDetailQuery = useSpecialsDetail(isSpecialsPage ? tmdbId : null);
   const detailQuery = isSpecialsPage ? specialsDetailQuery : mainDetailQuery;
   const detail = detailQuery.data;
+  const mediaReviewsQuery = useReviews(
+    mediaType && tmdbId
+      ? {
+          mediaType,
+          mediaVariant,
+          tmdbId,
+          targetType: 'media',
+          seasonNumber: null,
+          episodeNumber: null,
+        }
+      : null,
+    'top',
+  );
   const seasonOneNumber = isSpecialsPage ? null : detail?.seasons?.find((season) => season.seasonNumber === 1)?.seasonNumber ?? null;
   const libraryQuery = useLibraryItem(mediaType, tmdbId, mediaVariant);
   const libraryItem = libraryQuery.data;
@@ -506,11 +521,18 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
     `Track ${detail.title} on QuackTrack. View cast, ratings, community reviews, and watchlist details.`,
   );
   const seoImageUrl = posterUrl ?? backdropUrl;
-  const mediaJsonLd = buildMediaJsonLd(detail, { canonicalPath, imageUrl: seoImageUrl });
+  const publicMediaReviews = (mediaReviewsQuery.data?.content ?? []).filter(
+    (review) => isPublicVisibility(review.visibility) && review.body.trim().length > 0,
+  );
+  const mediaRobots = reviewedMediaRobots(publicMediaReviews.length);
+  const mediaJsonLd = buildMediaJsonLd(detail, {
+    canonicalPath,
+    imageUrl: seoImageUrl,
+    review: publicMediaReviews.length > 0 ? publicMediaReviews.slice(0, 6).map(buildReviewJsonLd) : undefined,
+  });
   const breadcrumbJsonLd = buildBreadcrumbJsonLd([
-    { name: 'Home', path: '/browse' },
-    { name: isTv ? 'TV Shows' : 'Movies', path: `/browse?format=${mediaType}` },
-    ...(detail.genres?.[0] ? [{ name: detail.genres[0], path: `/browse?genre=${encodeURIComponent(detail.genres[0])}` }] : []),
+    { name: 'Home', path: '/' },
+    { name: 'Browse', path: '/browse' },
     { name: detail.title, path: canonicalPath },
   ]);
 
@@ -521,6 +543,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
         description={seoDescription}
         canonicalPath={canonicalPath}
         imageUrl={seoImageUrl}
+        robots={mediaRobots}
       />
       <JsonLd items={[mediaJsonLd, breadcrumbJsonLd]} />
       <div

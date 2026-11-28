@@ -3,6 +3,8 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AccountRestrictionError } from '../auth/api';
 import { useLogin } from '../auth/queryHooks';
 import { PasswordInput } from '../components/PasswordInput';
+import { Seo } from '../seo/Seo';
+import { NOINDEX_NOFOLLOW_ROBOTS } from '../seo/robots';
 
 export function LoginPage() {
   const navigate = useNavigate();
@@ -32,6 +34,12 @@ export function LoginPage() {
 
   return (
     <div className="container page-shell-roomy" style={{ maxWidth: 440 }}>
+      <Seo
+        title="Log In | QuackTrack"
+        description="Log in to your QuackTrack account to track movies, TV shows, watchlists, and reviews."
+        robots={NOINDEX_NOFOLLOW_ROBOTS}
+        type="website"
+      />
       <h1 style={{ fontSize: 24, fontWeight: 600, margin: 0, marginBottom: 8, letterSpacing: '-0.02em' }}>
         Welcome back
       </h1>

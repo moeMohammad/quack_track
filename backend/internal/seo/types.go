@@ -36,10 +36,12 @@ type ProfileProvider interface {
 type ReviewProvider interface {
 	GetReview(context.Context, *string, string) (reviews.ReviewResponse, error)
 	ListReviews(ctx context.Context, viewerID *string, mediaType string, tmdbID int64, variant string, targetType string, seasonNumber *int, episodeNumber *int, sortField string, page int, size int) (reviews.PagedResponse[reviews.ReviewResponse], error)
+	ListUserReviews(ctx context.Context, viewerID *string, username string, page int, size int) (reviews.PagedResponse[reviews.ReviewResponse], error)
 }
 
 type CollectionProvider interface {
 	GetUserCollection(context.Context, string, string, *string) (collections.CollectionDetailResponse, error)
+	ListUserCollections(context.Context, string, *string) ([]collections.CollectionSummaryResponse, error)
 }
 
 type Store interface {
@@ -52,6 +54,14 @@ type Store interface {
 	CountSitemapReviews() (int64, error)
 	ListSitemapReviews(limit int, offset int) ([]SitemapReview, error)
 	ListRecentSitemapReviews(ctx context.Context, limit int) ([]SitemapReview, error)
+	CountSitemapCollections() (int64, error)
+	ListSitemapCollections(limit int, offset int) ([]SitemapCollection, error)
+}
+
+type SitemapCollection struct {
+	Username  string
+	Slug      string
+	UpdatedAt time.Time
 }
 
 type SitemapMedia struct {

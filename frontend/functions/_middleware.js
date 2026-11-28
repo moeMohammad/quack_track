@@ -1,14 +1,36 @@
 const DEFAULT_SEO_BACKEND_ORIGIN = 'https://api.quacktrack.tv';
-const SEO_ASSET_PATH_PATTERN = /^\/(?:robots\.txt|sitemap_(?:index|pages|movies_\d+|tv_\d+|users_\d+|reviews_\d+)\.xml)$/;
+const DEFAULT_OG_IMAGE_PATH = '/assets/og-default.png';
+const SEO_ASSET_PATH_PATTERN =
+  /^\/(?:robots\.txt|sitemap\.xml|sitemap_(?:index|pages|movies_\d+|tv_\d+|users_\d+|reviews_\d+|collections_\d+)\.xml)$/;
 const PUBLIC_SEO_PATH_PATTERN = /^\/(?:movie|tv|people|media|reviews|user|u)\/.+$/;
-const STATIC_SEO_PATH_PATTERN = /^\/(?:browse|about|contact|privacy|terms)?$/;
+const STATIC_SEO_PATH_PATTERN = /^\/(?:browse|about|contact|privacy|terms)?\/?$/;
+const NOINDEX_APP_PATH_PATTERN =
+  /^\/(?:login|signup|forgot-password|reset-password|notifications|settings(?:\/.*)?|admin(?:\/.*)?|profile(?:\/.*)?|search)$/;
+const KNOWN_SPA_ROUTE_PATTERNS = [
+  /^\/$/,
+  /^\/(?:browse|search|social|notifications|shows|movies|login|signup|forgot-password|reset-password|about|contact|privacy|terms)$/,
+  /^\/settings\/account$/,
+  /^\/admin(?:\/.*)?$/,
+  /^\/profile(?:\/[^/]+)?$/,
+  /^\/user\/[^/]+(?:\/(?:overview|shows|movies|collections|stats|social|reviews|followers|following))?$/,
+  /^\/user\/[^/]+\/collection\/[^/]+$/,
+  /^\/u\/[^/]+(?:\/[^/]+)?$/,
+  /^\/u\/[^/]+\/collections\/[^/]+$/,
+  /^\/posts\/[^/]+$/,
+  /^\/reviews\/[^/]+$/,
+  /^\/movie\/[^/]+$/,
+  /^\/tv\/[^/]+(?:\/specials(?:\/episode\/[^/]+)?|\/season\/\d+\/episode\/[^/]+)?$/,
+  /^\/media\/(?:movie|tv)\/\d+(?:\/seasons\/\d+\/episodes\/\d+)?$/,
+  /^\/people\/[^/]+$/,
+];
 const PROXIED_REQUEST_HEADERS = ['accept', 'accept-language', 'if-modified-since', 'if-none-match', 'user-agent'];
 const SEO_RENDER_REQUEST_HEADERS = ['accept-language', 'user-agent'];
 const CRAWLER_USER_AGENT_PATTERN =
-  /\b(?:googlebot|google-inspectiontool|bingbot|duckduckbot|baiduspider|yandexbot|slurp|facebookexternalhit|twitterbot|linkedinbot|slackbot|discordbot|whatsapp|telegrambot|pinterestbot)\b/i;
+  /\b(?:googlebot|google-inspectiontool|googleother|bingbot|bingpreview|duckduckbot|applebot|baiduspider|yandexbot|slurp|oai-searchbot|chatgpt-user|perplexitybot|claudebot|claude-searchbot|facebookexternalhit|twitterbot|linkedinbot|slackbot|discordbot|whatsapp|telegrambot|pinterestbot|redditbot|bluesky|cardyb|mastodon|embedly|snapchat)\b/i;
 const URL_FIELD_NAMES = new Set(['@id', 'href', 'image', 'logo', 'url']);
 const MEDIA_PATH_PATTERN = /^\/(?:movie|tv)\/([^/]+)(?:\/|$)/;
 const MEDIA_ID_SLUG_PATTERN = /^\d+(?:-.*)?$/;
+const SNAPSHOT_CACHE_VERSION = 'v2';
 
 // These can't interfere with Cloudflare's challenges. The enforced policy must
 // not gain script-src or default-src until the report-only policy below is
@@ -66,6 +88,21 @@ async function routeRequest(context) {
     return proxySeoAsset(context, url);
   }
 
+  if (
+    (context.request.method === 'GET' || context.request.method === 'HEAD') &&
+    url.pathname.length > 1 &&
+    url.pathname.endsWith('/')
+  ) {
+    const cleanPath = url.pathname.replace(/\/+$/, '') || '/';
+    return new Response(null, {
+      status: 301,
+      headers: {
+        location: `${url.origin}${cleanPath}${url.search}`,
+        'cache-control': 'public, max-age=3600',
+      },
+    });
+  }
+
   const mediaPathMatch = MEDIA_PATH_PATTERN.exec(url.pathname);
   if (mediaPathMatch && !MEDIA_ID_SLUG_PATTERN.test(mediaPathMatch[1])) {
     return notFoundSpaFallback(context);
@@ -78,17 +115,44 @@ async function routeRequest(context) {
     return renderCrawlerSnapshot(context, url);
   }
 
-  return context.next();
+  const response = await context.next();
+  if (!response.headers.get('content-type')?.includes('text/html')) {
+    return response;
+  }
+
+  if (!isKnownSpaRoute(url.pathname)) {
+    return withNotFoundHtmlHeaders(response);
+  }
+
+  if (NOINDEX_APP_PATH_PATTERN.test(url.pathname)) {
+    const headers = new Headers(response.headers);
+    headers.set('x-robots-tag', 'noindex, nofollow');
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
+  }
+
+  return response;
 }
 
-async function notFoundSpaFallback(context) {
-  const response = await context.next();
+function isKnownSpaRoute(pathname) {
+  return KNOWN_SPA_ROUTE_PATTERNS.some((pattern) => pattern.test(pathname));
+}
+
+function withNotFoundHtmlHeaders(response) {
   const headers = new Headers(response.headers);
   headers.set('x-robots-tag', 'noindex');
   return new Response(response.body, {
     status: 404,
     headers,
   });
+}
+
+async function notFoundSpaFallback(context) {
+  const response = await context.next();
+  return withNotFoundHtmlHeaders(response);
 }
 
 async function proxySeoAsset(context, url) {
@@ -118,6 +182,18 @@ async function renderCrawlerSnapshot(context, url) {
         allow: 'GET, HEAD',
       },
     });
+  }
+
+  const cache = globalThis.caches?.default;
+  const cacheKey = cache ? buildSnapshotCacheKey(url) : null;
+  if (cache && cacheKey) {
+    const cached = await cache.match(cacheKey);
+    if (cached) {
+      if (context.request.method === 'HEAD') {
+        return new Response(null, { status: cached.status, headers: cached.headers });
+      }
+      return cached;
+    }
   }
 
   const upstream = await fetchSeoPayload(context, url);
@@ -154,12 +230,34 @@ async function renderCrawlerSnapshot(context, url) {
     headers.set('x-robots-tag', payload.robots);
   }
 
+  const html = renderSeoHtml(payload, url.origin);
+  if (cache && cacheKey) {
+    const cacheHeaders = new Headers(headers);
+    // Cloudflare Cache API refuses to store responses with Vary: User-Agent;
+    // the synthetic cacheKey already scopes entries strictly to crawler snapshots.
+    cacheHeaders.set('vary', 'Accept-Encoding');
+    const toStore = new Response(html, { status: 200, headers: cacheHeaders });
+    const putPromise = cache.put(cacheKey, toStore);
+    if (typeof context.waitUntil === 'function') {
+      context.waitUntil(putPromise);
+    } else {
+      await putPromise;
+    }
+  }
+
   return new Response(
-    context.request.method === 'HEAD' ? null : renderSeoHtml(payload, url.origin),
+    context.request.method === 'HEAD' ? null : html,
     {
       status: 200,
       headers,
     },
+  );
+}
+
+function buildSnapshotCacheKey(url) {
+  return new Request(
+    `https://seo-snapshot.quacktrack.internal/${SNAPSHOT_CACHE_VERSION}${url.pathname}${url.search}`,
+    { method: 'GET' },
   );
 }
 
@@ -188,7 +286,9 @@ function renderSeoHtml(payload, origin) {
   const title = payload.title || 'QuackTrack';
   const description = payload.description || 'Track movies and TV shows on QuackTrack.';
   const canonicalUrl = absoluteUrl(payload.canonicalPath || '/', origin);
-  const imageUrl = payload.imageUrl ? absoluteUrl(payload.imageUrl, origin) : null;
+  const rawImageUrl = payload.imageUrl || DEFAULT_OG_IMAGE_PATH;
+  const imageUrl = absoluteUrl(rawImageUrl, origin);
+  const isDefaultOgImage = rawImageUrl === DEFAULT_OG_IMAGE_PATH;
   const robots = payload.robots || 'index,follow';
   const structuredData = Array.isArray(payload.structuredData)
     ? payload.structuredData.map((item) => absolutizeStructuredData(item, origin))
@@ -196,13 +296,17 @@ function renderSeoHtml(payload, origin) {
   const snapshot = payload.snapshot || {};
   const snapshotTitle = snapshot.title || title;
   const snapshotSummary = snapshot.description || description;
+  const snapshotImageUrl = payload.imageUrl ? absoluteUrl(payload.imageUrl, origin) : null;
+  const imageAlt = snapshot.imageAlt || `${snapshotTitle} on QuackTrack`;
   const ogType = snapshot.type === 'website' ? 'website' : 'article';
+  const faviconUrl = absoluteUrl('/favicon.svg', origin);
 
   return `<!doctype html>
 <html lang="en">
   <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="icon" type="image/svg+xml" href="${escapeAttribute(faviconUrl)}">
     <title>${escapeHtml(title)}</title>
     <meta name="description" content="${escapeAttribute(description)}">
     <meta name="robots" content="${escapeAttribute(robots)}">
@@ -212,15 +316,22 @@ function renderSeoHtml(payload, origin) {
     <meta property="og:title" content="${escapeAttribute(title)}">
     <meta property="og:description" content="${escapeAttribute(description)}">
     <meta property="og:url" content="${escapeAttribute(canonicalUrl)}">
-    ${imageUrl ? `<meta property="og:image" content="${escapeAttribute(imageUrl)}">` : ''}
-    <meta name="twitter:card" content="${imageUrl ? 'summary_large_image' : 'summary'}">
+    <meta property="og:image" content="${escapeAttribute(imageUrl)}">
+    <meta property="og:image:alt" content="${escapeAttribute(imageAlt)}">
+    ${isDefaultOgImage ? '<meta property="og:image:width" content="1200">\n    <meta property="og:image:height" content="630">' : ''}
+    <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="${escapeAttribute(title)}">
     <meta name="twitter:description" content="${escapeAttribute(description)}">
-    ${imageUrl ? `<meta name="twitter:image" content="${escapeAttribute(imageUrl)}">` : ''}
+    <meta name="twitter:image" content="${escapeAttribute(imageUrl)}">
+    <meta name="twitter:image:alt" content="${escapeAttribute(imageAlt)}">
     ${structuredData.map((item) => `<script type="application/ld+json">${escapeJsonForHtml(item)}</script>`).join('\n    ')}
     <style>
       body { margin: 0; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #f4f4ee; background: #10120f; }
-      main { max-width: 760px; margin: 0 auto; padding: 40px 20px; }
+      header, footer { border-color: #2c2f28; padding: 16px 20px; max-width: 760px; margin: 0 auto; }
+      header { border-bottom: 1px solid #2c2f28; }
+      footer { border-top: 1px solid #2c2f28; color: #a5a69c; font-size: 0.85rem; }
+      header nav, footer nav { display: flex; flex-wrap: wrap; gap: 16px; }
+      main { max-width: 760px; margin: 0 auto; padding: 32px 20px; }
       img { max-width: 220px; width: 100%; height: auto; border-radius: 8px; }
       a { color: #f7df72; }
       .eyebrow { color: #f7df72; font-size: 0.78rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
@@ -231,17 +342,32 @@ function renderSeoHtml(payload, origin) {
     </style>
   </head>
   <body>
+    <header>
+      <nav aria-label="Primary">
+        <a href="${escapeAttribute(absoluteUrl('/', origin))}">QuackTrack</a>
+        <a href="${escapeAttribute(absoluteUrl('/browse', origin))}">Browse</a>
+        <a href="${escapeAttribute(absoluteUrl('/about', origin))}">About</a>
+        <a href="${escapeAttribute(absoluteUrl('/contact', origin))}">Contact</a>
+      </nav>
+    </header>
     <main>
       ${snapshot.label ? `<p class="eyebrow">${escapeHtml(snapshot.label)}</p>` : ''}
       <h1>${escapeHtml(snapshotTitle)}</h1>
-      ${imageUrl ? `<img src="${escapeAttribute(imageUrl)}" alt="${escapeAttribute(snapshot.imageAlt || `${snapshotTitle} poster`)}">` : ''}
+      ${snapshotImageUrl ? `<img src="${escapeAttribute(snapshotImageUrl)}" alt="${escapeAttribute(imageAlt)}">` : ''}
       <p class="summary">${escapeHtml(snapshotSummary)}</p>
       ${renderList(snapshot.facts)}
       ${renderSections(snapshot.sections, origin)}
       ${renderReviews(snapshot.reviews, snapshot.reviewsHeading, origin)}
       ${renderLinks(snapshot.links, origin)}
-      <p><a href="${escapeAttribute(canonicalUrl)}">Open this page on QuackTrack</a></p>
     </main>
+    <footer>
+      <nav aria-label="Footer">
+        <a href="${escapeAttribute(absoluteUrl('/about', origin))}">About</a>
+        <a href="${escapeAttribute(absoluteUrl('/contact', origin))}">Contact</a>
+        <a href="${escapeAttribute(absoluteUrl('/terms', origin))}">Terms</a>
+        <a href="${escapeAttribute(absoluteUrl('/privacy', origin))}">Privacy</a>
+      </nav>
+    </footer>
   </body>
 </html>`;
 }

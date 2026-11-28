@@ -1,7 +1,7 @@
 import { tmdbImageUrl } from '../catalog/utils';
-import { buildMediaHrefFromTmdb } from '../routing/seoUrls';
+import { buildMediaHrefFromTmdb, buildUserHref } from '../routing/seoUrls';
 import type { MediaDetail, MediaReview } from '../types';
-import { absoluteSeoUrl, plainTextSummary } from './utils';
+import { DEFAULT_OG_IMAGE_PATH, DEFAULT_SEO_DESCRIPTION, absoluteSeoUrl, plainTextSummary } from './utils';
 
 export type JsonLdValue = string | number | boolean | null | JsonLdObject | JsonLdValue[];
 export type JsonLdObject = {
@@ -29,7 +29,7 @@ type BreadcrumbItem = {
 type MediaJsonLdOptions = {
   canonicalPath: string;
   imageUrl?: string | null;
-  review?: JsonLdObject;
+  review?: JsonLdObject | JsonLdObject[];
 };
 
 export function buildMediaJsonLd(media: MediaDetail, options: MediaJsonLdOptions): JsonLdObject {
@@ -124,28 +124,48 @@ export function buildMediaJsonLd(media: MediaDetail, options: MediaJsonLdOptions
   return schema;
 }
 
+function reviewedItemSchemaType(review: MediaReview) {
+  if (review.media.mediaType !== 'tv') {
+    return 'Movie';
+  }
+  if (review.targetType === 'episode') {
+    return 'TVEpisode';
+  }
+  if (review.targetType === 'season' || review.media.mediaVariant === 'specials') {
+    return 'TVSeason';
+  }
+  return 'TVSeries';
+}
+
 export function buildReviewJsonLd(review: MediaReview): JsonLdObject {
+  const itemType = reviewedItemSchemaType(review);
+  const mediaUrl = absoluteSeoUrl(
+    buildMediaHrefFromTmdb(
+      review.media.mediaType,
+      review.media.tmdbId,
+      review.media.parentTitle ?? review.media.title,
+      review.media.mediaVariant,
+    ),
+  );
+  const imageUrl = tmdbImageUrl(review.media.posterPath, 'w500');
+
   return {
     '@context': 'https://schema.org',
     '@type': 'Review',
+    url: absoluteSeoUrl(`/reviews/${review.id}`),
     author: {
       '@type': 'Person',
       name: review.author.username,
+      url: absoluteSeoUrl(buildUserHref(review.author.username)),
     },
     datePublished: review.createdAt,
     dateModified: review.updatedAt,
     reviewBody: plainTextSummary(review.body, review.body),
     itemReviewed: {
-      '@type': review.media.mediaType === 'tv' ? 'TVSeries' : 'Movie',
+      '@type': itemType,
       name: review.media.title,
-      url: absoluteSeoUrl(
-        buildMediaHrefFromTmdb(
-          review.media.mediaType,
-          review.media.tmdbId,
-          review.media.parentTitle ?? review.media.title,
-          review.media.mediaVariant,
-        ),
-      ),
+      url: mediaUrl,
+      ...(imageUrl ? { image: absoluteSeoUrl(imageUrl) } : {}),
     },
   };
 }
@@ -155,7 +175,7 @@ export function buildReviewedMediaJsonLd(review: MediaReview, reviewSchema = bui
 
   return {
     '@context': 'https://schema.org',
-    '@type': review.media.mediaType === 'tv' ? 'TVSeries' : 'Movie',
+    '@type': reviewedItemSchemaType(review),
     name: review.media.title,
     url: absoluteSeoUrl(
       buildMediaHrefFromTmdb(
@@ -167,6 +187,105 @@ export function buildReviewedMediaJsonLd(review: MediaReview, reviewSchema = bui
     ),
     ...(imageUrl ? { image: absoluteSeoUrl(imageUrl) } : {}),
     review: reviewSchema,
+  };
+}
+
+export function buildWebsiteJsonLd(): JsonLdObject {
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'WebSite',
+    name: 'QuackTrack',
+    description: DEFAULT_SEO_DESCRIPTION,
+    url: absoluteSeoUrl('/'),
+  };
+}
+
+export function buildOrganizationJsonLd(): JsonLdObject {
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'Organization',
+    name: 'QuackTrack',
+    url: absoluteSeoUrl('/'),
+    logo: absoluteSeoUrl(DEFAULT_OG_IMAGE_PATH),
+    sameAs: ['https://discord.gg/gtMWWYYV'],
+  };
+}
+
+export function buildEpisodeJsonLd(options: {
+  episodeTitle: string;
+  overview?: string | null;
+  seasonNumber: number;
+  episodeNumber: number;
+  showTitle: string;
+  showPath: string;
+  canonicalPath: string;
+  imageUrl?: string | null;
+}): JsonLdObject {
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'TVEpisode',
+    name: options.episodeTitle,
+    description: plainTextSummary(
+      options.overview,
+      `Track ${options.showTitle} season ${options.seasonNumber} episode ${options.episodeNumber} on QuackTrack.`,
+    ),
+    episodeNumber: options.episodeNumber,
+    url: absoluteSeoUrl(options.canonicalPath),
+    partOfSeason: {
+      '@type': 'TVSeason',
+      seasonNumber: options.seasonNumber,
+    },
+    partOfSeries: {
+      '@type': 'TVSeries',
+      name: options.showTitle,
+      url: absoluteSeoUrl(options.showPath),
+    },
+    ...(options.imageUrl ? { image: absoluteSeoUrl(options.imageUrl) } : {}),
+  };
+}
+
+export function buildProfileJsonLd(options: {
+  username: string;
+  title: string;
+  canonicalPath: string;
+  profilePath: string;
+  avatarUrl?: string | null;
+}): JsonLdObject {
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'ProfilePage',
+    name: options.title,
+    url: absoluteSeoUrl(options.canonicalPath),
+    mainEntity: {
+      '@type': 'Person',
+      name: options.username,
+      url: absoluteSeoUrl(options.profilePath),
+      ...(options.avatarUrl ? { image: absoluteSeoUrl(options.avatarUrl) } : {}),
+    },
+  };
+}
+
+export function buildCollectionJsonLd(options: {
+  name: string;
+  description: string;
+  ownerUsername: string;
+  itemCount: number;
+  canonicalPath: string;
+  imageUrl?: string | null;
+}): JsonLdObject {
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'CollectionPage',
+    name: options.name,
+    description: options.description,
+    url: absoluteSeoUrl(options.canonicalPath),
+    author: {
+      '@type': 'Person',
+      name: options.ownerUsername,
+      url: absoluteSeoUrl(buildUserHref(options.ownerUsername)),
+    },
+    numberOfItems: options.itemCount,
+    ...(options.imageUrl ? { image: absoluteSeoUrl(options.imageUrl) } : {}),
   };
 }
 

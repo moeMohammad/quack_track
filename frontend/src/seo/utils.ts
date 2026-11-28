@@ -1,6 +1,8 @@
 const SITE_NAME = 'QuackTrack';
+export const DEFAULT_OG_IMAGE_PATH = '/assets/og-default.png';
 export const DEFAULT_SEO_DESCRIPTION =
   'Track movies and TV shows on QuackTrack, discover what to watch next, follow community reviews, and keep your watchlist in one place.';
+const META_DESCRIPTION_MAX_RUNES = 160;
 
 export function mediaSeoTitle(title: string, year: number | null | undefined) {
   const titleWithYear = year ? `${title} (${year})` : title;
@@ -23,7 +25,16 @@ export function plainTextSummary(value: string | null | undefined, fallback = DE
     .replace(/\s+/g, ' ')
     .trim();
   const selected = summary || fallback;
-  return selected.length <= 180 ? selected : `${selected.slice(0, 177).trimEnd()}...`;
+  const runes = Array.from(selected);
+  if (runes.length <= META_DESCRIPTION_MAX_RUNES) {
+    return selected;
+  }
+  let cut = runes.slice(0, META_DESCRIPTION_MAX_RUNES - 1).join('');
+  const lastSpace = cut.lastIndexOf(' ');
+  if (lastSpace > cut.length / 2) {
+    cut = cut.slice(0, lastSpace);
+  }
+  return `${cut.trimEnd()}…`;
 }
 
 export function absoluteSeoUrl(value: string) {

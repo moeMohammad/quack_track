@@ -2,6 +2,8 @@ import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useRegister } from '../auth/queryHooks';
 import { PasswordInput } from '../components/PasswordInput';
+import { Seo } from '../seo/Seo';
+import { NOINDEX_NOFOLLOW_ROBOTS } from '../seo/robots';
 
 function validate(input: { email: string; username: string; password: string; ageConfirmed: boolean; acceptedTerms: boolean }): string | null {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email)) return 'Enter a valid email.';
@@ -47,6 +49,12 @@ export function SignupPage() {
 
   return (
     <div className="container page-shell-roomy" style={{ maxWidth: 440 }}>
+      <Seo
+        title="Sign Up | QuackTrack"
+        description="Create a free QuackTrack account to track movies and TV shows, write reviews, and build collections."
+        robots={NOINDEX_NOFOLLOW_ROBOTS}
+        type="website"
+      />
       <h1 style={{ fontSize: 24, fontWeight: 600, margin: 0, marginBottom: 8, letterSpacing: '-0.02em' }}>
         Create your account
       </h1>

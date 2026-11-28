@@ -7,9 +7,13 @@ import { isEndOfSeasonEpisode } from '../catalog/episodeTypes';
 import { isEpisodeUnaired } from '../library/airDates';
 import { useEpisodeProgress, useSetEpisodeWatched } from '../library/queryHooks';
 import { ReviewSection } from '../reviews/ReviewSection';
+import { useReviews } from '../reviews/queryHooks';
 import type { MediaType, MediaVariant } from '../types';
 import { posterHatch } from '../utils';
 import { buildMediaHrefFromTmdb, buildSpecialsHref, buildTvEpisodeHref, parseIdSlug } from '../routing/seoUrls';
+import { JsonLd } from '../seo/JsonLdScript';
+import { buildBreadcrumbJsonLd, buildEpisodeJsonLd } from '../seo/jsonLd';
+import { isPublicVisibility, reviewedMediaRobots } from '../seo/robots';
 import { Seo } from '../seo/Seo';
 
 interface EpisodePageProps {
@@ -34,6 +38,19 @@ export function EpisodePage({ mediaTypeOverride, mediaVariantOverride = 'main' }
 
   const mediaQuery = useMediaDetail(mediaType, tmdbId);
   const episodeQuery = useEpisodeDetail(mediaType, tmdbId, selectedSeasonNumber, episodeNumber);
+  const episodeReviewsQuery = useReviews(
+    mediaType === 'tv' && tmdbId && selectedSeasonNumber !== null && episodeNumber
+      ? {
+          mediaType: 'tv',
+          mediaVariant,
+          tmdbId,
+          targetType: 'episode',
+          seasonNumber: selectedSeasonNumber,
+          episodeNumber,
+        }
+      : null,
+    'top',
+  );
   const me = useMe();
   const progressQuery = useEpisodeProgress(mediaType, tmdbId, selectedSeasonNumber, mediaVariant);
   const setEpisodeWatched = useSetEpisodeWatched(mediaType as MediaType, tmdbId as number, selectedSeasonNumber ?? 0, mediaVariant);
@@ -74,6 +91,13 @@ export function EpisodePage({ mediaTypeOverride, mediaVariantOverride = 'main' }
   const progressDisabled = !loggedIn || unaired || progressQuery.isLoading || setEpisodeWatched.isPending;
   const canonicalPath = buildTvEpisodeHref(tmdbId, detail.title, selectedSeasonNumber, episodeNumber, episode.title);
   const seoImageUrl = stillUrl || tmdbImageUrl(detail.posterPath, 'w500');
+  const showPath = mediaVariant === 'specials'
+    ? buildSpecialsHref(tmdbId, detail.title)
+    : buildMediaHrefFromTmdb('tv', tmdbId, detail.title);
+  const publicEpisodeReviews = (episodeReviewsQuery.data?.content ?? []).filter(
+    (review) => isPublicVisibility(review.visibility) && review.body.trim().length > 0,
+  );
+  const episodeRobots = reviewedMediaRobots(publicEpisodeReviews.length);
 
   return (
     <main className="container page-shell" style={{ maxWidth: 980 }}>
@@ -82,7 +106,27 @@ export function EpisodePage({ mediaTypeOverride, mediaVariantOverride = 'main' }
         description={episode.overview}
         canonicalPath={canonicalPath}
         imageUrl={seoImageUrl}
+        robots={episodeRobots}
         type="article"
+      />
+      <JsonLd
+        items={[
+          buildEpisodeJsonLd({
+            episodeTitle: episode.title,
+            overview: episode.overview,
+            seasonNumber: selectedSeasonNumber,
+            episodeNumber,
+            showTitle: detail.title,
+            showPath,
+            canonicalPath,
+            imageUrl: seoImageUrl,
+          }),
+          buildBreadcrumbJsonLd([
+            { name: 'Home', path: '/' },
+            { name: mediaVariant === 'specials' ? `${detail.title}: Specials` : detail.title, path: showPath },
+            { name: episode.title, path: canonicalPath },
+          ]),
+        ]}
       />
       <div style={{ marginBottom: 18, fontSize: 12, color: 'var(--text-mute)' }}>
         <Link

@@ -6,7 +6,7 @@ import { ReviewCard } from '../reviews/ReviewSection';
 import { useReview } from '../reviews/queryHooks';
 import { JsonLd } from '../seo/JsonLdScript';
 import { buildBreadcrumbJsonLd, buildReviewedMediaJsonLd, buildReviewJsonLd } from '../seo/jsonLd';
-import { visibilityRobots } from '../seo/robots';
+import { reviewRobots } from '../seo/robots';
 import { Seo } from '../seo/Seo';
 import { plainTextSummary, reviewSeoTitle } from '../seo/utils';
 
@@ -36,13 +36,13 @@ export function ReviewPage() {
             )}
             canonicalPath={`/reviews/${reviewData.id}`}
             imageUrl={tmdbImageUrl(reviewData.media.posterPath, 'w500')}
-            robots={visibilityRobots(reviewData.visibility)}
+            robots={reviewRobots(reviewData.visibility, reviewData.body)}
           />
           <JsonLd
             items={[
               buildReviewedMediaJsonLd(reviewData, reviewSchema),
               buildBreadcrumbJsonLd([
-                { name: 'Home', path: '/browse' },
+                { name: 'Home', path: '/' },
                 { name: reviewData.media.title, path: reviewMediaPath },
                 { name: `${reviewData.author.username}'s Review`, path: `/reviews/${reviewData.id}` },
               ]),
@@ -62,7 +62,12 @@ export function ReviewPage() {
           </div>
         </>
       ) : review.data ? (
-        <ReviewCard review={review.data} showMedia linkCardToTarget={false} />
+        <>
+          <h1 style={{ margin: '0 0 16px', fontSize: 22, fontWeight: 700, letterSpacing: '-0.02em' }}>
+            {review.data.author.username}&apos;s Review of {review.data.media.title}
+          </h1>
+          <ReviewCard review={review.data} showMedia linkCardToTarget={false} />
+        </>
       ) : null}
     </main>
   );

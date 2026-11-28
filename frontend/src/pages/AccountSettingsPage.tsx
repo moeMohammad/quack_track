@@ -5,6 +5,8 @@ import { PasswordInput } from '../components/PasswordInput';
 import { CalendarSection } from '../settings/CalendarSection';
 import { ExportSection } from '../settings/ExportSection';
 import { ImportSection } from '../settings/ImportSection';
+import { Seo } from '../seo/Seo';
+import { NOINDEX_NOFOLLOW_ROBOTS } from '../seo/robots';
 
 export function AccountSettingsPage() {
   const navigate = useNavigate();
@@ -30,6 +32,12 @@ export function AccountSettingsPage() {
 
   return (
     <main className="container page-shell" style={pageStyle}>
+      <Seo
+        title="Account Settings | QuackTrack"
+        description="Manage your QuackTrack account settings, imports, exports, and calendar feed."
+        robots={NOINDEX_NOFOLLOW_ROBOTS}
+        type="website"
+      />
       <header style={{ marginBottom: 28 }}>
         <p style={eyebrowStyle}>Settings</p>
         <h1 style={titleStyle}>Account settings</h1>

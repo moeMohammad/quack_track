@@ -2,6 +2,8 @@ import { useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useResetPassword } from '../auth/queryHooks';
 import { PasswordInput } from '../components/PasswordInput';
+import { Seo } from '../seo/Seo';
+import { NOINDEX_NOFOLLOW_ROBOTS } from '../seo/robots';
 
 export function ResetPasswordPage() {
   const navigate = useNavigate();
@@ -43,6 +45,12 @@ export function ResetPasswordPage() {
 
   return (
     <div className="container page-shell-roomy" style={{ maxWidth: 440 }}>
+      <Seo
+        title="Reset Password | QuackTrack"
+        description="Set a new password for your QuackTrack account."
+        robots={NOINDEX_NOFOLLOW_ROBOTS}
+        type="website"
+      />
       <h1 style={{ fontSize: 24, fontWeight: 600, margin: 0, marginBottom: 8, letterSpacing: '-0.02em' }}>
         Choose a new password
       </h1>

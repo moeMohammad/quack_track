@@ -6,8 +6,10 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { CollectionPage } from '../collections/CollectionPage';
 import { BrowsePage } from '../pages/BrowsePage';
+import { LoginPage } from '../pages/LoginPage';
 import { MediaPage } from '../pages/MediaPage';
 import { NotFoundPage } from '../pages/NotFoundPage';
+import { PersonPage } from '../pages/PersonPage';
 import { ProfilePage } from '../pages/ProfilePage';
 import { ReviewPage } from '../pages/ReviewPage';
 
@@ -39,7 +41,12 @@ describe('route metadata', () => {
     expect(meta('description')).toBe(HOMEPAGE_DESCRIPTION);
     expect(meta('robots')).toBe('index,follow');
     expect(property('og:title')).toBe(HOMEPAGE_TITLE);
-    expect(meta('twitter:card')).toBe('summary');
+    expect(property('og:image')).toMatch(/\/assets\/og-default\.png$/);
+    expect(property('og:image:width')).toBe('1200');
+    expect(meta('twitter:card')).toBe('summary_large_image');
+    const schemas = jsonLdScripts();
+    expect(schemas.some((schema) => schema['@type'] === 'WebSite')).toBe(true);
+    expect(schemas.some((schema) => schema['@type'] === 'Organization')).toBe(true);
   });
 
   test('browse page at /browse has its own title so it does not duplicate the homepage', async () => {
@@ -71,6 +78,7 @@ describe('route metadata', () => {
     expect(await screen.findByRole('heading', { name: 'The Quiet Hour' })).toBeInTheDocument();
     expect(document.title).toBe('The Quiet Hour (2024) - Cast, Reviews & Watchlist | QuackTrack');
     expect(meta('description')).toBe('A precise mystery.');
+    expect(meta('robots')).toBe('noindex,follow');
     expect(property('og:image')).toBe('https://image.tmdb.org/t/p/w500/quiet.jpg');
     expect(meta('twitter:image')).toBe('https://image.tmdb.org/t/p/w500/quiet.jpg');
     const schemas = jsonLdScripts();
@@ -104,7 +112,7 @@ describe('route metadata', () => {
 
     expect(await screen.findByRole('heading', { name: 'Duck Fan' })).toBeInTheDocument();
     expect(meta('robots')).toBe('noindex,follow');
-    expect(canonical()).toMatch(/\/user\/Duck%20Fan$/);
+    expect(canonical()).toMatch(/\/user\/Duck%20Fan\/reviews$/);
   });
 
   test('restricted collection page sets noindex robots metadata', async () => {
@@ -123,11 +131,28 @@ describe('route metadata', () => {
     renderAt('/reviews/review-1', <Route path="/reviews/:reviewId" element={<ReviewPage />} />);
 
     expect(await screen.findByText('Shared review body')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: "Duck Fan's Review of The Quiet Hour" })).toBeInTheDocument();
     expect(document.title).toBe("Duck Fan's Review of The Quiet Hour | QuackTrack");
     expect(meta('description')).toBe('Shared review body');
+    expect(meta('robots')).toBe('noindex,follow');
     expect(property('og:image')).toBe('https://image.tmdb.org/t/p/w500/quiet.jpg');
     const schemas = jsonLdScripts();
     expect(schemas.some((schema) => schema['@type'] === 'Movie' && schema.review?.['@type'] === 'Review')).toBe(true);
+  });
+
+  test('person page emits noindex,follow robots metadata', async () => {
+    mockApi();
+    renderAt('/people/501-donald-duck', <Route path="/people/:personId" element={<PersonPage />} />);
+    expect(await screen.findByRole('heading', { name: 'Donald Duck' })).toBeInTheDocument();
+    expect(meta('robots')).toBe('noindex,follow');
+  });
+
+  test('login page emits noindex,nofollow robots metadata', async () => {
+    mockApi();
+    renderAt('/login', <Route path="/login" element={<LoginPage />} />);
+    expect(await screen.findByRole('heading', { name: 'Welcome back' })).toBeInTheDocument();
+    expect(document.title).toBe('Log In | QuackTrack');
+    expect(meta('robots')).toBe('noindex,nofollow');
   });
 
   test('restricted review page sets noindex robots metadata', async () => {
@@ -383,6 +408,16 @@ function mockApi() {
         viewerVote: null,
         ownedByViewer: false,
         visibility: 'private',
+      });
+    }
+    if (url.pathname === '/api/people/501') {
+      return json({
+        id: 501,
+        name: 'Donald Duck',
+        biography: 'An actor bio.',
+        knownForDepartment: 'Acting',
+        profilePath: null,
+        combinedCredits: [],
       });
     }
     if (url.pathname === '/api/auth/me') {

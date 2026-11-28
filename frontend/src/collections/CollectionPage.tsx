@@ -3,8 +3,10 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useCatalogSearch } from '../catalog/queryHooks';
 import { mediaImageAlt, tmdbImageDimensions, tmdbImageUrl } from '../catalog/utils';
 import { buildCollectionHref, buildMediaHrefFromTmdb, buildUserHref } from '../routing/seoUrls';
+import { JsonLd } from '../seo/JsonLdScript';
+import { buildBreadcrumbJsonLd, buildCollectionJsonLd } from '../seo/jsonLd';
 import { Seo } from '../seo/Seo';
-import { visibilityRobots } from '../seo/robots';
+import { collectionRobots } from '../seo/robots';
 import { plainTextSummary } from '../seo/utils';
 import { posterHatch } from '../utils';
 import type { MediaSearchResult, SearchResult } from '../types';
@@ -89,14 +91,34 @@ function CollectionDetailView({ username, collectionSlug }: { username: string; 
     setResultsOpen(false);
   };
 
+  const canonicalPath = buildCollectionHref(detail.owner.username, detail.slug);
+  const ownerPath = buildUserHref(detail.owner.username);
+
   return (
     <main className="container page-shell">
       <Seo
         title={`${detail.name} by ${detail.owner.username} | QuackTrack`}
         description={description}
-        canonicalPath={buildCollectionHref(detail.owner.username, detail.slug)}
+        canonicalPath={canonicalPath}
         imageUrl={imageUrl}
-        robots={visibilityRobots(detail.visibility)}
+        robots={collectionRobots(detail.visibility, detail.itemCount)}
+      />
+      <JsonLd
+        items={[
+          buildCollectionJsonLd({
+            name: detail.name,
+            description,
+            ownerUsername: detail.owner.username,
+            itemCount: detail.itemCount,
+            canonicalPath,
+            imageUrl,
+          }),
+          buildBreadcrumbJsonLd([
+            { name: 'Home', path: '/' },
+            { name: detail.owner.username, path: ownerPath },
+            { name: detail.name, path: canonicalPath },
+          ]),
+        ]}
       />
       <div className="collection-page-head">
         <div style={{ minWidth: 0 }}>
