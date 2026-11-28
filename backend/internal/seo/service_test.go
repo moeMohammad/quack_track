@@ -357,15 +357,17 @@ func TestPersonRenderRobotsNoindex(t *testing.T) {
 }
 
 type fakeStore struct {
-	movieCount   int64
-	tvCount      int64
-	userCount    int64
-	reviewCount  int64
-	media        []SitemapMedia
-	popularMedia []SitemapMedia
-	users        []SitemapUser
-	reviews      []SitemapReview
-	syncedMedia  []syncedMedia
+	movieCount      int64
+	tvCount         int64
+	userCount       int64
+	reviewCount     int64
+	collectionCount int64
+	media           []SitemapMedia
+	popularMedia    []SitemapMedia
+	users           []SitemapUser
+	reviews         []SitemapReview
+	collections     []SitemapCollection
+	syncedMedia     []syncedMedia
 	// popularLimits records the limit of each ListPopularMedia call.
 	popularLimits []int
 }
@@ -410,17 +412,23 @@ func (f *fakeProfiles) GetProfile(context.Context, string) (Profile, error) {
 
 type fakeCollections struct {
 	collection collections.CollectionDetailResponse
+	list       []collections.CollectionSummaryResponse
 }
 
 func (f *fakeCollections) GetUserCollection(context.Context, string, string, *string) (collections.CollectionDetailResponse, error) {
 	return f.collection, nil
 }
 
+func (f *fakeCollections) ListUserCollections(context.Context, string, *string) ([]collections.CollectionSummaryResponse, error) {
+	return f.list, nil
+}
+
 type fakeReviews struct {
-	review  reviews.ReviewResponse
-	list    []reviews.ReviewResponse
-	listErr error
-	queries []reviewQuery
+	review      reviews.ReviewResponse
+	list        []reviews.ReviewResponse
+	userReviews []reviews.ReviewResponse
+	listErr     error
+	queries     []reviewQuery
 }
 
 type reviewQuery struct {
@@ -440,6 +448,13 @@ func (f *fakeReviews) ListReviews(_ context.Context, _ *string, _ string, _ int6
 		return reviews.PagedResponse[reviews.ReviewResponse]{}, f.listErr
 	}
 	return reviews.PagedResponse[reviews.ReviewResponse]{Content: f.list}, nil
+}
+
+func (f *fakeReviews) ListUserReviews(context.Context, *string, string, int, int) (reviews.PagedResponse[reviews.ReviewResponse], error) {
+	if f.listErr != nil {
+		return reviews.PagedResponse[reviews.ReviewResponse]{}, f.listErr
+	}
+	return reviews.PagedResponse[reviews.ReviewResponse]{Content: f.userReviews}, nil
 }
 
 func (f *fakeStore) CountSitemapMedia(mediaType string) (int64, error) {
@@ -492,6 +507,18 @@ func (f *fakeStore) ListSitemapReviews(int, int) ([]SitemapReview, error) {
 
 func (f *fakeStore) ListRecentSitemapReviews(context.Context, int) ([]SitemapReview, error) {
 	return f.reviews, nil
+}
+
+func (f *fakeStore) CountSitemapCollections() (int64, error) {
+	return f.collectionCount, nil
+}
+
+func (f *fakeStore) ListSitemapCollections(limit int, offset int) ([]SitemapCollection, error) {
+	if offset >= len(f.collections) {
+		return []SitemapCollection{}, nil
+	}
+	end := min(offset+limit, len(f.collections))
+	return f.collections[offset:end], nil
 }
 
 func assertHTTPError(t *testing.T, err error, status int, message string) {
@@ -817,6 +844,147 @@ func TestExcerptKeepsRunesIntact(t *testing.T) {
 	got := excerpt("ééééé ééééé ééééé", 12)
 	if got != "ééééé ééééé…" {
 		t.Fatalf("excerpt = %q, want word-boundary cut with ellipsis", got)
+	}
+}
+
+func TestTrimSummaryStripsMarkdownAndPreservesUTF8(t *testing.T) {
+	raw := "**Bold** [link text](https://example.com) ![alt](https://img.example/a.png) > quote " + strings.Repeat("éééé ", 40)
+	got := trimSummary(raw)
+	if strings.Contains(got, "**") || strings.Contains(got, "https://") || strings.Contains(got, "![") {
+		t.Fatalf("trimSummary(%q) = %q, leaked markdown", raw, got)
+	}
+	if len([]rune(got)) > metaDescriptionMaxRunes {
+		t.Fatalf("len(runes) = %d, want <= %d", len([]rune(got)), metaDescriptionMaxRunes)
+	}
+	if !strings.HasSuffix(got, "…") {
+		t.Fatalf("trimSummary = %q, want ellipsis suffix", got)
+	}
+	if strings.ContainsRune(got, '\uFFFD') {
+		t.Fatalf("trimSummary produced invalid UTF-8: %q", got)
+	}
+}
+
+func TestCollectionSitemapAndOutOfRangePage404(t *testing.T) {
+	updated := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
+	store := &fakeStore{
+		collectionCount: 1,
+		collections:     []SitemapCollection{{Username: "Duck Fan", Slug: "noir-classics", UpdatedAt: updated}},
+	}
+	service := NewService(Config{SiteURL: "https://quacktrack.test", SitemapPageSize: 10}, store)
+
+	index, err := service.SitemapIndex(context.Background())
+	if err != nil {
+		t.Fatalf("SitemapIndex error: %v", err)
+	}
+	if !strings.Contains(index, "https://quacktrack.test/sitemap_collections_1.xml") {
+		t.Fatalf("index = %s, want collection sitemap", index)
+	}
+
+	colXML, err := service.CollectionSitemap(context.Background(), 1)
+	if err != nil {
+		t.Fatalf("CollectionSitemap error: %v", err)
+	}
+	if !strings.Contains(colXML, "https://quacktrack.test/user/Duck%20Fan/collection/noir-classics") {
+		t.Fatalf("colXML = %s, want collection URL", colXML)
+	}
+
+	_, err = service.CollectionSitemap(context.Background(), 2)
+	assertHTTPError(t, err, http.StatusNotFound, "Sitemap page not found")
+}
+
+func TestTrailingSlashAndSocialTabAndLegacyTabRedirects(t *testing.T) {
+	service := NewService(Config{}, &fakeStore{}, Dependencies{
+		Profiles: &fakeProfiles{profile: Profile{
+			Username:   "duckfan",
+			Visibility: "public",
+			Stats:      ProfileStats{TotalMovies: 5, TotalShows: 2, ReviewsWritten: 2},
+		}},
+		Collections: &fakeCollections{list: []collections.CollectionSummaryResponse{
+			{Name: "Top Picks", Slug: "top-picks", Visibility: "public", ItemCount: 4},
+			{Name: "Too Small", Slug: "too-small", Visibility: "public", ItemCount: 2},
+			{Name: "Private", Slug: "private", Visibility: "private", ItemCount: 5},
+		}},
+		Reviews: &fakeReviews{userReviews: []reviews.ReviewResponse{
+			{
+				ID:         "55555555-5555-5555-5555-555555555555",
+				Author:     reviews.ActorSummary{Username: "duckfan"},
+				Media:      reviews.MediaSummary{MediaType: "movie", TMDBID: 11, Title: "Duck Movie", MediaVariant: "main"},
+				Body:       strings.Repeat("Thoughtful analysis of pacing and score. ", 4),
+				Visibility: "public",
+				CreatedAt:  "2026-09-01T10:00:00Z",
+			},
+		}},
+	})
+
+	browseSlash, err := service.RenderForPath(context.Background(), "/browse/")
+	if err != nil {
+		t.Fatalf("RenderForPath(/browse/) error: %v", err)
+	}
+	if browseSlash.RedirectPath == nil || *browseSlash.RedirectPath != "/browse" {
+		t.Fatalf("browseSlash.RedirectPath = %v, want /browse", browseSlash.RedirectPath)
+	}
+
+	socialTab, err := service.RenderForPath(context.Background(), "/user/duckfan/social")
+	if err != nil {
+		t.Fatalf("RenderForPath(/user/duckfan/social) error: %v", err)
+	}
+	if socialTab.CanonicalPath != "/user/duckfan" || socialTab.RedirectPath != nil {
+		t.Fatalf("socialTab = %#v, want canonical /user/duckfan without redirect", socialTab)
+	}
+	if socialTab.StructuredData[0]["@type"] != "ProfilePage" {
+		t.Fatalf("schema type = %v, want ProfilePage", socialTab.StructuredData[0]["@type"])
+	}
+	links := allSnapshotLinks(socialTab.Snapshot)
+	if !slices.Contains(links, SnapshotLink{Label: "Top Picks", Href: "/user/duckfan/collection/top-picks"}) {
+		t.Fatalf("profile links = %#v, want public collection with >= 3 items", links)
+	}
+	for _, link := range links {
+		if strings.Contains(link.Href, "too-small") || strings.Contains(link.Href, "private") {
+			t.Fatalf("profile linked non-indexable collection %q", link.Href)
+		}
+	}
+
+	legacyTab, err := service.RenderForPath(context.Background(), "/u/duckfan/movies")
+	if err != nil {
+		t.Fatalf("RenderForPath(/u/duckfan/movies) error: %v", err)
+	}
+	if legacyTab.RedirectPath == nil || *legacyTab.RedirectPath != "/user/duckfan" {
+		t.Fatalf("legacyTab.RedirectPath = %v, want redirect to /user/duckfan", legacyTab.RedirectPath)
+	}
+
+	profileReviews, err := service.RenderForPath(context.Background(), "/user/duckfan/reviews")
+	if err != nil {
+		t.Fatalf("RenderForPath(/user/duckfan/reviews) error: %v", err)
+	}
+	if len(profileReviews.Snapshot.Reviews) != 1 || profileReviews.Snapshot.Reviews[0].Subject != "Duck Movie" {
+		t.Fatalf("profileReviews.Snapshot.Reviews = %#v, want populated user review", profileReviews.Snapshot.Reviews)
+	}
+}
+
+func TestReviewRenderSchemaUsesEpisodeTypeAndMetadata(t *testing.T) {
+	poster := "/poster.png"
+	service := NewService(Config{}, &fakeStore{}, Dependencies{Reviews: &fakeReviews{review: reviews.ReviewResponse{
+		ID:         "123e4567-e89b-12d3-a456-426614174000",
+		Body:       strings.Repeat("A **great** episode with sharp writing. ", 4),
+		TargetType: "episode",
+		Author:     reviews.ActorSummary{Username: "Duck Fan"},
+		Media:      reviews.MediaSummary{MediaType: "tv", TMDBID: 22, Title: "Pond Show", PosterPath: &poster, MediaVariant: "main"},
+		CreatedAt:  "2026-09-01T10:00:00Z",
+		UpdatedAt:  "2026-09-02T10:00:00Z",
+		Visibility: "public",
+	}}})
+
+	resp, err := service.RenderForPath(context.Background(), "/reviews/123e4567-e89b-12d3-a456-426614174000")
+	if err != nil {
+		t.Fatalf("RenderForPath error: %v", err)
+	}
+	schema := resp.StructuredData[0]
+	itemReviewed := schema["itemReviewed"].(map[string]any)
+	if itemReviewed["@type"] != "TVEpisode" || itemReviewed["url"] != "/tv/22-pond-show" {
+		t.Fatalf("itemReviewed = %#v, want TVEpisode with url", itemReviewed)
+	}
+	if schema["dateModified"] != "2026-09-02T10:00:00Z" {
+		t.Fatalf("dateModified = %v, want updatedAt", schema["dateModified"])
 	}
 }
 

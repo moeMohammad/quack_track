@@ -5,6 +5,7 @@ import { usePersonDetail } from '../catalog/queryHooks';
 import { getPersonHref, personProfileImageAlt, tmdbImageDimensions, tmdbImageUrl } from '../catalog/utils';
 import { posterHatch } from '../utils';
 import { Seo } from '../seo/Seo';
+import { NOINDEX_ROBOTS } from '../seo/robots';
 import { parseIdSlug } from '../routing/seoUrls';
 
 export function PersonPage() {
@@ -55,6 +56,7 @@ export function PersonPage() {
         description={person.biography}
         canonicalPath={canonicalPath}
         imageUrl={profileUrl}
+        robots={NOINDEX_ROBOTS}
         type="article"
       />
       <section className="card" style={{ padding: 24, marginBottom: 28 }}>

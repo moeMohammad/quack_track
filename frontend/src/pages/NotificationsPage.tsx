@@ -11,6 +11,8 @@ import {
 } from '../notifications/emailVerification';
 import { VerificationEmailDialog } from '../notifications/VerificationEmailDialog';
 import { notificationHref, notificationLabel, timeAgo } from '../notifications/utils';
+import { Seo } from '../seo/Seo';
+import { NOINDEX_NOFOLLOW_ROBOTS } from '../seo/robots';
 
 export function NotificationsPage() {
   const navigate = useNavigate();
@@ -39,6 +41,12 @@ export function NotificationsPage() {
 
   return (
     <div className="container page-shell" style={{ maxWidth: 820 }}>
+      <Seo
+        title="Notifications | QuackTrack"
+        description="View your QuackTrack activity notifications."
+        robots={NOINDEX_NOFOLLOW_ROBOTS}
+        type="website"
+      />
       <div className="section-head" style={{ alignItems: 'center' }}>
         <h1 style={{ margin: 0, fontSize: 22, fontWeight: 600, letterSpacing: '-0.02em' }}>Notifications</h1>
         <button

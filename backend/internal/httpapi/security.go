@@ -46,7 +46,7 @@ func isPublicCatalogRequest(r *http.Request) bool {
 		return false
 	}
 	path := r.URL.Path
-	if strings.HasPrefix(path, "/api/search/") || strings.HasPrefix(path, "/api/people/") {
+	if strings.HasPrefix(path, "/api/search/") || strings.HasPrefix(path, "/api/people/") || path == "/api/seo/render" {
 		return true
 	}
 	return strings.HasPrefix(path, "/api/media/") && !strings.Contains(path, "/reviews")

@@ -6,6 +6,8 @@ import { AdminOverviewPage } from './AdminOverviewPage';
 import { AdminOwnerSettingsPage } from './AdminOwnerSettingsPage';
 import { AdminReportsPage } from './AdminReportsPage';
 import { AdminUsersPage } from './AdminUsersPage';
+import { Seo } from '../seo/Seo';
+import { NOINDEX_NOFOLLOW_ROBOTS } from '../seo/robots';
 
 const sections = [
   { to: '/admin', label: 'Overview', end: true },
@@ -22,6 +24,12 @@ export function AdminShell() {
 
   return (
     <div className="admin-shell">
+      <Seo
+        title="Admin | QuackTrack"
+        description="QuackTrack moderation and administration dashboard."
+        robots={NOINDEX_NOFOLLOW_ROBOTS}
+        type="website"
+      />
       <aside className="admin-rail" aria-label="Admin sections">
         <div className="admin-rail-title">Admin</div>
         <nav>

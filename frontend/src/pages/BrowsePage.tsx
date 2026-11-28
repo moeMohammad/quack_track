@@ -5,8 +5,11 @@ import { useCatalogSearch, useDiscoveredCatalog, useTrendingCatalog } from '../c
 import type { MediaSearchResult, MediaSummary, SearchResult } from '../types';
 import { useBrowseRecommendations } from '../recommendations/queryHooks';
 import { recordRecommendationEvent } from '../recommendations/api';
+import { JsonLd } from '../seo/JsonLdScript';
+import { buildBreadcrumbJsonLd, buildOrganizationJsonLd, buildWebsiteJsonLd } from '../seo/jsonLd';
 import { Seo } from '../seo/Seo';
-import { useLocation } from 'react-router-dom';
+import { absoluteSeoUrl } from '../seo/utils';
+import { useLocation, useSearchParams } from 'react-router-dom';
 
 type RecommendationSectionKey = 'personal' | 'followed_watched';
 type BrowseMediaItem = MediaSummary & {
@@ -20,6 +23,7 @@ const EMPTY_MEDIA_ITEMS: MediaSummary[] = [];
 
 export function BrowsePage() {
   const location = useLocation();
+  const [searchParams] = useSearchParams();
   const canonicalPath = location.pathname === '/' ? '/' : '/browse';
   const queryClient = useQueryClient();
   const recommendationsQuery = useBrowseRecommendations();
@@ -27,10 +31,14 @@ export function BrowsePage() {
   const topRatedQuery = useDiscoveredCatalog('movie', 'vote_average.desc');
   const recentlyAddedQuery = useDiscoveredCatalog('movie', 'primary_release_date.desc');
   const seasonalQuery = useDiscoveredCatalog('tv', 'popularity.desc');
+  const initialFormat = searchParams.get('format');
+  const initialGenre = searchParams.get('genre');
   const [searchValue, setSearchValue] = useState('');
-  const [genreValue, setGenreValue] = useState('all');
+  const [genreValue, setGenreValue] = useState(initialGenre && initialGenre.trim() ? initialGenre.trim() : 'all');
   const [yearValue, setYearValue] = useState('all');
-  const [formatValue, setFormatValue] = useState<'all' | 'movie' | 'tv'>('all');
+  const [formatValue, setFormatValue] = useState<'all' | 'movie' | 'tv'>(
+    initialFormat === 'movie' || initialFormat === 'tv' ? initialFormat : 'all',
+  );
   const deferredSearchValue = useDeferredValue(searchValue);
   const deferredGenreValue = useDeferredValue(genreValue);
   const deferredYearValue = useDeferredValue(yearValue);
@@ -171,6 +179,28 @@ export function BrowsePage() {
     [logRecommendationEvent, queryClient],
   );
 
+  const browseDescription =
+    'Browse the movies and TV shows QuackTrack members are tracking, rating, and reviewing, and add them to your watchlist.';
+  const jsonLdItems = useMemo(
+    () =>
+      canonicalPath === '/'
+        ? [buildWebsiteJsonLd(), buildOrganizationJsonLd()]
+        : [
+            {
+              '@context': 'https://schema.org',
+              '@type': 'CollectionPage',
+              name: 'Browse Movies & TV Shows',
+              description: browseDescription,
+              url: absoluteSeoUrl('/browse'),
+            },
+            buildBreadcrumbJsonLd([
+              { name: 'Home', path: '/' },
+              { name: 'Browse', path: '/browse' },
+            ]),
+          ],
+    [canonicalPath],
+  );
+
   return (
     <main className="container page-shell" aria-busy={filtersPending}>
       <Seo
@@ -178,11 +208,12 @@ export function BrowsePage() {
         description={
           canonicalPath === '/'
             ? 'Track movies and TV shows on QuackTrack, discover what to watch next, follow community reviews, and keep your watchlist in one place.'
-            : 'Browse the movies and TV shows QuackTrack members are tracking, rating, and reviewing, and add them to your watchlist.'
+            : browseDescription
         }
         canonicalPath={canonicalPath}
         type="website"
       />
+      <JsonLd items={jsonLdItems} />
       <BrowseToolbar
         searchValue={searchValue}
         genreValue={genreValue}

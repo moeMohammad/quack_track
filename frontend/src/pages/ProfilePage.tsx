@@ -29,6 +29,8 @@ import {
 } from '../profile/api';
 import { ProfileMediaEditor } from '../profile/ProfileMediaEditor';
 import { CollectionsTab } from '../collections/CollectionsTab';
+import { JsonLd } from '../seo/JsonLdScript';
+import { buildBreadcrumbJsonLd, buildProfileJsonLd } from '../seo/jsonLd';
 import { Seo } from '../seo/Seo';
 import { profileRobots, reviewPageRobots } from '../seo/robots';
 import { plainTextSummary, profileSeoTitle } from '../seo/utils';
@@ -244,7 +246,7 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
   const reviewPageNumber = Number.isFinite(reviewPageParam) ? Math.max(1, reviewPageParam) : 1;
   const robots = profile ? reviewPageRobots(tab === 'reviews' ? reviewPageNumber : 1, profileRobots(profile)) : undefined;
   const profileBasePath = username && user ? buildUserHref(user.username) : '/profile';
-  const canonicalPath = profileBasePath;
+  const canonicalPath = username && user && tab === 'reviews' ? `${profileBasePath}/reviews` : profileBasePath;
   const profileTabContent = profileContentLoading ? (
     <ProfileTabLoadingSkeleton key={`loading:${tab}:${profileContentKey}`} tab={tab} />
   ) : tab === 'overview' ? (
@@ -297,13 +299,40 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
   return (
     <main>
       {user && (
-        <Seo
-          title={profileTitle}
-          description={profileDescription}
-          canonicalPath={canonicalPath}
-          imageUrl={user.avatarUrl}
-          robots={robots}
-        />
+        <>
+          <Seo
+            title={profileTitle}
+            description={profileDescription}
+            canonicalPath={canonicalPath}
+            imageUrl={user.avatarUrl}
+            robots={robots}
+          />
+          {username && (
+            <JsonLd
+              items={[
+                buildProfileJsonLd({
+                  username: user.username,
+                  title: profileTitle,
+                  canonicalPath,
+                  profilePath: profileBasePath,
+                  avatarUrl: user.avatarUrl,
+                }),
+                buildBreadcrumbJsonLd(
+                  tab === 'reviews'
+                    ? [
+                        { name: 'Home', path: '/' },
+                        { name: user.username, path: profileBasePath },
+                        { name: 'Reviews', path: canonicalPath },
+                      ]
+                    : [
+                        { name: 'Home', path: '/' },
+                        { name: user.username, path: profileBasePath },
+                      ],
+                ),
+              ]}
+            />
+          )}
+        </>
       )}
       <div
         style={{

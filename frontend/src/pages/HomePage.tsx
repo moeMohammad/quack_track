@@ -31,6 +31,8 @@ import {
 } from '../library/airDates';
 import { mediaImageAlt, tmdbImageDimensions, tmdbImageUrl } from '../catalog/utils';
 import { buildMediaHrefFromTmdb } from '../routing/seoUrls';
+import { JsonLd } from '../seo/JsonLdScript';
+import { buildOrganizationJsonLd, buildWebsiteJsonLd } from '../seo/jsonLd';
 import { Seo } from '../seo/Seo';
 import { posterHatch } from '../utils';
 
@@ -79,6 +81,7 @@ export function HomePage({ onNav }: Props) {
         canonicalPath="/"
         type="website"
       />
+      <JsonLd items={[buildWebsiteJsonLd(), buildOrganizationJsonLd()]} />
       <div className="home-layout">
         <div>
           <div

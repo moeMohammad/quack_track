@@ -1,6 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useRequestPasswordReset } from '../auth/queryHooks';
+import { Seo } from '../seo/Seo';
+import { NOINDEX_NOFOLLOW_ROBOTS } from '../seo/robots';
 
 function validateEmail(email: string): string | null {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return 'Enter a valid email.';
@@ -37,6 +39,12 @@ export function ForgotPasswordPage() {
 
   return (
     <div className="container page-shell-roomy" style={{ maxWidth: 440 }}>
+      <Seo
+        title="Forgot Password | QuackTrack"
+        description="Request a password reset email for your QuackTrack account."
+        robots={NOINDEX_NOFOLLOW_ROBOTS}
+        type="website"
+      />
       <h1 style={{ fontSize: 24, fontWeight: 600, margin: 0, marginBottom: 8, letterSpacing: '-0.02em' }}>
         Reset your password
       </h1>
