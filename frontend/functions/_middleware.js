@@ -30,7 +30,7 @@ const CRAWLER_USER_AGENT_PATTERN =
 const URL_FIELD_NAMES = new Set(['@id', 'href', 'image', 'logo', 'url']);
 const MEDIA_PATH_PATTERN = /^\/(?:movie|tv)\/([^/]+)(?:\/|$)/;
 const MEDIA_ID_SLUG_PATTERN = /^\d+(?:-.*)?$/;
-const SNAPSHOT_CACHE_VERSION = 'v2';
+const SNAPSHOT_CACHE_VERSION = 'v3';
 
 // These can't interfere with Cloudflare's challenges. The enforced policy must
 // not gain script-src or default-src until the report-only policy below is
@@ -299,14 +299,24 @@ function renderSeoHtml(payload, origin) {
   const snapshotImageUrl = payload.imageUrl ? absoluteUrl(payload.imageUrl, origin) : null;
   const imageAlt = snapshot.imageAlt || `${snapshotTitle} on QuackTrack`;
   const ogType = snapshot.type === 'website' ? 'website' : 'article';
-  const faviconUrl = absoluteUrl('/favicon.svg', origin);
+  const faviconIcoUrl = absoluteUrl('/assets/favicon.ico', origin);
+  const favicon48Url = absoluteUrl('/assets/favicon-48x48.png', origin);
+  const favicon96Url = absoluteUrl('/assets/favicon-96x96.png', origin);
+  const favicon192Url = absoluteUrl('/assets/pwa/icon-192.png', origin);
+  const faviconSvgUrl = absoluteUrl('/assets/favicon.svg', origin);
+  const appleTouchIconUrl = absoluteUrl('/assets/pwa/apple-touch-icon.png', origin);
 
   return `<!doctype html>
 <html lang="en">
   <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <link rel="icon" type="image/svg+xml" href="${escapeAttribute(faviconUrl)}">
+    <link rel="icon" href="${escapeAttribute(faviconIcoUrl)}" sizes="48x48">
+    <link rel="icon" type="image/png" sizes="48x48" href="${escapeAttribute(favicon48Url)}">
+    <link rel="icon" type="image/png" sizes="96x96" href="${escapeAttribute(favicon96Url)}">
+    <link rel="icon" type="image/png" sizes="192x192" href="${escapeAttribute(favicon192Url)}">
+    <link rel="icon" type="image/svg+xml" href="${escapeAttribute(faviconSvgUrl)}">
+    <link rel="apple-touch-icon" sizes="180x180" href="${escapeAttribute(appleTouchIconUrl)}">
     <title>${escapeHtml(title)}</title>
     <meta name="description" content="${escapeAttribute(description)}">
     <meta name="robots" content="${escapeAttribute(robots)}">

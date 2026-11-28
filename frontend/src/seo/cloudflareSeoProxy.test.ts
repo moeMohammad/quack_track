@@ -23,7 +23,7 @@ describe('Cloudflare Pages SEO proxy', () => {
     expect(routes).toEqual({
       version: 1,
       include: ['/*'],
-      exclude: ['/assets/*', '/favicon.svg', '/icons.svg'],
+      exclude: ['/assets/*', '/favicon.ico', '/favicon.svg', '/icons.svg'],
     });
   });
 
@@ -384,6 +384,13 @@ describe('Cloudflare Pages SEO proxy', () => {
     });
     const html = await response.text();
 
+    expect(html).toContain('<link rel="icon" href="https://quacktrack.tv/assets/favicon.ico" sizes="48x48">');
+    expect(html).toContain('<link rel="icon" type="image/png" sizes="48x48" href="https://quacktrack.tv/assets/favicon-48x48.png">');
+    expect(html).toContain('<link rel="icon" type="image/png" sizes="96x96" href="https://quacktrack.tv/assets/favicon-96x96.png">');
+    expect(html).toContain('<link rel="icon" type="image/png" sizes="192x192" href="https://quacktrack.tv/assets/pwa/icon-192.png">');
+    expect(html).toContain('<link rel="icon" type="image/svg+xml" href="https://quacktrack.tv/assets/favicon.svg">');
+    expect(html).toContain('<link rel="apple-touch-icon" sizes="180x180" href="https://quacktrack.tv/assets/pwa/apple-touch-icon.png">');
+    expect(html).not.toContain('href="https://quacktrack.tv/favicon.svg"');
     expect(html).toContain('<meta property="og:type" content="website">');
     expect(html).toContain('<section><h2>Track everything you watch</h2><p>Log films &lt;and&gt; shows.</p></section>');
     expect(html).toContain('<h2>Popular movies on QuackTrack</h2><ul><li><a href="https://quacktrack.tv/movie/550-fight-club">Fight Club</a></li></ul>');
