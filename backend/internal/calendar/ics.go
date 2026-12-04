@@ -4,9 +4,12 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"quacktrack/backend/internal/library"
 )
+
+var icsTextEscaper = strings.NewReplacer(`\`, `\\`, ";", `\;`, ",", `\,`, "\r\n", `\n`, "\n", `\n`, "\r", `\n`)
 
 const (
 	dateFormat    = "20060102"
@@ -31,6 +34,7 @@ func BuildICS(episodes []library.AiringSoonResponse, siteURL string, now time.Ti
 	writeLine("X-WR-CALNAME:QuackTrack airing soon")
 	writeLine("REFRESH-INTERVAL;VALUE=DURATION:PT6H")
 	writeLine("X-PUBLISHED-TTL:PT6H")
+	dtStamp := now.UTC().Format(dateTimeUTC)
 	for _, episode := range episodes {
 		date, ok := parseAirDate(episode.AirDate)
 		if !ok {
@@ -39,7 +43,7 @@ func BuildICS(episodes []library.AiringSoonResponse, siteURL string, now time.Ti
 		code := fmt.Sprintf("S%02dE%02d", episode.SeasonNumber, episode.EpisodeNumber)
 		writeLine("BEGIN:VEVENT")
 		writeLine(fmt.Sprintf("UID:%d-%s@quacktrack.tv", episode.TMDBID, strings.ToLower(code)))
-		writeLine("DTSTAMP:" + now.UTC().Format(dateTimeUTC))
+		writeLine("DTSTAMP:" + dtStamp)
 		writeLine("DTSTART;VALUE=DATE:" + date.Format(dateFormat))
 		writeLine("DTEND;VALUE=DATE:" + date.AddDate(0, 0, 1).Format(dateFormat))
 		writeLine("SUMMARY:" + escapeText(episode.Title+" "+code))
@@ -66,7 +70,7 @@ func parseAirDate(value *string) (time.Time, bool) {
 }
 
 func escapeText(value string) string {
-	return strings.NewReplacer(`\`, `\\`, ";", `\;`, ",", `\,`, "\r\n", `\n`, "\n", `\n`, "\r", `\n`).Replace(value)
+	return icsTextEscaper.Replace(value)
 }
 
 // foldLine splits long lines by octets, as RFC 5545 requires, without cutting
@@ -76,9 +80,10 @@ func foldLine(line string) string {
 		return line
 	}
 	var builder strings.Builder
+	builder.Grow(len(line) + 8)
 	lineOctets := 0
 	for _, character := range line {
-		size := len(string(character))
+		size := utf8.RuneLen(character)
 		if lineOctets+size > maxLineOctets {
 			builder.WriteString("\r\n ")
 			lineOctets = 1

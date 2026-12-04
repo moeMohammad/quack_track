@@ -3,14 +3,12 @@ import {
   discoverMedia,
   getEpisodeDetail,
   getMediaDetail,
-  getWatchProviders,
   getPersonDetail,
   getSeasonEpisodes,
   getSpecialsDetail,
   getTrendingMedia,
   searchMulti,
 } from './api';
-import { resolveBrowserWatchRegion } from './watchRegion';
 import type { MediaType } from '../types';
 
 export function useCatalogSearch(query: string, page = 1, options?: { keepPreviousData?: boolean }) {
@@ -29,7 +27,7 @@ export function useTrendingCatalog(type: MediaType | 'all' = 'all', window: 'day
   return useQuery({
     queryKey: ['catalog', 'trending', type, window, page],
     queryFn: ({ signal }) => getTrendingMedia({ type, window, page }, { signal }),
-    staleTime: 5 * 60_000,
+    staleTime: 10 * 60_000,
   });
 }
 
@@ -52,7 +50,7 @@ export function useDiscoveredCatalog(
         year: options?.year,
         page,
       }, { signal }),
-    staleTime: 5 * 60_000,
+    staleTime: 10 * 60_000,
   });
 }
 
@@ -61,17 +59,7 @@ export function useMediaDetail(mediaType: MediaType | null, tmdbId: number | nul
     queryKey: ['catalog', 'detail', mediaType, tmdbId],
     queryFn: ({ signal }) => getMediaDetail(mediaType as MediaType, tmdbId as number, { signal }),
     enabled: mediaType !== null && tmdbId !== null && Number.isFinite(tmdbId),
-    staleTime: 5 * 60_000,
-  });
-}
-
-export function useWatchProviders(mediaType: MediaType | null, tmdbId: number | null) {
-  const watchRegion = resolveBrowserWatchRegion();
-  return useQuery({
-    queryKey: ['catalog', 'watch-providers', mediaType, tmdbId, watchRegion],
-    queryFn: ({ signal }) => getWatchProviders(mediaType as MediaType, tmdbId as number, { signal }),
-    enabled: mediaType !== null && tmdbId !== null && Number.isFinite(tmdbId),
-    staleTime: 5 * 60_000,
+    staleTime: 15 * 60_000,
   });
 }
 
@@ -80,7 +68,7 @@ export function useSpecialsDetail(tmdbId: number | null) {
     queryKey: ['catalog', 'detail', 'tv', tmdbId, 'specials'],
     queryFn: ({ signal }) => getSpecialsDetail(tmdbId as number, { signal }),
     enabled: tmdbId !== null && Number.isFinite(tmdbId),
-    staleTime: 5 * 60_000,
+    staleTime: 15 * 60_000,
   });
 }
 
@@ -90,7 +78,7 @@ export function useSeasonEpisodes(mediaType: MediaType | null, tmdbId: number | 
     queryFn: ({ signal }) =>
       getSeasonEpisodes(mediaType as MediaType, tmdbId as number, season as number, { signal }),
     enabled: mediaType === 'tv' && tmdbId !== null && season !== null && Number.isFinite(tmdbId),
-    staleTime: 5 * 60_000,
+    staleTime: 15 * 60_000,
   });
 }
 
@@ -110,7 +98,7 @@ export function useEpisodeDetail(
       season !== null &&
       episode !== null &&
       Number.isFinite(tmdbId),
-    staleTime: 5 * 60_000,
+    staleTime: 15 * 60_000,
   });
 }
 
@@ -119,6 +107,6 @@ export function usePersonDetail(personId: number | null) {
     queryKey: ['catalog', 'person', personId],
     queryFn: ({ signal }) => getPersonDetail(personId as number, { signal }),
     enabled: personId !== null && Number.isFinite(personId),
-    staleTime: 5 * 60_000,
+    staleTime: 15 * 60_000,
   });
 }

@@ -76,6 +76,9 @@ export function PersonPage() {
                 alt={personProfileImageAlt(person.name)}
                 width={profileDimensions.width}
                 height={profileDimensions.height}
+                loading="eager"
+                fetchPriority="high"
+                decoding="async"
                 style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
               />
             ) : null}

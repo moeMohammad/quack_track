@@ -35,11 +35,25 @@ func (s *Server) handleUserLibraryList(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	q := r.URL.Query()
+	if q.Get("inProgress") == "true" {
+		if inProgressApp, ok := s.requireLibrary().(interface {
+			ListInProgressForUser(context.Context, string) ([]library.LibraryItemDetailResponse, error)
+		}); ok {
+			response, err := inProgressApp.ListInProgressForUser(r.Context(), user.ID)
+			if err != nil {
+				writeError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, response)
+			return
+		}
+	}
 	response, err := s.requireLibrary().ListForUser(
 		r.Context(),
 		user.ID,
-		r.URL.Query().Get("mediaType"),
-		r.URL.Query().Get("status"),
+		q.Get("mediaType"),
+		q.Get("status"),
 	)
 	if err != nil {
 		writeError(w, err)

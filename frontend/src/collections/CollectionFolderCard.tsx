@@ -117,6 +117,8 @@ function PreviewPoster({ item, index }: { item: CollectionMedia; index: number }
           alt={mediaImageAlt(item.title, item.mediaType)}
           width={imageDimensions.width}
           height={imageDimensions.height}
+          loading="lazy"
+          decoding="async"
           style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
         />
       )}

@@ -16,8 +16,8 @@ export interface DeletePostInput {
   warnUser?: boolean;
 }
 
-export function getPost(postId: string) {
-  return apiFetch<FeedItem>(`/api/posts/${postId}`);
+export function getPost(postId: string, init?: RequestInit) {
+  return apiFetch<FeedItem>(`/api/posts/${postId}`, init);
 }
 
 export function likePost(postId: string) {
@@ -41,9 +41,16 @@ export function deletePost(postId: string, input: DeletePostInput) {
   });
 }
 
-export function listPostComments(postId: string, page = 0, size = 20, sort: 'oldest' | 'recent' = 'oldest') {
+export function listPostComments(
+  postId: string,
+  page = 0,
+  size = 20,
+  sort: 'oldest' | 'recent' = 'oldest',
+  init?: RequestInit,
+) {
   return apiFetch<PagedResponse<PostComment>>(
     `/api/posts/${postId}/comments?page=${page}&size=${size}&sort=${sort}`,
+    init,
   );
 }
 

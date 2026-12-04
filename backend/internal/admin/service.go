@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -363,6 +364,11 @@ func (s *Service) ChangeRole(ctx context.Context, actorID string, actorRole stri
 	return s.recordAudit(ctx, actorID, actorRole, "change_role", "user", target.ID, reason, map[string]string{"role": newRole})
 }
 
+type batchAdminReportStore interface {
+	ListReportGroupsWithCount(context.Context, *string, *string, int, int) ([]ReportGroup, int64, error)
+	BatchListReportEntries(context.Context, []ReportGroup) ([][]ReportEntry, error)
+}
+
 func (s *Service) ReportGroups(ctx context.Context, rawStatus string, rawTargetType string, page int, size int) (PagedResponse[ReportGroupResponse], error) {
 	status, err := normalizeOptionalStatus(rawStatus)
 	if err != nil {
@@ -373,13 +379,69 @@ func (s *Service) ReportGroups(ctx context.Context, rawStatus string, rawTargetT
 		return PagedResponse[ReportGroupResponse]{}, err
 	}
 	safePage, safeSize, offset := pageParams(page, size, 20)
-	total, err := s.store.CountReportGroups(ctx, status, targetType)
-	if err != nil {
-		return PagedResponse[ReportGroupResponse]{}, err
+	var (
+		total  int64
+		groups []ReportGroup
+	)
+	batchStore, hasBatch := s.store.(batchAdminReportStore)
+	if hasBatch {
+		groups, total, err = batchStore.ListReportGroupsWithCount(ctx, status, targetType, safeSize, offset)
+		if err != nil {
+			return PagedResponse[ReportGroupResponse]{}, err
+		}
+	} else {
+		total, err = s.store.CountReportGroups(ctx, status, targetType)
+		if err != nil {
+			return PagedResponse[ReportGroupResponse]{}, err
+		}
+		groups, err = s.store.ListReportGroups(ctx, status, targetType, safeSize, offset)
+		if err != nil {
+			return PagedResponse[ReportGroupResponse]{}, err
+		}
 	}
-	groups, err := s.store.ListReportGroups(ctx, status, targetType, safeSize, offset)
-	if err != nil {
-		return PagedResponse[ReportGroupResponse]{}, err
+	if len(groups) == 0 {
+		return pageResponse([]ReportGroupResponse{}, safePage, safeSize, total), nil
+	}
+	if hasBatch {
+		entriesByGroup, err := batchStore.BatchListReportEntries(ctx, groups)
+		if err != nil {
+			return PagedResponse[ReportGroupResponse]{}, err
+		}
+		responses := make([]ReportGroupResponse, len(groups))
+		errs := make([]error, len(groups))
+		sem := make(chan struct{}, 6)
+		var wg sync.WaitGroup
+		for i, group := range groups {
+			wg.Add(1)
+			go func(idx int, g ReportGroup) {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				target, err := s.store.ResolveReportTarget(ctx, g.TargetType, g.TargetID)
+				if err != nil {
+					errs[idx] = err
+					return
+				}
+				var owner *ActorSummary
+				if target != nil && target.Author != nil {
+					owner = target.Author
+				} else {
+					owner, err = s.store.ResolveTargetOwner(ctx, g.TargetType, g.TargetID)
+					if err != nil {
+						errs[idx] = err
+						return
+					}
+				}
+				responses[idx] = mapReportGroup(g, target, owner, entriesByGroup[idx])
+			}(i, group)
+		}
+		wg.Wait()
+		for _, err := range errs {
+			if err != nil {
+				return PagedResponse[ReportGroupResponse]{}, err
+			}
+		}
+		return pageResponse(responses, safePage, safeSize, total), nil
 	}
 	responses := make([]ReportGroupResponse, 0, len(groups))
 	for _, group := range groups {

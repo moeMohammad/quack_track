@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 )
@@ -395,8 +396,8 @@ func TestHybridGenerationUsesProviderFallbackWhenLocalPoolIsSmall(t *testing.T) 
 	if !contains(first.SourceTypes, "tmdb") || first.ReasonCode == nil || *first.ReasonCode != "because_explore" || !first.Exploration {
 		t.Fatalf("first = %#v, want tmdb exploration fallback metadata", first)
 	}
-	if provider.calls[0] != "movie:Drama" {
-		t.Fatalf("provider calls = %#v, want movie:Drama first", provider.calls)
+	if !contains(provider.calls, "movie:Drama") {
+		t.Fatalf("provider calls = %#v, want movie:Drama called", provider.calls)
 	}
 }
 
@@ -569,18 +570,25 @@ func contains[T comparable](items []T, target T) bool {
 }
 
 type fakeCandidateProvider struct {
+	mu    sync.Mutex
 	items map[string][]CandidateItem
 	calls []string
 }
 
 func (f *fakeCandidateProvider) Discover(_ context.Context, mediaType string, genreName string) ([]CandidateItem, error) {
 	key := mediaType + ":" + genreName
+	f.mu.Lock()
 	f.calls = append(f.calls, key)
-	return f.items[key], nil
+	items := f.items[key]
+	f.mu.Unlock()
+	return items, nil
 }
 
 func (f *fakeCandidateProvider) DiscoverPopular(_ context.Context, mediaType string) ([]CandidateItem, error) {
 	key := mediaType + ":popular"
+	f.mu.Lock()
 	f.calls = append(f.calls, key)
-	return f.items[key], nil
+	items := f.items[key]
+	f.mu.Unlock()
+	return items, nil
 }

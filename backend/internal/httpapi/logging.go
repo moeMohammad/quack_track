@@ -104,9 +104,23 @@ func (w *requestWriter) recoverPanic() {
 	}
 }
 
+func unwrapRequestWriter(w http.ResponseWriter) (*requestWriter, bool) {
+	for w != nil {
+		if request, ok := w.(*requestWriter); ok {
+			return request, true
+		}
+		unwrapper, ok := w.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			return nil, false
+		}
+		w = unwrapper.Unwrap()
+	}
+	return nil, false
+}
+
 func logServerError(w http.ResponseWriter, status int, err error) {
 	attrs := []any{"status", status, "error", err}
-	if request, ok := w.(*requestWriter); ok {
+	if request, ok := unwrapRequestWriter(w); ok {
 		attrs = append(attrs, request.logAttrs()...)
 	}
 	// A client that disconnected mid-request surfaces as a failed query, but

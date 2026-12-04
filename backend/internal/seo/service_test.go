@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -357,6 +358,7 @@ func TestPersonRenderRobotsNoindex(t *testing.T) {
 }
 
 type fakeStore struct {
+	mu              sync.Mutex
 	movieCount      int64
 	tvCount         int64
 	userCount       int64
@@ -487,7 +489,9 @@ func (f *fakeStore) SyncMedia(_ context.Context, mediaType string, tmdbID int64,
 }
 
 func (f *fakeStore) ListPopularMedia(_ context.Context, mediaType string, limit int) ([]SitemapMedia, error) {
+	f.mu.Lock()
 	f.popularLimits = append(f.popularLimits, limit)
+	f.mu.Unlock()
 	items := []SitemapMedia{}
 	for _, item := range f.popularMedia {
 		if item.MediaType == mediaType {

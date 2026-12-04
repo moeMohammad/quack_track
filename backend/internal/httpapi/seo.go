@@ -38,6 +38,7 @@ func (s *Server) handleSEORender(w http.ResponseWriter, r *http.Request) {
 	etag := computeETag(payload)
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "public, max-age=300, s-maxage="+strconv.FormatInt(cacheSeconds, 10)+", stale-while-revalidate=86400")
+	w.Header().Del("Expires")
 	w.Header().Set("ETag", etag)
 	if etagMatches(r.Header.Get("If-None-Match"), etag) {
 		w.WriteHeader(http.StatusNotModified)
@@ -147,8 +148,10 @@ func sitemapPageFromFile(file string, prefix string) int {
 func (s *Server) writeCachedText(w http.ResponseWriter, r *http.Request, contentType string, body string) {
 	raw := []byte(body)
 	etag := computeETag(raw)
+	cacheSeconds := s.requireSEO().CacheSeconds()
 	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Cache-Control", "public, max-age="+strconv.FormatInt(s.requireSEO().CacheSeconds(), 10))
+	w.Header().Set("Cache-Control", "public, max-age=300, s-maxage="+strconv.FormatInt(cacheSeconds, 10)+", stale-while-revalidate=86400")
+	w.Header().Set("Vary", "Accept-Encoding")
 	w.Header().Set("ETag", etag)
 	if r != nil && etagMatches(r.Header.Get("If-None-Match"), etag) {
 		w.WriteHeader(http.StatusNotModified)

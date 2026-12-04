@@ -202,6 +202,7 @@ export interface LibraryEntryDetail {
 export interface ListUserLibraryOptions {
   mediaType?: MediaType;
   status?: LibraryStatus;
+  inProgress?: boolean;
 }
 
 export interface ListUserLibraryPageOptions {
@@ -366,6 +367,7 @@ export function listUserLibrary(username: string, options: ListUserLibraryOption
   const params = new URLSearchParams();
   if (options.mediaType) params.set('mediaType', options.mediaType);
   if (options.status) params.set('status', options.status);
+  if (options.inProgress) params.set('inProgress', 'true');
   const query = params.toString();
   const suffix = query ? `?${query}` : '';
   return apiFetch<LibraryEntryDetail[]>(

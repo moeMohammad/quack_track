@@ -32,6 +32,7 @@ echo "==> bucket gs://${BUCKET}"
 if ! g storage buckets describe "gs://${BUCKET}" >/dev/null 2>&1; then
   g storage buckets create "gs://${BUCKET}" \
     --location="$REGION" \
+    --default-storage-class=NEARLINE \
     --uniform-bucket-level-access \
     --public-access-prevention
 fi
@@ -75,11 +76,11 @@ g run jobs deploy "$JOB_NAME" \
   --service-account="$service_account" \
   --set-secrets="DATABASE_URL=${DATABASE_URL_SECRET}:latest" \
   --set-env-vars="BACKUP_BUCKET=${BUCKET}" \
-  --memory=512Mi \
+  --memory=1Gi \
   --cpu=1 \
   --tasks=1 \
   --max-retries=1 \
-  --task-timeout=10m
+  --task-timeout=20m
 g run jobs add-iam-policy-binding "$JOB_NAME" \
   --region="$REGION" \
   --member="serviceAccount:${service_account}" \

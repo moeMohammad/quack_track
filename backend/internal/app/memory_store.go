@@ -107,18 +107,18 @@ func (s *MemoryStore) FindUserByUsername(_ context.Context, username string) (Us
 	return User{}, ErrUserNotFound
 }
 
-func (s *MemoryStore) FindUserBySessionHash(_ context.Context, sessionHash string, now time.Time) (User, error) {
+func (s *MemoryStore) FindUserBySessionHash(_ context.Context, sessionHash string, now time.Time) (User, time.Time, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	session, ok := s.sessions[sessionHash]
 	if !ok || session.RevokedAt != nil || !session.ExpiresAt.After(now) {
-		return User{}, ErrSessionNotFound
+		return User{}, time.Time{}, ErrSessionNotFound
 	}
 	user, ok := s.users[session.UserID]
 	if !ok {
-		return User{}, ErrSessionNotFound
+		return User{}, time.Time{}, ErrSessionNotFound
 	}
-	return user, nil
+	return user, session.LastSeenAt, nil
 }
 
 func (s *MemoryStore) FindCredentialByUserID(_ context.Context, userID string) (Credential, error) {

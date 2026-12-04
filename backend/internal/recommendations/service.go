@@ -7,10 +7,16 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
-const cacheTTL = 12 * time.Hour
+const (
+	cacheTTL              = 12 * time.Hour
+	globalMeanCacheTTL    = 30 * time.Minute
+	maxEventBatchSize     = 50
+	browseCoalesceTimeout = 30 * time.Second
+)
 
 var negativeEventTypes = map[string]bool{
 	"hide":           true,
@@ -61,9 +67,28 @@ type CandidateProvider interface {
 	DiscoverPopular(context.Context, string) ([]CandidateItem, error)
 }
 
+type fastRecommendationStore interface {
+	FindAllRecommendationItems(context.Context, string) ([]RecommendationItem, []RecommendationItem, error)
+	LoadRecommendationTasteAndLibrary(context.Context, string) ([]TasteItem, []MediaKey, error)
+	SaveRecommendationEventsBatch(context.Context, string, []RecommendationEvent) error
+}
+
+type browseFlight struct {
+	done chan struct{}
+	resp BrowseResponse
+	err  error
+}
+
 type Service struct {
 	store    Store
 	provider CandidateProvider
+
+	browseMu      sync.Mutex
+	browseFlights map[string]*browseFlight
+
+	meanMu       sync.Mutex
+	cachedMean   float64
+	cachedMeanAt time.Time
 }
 
 func NewService(store Store, providers ...CandidateProvider) *Service {
@@ -71,35 +96,119 @@ func NewService(store Store, providers ...CandidateProvider) *Service {
 	if len(providers) > 0 {
 		provider = providers[0]
 	}
-	return &Service{store: store, provider: provider}
+	return &Service{
+		store:         store,
+		provider:      provider,
+		browseFlights: map[string]*browseFlight{},
+	}
 }
 
 func (s *Service) Browse(ctx context.Context, userID string) (BrowseResponse, error) {
-	now := s.now()
-	tasteFingerprint, err := s.store.RecommendationTasteFingerprint(ctx, userID)
-	if err != nil {
-		return BrowseResponse{}, err
-	}
-	followFingerprint, err := s.store.RecommendationFollowFingerprint(ctx, userID)
-	if err != nil {
-		return BrowseResponse{}, err
-	}
-	rejected, err := s.rejectedKeys(ctx, userID, now)
-	if err != nil {
-		return BrowseResponse{}, err
-	}
-	run, ok, err := s.store.FindRecommendationRun(ctx, userID)
-	if err != nil {
-		return BrowseResponse{}, err
-	}
-	if ok && isFresh(run, now, tasteFingerprint, followFingerprint) {
-		personal, err := s.store.FindRecommendationItems(ctx, userID, "personal")
-		if err != nil {
-			return BrowseResponse{}, err
+	s.browseMu.Lock()
+	if existing, ok := s.browseFlights[userID]; ok {
+		s.browseMu.Unlock()
+		select {
+		case <-existing.done:
+			return existing.resp, existing.err
+		case <-ctx.Done():
+			return BrowseResponse{}, ctx.Err()
 		}
-		social, err := s.store.FindRecommendationItems(ctx, userID, "followed_watched")
-		if err != nil {
-			return BrowseResponse{}, err
+	}
+	flight := &browseFlight{done: make(chan struct{})}
+	s.browseFlights[userID] = flight
+	s.browseMu.Unlock()
+
+	leaderCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), browseCoalesceTimeout)
+	go func() {
+		defer cancel()
+		flight.resp, flight.err = s.browseUncoalesced(leaderCtx, userID)
+		s.browseMu.Lock()
+		delete(s.browseFlights, userID)
+		s.browseMu.Unlock()
+		close(flight.done)
+	}()
+
+	select {
+	case <-flight.done:
+		return flight.resp, flight.err
+	case <-ctx.Done():
+		return BrowseResponse{}, ctx.Err()
+	}
+}
+
+func (s *Service) browseUncoalesced(ctx context.Context, userID string) (BrowseResponse, error) {
+	now := s.now()
+	var (
+		tasteFingerprint  string
+		tasteErr          error
+		followFingerprint string
+		followErr         error
+		events            []RecommendationEventSignal
+		eventsErr         error
+		run               CachedRun
+		runOK             bool
+		runErr            error
+		wg                sync.WaitGroup
+	)
+	wg.Add(4)
+	go func() {
+		defer wg.Done()
+		tasteFingerprint, tasteErr = s.store.RecommendationTasteFingerprint(ctx, userID)
+	}()
+	go func() {
+		defer wg.Done()
+		followFingerprint, followErr = s.store.RecommendationFollowFingerprint(ctx, userID)
+	}()
+	go func() {
+		defer wg.Done()
+		events, eventsErr = s.store.LoadRecentRecommendationEvents(ctx, userID, now.AddDate(0, 0, -180))
+	}()
+	go func() {
+		defer wg.Done()
+		run, runOK, runErr = s.store.FindRecommendationRun(ctx, userID)
+	}()
+	wg.Wait()
+
+	if tasteErr != nil {
+		return BrowseResponse{}, tasteErr
+	}
+	if followErr != nil {
+		return BrowseResponse{}, followErr
+	}
+	if eventsErr != nil {
+		return BrowseResponse{}, eventsErr
+	}
+	if runErr != nil {
+		return BrowseResponse{}, runErr
+	}
+	rejected := rejectedKeysFromEvents(events)
+	if runOK && isFresh(run, now, tasteFingerprint, followFingerprint) {
+		var personal, social []RecommendationItem
+		if fastStore, ok := s.store.(fastRecommendationStore); ok {
+			var err error
+			personal, social, err = fastStore.FindAllRecommendationItems(ctx, userID)
+			if err != nil {
+				return BrowseResponse{}, err
+			}
+		} else {
+			var personalErr, socialErr error
+			var itemsWG sync.WaitGroup
+			itemsWG.Add(2)
+			go func() {
+				defer itemsWG.Done()
+				personal, personalErr = s.store.FindRecommendationItems(ctx, userID, "personal")
+			}()
+			go func() {
+				defer itemsWG.Done()
+				social, socialErr = s.store.FindRecommendationItems(ctx, userID, "followed_watched")
+			}()
+			itemsWG.Wait()
+			if personalErr != nil {
+				return BrowseResponse{}, personalErr
+			}
+			if socialErr != nil {
+				return BrowseResponse{}, socialErr
+			}
 		}
 		return BrowseResponse{
 			GeneratedAt:            formatTime(run.GeneratedAt),
@@ -107,7 +216,7 @@ func (s *Service) Browse(ctx context.Context, userID string) (BrowseResponse, er
 			PeopleYouFollowWatched: filterRejectedItems(social, rejected),
 		}, nil
 	}
-	items, err := s.generate(ctx, userID, rejected, now)
+	items, err := s.generate(ctx, userID, events, rejected, now)
 	if err != nil {
 		return BrowseResponse{}, err
 	}
@@ -148,43 +257,131 @@ func (s *Service) RecordEvent(ctx context.Context, userID string, request Recomm
 	return s.store.SaveRecommendationEvent(ctx, userID, event)
 }
 
-func (s *Service) rejectedKeys(ctx context.Context, userID string, now time.Time) (map[string]bool, error) {
-	events, err := s.store.LoadRecentRecommendationEvents(ctx, userID, now.AddDate(0, 0, -180))
-	if err != nil {
-		return nil, err
+func (s *Service) RecordEventsBatch(ctx context.Context, userID string, requests []RecommendationEventRequest) error {
+	if len(requests) == 0 {
+		return nil
 	}
+	if len(requests) > maxEventBatchSize {
+		return NewHTTPError(http.StatusBadRequest, "Too many recommendation events in a single batch")
+	}
+	events := make([]RecommendationEvent, 0, len(requests))
+	seenImpressions := map[string]bool{}
+	for _, req := range requests {
+		event, err := normalizeEvent(req)
+		if err != nil {
+			return err
+		}
+		if event.EventType == "impression" && event.RequestID != nil && event.Rank != nil {
+			key := *event.RequestID + ":" + event.MediaType + ":" + event.MediaVariant + ":" + strconv.FormatInt(event.TMDBID, 10) + ":" + strconv.Itoa(*event.Rank)
+			if seenImpressions[key] {
+				continue
+			}
+			seenImpressions[key] = true
+		}
+		events = append(events, event)
+	}
+	if len(events) == 0 {
+		return nil
+	}
+	if fastStore, ok := s.store.(fastRecommendationStore); ok {
+		return fastStore.SaveRecommendationEventsBatch(ctx, userID, events)
+	}
+	for _, event := range events {
+		if event.EventType == "impression" && event.RequestID != nil && event.Rank != nil {
+			exists, err := s.store.DuplicateRecommendationEventExists(ctx, userID, event)
+			if err != nil {
+				return err
+			}
+			if exists {
+				continue
+			}
+		}
+		if err := s.store.SaveRecommendationEvent(ctx, userID, event); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func rejectedKeysFromEvents(events []RecommendationEventSignal) map[string]bool {
 	rejected := map[string]bool{}
 	for _, event := range events {
 		if negativeEventTypes[event.EventType] {
 			rejected[mediaKey(event.MediaType, event.TMDBID)] = true
 		}
 	}
-	return rejected, nil
+	return rejected
 }
 
-func (s *Service) generate(ctx context.Context, userID string, rejected map[string]bool, now time.Time) ([]CacheItem, error) {
-	tasteItems, err := s.store.LoadRecommendationTasteItems(ctx, userID)
+func (s *Service) globalAverageRating(ctx context.Context) (float64, error) {
+	now := time.Now()
+	s.meanMu.Lock()
+	if !s.cachedMeanAt.IsZero() && now.Sub(s.cachedMeanAt) < globalMeanCacheTTL {
+		mean := s.cachedMean
+		s.meanMu.Unlock()
+		return mean, nil
+	}
+	s.meanMu.Unlock()
+
+	mean, err := s.store.RecommendationGlobalAverageRating(ctx)
 	if err != nil {
-		return nil, err
+		return 0, err
+	}
+	s.meanMu.Lock()
+	s.cachedMean = mean
+	s.cachedMeanAt = time.Now()
+	s.meanMu.Unlock()
+	return mean, nil
+}
+
+func (s *Service) generate(ctx context.Context, userID string, events []RecommendationEventSignal, rejected map[string]bool, now time.Time) ([]CacheItem, error) {
+	var (
+		tasteItems  []TasteItem
+		libraryKeys []MediaKey
+		err         error
+	)
+	if fastStore, ok := s.store.(fastRecommendationStore); ok {
+		tasteItems, libraryKeys, err = fastStore.LoadRecommendationTasteAndLibrary(ctx, userID)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		var tasteErr, keysErr error
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			tasteItems, tasteErr = s.store.LoadRecommendationTasteItems(ctx, userID)
+		}()
+		go func() {
+			defer wg.Done()
+			libraryKeys, keysErr = s.store.LoadRecommendationViewerLibraryKeys(ctx, userID)
+		}()
+		wg.Wait()
+		if tasteErr != nil {
+			return nil, tasteErr
+		}
+		if keysErr != nil {
+			return nil, keysErr
+		}
 	}
 	weights := buildGenreWeights(tasteItems)
 	hasTaste := hasPositiveWeights(weights)
 	suppressedGenres := suppressedGenres(tasteItems)
-	libraryKeys, err := s.store.LoadRecommendationViewerLibraryKeys(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
-	excluded := map[string]bool{}
-	likedKeys := append([]MediaKey{}, libraryKeys...)
+
+	excluded := make(map[string]bool, len(libraryKeys)+len(rejected))
+	likedKeys := make([]MediaKey, 0, len(libraryKeys))
+	likedKeySet := make(map[string]bool, len(libraryKeys))
 	for _, key := range libraryKeys {
-		excluded[mediaKey(key.MediaType, key.TMDBID)] = true
+		mk := mediaKey(key.MediaType, key.TMDBID)
+		excluded[mk] = true
+		if !likedKeySet[mk] {
+			likedKeySet[mk] = true
+			likedKeys = append(likedKeys, key)
+		}
 	}
 	for key := range rejected {
 		excluded[key] = true
-	}
-	events, err := s.store.LoadRecentRecommendationEvents(ctx, userID, now.AddDate(0, 0, -180))
-	if err != nil {
-		return nil, err
 	}
 	impressionWindow := now.AddDate(0, 0, -impressionFatigueWindowDays)
 	impressionCounts := map[string]int{}
@@ -201,7 +398,8 @@ func (s *Service) generate(ctx context.Context, userID string, rejected map[stri
 		}
 		if isPositiveEventType(event.EventType) {
 			engagedKeys[key] = true
-			if !mediaKeyIn(likedKeys, event.MediaType, event.TMDBID) {
+			if !likedKeySet[key] {
+				likedKeySet[key] = true
 				likedKeys = append(likedKeys, MediaKey{MediaType: event.MediaType, TMDBID: event.TMDBID})
 			}
 		}
@@ -215,14 +413,50 @@ func (s *Service) generate(ctx context.Context, userID string, rejected map[stri
 		impressionCounts: impressionCounts,
 		engagedKeys:      engagedKeys,
 	}
-	candidates, err := s.loadContentCandidates(ctx, weights)
-	if err != nil {
-		return nil, err
+
+	var (
+		candidates       []CandidateItem
+		candErr          error
+		globalMean       float64
+		meanErr          error
+		collaborative    []CollaborativeCandidate
+		collabErr        error
+		socialCandidates []SocialCandidate
+		socialErr        error
+		fetchWG          sync.WaitGroup
+	)
+	fetchWG.Add(4)
+	go func() {
+		defer fetchWG.Done()
+		candidates, candErr = s.loadContentCandidates(ctx, weights)
+	}()
+	go func() {
+		defer fetchWG.Done()
+		globalMean, meanErr = s.globalAverageRating(ctx)
+	}()
+	go func() {
+		defer fetchWG.Done()
+		collaborative, collabErr = s.store.LoadRecommendationCollaborativeCandidates(ctx, likedKeys, excluded, 80)
+	}()
+	go func() {
+		defer fetchWG.Done()
+		socialCandidates, socialErr = s.store.LoadRecommendationSocialCandidates(ctx, userID)
+	}()
+	fetchWG.Wait()
+
+	if candErr != nil {
+		return nil, candErr
 	}
-	globalMean, err := s.store.RecommendationGlobalAverageRating(ctx)
-	if err != nil {
-		return nil, err
+	if meanErr != nil {
+		return nil, meanErr
 	}
+	if collabErr != nil {
+		return nil, collabErr
+	}
+	if socialErr != nil {
+		return nil, socialErr
+	}
+
 	personalPool := map[string]hybridCandidate{}
 	for _, candidate := range candidates {
 		reason := "Popular with QuackTrack viewers"
@@ -238,10 +472,6 @@ func (s *Service) generate(ctx context.Context, userID string, rejected map[stri
 			reason:         reason,
 			reasonCode:     reasonCode,
 		}, profile)
-	}
-	collaborative, err := s.store.LoadRecommendationCollaborativeCandidates(ctx, likedKeys, excluded, 80)
-	if err != nil {
-		return nil, err
 	}
 	for _, candidate := range collaborative {
 		putBestHybrid(personalPool, hybridCandidate{
@@ -260,10 +490,6 @@ func (s *Service) generate(ctx context.Context, userID string, rejected map[stri
 		}
 	}
 	personal := rankAndCacheHybrid("personal", personalPool, profile, globalMean)
-	socialCandidates, err := s.store.LoadRecommendationSocialCandidates(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
 	socialPool := map[string]hybridCandidate{}
 	for _, candidate := range socialCandidates {
 		if excluded[mediaKey(candidate.Item.MediaType, candidate.Item.TMDBID)] {
@@ -449,47 +675,77 @@ func (s *Service) addProviderFallbackCandidates(ctx context.Context, pool map[st
 	if len(genres) == 0 {
 		return s.addProviderPopularCandidates(ctx, pool, profile)
 	}
+	type task struct {
+		genre     string
+		mediaType string
+	}
+	tasks := make([]task, 0, len(genres)*len(fallbackMediaTypes))
 	for _, genre := range genres {
 		for _, mediaType := range fallbackMediaTypes {
-			candidates, err := s.provider.Discover(ctx, mediaType, genre)
-			if err != nil {
-				return err
+			tasks = append(tasks, task{genre: genre, mediaType: mediaType})
+		}
+	}
+	results := make([][]CandidateItem, len(tasks))
+	errs := make([]error, len(tasks))
+	var wg sync.WaitGroup
+	for i, t := range tasks {
+		wg.Add(1)
+		go func(idx int, item task) {
+			defer wg.Done()
+			results[idx], errs[idx] = s.provider.Discover(ctx, item.mediaType, item.genre)
+		}(i, t)
+	}
+	wg.Wait()
+	now := s.now()
+	for i, t := range tasks {
+		if errs[i] != nil {
+			return errs[i]
+		}
+		for _, candidate := range results[i] {
+			exploration := len(pool)%6 == 0
+			reasonGenre := defaultString(strongestGenre(candidate.GenreNames, profile.weights), t.genre)
+			reasonCode := "because_quality_fallback"
+			explorationScore := 0.0
+			if exploration {
+				reasonCode = "because_explore"
+				explorationScore = 1.0
 			}
-			for _, candidate := range candidates {
-				exploration := len(pool)%6 == 0
-				reasonGenre := defaultString(strongestGenre(candidate.GenreNames, profile.weights), genre)
-				reasonCode := "because_quality_fallback"
-				explorationScore := 0.0
-				if exploration {
-					reasonCode = "because_explore"
-					explorationScore = 1.0
-				}
-				putBestHybrid(pool, hybridCandidate{
-					item:             candidate,
-					sourceTypes:      map[string]bool{"tmdb": true},
-					freshnessScore:   freshnessScore(candidate.ReleaseYear, s.now()),
-					explorationScore: explorationScore,
-					exploration:      exploration,
-					reason:           "Because you like " + reasonGenre,
-					reasonCode:       reasonCode,
-				}, profile)
-			}
+			putBestHybrid(pool, hybridCandidate{
+				item:             candidate,
+				sourceTypes:      map[string]bool{"tmdb": true},
+				freshnessScore:   freshnessScore(candidate.ReleaseYear, now),
+				explorationScore: explorationScore,
+				exploration:      exploration,
+				reason:           "Because you like " + reasonGenre,
+				reasonCode:       reasonCode,
+			}, profile)
 		}
 	}
 	return nil
 }
 
 func (s *Service) addProviderPopularCandidates(ctx context.Context, pool map[string]hybridCandidate, profile tasteProfile) error {
-	for _, mediaType := range fallbackMediaTypes {
-		candidates, err := s.provider.DiscoverPopular(ctx, mediaType)
-		if err != nil {
-			return err
+	results := make([][]CandidateItem, len(fallbackMediaTypes))
+	errs := make([]error, len(fallbackMediaTypes))
+	var wg sync.WaitGroup
+	for i, mediaType := range fallbackMediaTypes {
+		wg.Add(1)
+		go func(idx int, mt string) {
+			defer wg.Done()
+			results[idx], errs[idx] = s.provider.DiscoverPopular(ctx, mt)
+		}(i, mediaType)
+	}
+	wg.Wait()
+	now := s.now()
+	for i := range fallbackMediaTypes {
+		if errs[i] != nil {
+			return errs[i]
 		}
-		for _, candidate := range candidates {
+		for _, candidate := range results[i] {
 			putBestHybrid(pool, hybridCandidate{
 				item:           candidate,
 				sourceTypes:    map[string]bool{"tmdb": true},
-				freshnessScore: freshnessScore(candidate.ReleaseYear, s.now()),
+				freshnessScore: freshnessScore(candidate.ReleaseYear, now),
 				reason:         "Popular right now",
 				reasonCode:     "because_popular",
 			}, profile)

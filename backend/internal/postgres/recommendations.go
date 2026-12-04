@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"quacktrack/backend/internal/recommendations"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -35,6 +34,38 @@ func (s *Store) FindRecommendationRun(ctx context.Context, userID string) (recom
 		run.ExpiresAt = expiresAt.Time
 	}
 	return run, true, nil
+}
+
+func (s *Store) FindAllRecommendationItems(ctx context.Context, userID string) ([]recommendations.RecommendationItem, []recommendations.RecommendationItem, error) {
+	rows, err := s.pool.Query(ctx, `
+		select section, media_type::text as media_type, tmdb_id, title, release_year, poster_path, backdrop_path,
+			genre_names, rating_10::float8, community_score_100, vote_count, reason, source_count,
+			metadata ->> 'reasonCode' as reason_code,
+			coalesce(array(select jsonb_array_elements_text(metadata -> 'sourceTypes')), array[]::text[]) as source_types,
+			coalesce((metadata ->> 'exploration')::boolean, false) as exploration
+		from public.recommendation_cache_items
+		where user_id = $1::uuid
+		order by section asc, rank asc
+	`, userID)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	personal := []recommendations.RecommendationItem{}
+	social := []recommendations.RecommendationItem{}
+	for rows.Next() {
+		section, item, err := scanSectionedRecommendationItem(rows)
+		if err != nil {
+			return nil, nil, err
+		}
+		switch section {
+		case "personal":
+			personal = append(personal, item)
+		case "followed_watched":
+			social = append(social, item)
+		}
+	}
+	return personal, social, rows.Err()
 }
 
 func (s *Store) FindRecommendationItems(ctx context.Context, userID string, section string) ([]recommendations.RecommendationItem, error) {
@@ -85,6 +116,41 @@ func (s *Store) LoadRecentRecommendationEvents(ctx context.Context, userID strin
 		events = append(events, event)
 	}
 	return events, rows.Err()
+}
+
+func (s *Store) LoadRecommendationTasteAndLibrary(ctx context.Context, userID string) ([]recommendations.TasteItem, []recommendations.MediaKey, error) {
+	rows, err := s.pool.Query(ctx, `
+		select m.media_type::text as media_type,
+			m.tmdb_id,
+			coalesce(m.genres, array[]::text[]) as genres,
+			le.status::text as status,
+			le.score::float8,
+			le.is_favorite
+		from public.library_entries le
+		join public.media m on m.id = le.media_id
+		where le.user_id = $1::uuid
+	`, userID)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	tasteItems := []recommendations.TasteItem{}
+	libraryKeys := []recommendations.MediaKey{}
+	for rows.Next() {
+		var key recommendations.MediaKey
+		var item recommendations.TasteItem
+		var score pgtype.Float8
+		if err := rows.Scan(&key.MediaType, &key.TMDBID, &item.Genres, &item.Status, &score, &item.Favorite); err != nil {
+			return nil, nil, err
+		}
+		item.Score = float8Pointer(score)
+		if item.Genres == nil {
+			item.Genres = []string{}
+		}
+		tasteItems = append(tasteItems, item)
+		libraryKeys = append(libraryKeys, key)
+	}
+	return tasteItems, libraryKeys, rows.Err()
 }
 
 func (s *Store) LoadRecommendationTasteItems(ctx context.Context, userID string) ([]recommendations.TasteItem, error) {
@@ -152,7 +218,7 @@ func (s *Store) LoadRecommendationCatalogCandidates(ctx context.Context, limit i
 			m.vote_count
 		from public.media m
 		where m.media_variant = 'main'::public.media_variant
-			and coalesce(m.is_adult, false) = false
+			and m.is_adult = false
 		order by coalesce(m.vote_count, 0) desc,
 			coalesce(m.rating_10, 0) desc,
 			m.updated_at desc,
@@ -191,7 +257,7 @@ func (s *Store) LoadRecommendationGenreCandidates(ctx context.Context, genres []
 			m.vote_count
 		from public.media m
 		where m.media_variant = 'main'::public.media_variant
-			and coalesce(m.is_adult, false) = false
+			and m.is_adult = false
 			and m.genres && $1::text[]
 		order by coalesce(m.vote_count, 0) desc,
 			coalesce(m.rating_10, 0) desc,
@@ -218,15 +284,17 @@ func (s *Store) LoadRecommendationCollaborativeCandidates(ctx context.Context, s
 	if len(seedKeys) == 0 || limit <= 0 {
 		return []recommendations.CollaborativeCandidate{}, nil
 	}
-	values := make([]string, 0, len(seedKeys))
-	args := make([]any, 0, len(seedKeys)*2+1)
+	mediaTypes := make([]string, len(seedKeys))
+	tmdbIDs := make([]int64, len(seedKeys))
 	for index, key := range seedKeys {
-		values = append(values, recommendationSeedValueExpression(index))
-		args = append(args, key.MediaType, key.TMDBID)
+		mediaTypes[index] = key.MediaType
+		tmdbIDs[index] = key.TMDBID
 	}
-	args = append(args, limit*4)
-	rows, err := s.pool.Query(ctx, fmt.Sprintf(`
-		with seed(media_type, tmdb_id) as (values %s)
+	rows, err := s.pool.Query(ctx, `
+		with seed(media_type, tmdb_id) as (
+			select s_type::public.media_type, s_id
+			from unnest($1::text[], $2::bigint[]) as t(s_type, s_id)
+		)
 		select m.media_type::text as media_type,
 			m.tmdb_id,
 			m.title,
@@ -247,14 +315,14 @@ func (s *Store) LoadRecommendationCollaborativeCandidates(ctx context.Context, s
 		join public.recommendation_item_neighbors rin on rin.seed_media_id = seed_media.id
 		join public.media m on m.id = rin.candidate_media_id
 		where m.media_variant = 'main'::public.media_variant
-			and coalesce(m.is_adult, false) = false
+			and m.is_adult = false
 		group by m.id, m.media_type, m.tmdb_id, m.title, m.release_year,
 			m.poster_path, m.backdrop_path, m.genres, m.rating_10, m.vote_count
 		order by max(rin.similarity_score) desc,
 			max(rin.co_user_count) desc,
 			coalesce(m.vote_count, 0) desc
-		limit $%d
-	`, strings.Join(values, ", "), len(args)), args...)
+		limit $3
+	`, mediaTypes, tmdbIDs, limit*4)
 	if err != nil {
 		return nil, err
 	}
@@ -360,19 +428,38 @@ func (s *Store) RecommendationTasteFingerprint(ctx context.Context, userID strin
 func (s *Store) RecommendationFollowFingerprint(ctx context.Context, userID string) (string, error) {
 	var fingerprint string
 	err := s.pool.QueryRow(ctx, `
-		select count(distinct f.followee_id)::text || ':'
-			|| coalesce(greatest(max(f.created_at), max(le.updated_at))::text, 'never')
+		select count(f.followee_id)::text || ':'
+			|| coalesce(greatest(max(f.created_at), max(le.max_updated_at))::text, 'never')
 		from public.follows f
-		left join public.library_entries le on le.user_id = f.followee_id
+		left join lateral (
+			select max(le.updated_at) as max_updated_at
+			from public.library_entries le
+			where le.user_id = f.followee_id
+		) le on true
 		where f.follower_id = $1::uuid
 	`, userID).Scan(&fingerprint)
 	return fingerprint, err
 }
 
 func (s *Store) RefreshRecommendationItemNeighbors(ctx context.Context) (int, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+	if _, err := tx.Exec(ctx, `set local statement_timeout = '120s'`); err != nil {
+		return 0, err
+	}
 	var count int
-	err := s.pool.QueryRow(ctx, `select public.refresh_recommendation_item_neighbors()`).Scan(&count)
-	return count, err
+	if err := tx.QueryRow(ctx, `select public.refresh_recommendation_item_neighbors()`).Scan(&count); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	return count, nil
 }
 
 func (s *Store) ReplaceRecommendationCache(ctx context.Context, userID string, generatedAt time.Time, expiresAt time.Time, tasteFingerprint string, followFingerprint string, items []recommendations.CacheItem) error {
@@ -383,13 +470,13 @@ func (s *Store) ReplaceRecommendationCache(ctx context.Context, userID string, g
 	defer func() {
 		_ = tx.Rollback(ctx)
 	}()
-	if _, err := tx.Exec(ctx, `
+
+	var batch pgx.Batch
+	batch.Queue(`
 		delete from public.recommendation_cache_items
 		where user_id = $1::uuid
-	`, userID); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `
+	`, userID)
+	batch.Queue(`
 		insert into public.recommendation_cache_runs
 			(user_id, generated_at, expires_at, taste_fingerprint, follow_fingerprint)
 		values ($1::uuid, $2, $3, $4, $5)
@@ -398,26 +485,110 @@ func (s *Store) ReplaceRecommendationCache(ctx context.Context, userID string, g
 			expires_at = excluded.expires_at,
 			taste_fingerprint = excluded.taste_fingerprint,
 			follow_fingerprint = excluded.follow_fingerprint
-	`, userID, generatedAt, expiresAt, tasteFingerprint, followFingerprint); err != nil {
-		return err
-	}
-	for _, item := range items {
-		metadata, err := recommendationMetadataJSON(item)
-		if err != nil {
-			return err
+	`, userID, generatedAt, expiresAt, tasteFingerprint, followFingerprint)
+
+	if len(items) > 0 {
+		sections := make([]string, len(items))
+		ranks := make([]int, len(items))
+		mediaTypes := make([]string, len(items))
+		tmdbIDs := make([]int64, len(items))
+		titles := make([]string, len(items))
+		releaseYears := make([]*int, len(items))
+		posterPaths := make([]*string, len(items))
+		backdropPaths := make([]*string, len(items))
+		genresJSON := make([]string, len(items))
+		ratings := make([]*float64, len(items))
+		communityScores := make([]*int, len(items))
+		voteCounts := make([]*int, len(items))
+		scores := make([]float64, len(items))
+		reasons := make([]string, len(items))
+		sourceCounts := make([]int, len(items))
+		metadatas := make([]string, len(items))
+
+		for i, item := range items {
+			metadata, err := recommendationMetadataJSON(item)
+			if err != nil {
+				return err
+			}
+			genreNames := item.Response.GenreNames
+			if genreNames == nil {
+				genreNames = []string{}
+			}
+			genreBytes, err := json.Marshal(genreNames)
+			if err != nil {
+				return err
+			}
+			response := item.Response
+			sections[i] = item.Section
+			ranks[i] = item.Rank
+			mediaTypes[i] = response.MediaType
+			tmdbIDs[i] = int64(response.ID)
+			titles[i] = response.Title
+			releaseYears[i] = response.ReleaseYear
+			posterPaths[i] = response.PosterPath
+			backdropPaths[i] = response.BackdropPath
+			genresJSON[i] = string(genreBytes)
+			ratings[i] = response.Rating10
+			communityScores[i] = response.CommunityScore100
+			voteCounts[i] = response.VoteCount
+			scores[i] = item.Score
+			reasons[i] = response.Reason
+			sourceCounts[i] = response.SourceCount
+			metadatas[i] = metadata
 		}
-		response := item.Response
-		if _, err := tx.Exec(ctx, `
+
+		batch.Queue(`
 			insert into public.recommendation_cache_items (
 				user_id, section, rank,
 				media_type, tmdb_id, title, release_year, poster_path, backdrop_path,
 				genre_names, rating_10, community_score_100, vote_count,
 				score, reason, source_count, metadata
 			)
-			values ($1::uuid, $2, $3, $4::public.media_type, $5, $6, $7, $8, $9, $10::text[], $11, $12, $13, $14, $15, $16, $17::jsonb)
-		`, userID, item.Section, item.Rank, response.MediaType, int64(response.ID), response.Title, response.ReleaseYear, response.PosterPath, response.BackdropPath, response.GenreNames, response.Rating10, response.CommunityScore100, response.VoteCount, item.Score, response.Reason, response.SourceCount, metadata); err != nil {
+			select
+				$1::uuid,
+				u.section,
+				u.rank,
+				u.media_type::public.media_type,
+				u.tmdb_id,
+				u.title,
+				u.release_year,
+				u.poster_path,
+				u.backdrop_path,
+				coalesce(array(select jsonb_array_elements_text(u.genres_json::jsonb)), array[]::text[]),
+				u.rating_10,
+				u.community_score_100,
+				u.vote_count,
+				u.score,
+				u.reason,
+				u.source_count,
+				u.metadata::jsonb
+			from unnest(
+				$2::text[], $3::int[], $4::text[], $5::bigint[], $6::text[],
+				$7::int[], $8::text[], $9::text[], $10::text[], $11::float8[],
+				$12::int[], $13::int[], $14::float8[], $15::text[], $16::int[], $17::text[]
+			) as u(
+				section, rank, media_type, tmdb_id, title,
+				release_year, poster_path, backdrop_path, genres_json, rating_10,
+				community_score_100, vote_count, score, reason, source_count, metadata
+			)
+		`, userID, sections, ranks, mediaTypes, tmdbIDs, titles,
+			releaseYears, posterPaths, backdropPaths, genresJSON, ratings,
+			communityScores, voteCounts, scores, reasons, sourceCounts, metadatas)
+	}
+
+	br := tx.SendBatch(ctx, &batch)
+	totalStmts := 2
+	if len(items) > 0 {
+		totalStmts = 3
+	}
+	for i := 0; i < totalStmts; i++ {
+		if _, err := br.Exec(); err != nil {
+			_ = br.Close()
 			return err
 		}
+	}
+	if err := br.Close(); err != nil {
+		return err
 	}
 	return tx.Commit(ctx)
 }
@@ -453,6 +624,121 @@ func (s *Store) SaveRecommendationEvent(ctx context.Context, userID string, even
 		values ($1::uuid, $2, $3::public.media_type, $4::public.media_variant, $5, $6, $7, $8, $9::uuid, $10::jsonb)
 	`, userID, event.EventType, event.MediaType, event.MediaVariant, event.TMDBID, event.Section, event.Rank, event.ReasonCode, event.RequestID, string(metadata))
 	return err
+}
+
+func (s *Store) SaveRecommendationEventsBatch(ctx context.Context, userID string, events []recommendations.RecommendationEvent) error {
+	if len(events) == 0 {
+		return nil
+	}
+	eventTypes := make([]string, len(events))
+	mediaTypes := make([]string, len(events))
+	mediaVariants := make([]string, len(events))
+	tmdbIDs := make([]int64, len(events))
+	sections := make([]*string, len(events))
+	ranks := make([]*int, len(events))
+	reasonCodes := make([]*string, len(events))
+	requestIDs := make([]*string, len(events))
+	metadatas := make([]string, len(events))
+
+	for i, event := range events {
+		metadata, err := json.Marshal(event.Metadata)
+		if err != nil {
+			return err
+		}
+		eventTypes[i] = event.EventType
+		mediaTypes[i] = event.MediaType
+		mediaVariants[i] = event.MediaVariant
+		tmdbIDs[i] = event.TMDBID
+		sections[i] = event.Section
+		ranks[i] = event.Rank
+		reasonCodes[i] = event.ReasonCode
+		requestIDs[i] = event.RequestID
+		metadatas[i] = string(metadata)
+	}
+
+	_, err := s.pool.Exec(ctx, `
+		insert into public.recommendation_events (
+			user_id, event_type, media_type, media_variant, tmdb_id,
+			section, rank, reason_code, request_id, metadata
+		)
+		select
+			$1::uuid,
+			u.event_type,
+			u.media_type::public.media_type,
+			u.media_variant::public.media_variant,
+			u.tmdb_id,
+			u.section,
+			u.rank,
+			u.reason_code,
+			u.request_id::uuid,
+			u.metadata::jsonb
+		from unnest(
+			$2::text[], $3::text[], $4::text[], $5::bigint[],
+			$6::text[], $7::int[], $8::text[], $9::text[], $10::text[]
+		) as u(
+			event_type, media_type, media_variant, tmdb_id,
+			section, rank, reason_code, request_id, metadata
+		)
+		where not (
+			u.event_type = 'impression'
+			and u.request_id is not null
+			and u.rank is not null
+			and exists (
+				select 1
+				from public.recommendation_events existing
+				where existing.user_id = $1::uuid
+					and existing.event_type = 'impression'
+					and existing.request_id = u.request_id::uuid
+					and existing.media_type = u.media_type::public.media_type
+					and existing.media_variant = u.media_variant::public.media_variant
+					and existing.tmdb_id = u.tmdb_id
+					and existing.rank = u.rank
+			)
+		)
+	`, userID, eventTypes, mediaTypes, mediaVariants, tmdbIDs, sections, ranks, reasonCodes, requestIDs, metadatas)
+	return err
+}
+
+func scanSectionedRecommendationItem(row rowScanner) (string, recommendations.RecommendationItem, error) {
+	var section string
+	var item recommendations.RecommendationItem
+	var tmdbID int64
+	var releaseYear pgtype.Int4
+	var rating10 pgtype.Float8
+	var communityScore pgtype.Int4
+	var voteCount pgtype.Int4
+	if err := row.Scan(
+		&section,
+		&item.MediaType,
+		&tmdbID,
+		&item.Title,
+		&releaseYear,
+		&item.PosterPath,
+		&item.BackdropPath,
+		&item.GenreNames,
+		&rating10,
+		&communityScore,
+		&voteCount,
+		&item.Reason,
+		&item.SourceCount,
+		&item.ReasonCode,
+		&item.SourceTypes,
+		&item.Exploration,
+	); err != nil {
+		return "", recommendations.RecommendationItem{}, err
+	}
+	item.ID = int(tmdbID)
+	item.ReleaseYear = int4Pointer(releaseYear)
+	item.Rating10 = float8Pointer(rating10)
+	item.CommunityScore100 = int4Pointer(communityScore)
+	item.VoteCount = int4Pointer(voteCount)
+	if item.GenreNames == nil {
+		item.GenreNames = []string{}
+	}
+	if item.SourceTypes == nil {
+		item.SourceTypes = []string{}
+	}
+	return section, item, nil
 }
 
 func scanRecommendationItem(row rowScanner) (recommendations.RecommendationItem, error) {

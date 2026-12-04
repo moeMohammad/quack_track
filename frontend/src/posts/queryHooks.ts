@@ -14,7 +14,7 @@ import {
 export function usePost(postId: string | null) {
   return useQuery<FeedItem>({
     queryKey: ['post', postId],
-    queryFn: () => getPost(postId!),
+    queryFn: ({ signal }) => getPost(postId!, { signal }),
     enabled: Boolean(postId),
     staleTime: 15_000,
   });
@@ -29,7 +29,7 @@ export function usePostComments(
   const sort = options.sort ?? 'oldest';
   return useQuery<PagedResponse<PostComment>>({
     queryKey: ['post-comments', postId, size, sort],
-    queryFn: () => listPostComments(postId!, 0, size, sort),
+    queryFn: ({ signal }) => listPostComments(postId!, 0, size, sort, { signal }),
     enabled: Boolean(postId) && enabled,
     staleTime: 10_000,
   });
@@ -64,7 +64,6 @@ export function useCreatePostComment() {
       qc.invalidateQueries({ queryKey: ['post-comments', variables.postId] });
       qc.invalidateQueries({ queryKey: ['post', variables.postId] });
       qc.invalidateQueries({ queryKey: ['feed'] });
-      qc.invalidateQueries({ queryKey: ['notifications'] });
     },
   });
 }
@@ -76,14 +75,9 @@ export function useDeletePost() {
       deletePost(postId, { reason, warnUser }),
     onSuccess: (_result, variables) => {
       qc.removeQueries({ queryKey: ['post', variables.postId] });
-      qc.setQueriesData<PagedResponse<FeedItem>>({ queryKey: ['feed'] }, (data) => {
-        if (!data) return data;
-        return {
-          ...data,
-          content: data.content.filter((item) => item.id !== variables.postId),
-        };
-      });
-      qc.invalidateQueries({ queryKey: ['notifications'] });
+      qc.setQueriesData<FeedCache>({ queryKey: ['feed'] }, (data) =>
+        removeFeedCachePost(data, variables.postId),
+      );
     },
   });
 }
@@ -135,7 +129,23 @@ function updatePostCaches(qc: QueryClient, post: FeedItem) {
   qc.setQueriesData<FeedCache>({ queryKey: ['feed'] }, (data) =>
     updateFeedCachePost(data, post.id, (item) => ({ ...item, ...post })),
   );
-  qc.invalidateQueries({ queryKey: ['notifications'] });
+}
+
+function removeFeedCachePost(data: FeedCache | undefined, postId: string): FeedCache | undefined {
+  if (!data) return data;
+  if ('pages' in data) {
+    return {
+      ...data,
+      pages: data.pages.map((page) => ({
+        ...page,
+        content: page.content.filter((item) => item.id !== postId),
+      })),
+    };
+  }
+  return {
+    ...data,
+    content: data.content.filter((item) => item.id !== postId),
+  };
 }
 
 function updateFeedCachePost(

@@ -48,12 +48,13 @@ quack_track/
 ├── frontend/             React SPA (Vite, Vitest, Cloudflare Pages middleware)
 ├── supabase/             Local Supabase config and SQL migrations
 ├── scripts/              Dev helpers (npm run backend)
-├── docs/                 Design references and historical planning notes
+├── docs/                 Current subsystem specs (`docs/specs/`) and historical notes
+├── ops/db-backup/        Nightly Cloud Run Job Postgres backup, restore, and alert scripts
 ├── cloudbuild.yaml       Cloud Run deploy pipeline
-└── .github/workflows/    CI (frontend lint/test/build, backend test/build)
+└── .github/workflows/    CI (path-filtered frontend lint/test/build, backend race test/build)
 ```
 
-`docs/` includes older design and planning notes. Treat the code and this README as the source of truth if they disagree.
+`docs/specs/` holds authoritative current-state subsystem specifications. `docs/superpowers/` and `docs/design-reference/` are older design and planning notes — treat the live code and `docs/specs/` as the source of truth if they disagree.
 
 ## Prerequisites
 
@@ -185,8 +186,8 @@ npm run build
 Backend (from `backend/`):
 
 ```bash
-go test ./...
-go build -o dist/quacktrack ./cmd/quacktrack
+go test -race ./...
+CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o dist/quacktrack ./cmd/quacktrack
 ```
 
 GitHub Actions runs both suites on pull requests and pushes to `main` (see `.github/workflows/ci.yml`).

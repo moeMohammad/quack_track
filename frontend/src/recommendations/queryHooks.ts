@@ -6,7 +6,7 @@ export function useBrowseRecommendations() {
   const me = useMe();
   return useQuery({
     queryKey: ['recommendations', 'browse'],
-    queryFn: getBrowseRecommendations,
+    queryFn: ({ signal }) => getBrowseRecommendations({ signal }),
     enabled: Boolean(me.data),
     staleTime: 5 * 60_000,
   });

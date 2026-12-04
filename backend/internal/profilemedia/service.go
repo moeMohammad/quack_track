@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -72,25 +73,42 @@ func (s *Service) CompleteUpload(ctx context.Context, userID string, request Com
 		return User{}, NewHTTPError(http.StatusBadRequest, "Upload key is not valid for this profile media slot")
 	}
 	format := formatForObjectKey(request.ObjectKey)
-	metadata, found, err := s.storage.ObjectMetadata(request.ObjectKey)
+	publicBaseURL, err := s.publicBaseURL()
 	if err != nil {
 		return User{}, err
 	}
-	if !found {
+	var (
+		metadata      ObjectMetadata
+		metadataFound bool
+		metadataErr   error
+		user          User
+		userFound     bool
+		userErr       error
+		wg            sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		metadata, metadataFound, metadataErr = s.storage.ObjectMetadata(ctx, request.ObjectKey)
+	}()
+	go func() {
+		defer wg.Done()
+		user, userFound, userErr = s.store.FindUser(ctx, userID)
+	}()
+	wg.Wait()
+	if metadataErr != nil {
+		return User{}, metadataErr
+	}
+	if !metadataFound {
 		return User{}, NewHTTPError(http.StatusBadRequest, "Uploaded profile media was not found")
 	}
 	if format == nil || normalizeContentType(metadata.ContentType) != format.contentType || metadata.ContentLength <= 0 || metadata.ContentLength > s.maxBytes(slot) {
 		return User{}, NewHTTPError(http.StatusBadRequest, "Uploaded profile media metadata is invalid")
 	}
-	publicBaseURL, err := s.publicBaseURL()
-	if err != nil {
-		return User{}, err
+	if userErr != nil {
+		return User{}, userErr
 	}
-	user, found, err := s.store.FindUser(ctx, userID)
-	if err != nil {
-		return User{}, err
-	}
-	if !found {
+	if !userFound {
 		return User{}, NewHTTPError(http.StatusNotFound, "User not found")
 	}
 	previousURL := user.AvatarURL
@@ -105,24 +123,37 @@ func (s *Service) CompleteUpload(ctx context.Context, userID string, request Com
 		return User{}, err
 	}
 	if previousKey := managedKeyFromPublicURL(publicBaseURL, previousURL); previousKey != "" && previousKey != request.ObjectKey {
-		_ = s.storage.DeleteObject(previousKey)
+		_ = s.storage.DeleteObject(ctx, previousKey)
 	}
 	return user, nil
 }
 
 // DeleteUserMedia removes the stored objects behind a user's avatar and banner.
 // URLs outside the managed bucket, such as an imported avatar, are skipped.
-func (s *Service) DeleteUserMedia(avatarURL *string, bannerURL *string) error {
+func (s *Service) DeleteUserMedia(ctx context.Context, avatarURL *string, bannerURL *string) error {
 	publicBaseURL := strings.TrimRight(strings.TrimSpace(s.config.PublicBaseURL), "/")
 	if publicBaseURL == "" {
 		return nil
 	}
-	var failures []error
+	var keys []string
 	for _, publicURL := range []*string{avatarURL, bannerURL} {
 		if objectKey := managedKeyFromPublicURL(publicBaseURL, publicURL); objectKey != "" {
-			failures = append(failures, s.storage.DeleteObject(objectKey))
+			keys = append(keys, objectKey)
 		}
 	}
+	if len(keys) == 0 {
+		return nil
+	}
+	failures := make([]error, len(keys))
+	var wg sync.WaitGroup
+	for i, objectKey := range keys {
+		wg.Add(1)
+		go func(idx int, key string) {
+			defer wg.Done()
+			failures[idx] = s.storage.DeleteObject(ctx, key)
+		}(i, objectKey)
+	}
+	wg.Wait()
 	return errors.Join(failures...)
 }
 
@@ -132,11 +163,11 @@ func (DisabledStorage) CreatePresignedUploadURL(string, string, time.Duration) (
 	return "", NewHTTPError(http.StatusServiceUnavailable, "Profile media uploads are not configured")
 }
 
-func (DisabledStorage) ObjectMetadata(string) (ObjectMetadata, bool, error) {
+func (DisabledStorage) ObjectMetadata(context.Context, string) (ObjectMetadata, bool, error) {
 	return ObjectMetadata{}, false, NewHTTPError(http.StatusServiceUnavailable, "Profile media uploads are not configured")
 }
 
-func (DisabledStorage) DeleteObject(string) error {
+func (DisabledStorage) DeleteObject(context.Context, string) error {
 	return NewHTTPError(http.StatusServiceUnavailable, "Profile media uploads are not configured")
 }
 

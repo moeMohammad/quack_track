@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { CLIENT_BUILD_MARKER } from '../buildInfo';
 import { buildMediaHrefFromTmdb, buildTvEpisodeHref, buildUserHref } from '../routing/seoUrls';
@@ -183,6 +183,7 @@ function ReviewComposer({
   const upsert = useUpsertReview(target);
   const deleteReview = useDeleteReview();
   const [body, setBody] = useState(existingReview?.body ?? '');
+  const deferredBody = useDeferredValue(body);
   const [sentiment, setSentiment] = useState<ReviewSentiment | null>(existingReview?.sentiment ?? null);
   const [error, setError] = useState<string | null>(null);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
@@ -287,7 +288,7 @@ function ReviewComposer({
             borderRadius: 6,
           }}
         >
-          <MarkdownContent content={body} />
+          <MarkdownContent content={deferredBody} />
         </div>
       )}
       {deleteDialogOpen && (

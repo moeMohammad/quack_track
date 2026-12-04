@@ -19,7 +19,7 @@ func (r errorRow) Scan(...any) error {
 }
 
 func TestScanSessionUserReportsMissingSession(t *testing.T) {
-	_, err := scanSessionUser(errorRow{err: pgx.ErrNoRows})
+	_, _, err := scanSessionUser(errorRow{err: pgx.ErrNoRows})
 
 	if !errors.Is(err, app.ErrSessionNotFound) {
 		t.Fatalf("scanSessionUser() error = %v, want app.ErrSessionNotFound", err)
@@ -29,7 +29,7 @@ func TestScanSessionUserReportsMissingSession(t *testing.T) {
 func TestScanSessionUserKeepsOtherFailures(t *testing.T) {
 	lookupErr := errors.New("connection refused")
 
-	_, err := scanSessionUser(errorRow{err: lookupErr})
+	_, _, err := scanSessionUser(errorRow{err: lookupErr})
 
 	if !errors.Is(err, lookupErr) || errors.Is(err, app.ErrSessionNotFound) {
 		t.Fatalf("scanSessionUser() error = %v, want the original failure", err)

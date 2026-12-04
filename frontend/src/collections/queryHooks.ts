@@ -44,14 +44,18 @@ function invalidateCollections(
   if (media) {
     qc.invalidateQueries({ queryKey: ['library', media.mediaType, media.tmdbId, media.mediaVariant ?? 'main'] });
     qc.invalidateQueries({ queryKey: ['catalog', 'detail', media.mediaType, media.tmdbId] });
+    if (username) {
+      qc.invalidateQueries({ queryKey: ['user-library', username.toLowerCase()] });
+    } else {
+      qc.invalidateQueries({ queryKey: ['user-library'] });
+    }
   }
-  qc.invalidateQueries({ queryKey: ['user-library'] });
 }
 
 export function useUserCollections(username: string | null | undefined) {
   return useQuery({
     queryKey: username ? userCollectionsKey(username) : ['collections', 'user', 'none'],
-    queryFn: () => listUserCollections(username as string),
+    queryFn: ({ signal }) => listUserCollections(username as string, { signal }),
     enabled: Boolean(username),
     staleTime: 30_000,
   });
@@ -60,7 +64,7 @@ export function useUserCollections(username: string | null | undefined) {
 export function useCollectionDetail(username: string | null | undefined, slug: string | null | undefined) {
   return useQuery({
     queryKey: username && slug ? collectionDetailKey(username, slug) : ['collections', 'detail', 'none'],
-    queryFn: () => getUserCollection(username as string, slug as string),
+    queryFn: ({ signal }) => getUserCollection(username as string, slug as string, { signal }),
     enabled: Boolean(username && slug),
     staleTime: 30_000,
   });
@@ -75,7 +79,7 @@ export function useMyCollectionsForMedia(
   const me = useMe();
   return useQuery({
     queryKey: myCollectionsKey(mediaType, tmdbId, mediaVariant),
-    queryFn: () => listMyCollections(mediaType, tmdbId, mediaVariant),
+    queryFn: ({ signal }) => listMyCollections(mediaType, tmdbId, mediaVariant, { signal }),
     enabled: enabled && Boolean(me.data) && Boolean(mediaType) && typeof tmdbId === 'number',
     staleTime: 15_000,
   });

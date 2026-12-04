@@ -62,6 +62,7 @@ function userLibraryKey(username: string, options: ListUserLibraryOptions) {
     username.toLowerCase(),
     options.mediaType ?? null,
     options.status ?? null,
+    Boolean(options.inProgress),
   ] as const;
 }
 
@@ -82,11 +83,14 @@ function userLibraryStatusPageKey(username: string, options: ListUserLibraryPage
 }
 
 function invalidateUserDerived(qc: QueryClient, username: string | null | undefined) {
-  qc.invalidateQueries({ queryKey: ['user-library'] });
-  qc.invalidateQueries({ queryKey: ['feed'] });
   if (username) {
-    qc.invalidateQueries({ queryKey: ['user-profile', username.toLowerCase()] });
+    const normalized = username.toLowerCase();
+    qc.invalidateQueries({ queryKey: ['user-library', normalized] });
+    qc.invalidateQueries({ queryKey: ['user-profile', normalized] });
+  } else {
+    qc.invalidateQueries({ queryKey: ['user-library'] });
   }
+  qc.invalidateQueries({ queryKey: ['feed'] });
 }
 
 function nextEpisodeKey(mediaType: MediaType, tmdbId: number, mediaVariant: MediaVariant = 'main') {
@@ -201,7 +205,7 @@ export function useUserLibrary(
   return useQuery<LibraryEntryDetail[]>({
     queryKey: username
       ? userLibraryKey(username, options)
-      : ['user-library', 'none', options.mediaType ?? null, options.status ?? null],
+      : ['user-library', 'none', options.mediaType ?? null, options.status ?? null, Boolean(options.inProgress)],
     queryFn: ({ signal }) => listUserLibrary(username as string, options, { signal }),
     enabled: Boolean(username),
     staleTime: 30_000,
@@ -312,9 +316,11 @@ export function useUpsertLibraryItem(mediaType: MediaType, tmdbId: number, media
         qc.setQueryData(key, ctx.previous);
       }
     },
-    onSuccess: (data) => {
+    onSuccess: (data, variables) => {
       qc.setQueryData(key, data);
-      qc.invalidateQueries({ queryKey: ['catalog', 'detail', mediaType, tmdbId] });
+      if (variables.score !== undefined) {
+        qc.invalidateQueries({ queryKey: ['catalog', 'detail', mediaType, tmdbId] });
+      }
       invalidateUserDerived(qc, me.data?.username ?? null);
     },
   });
@@ -624,11 +630,13 @@ export function useUpsertSeasonEntry(mediaType: MediaType, tmdbId: number, seaso
         qc.setQueryData(key, ctx.previous);
       }
     },
-    onSuccess: (data) => {
+    onSuccess: (data, variables) => {
       qc.setQueryData(key, data);
       qc.invalidateQueries({ queryKey: episodeProgressKey(mediaType, tmdbId, seasonNumber, mediaVariant) });
       qc.invalidateQueries({ queryKey: libraryKey(mediaType, tmdbId, mediaVariant) });
-      qc.invalidateQueries({ queryKey: ['catalog', 'detail', mediaType, tmdbId] });
+      if (variables.score !== undefined) {
+        qc.invalidateQueries({ queryKey: ['catalog', 'detail', mediaType, tmdbId] });
+      }
       invalidateUserDerived(qc, me.data?.username ?? null);
     },
   });

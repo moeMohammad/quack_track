@@ -36,7 +36,12 @@ func NewResendSender(config Config) *ResendSender {
 	}
 	client := config.HTTPClient
 	if client == nil {
-		client = http.DefaultClient
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.MaxIdleConnsPerHost = 16
+		client = &http.Client{
+			Timeout:   10 * time.Second,
+			Transport: transport,
+		}
 	}
 	return &ResendSender{config: config, client: client}
 }

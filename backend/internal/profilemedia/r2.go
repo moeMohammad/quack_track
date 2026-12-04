@@ -58,7 +58,12 @@ func NewR2Storage(config R2Config) (*R2Storage, error) {
 	}
 	client := config.HTTPClient
 	if client == nil {
-		client = http.DefaultClient
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.MaxIdleConnsPerHost = 16
+		client = &http.Client{
+			Timeout:   10 * time.Second,
+			Transport: transport,
+		}
 	}
 	now := config.Now
 	if now == nil {
@@ -111,8 +116,8 @@ func (s *R2Storage) CreatePresignedUploadURL(objectKey string, contentType strin
 	return objectURL.String(), nil
 }
 
-func (s *R2Storage) ObjectMetadata(objectKey string) (ObjectMetadata, bool, error) {
-	request, err := s.signedRequest(context.Background(), http.MethodHead, objectKey)
+func (s *R2Storage) ObjectMetadata(ctx context.Context, objectKey string) (ObjectMetadata, bool, error) {
+	request, err := s.signedRequest(ctx, http.MethodHead, objectKey)
 	if err != nil {
 		return ObjectMetadata{}, false, err
 	}
@@ -138,8 +143,8 @@ func (s *R2Storage) ObjectMetadata(objectKey string) (ObjectMetadata, bool, erro
 	}, true, nil
 }
 
-func (s *R2Storage) DeleteObject(objectKey string) error {
-	request, err := s.signedRequest(context.Background(), http.MethodDelete, objectKey)
+func (s *R2Storage) DeleteObject(ctx context.Context, objectKey string) error {
+	request, err := s.signedRequest(ctx, http.MethodDelete, objectKey)
 	if err != nil {
 		return err
 	}

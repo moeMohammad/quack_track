@@ -1,6 +1,7 @@
 package profilemedia
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/url"
@@ -92,14 +93,14 @@ func TestR2StorageReadsMetadataAndDeletesObject(t *testing.T) {
 		t.Fatalf("NewR2Storage() error = %v", err)
 	}
 
-	metadata, found, err := storage.ObjectMetadata("users/user-id/profile/avatar/123e4567-e89b-12d3-a456-426614174000.webp")
+	metadata, found, err := storage.ObjectMetadata(context.Background(), "users/user-id/profile/avatar/123e4567-e89b-12d3-a456-426614174000.webp")
 	if err != nil {
 		t.Fatalf("ObjectMetadata() error = %v", err)
 	}
 	if !found || metadata.ContentType != "image/webp" || metadata.ContentLength != 420 {
 		t.Fatalf("metadata=%#v found=%v, want image/webp metadata", metadata, found)
 	}
-	if err := storage.DeleteObject("users/user-id/profile/avatar/123e4567-e89b-12d3-a456-426614174000.webp"); err != nil {
+	if err := storage.DeleteObject(context.Background(), "users/user-id/profile/avatar/123e4567-e89b-12d3-a456-426614174000.webp"); err != nil {
 		t.Fatalf("DeleteObject() error = %v", err)
 	}
 	if len(requests) != 2 {

@@ -138,9 +138,7 @@ func main() {
 		Reviews:     reviewService,
 		Collections: collectionService,
 	})
-	server := &http.Server{
-		Addr: cfg.Addr,
-		Handler: httpapi.NewServer(httpapi.ServerConfig{
+	apiServer := httpapi.NewServer(httpapi.ServerConfig{
 			CSRFCookieName:                 cfg.CSRFCookieName,
 			CSRFEnabled:                    cfg.CSRFEnabled,
 			CSRFHeaderName:                 cfg.CSRFHeaderName,
@@ -193,8 +191,20 @@ func main() {
 			RedisEnabled:                        cfg.RedisEnabled,
 			RedisURL:                            cfg.RedisURL,
 			EmailVerificationFrontendBaseURL:    cfg.EmailVerificationFrontendBaseURL,
-		}),
+		})
+	defer func() {
+		_ = apiServer.Close()
+	}()
+	protocols := new(http.Protocols)
+	protocols.SetHTTP1(true)
+	protocols.SetUnencryptedHTTP2(true)
+	server := &http.Server{
+		Addr:              cfg.Addr,
+		Handler:           apiServer,
+		Protocols:         protocols,
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 
 	go runPeriodically(ctx, banPurgeFirstRunDelay, banPurgeInterval, func(ctx context.Context) {

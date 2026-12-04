@@ -9,6 +9,19 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+func (s *Store) NotificationCounts(ctx context.Context, viewerID string) (int64, int64, error) {
+	var total int64
+	var unread int64
+	err := s.pool.QueryRow(ctx, `
+		select
+			count(*)::bigint,
+			count(*) filter (where read_at is null)::bigint
+		from public.notifications
+		where recipient_id = $1::uuid
+	`, viewerID).Scan(&total, &unread)
+	return total, unread, err
+}
+
 func (s *Store) CountNotifications(ctx context.Context, viewerID string) (int64, error) {
 	var count int64
 	err := s.pool.QueryRow(ctx, `

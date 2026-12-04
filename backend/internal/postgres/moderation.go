@@ -93,30 +93,20 @@ func (s *Store) CreateDeletionNotification(ctx context.Context, notification mod
 }
 
 func (s *Store) CreateModerationWarning(ctx context.Context, warning moderation.Warning) (int, error) {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return 0, err
-	}
-	defer func() {
-		_ = tx.Rollback(ctx)
-	}()
-	if _, err := tx.Exec(ctx, `
-		insert into private.moderation_warnings (
-			user_id, issued_by, source_type, source_post_id, source_review_id, reason
-		)
-		values ($1::uuid, $2::uuid, $3, $4::uuid, $5::uuid, $6)
-	`, warning.UserID, warning.IssuedBy, warning.SourceType, warning.SourcePostID, warning.SourceReviewID, warning.Reason); err != nil {
-		return 0, err
-	}
 	var count int
-	if err := tx.QueryRow(ctx, `
-		select count(*)::int
-		from private.moderation_warnings
-		where user_id = $1::uuid
-	`, warning.UserID).Scan(&count); err != nil {
-		return 0, err
-	}
-	if err := tx.Commit(ctx); err != nil {
+	if err := s.pool.QueryRow(ctx, `
+		with inserted as (
+			insert into private.moderation_warnings (
+				user_id, issued_by, source_type, source_post_id, source_review_id, reason
+			)
+			values ($1::uuid, $2::uuid, $3, $4::uuid, $5::uuid, $6)
+			returning id
+		)
+		select (
+			(select count(*) from private.moderation_warnings where user_id = $1::uuid)
+			+ (select count(*) from inserted)
+		)::int
+	`, warning.UserID, warning.IssuedBy, warning.SourceType, warning.SourcePostID, warning.SourceReviewID, warning.Reason).Scan(&count); err != nil {
 		return 0, err
 	}
 	return count, nil

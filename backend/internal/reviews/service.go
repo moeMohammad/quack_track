@@ -37,6 +37,24 @@ type Catalog interface {
 	SeasonEpisodes(context.Context, string, int, int) ([]catalog.SeasonEpisode, error)
 }
 
+type ReviewListRow struct {
+	Review        Review
+	Author        User
+	Media         library.Media
+	UpvoteCount   int64
+	DownvoteCount int64
+	ViewerVote    *string
+}
+
+type pagedReviewStore interface {
+	ListReviewPageByTarget(ctx context.Context, viewerID *string, media library.Media, target ReviewTarget, sortField string, limit int, offset int) ([]ReviewListRow, int64, error)
+	ListReviewPageByUser(ctx context.Context, viewerID *string, author User, limit int, offset int) ([]ReviewListRow, int64, error)
+}
+
+type metadataCatalog interface {
+	MediaMetadata(context.Context, string, int) (catalog.MediaDetail, error)
+}
+
 type Service struct {
 	store   Store
 	catalog Catalog
@@ -63,11 +81,19 @@ func (s *Service) ListReviews(ctx context.Context, viewerID *string, mediaType s
 	if !ok {
 		return pageReviews([]ReviewResponse{}, page, size), nil
 	}
+	page, size = normalizeReviewPage(page, size)
+	if pagedStore, ok := s.store.(pagedReviewStore); ok {
+		rows, total, err := pagedStore.ListReviewPageByTarget(ctx, viewerID, media, target, sortField, size, page*size)
+		if err != nil {
+			return PagedResponse[ReviewResponse]{}, err
+		}
+		return buildReviewPage(rows, viewerID, total, page, size), nil
+	}
 	reviews, err := s.store.ListReviewsByTarget(ctx, media.ID, target)
 	if err != nil {
 		return PagedResponse[ReviewResponse]{}, err
 	}
-	responses, err := s.mapReviews(ctx, viewerID, reviews)
+	responses, err := s.mapReviews(ctx, viewerID, reviews, &media, nil)
 	if err != nil {
 		return PagedResponse[ReviewResponse]{}, err
 	}
@@ -83,11 +109,23 @@ func (s *Service) ListUserReviews(ctx context.Context, viewerID *string, usernam
 	if !ok || !user.IsActive {
 		return PagedResponse[ReviewResponse]{}, NewHTTPError(404, "User not found")
 	}
+	return s.ListUserReviewsForAuthor(ctx, viewerID, user, page, size)
+}
+
+func (s *Service) ListUserReviewsForAuthor(ctx context.Context, viewerID *string, user User, page int, size int) (PagedResponse[ReviewResponse], error) {
+	page, size = normalizeReviewPage(page, size)
+	if pagedStore, ok := s.store.(pagedReviewStore); ok {
+		rows, total, err := pagedStore.ListReviewPageByUser(ctx, viewerID, user, size, page*size)
+		if err != nil {
+			return PagedResponse[ReviewResponse]{}, err
+		}
+		return buildReviewPage(rows, viewerID, total, page, size), nil
+	}
 	reviews, err := s.store.ListReviewsByUser(ctx, user.ID)
 	if err != nil {
 		return PagedResponse[ReviewResponse]{}, err
 	}
-	responses, err := s.mapReviews(ctx, viewerID, reviews)
+	responses, err := s.mapReviews(ctx, viewerID, reviews, nil, &user)
 	if err != nil {
 		return PagedResponse[ReviewResponse]{}, err
 	}
@@ -209,10 +247,10 @@ func reviewActivity(userID string, mediaID string, reviewID string, target Revie
 	return activity
 }
 
-func (s *Service) mapReviews(ctx context.Context, viewerID *string, reviews []Review) ([]ReviewResponse, error) {
+func (s *Service) mapReviews(ctx context.Context, viewerID *string, reviews []Review, sharedMedia *library.Media, sharedAuthor *User) ([]ReviewResponse, error) {
 	responses := make([]ReviewResponse, 0, len(reviews))
 	for _, review := range reviews {
-		response, err := s.mapReview(ctx, viewerID, review)
+		response, err := s.mapReviewWithHints(ctx, viewerID, review, sharedMedia, sharedAuthor)
 		if err != nil {
 			return nil, err
 		}
@@ -222,19 +260,37 @@ func (s *Service) mapReviews(ctx context.Context, viewerID *string, reviews []Re
 }
 
 func (s *Service) mapReview(ctx context.Context, viewerID *string, review Review) (ReviewResponse, error) {
-	author, ok, err := s.store.FindReviewUserByID(ctx, review.UserID)
-	if err != nil {
-		return ReviewResponse{}, err
+	return s.mapReviewWithHints(ctx, viewerID, review, nil, nil)
+}
+
+func (s *Service) mapReviewWithHints(ctx context.Context, viewerID *string, review Review, sharedMedia *library.Media, sharedAuthor *User) (ReviewResponse, error) {
+	var author User
+	if sharedAuthor != nil && sharedAuthor.ID == review.UserID {
+		author = *sharedAuthor
+	} else {
+		var ok bool
+		var err error
+		author, ok, err = s.store.FindReviewUserByID(ctx, review.UserID)
+		if err != nil {
+			return ReviewResponse{}, err
+		}
+		if !ok || !author.IsActive {
+			return ReviewResponse{}, NewHTTPError(404, "Review not found")
+		}
 	}
-	if !ok || !author.IsActive {
-		return ReviewResponse{}, NewHTTPError(404, "Review not found")
-	}
-	media, ok, err := s.findMediaByID(ctx, review.MediaID)
-	if err != nil {
-		return ReviewResponse{}, err
-	}
-	if !ok {
-		return ReviewResponse{}, NewHTTPError(404, "Review not found")
+	var media library.Media
+	if sharedMedia != nil && sharedMedia.ID == review.MediaID {
+		media = *sharedMedia
+	} else {
+		var ok bool
+		var err error
+		media, ok, err = s.findMediaByID(ctx, review.MediaID)
+		if err != nil {
+			return ReviewResponse{}, err
+		}
+		if !ok {
+			return ReviewResponse{}, NewHTTPError(404, "Review not found")
+		}
 	}
 	upvotes, downvotes, err := s.store.ReviewVoteCounts(ctx, review.ID)
 	if err != nil {
@@ -247,6 +303,10 @@ func (s *Service) mapReview(ctx context.Context, viewerID *string, review Review
 			return ReviewResponse{}, err
 		}
 	}
+	return toReviewResponse(review, author, media, upvotes, downvotes, viewerVote, viewerID), nil
+}
+
+func toReviewResponse(review Review, author User, media library.Media, upvotes int64, downvotes int64, viewerVote *string, viewerID *string) ReviewResponse {
 	visibility := review.Visibility
 	if visibility == "" {
 		visibility = "public"
@@ -280,7 +340,39 @@ func (s *Service) mapReview(ctx context.Context, viewerID *string, review Review
 		ViewerVote:    viewerVote,
 		OwnedByViewer: viewerID != nil && *viewerID == author.ID,
 		Visibility:    visibility,
-	}, nil
+	}
+}
+
+func buildReviewPage(rows []ReviewListRow, viewerID *string, total int64, page int, size int) PagedResponse[ReviewResponse] {
+	content := make([]ReviewResponse, 0, len(rows))
+	for _, row := range rows {
+		content = append(content, toReviewResponse(row.Review, row.Author, row.Media, row.UpvoteCount, row.DownvoteCount, row.ViewerVote, viewerID))
+	}
+	totalPages := 0
+	if total > 0 {
+		totalPages = int(math.Ceil(float64(total) / float64(size)))
+	}
+	return PagedResponse[ReviewResponse]{
+		Content:       content,
+		Page:          page,
+		Size:          size,
+		TotalElements: total,
+		TotalPages:    totalPages,
+		Last:          totalPages == 0 || page+1 >= totalPages,
+	}
+}
+
+func normalizeReviewPage(page int, size int) (int, int) {
+	if page < 0 {
+		page = 0
+	}
+	if size <= 0 {
+		size = 20
+	}
+	if size > 100 {
+		size = 100
+	}
+	return page, size
 }
 
 func (s *Service) resolveOrCreateMedia(ctx context.Context, mediaType string, tmdbID int64, variant string) (library.Media, error) {
@@ -298,7 +390,7 @@ func (s *Service) resolveOrCreateMedia(ctx context.Context, mediaType string, tm
 		parent = &parentMedia
 		detail, err = s.catalog.SpecialsDetail(ctx, int(tmdbID))
 	} else {
-		detail, err = s.catalog.MediaDetail(ctx, mediaType, int(tmdbID))
+		detail, err = s.mediaMetadata(ctx, mediaType, int(tmdbID))
 	}
 	if err != nil {
 		return library.Media{}, err
@@ -364,7 +456,7 @@ func (s *Service) validateTargetExists(ctx context.Context, mediaType string, tm
 			_, err := s.catalog.SpecialsDetail(ctx, tmdbID)
 			return err
 		}
-		detail, err := s.catalog.MediaDetail(ctx, mediaType, tmdbID)
+		detail, err := s.mediaMetadata(ctx, mediaType, tmdbID)
 		if err != nil {
 			return err
 		}
@@ -385,6 +477,13 @@ func (s *Service) validateTargetExists(ctx context.Context, mediaType string, tm
 		}
 	}
 	return NewHTTPError(404, "Episode not found")
+}
+
+func (s *Service) mediaMetadata(ctx context.Context, mediaType string, tmdbID int) (catalog.MediaDetail, error) {
+	if light, ok := s.catalog.(metadataCatalog); ok {
+		return light.MediaMetadata(ctx, mediaType, tmdbID)
+	}
+	return s.catalog.MediaDetail(ctx, mediaType, tmdbID)
 }
 
 func normalizeMedia(mediaType string, variant string) (string, string, error) {

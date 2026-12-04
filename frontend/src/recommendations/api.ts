@@ -15,8 +15,8 @@ export interface BrowseRecommendations {
   peopleYouFollowWatched: RecommendationItem[];
 }
 
-export function getBrowseRecommendations() {
-  return apiFetch<BrowseRecommendations>('/api/recommendations/browse');
+export function getBrowseRecommendations(init?: RequestInit) {
+  return apiFetch<BrowseRecommendations>('/api/recommendations/browse', init);
 }
 
 export interface RecommendationEventRequest {
@@ -33,5 +33,15 @@ export function recordRecommendationEvent(request: RecommendationEventRequest) {
   return apiFetch<void>('/api/recommendations/events', {
     method: 'POST',
     body: JSON.stringify(request),
+  });
+}
+
+export function recordRecommendationEventsBatch(events: RecommendationEventRequest[]) {
+  if (events.length === 0) {
+    return Promise.resolve();
+  }
+  return apiFetch<void>('/api/recommendations/events/batch', {
+    method: 'POST',
+    body: JSON.stringify({ events }),
   });
 }

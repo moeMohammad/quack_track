@@ -4,8 +4,13 @@ import (
 	"context"
 	"math"
 	"net/http"
+	"sync"
 	"time"
 )
+
+type combinedCountsStore interface {
+	NotificationCounts(context.Context, string) (int64, int64, error)
+}
 
 type Store interface {
 	CountNotifications(context.Context, string) (int64, error)
@@ -33,17 +38,50 @@ func (s *Service) ListNotifications(ctx context.Context, viewerID string, page i
 	if size > 50 {
 		size = 50
 	}
-	total, err := s.store.CountNotifications(ctx, viewerID)
-	if err != nil {
-		return PageResponse{}, err
+	var (
+		total    int64
+		unread   int64
+		countErr error
+		items    []Notification
+		itemsErr error
+		wg       sync.WaitGroup
+	)
+	if combined, ok := s.store.(combinedCountsStore); ok {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			total, unread, countErr = combined.NotificationCounts(ctx, viewerID)
+		}()
+		go func() {
+			defer wg.Done()
+			items, itemsErr = s.store.ListNotifications(ctx, viewerID, size, page*size)
+		}()
+		wg.Wait()
+	} else {
+		var unreadErr error
+		wg.Add(3)
+		go func() {
+			defer wg.Done()
+			total, countErr = s.store.CountNotifications(ctx, viewerID)
+		}()
+		go func() {
+			defer wg.Done()
+			unread, unreadErr = s.store.CountUnreadNotifications(ctx, viewerID)
+		}()
+		go func() {
+			defer wg.Done()
+			items, itemsErr = s.store.ListNotifications(ctx, viewerID, size, page*size)
+		}()
+		wg.Wait()
+		if countErr == nil {
+			countErr = unreadErr
+		}
 	}
-	unread, err := s.store.CountUnreadNotifications(ctx, viewerID)
-	if err != nil {
-		return PageResponse{}, err
+	if countErr != nil {
+		return PageResponse{}, countErr
 	}
-	items, err := s.store.ListNotifications(ctx, viewerID, size, page*size)
-	if err != nil {
-		return PageResponse{}, err
+	if itemsErr != nil {
+		return PageResponse{}, itemsErr
 	}
 	totalPages := 0
 	if total > 0 {

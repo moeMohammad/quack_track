@@ -103,13 +103,17 @@ export function useUpdateMe() {
   });
 }
 
+function isNotMeQuery(queryKey: readonly unknown[]) {
+  return queryKey[0] !== ME_KEY[0] || queryKey[1] !== ME_KEY[1];
+}
+
 export function useLogout() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: () => logout(),
     onSuccess: () => {
       qc.setQueryData(ME_KEY, null);
-      qc.invalidateQueries();
+      qc.invalidateQueries({ predicate: (query) => isNotMeQuery(query.queryKey) });
     },
   });
 }
@@ -120,7 +124,7 @@ export function useDeleteMe() {
     mutationFn: (input: DeleteAccountInput) => deleteMe(input),
     onSuccess: () => {
       qc.setQueryData(ME_KEY, null);
-      qc.invalidateQueries();
+      qc.invalidateQueries({ predicate: (query) => isNotMeQuery(query.queryKey) });
     },
   });
 }

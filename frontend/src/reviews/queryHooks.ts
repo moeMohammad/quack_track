@@ -28,7 +28,7 @@ function targetKey(target: ReviewTargetParams, sort: 'top' | 'recent') {
 export function useReviews(target: ReviewTargetParams | null, sort: 'top' | 'recent' = 'top') {
   return useQuery<PagedResponse<MediaReview>>({
     queryKey: target ? targetKey(target, sort) : ['reviews', 'none'],
-    queryFn: () => listReviews({ ...(target as ReviewTargetParams), sort }),
+    queryFn: ({ signal }) => listReviews({ ...(target as ReviewTargetParams), sort }, { signal }),
     enabled: Boolean(target),
     staleTime: 15_000,
   });
@@ -37,7 +37,7 @@ export function useReviews(target: ReviewTargetParams | null, sort: 'top' | 'rec
 export function useReview(reviewId: string | null | undefined) {
   return useQuery<MediaReview>({
     queryKey: reviewId ? ['review', reviewId] : ['review', 'none'],
-    queryFn: () => getReview(reviewId as string),
+    queryFn: ({ signal }) => getReview(reviewId as string, { signal }),
     enabled: Boolean(reviewId),
     staleTime: 15_000,
   });
@@ -46,7 +46,7 @@ export function useReview(reviewId: string | null | undefined) {
 export function useUserReviews(username: string | null | undefined) {
   return useQuery<PagedResponse<MediaReview>>({
     queryKey: username ? ['user-reviews', username.toLowerCase()] : ['user-reviews', 'none'],
-    queryFn: () => listUserReviews(username as string),
+    queryFn: ({ signal }) => listUserReviews(username as string, 0, 20, { signal }),
     enabled: Boolean(username),
     staleTime: 15_000,
   });
@@ -73,7 +73,7 @@ export function useVoteReview() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ reviewId, vote }: { reviewId: string; vote: ReviewVote }) => voteReview(reviewId, vote),
-    onSuccess: () => invalidateReviewData(qc),
+    onSuccess: (updatedReview) => updateReviewCaches(qc, updatedReview.id, () => updatedReview),
   });
 }
 
@@ -81,8 +81,34 @@ export function useClearReviewVote() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (reviewId: string) => clearReviewVote(reviewId),
-    onSuccess: () => invalidateReviewData(qc),
+    onSuccess: (_data, reviewId) =>
+      updateReviewCaches(qc, reviewId, (review) => {
+        if (!review.viewerVote) return review;
+        return {
+          ...review,
+          upvoteCount: review.viewerVote === 'upvote' ? Math.max(0, review.upvoteCount - 1) : review.upvoteCount,
+          downvoteCount: review.viewerVote === 'downvote' ? Math.max(0, review.downvoteCount - 1) : review.downvoteCount,
+          viewerVote: null,
+        };
+      }),
   });
+}
+
+function updateReviewCaches(
+  qc: ReturnType<typeof useQueryClient>,
+  reviewId: string,
+  update: (review: MediaReview) => MediaReview,
+) {
+  qc.setQueryData<MediaReview>(['review', reviewId], (current) => (current ? update(current) : current));
+  const updatePage = (current: PagedResponse<MediaReview> | undefined) =>
+    current
+      ? {
+          ...current,
+          content: current.content.map((review) => (review.id === reviewId ? update(review) : review)),
+        }
+      : current;
+  qc.setQueriesData<PagedResponse<MediaReview>>({ queryKey: ['reviews'] }, updatePage);
+  qc.setQueriesData<PagedResponse<MediaReview>>({ queryKey: ['user-reviews'] }, updatePage);
 }
 
 function invalidateReviewData(qc: ReturnType<typeof useQueryClient>) {

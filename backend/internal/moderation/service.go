@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -171,7 +172,7 @@ func (s *Service) handleStaffDeletion(ctx context.Context, actorID string, actor
 	if err != nil {
 		return err
 	}
-	s.trySendWarningEmail(ctx, target, pointerStringValue(reason), warningCount)
+	warningReason := pointerStringValue(reason)
 	now := time.Now().UTC()
 	switch {
 	case warningCount >= 5:
@@ -179,7 +180,7 @@ func (s *Service) handleStaffDeletion(ctx context.Context, actorID string, actor
 		if err := s.store.BanUserForModeration(ctx, Restriction{
 			UserID:  target.UserID,
 			ActorID: actorID,
-			Reason:  pointerStringValue(reason),
+			Reason:  warningReason,
 			Until:   until,
 		}); err != nil {
 			return err
@@ -187,14 +188,24 @@ func (s *Service) handleStaffDeletion(ctx context.Context, actorID string, actor
 		if err := s.store.RevokeUserSessions(ctx, target.UserID); err != nil {
 			return err
 		}
-		s.trySendBanEmail(ctx, target, pointerStringValue(reason), until)
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			s.trySendWarningEmail(ctx, target, warningReason, warningCount)
+		}()
+		go func() {
+			defer wg.Done()
+			s.trySendBanEmail(ctx, target, warningReason, until)
+		}()
+		wg.Wait()
 		return nil
 	case warningCount >= 3:
 		until := now.AddDate(0, 0, s.suspensionDays)
 		if err := s.store.SuspendUserForModeration(ctx, Restriction{
 			UserID:  target.UserID,
 			ActorID: actorID,
-			Reason:  pointerStringValue(reason),
+			Reason:  warningReason,
 			Until:   until,
 		}); err != nil {
 			return err
@@ -202,9 +213,20 @@ func (s *Service) handleStaffDeletion(ctx context.Context, actorID string, actor
 		if err := s.store.RevokeUserSessions(ctx, target.UserID); err != nil {
 			return err
 		}
-		s.trySendSuspensionEmail(ctx, target, pointerStringValue(reason), until)
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			s.trySendWarningEmail(ctx, target, warningReason, warningCount)
+		}()
+		go func() {
+			defer wg.Done()
+			s.trySendSuspensionEmail(ctx, target, warningReason, until)
+		}()
+		wg.Wait()
 		return nil
 	default:
+		s.trySendWarningEmail(ctx, target, warningReason, warningCount)
 		return nil
 	}
 }

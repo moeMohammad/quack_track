@@ -11,10 +11,10 @@ import {
 export function useUnreadNotificationCount({ enabled }: { enabled: boolean }) {
   return useQuery<UnreadCountResponse>({
     queryKey: ['notifications', 'unread-count'],
-    queryFn: getUnreadNotificationCount,
+    queryFn: ({ signal }) => getUnreadNotificationCount({ signal }),
     enabled,
     refetchInterval: enabled ? 30_000 : false,
-    staleTime: 10_000,
+    staleTime: 25_000,
     refetchOnWindowFocus: true,
   });
 }
@@ -22,7 +22,7 @@ export function useUnreadNotificationCount({ enabled }: { enabled: boolean }) {
 export function useNotifications({ enabled, size = 10, page = 0 }: { enabled: boolean; size?: number; page?: number }) {
   return useQuery<NotificationPage>({
     queryKey: ['notifications', 'list', page, size],
-    queryFn: () => listNotifications(page, size),
+    queryFn: ({ signal }) => listNotifications(page, size, { signal }),
     enabled,
     staleTime: 10_000,
     refetchOnWindowFocus: true,

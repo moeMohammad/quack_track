@@ -19,6 +19,7 @@ import type {
   ProfileLibrarySortField,
   SortDirection,
 } from './api';
+import { isCatalogDateReleased } from './airDates';
 import { formatRewatchCount, posterButtonKind } from './entryDisplay';
 import {
   PosterGrid,
@@ -174,9 +175,13 @@ export function ShowListTab({
   const mediaType = moviesOnly ? 'movie' : 'tv';
   const [filter, setFilter] = useState<ShowListFilter>('all');
   const [view, setView] = useState<ShowListView>('grid');
-  const [sort, setSort] = useState<ShowListSort>(() =>
-    isSelf && selfUserId ? readStoredShowListSort(selfUserId, listKind) : DEFAULT_SHOW_LIST_SORT,
+  const storedSort = useMemo(
+    () => (isSelf && selfUserId ? readStoredShowListSort(selfUserId, listKind) : DEFAULT_SHOW_LIST_SORT),
+    [isSelf, listKind, selfUserId],
   );
+  const sortKey = `${isSelf && selfUserId ? selfUserId : 'anon'}:${listKind}`;
+  const [sortOverride, setSortOverride] = useState<{ key: string; sort: ShowListSort } | null>(null);
+  const sort = sortOverride?.key === sortKey ? sortOverride.sort : storedSort;
   const [filterPending, startFilterTransition] = useTransition();
   const phoneGridOnly = useMediaQuery('(max-width: 640px)');
   const effectiveView = phoneGridOnly ? 'grid' : view;
@@ -202,7 +207,7 @@ export function ShowListTab({
     startFilterTransition(() => setFilter(next));
   };
   const changeSort = (next: ShowListSort) => {
-    setSort(next);
+    setSortOverride({ key: sortKey, sort: next });
     if (isSelf && selfUserId) {
       writeStoredShowListSort(selfUserId, listKind, next);
     }
@@ -678,10 +683,16 @@ function LibraryListRow({
   const isTvPlusButton = kind === 'tv-next';
   const isMovieCheckButton = kind === 'movie-complete';
 
-  const nextAired = useNextAiredEpisode(entry.mediaType, entry.tmdbId, showMarkButton);
-  const canAdvance = nextAired.data?.canAdvance === true;
+  const movieKnownReleased =
+    isMovieCheckButton && Boolean(entry.releaseDate) && isCatalogDateReleased(entry.releaseDate);
+  const nextAired = useNextAiredEpisode(
+    entry.mediaType,
+    entry.tmdbId,
+    showMarkButton && !movieKnownReleased,
+  );
+  const canAdvance = movieKnownReleased ? true : nextAired.data?.canAdvance === true;
   const lastWatched = nextAired.data?.lastWatched ?? null;
-  const checking = nextAired.isLoading;
+  const checking = movieKnownReleased ? false : nextAired.isLoading;
 
   const buttonDisabled = isTvPlusButton
     ? markNext.isPending || checking || (lastWatched != null && !canAdvance)
@@ -925,6 +936,8 @@ function PosterThumb({ entry }: { entry: LibraryEntryDetail }) {
           alt={mediaImageAlt(entry.title, entry.mediaType)}
           width={posterDimensions.width}
           height={posterDimensions.height}
+          loading="lazy"
+          decoding="async"
           style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
         />
       )}

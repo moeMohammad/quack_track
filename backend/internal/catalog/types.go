@@ -72,8 +72,9 @@ type MediaDetail struct {
 }
 
 type NextEpisodeToAir struct {
-	SeasonNumber  int `json:"seasonNumber"`
-	EpisodeNumber int `json:"episodeNumber"`
+	SeasonNumber  int     `json:"seasonNumber"`
+	EpisodeNumber int     `json:"episodeNumber"`
+	AirDate       *string `json:"airDate,omitempty"`
 }
 
 type MediaCast struct {

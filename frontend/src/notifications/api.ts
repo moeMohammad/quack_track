@@ -36,12 +36,12 @@ export interface UnreadCountResponse {
   unreadCount: number;
 }
 
-export function listNotifications(page = 0, size = 10) {
-  return apiFetch<NotificationPage>(`/api/notifications?page=${page}&size=${size}`);
+export function listNotifications(page = 0, size = 10, init?: RequestInit) {
+  return apiFetch<NotificationPage>(`/api/notifications?page=${page}&size=${size}`, init);
 }
 
-export function getUnreadNotificationCount() {
-  return apiFetch<UnreadCountResponse>('/api/notifications/unread-count');
+export function getUnreadNotificationCount(init?: RequestInit) {
+  return apiFetch<UnreadCountResponse>('/api/notifications/unread-count', init);
 }
 
 export function markNotificationRead(notificationId: string) {

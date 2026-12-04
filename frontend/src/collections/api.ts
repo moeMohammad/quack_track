@@ -77,19 +77,26 @@ function buildQuery(params: Record<string, string | number | null | undefined>) 
   return query ? `?${query}` : '';
 }
 
-export function listUserCollections(username: string) {
-  return apiFetch<CollectionSummary[]>(`/api/users/${encodeURIComponent(username)}/collections`);
+export function listUserCollections(username: string, init?: RequestInit) {
+  return apiFetch<CollectionSummary[]>(`/api/users/${encodeURIComponent(username)}/collections`, init);
 }
 
-export function getUserCollection(username: string, slug: string) {
+export function getUserCollection(username: string, slug: string, init?: RequestInit) {
   return apiFetch<CollectionDetail>(
     `/api/users/${encodeURIComponent(username)}/collections/${encodeURIComponent(slug)}`,
+    init,
   );
 }
 
-export function listMyCollections(mediaType?: MediaType | null, tmdbId?: number | null, mediaVariant: MediaVariant = 'main') {
+export function listMyCollections(
+  mediaType?: MediaType | null,
+  tmdbId?: number | null,
+  mediaVariant: MediaVariant = 'main',
+  init?: RequestInit,
+) {
   return apiFetch<CollectionSummary[]>(
     `/api/collections${buildQuery({ mediaType, tmdbId, mediaVariant: mediaVariant === 'specials' ? mediaVariant : undefined })}`,
+    init,
   );
 }
 

@@ -76,6 +76,7 @@ func NewTMDBClient(config TMDBClientConfig, client *http.Client) *TMDBClient {
 	if client == nil {
 		transport := http.DefaultTransport.(*http.Transport).Clone()
 		transport.DisableCompression = true
+		transport.MaxIdleConnsPerHost = 32
 		client = &http.Client{
 			Timeout:   10 * time.Second,
 			Transport: transport,
@@ -142,6 +143,16 @@ func (c *TMDBClient) MediaDetail(ctx context.Context, mediaType string, tmdbID i
 		return c.get(ctx, "/movie/"+strconv.Itoa(tmdbID), values)
 	}
 	values.Set("append_to_response", "credits,keywords,content_ratings")
+	return c.get(ctx, "/tv/"+strconv.Itoa(tmdbID), values)
+}
+
+// BasicMediaDetail fetches core movie/TV fields (status, seasons, release_date,
+// next_episode_to_air) without the large credits/keywords/ratings sub-payloads.
+func (c *TMDBClient) BasicMediaDetail(ctx context.Context, mediaType string, tmdbID int) (json.RawMessage, error) {
+	values := c.baseParams(0)
+	if mediaType == "movie" {
+		return c.get(ctx, "/movie/"+strconv.Itoa(tmdbID), values)
+	}
 	return c.get(ctx, "/tv/"+strconv.Itoa(tmdbID), values)
 }
 

@@ -11,9 +11,9 @@
 }
 
 :root {
-  --accent: #f5b342;
-  --accent-soft: #ffd27a;
-  --accent-deep: #d99422;
+  --accent: oklch(75% 0.15 60);
+  --accent-soft: oklch(87% 0.12 60);
+  --accent-deep: oklch(60% 0.15 60);
 
   --bg: #0f1419;
   --bg-elev: #151b23;
@@ -38,6 +38,10 @@
 }
 
 [data-theme='light'] {
+  --accent: oklch(62% 0.15 60);
+  --accent-soft: oklch(74% 0.12 60);
+  --accent-deep: oklch(47% 0.15 60);
+
   --bg: #f6f4ef;
   --bg-elev: #fdfcf8;
   --bg-card: #ffffff;
@@ -1591,12 +1595,18 @@ img {
 }
 
 .btn,
-.card,
 .nav-item,
 .list-item,
 .poster {
   transition: background 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease, color 0.15s ease,
     border-color 0.15s ease;
+}
+
+.person-credit-grid > *,
+.collection-grid > *,
+.media-cast-grid > * {
+  content-visibility: auto;
+  contain-intrinsic-size: 260px;
 }
 
 .btn {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -103,9 +104,15 @@ func parseWatchProviders(payload json.RawMessage, region string) (WatchProviders
 }
 
 func sortFlatrateProviders(flatrate []WatchProvider, source []tmdbWatchProvider) {
+	priorities := make(map[int]int, len(source))
+	for _, item := range source {
+		if _, exists := priorities[item.ProviderID]; !exists {
+			priorities[item.ProviderID] = item.DisplayPriority
+		}
+	}
 	sort.Slice(flatrate, func(i, j int) bool {
-		left := providerSortKey(source, flatrate[i].ProviderID)
-		right := providerSortKey(source, flatrate[j].ProviderID)
+		left := priorities[flatrate[i].ProviderID]
+		right := priorities[flatrate[j].ProviderID]
 		if left != right {
 			return left < right
 		}
@@ -175,15 +182,6 @@ func supplementDisneyPlusForRegion(result *WatchProviders, results map[string]tm
 	sortFlatrateProviders(result.Flatrate, append(byRegion.Flatrate, sourceFlatrate...))
 }
 
-func providerSortKey(items []tmdbWatchProvider, providerID int) int {
-	for _, item := range items {
-		if item.ProviderID == providerID {
-			return item.DisplayPriority
-		}
-	}
-	return 0
-}
-
 func (s *Service) WatchProviders(ctx context.Context, mediaType string, tmdbID int, region string) (WatchProviders, error) {
 	if mediaType != "movie" && mediaType != "tv" {
 		return WatchProviders{}, fmt.Errorf("unsupported media type %q", mediaType)
@@ -191,7 +189,12 @@ func (s *Service) WatchProviders(ctx context.Context, mediaType string, tmdbID i
 	if region == "" {
 		return WatchProviders{}, fmt.Errorf("watch region is required")
 	}
-	payload, err := s.gateway.WatchProviders(ctx, mediaType, tmdbID, region)
+	// TMDB's watch/providers response contains every region in a single payload,
+	// so caching by (mediaType, tmdbID) serves all countries from one fetch.
+	cacheKey := mediaType + ":" + strconv.Itoa(tmdbID)
+	payload, err := s.watchCache.getOrLoad(ctx, cacheKey, watchProviderCacheTTL, func(loadCtx context.Context) (json.RawMessage, error) {
+		return s.gateway.WatchProviders(loadCtx, mediaType, tmdbID, region)
+	})
 	if err != nil {
 		return WatchProviders{}, err
 	}

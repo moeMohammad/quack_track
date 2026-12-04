@@ -14,9 +14,10 @@ interface Props {
   rank?: number;
   reason?: string;
   onOpen?: () => void;
+  priority?: boolean;
 }
 
-export function CatalogPosterCard({ media, rank, reason, onOpen }: Props) {
+export function CatalogPosterCard({ media, rank, reason, onOpen, priority = false }: Props) {
   const artUrl = tmdbArtworkUrl(media.posterPath, media.backdropPath, 'w342', 'w780');
   const isBackdropFallback = !media.posterPath && Boolean(media.backdropPath);
   const imageDimensions = tmdbImageDimensions(isBackdropFallback ? 'w780' : 'w342', isBackdropFallback ? 'backdrop' : 'poster');
@@ -60,7 +61,8 @@ export function CatalogPosterCard({ media, rank, reason, onOpen }: Props) {
               alt={mediaImageAlt(media.title, media.mediaType, isBackdropFallback ? 'backdrop' : 'poster')}
               width={imageDimensions.width}
               height={imageDimensions.height}
-              loading="lazy"
+              loading={priority ? 'eager' : 'lazy'}
+              fetchPriority={priority ? 'high' : undefined}
               decoding="async"
               style={{
                 width: '100%',

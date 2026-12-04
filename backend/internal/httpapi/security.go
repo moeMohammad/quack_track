@@ -29,16 +29,47 @@ func (s *Server) applyCacheHeaders(w http.ResponseWriter, r *http.Request) {
 	if !strings.HasPrefix(r.URL.Path, "/api/") {
 		return
 	}
+	if isWatchProvidersRequest(r) {
+		if strings.TrimSpace(r.URL.Query().Get("region")) != "" {
+			w.Header().Set("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600")
+			w.Header().Set("Vary", "Accept-Encoding")
+			w.Header().Set("Expires", time.Now().Add(time.Minute).UTC().Format(http.TimeFormat))
+			return
+		}
+		// Without an explicit ?region= parameter the response depends on
+		// CF-IPCountry / Accept-Language, so keep it out of shared CDN caches.
+		w.Header().Set("Cache-Control", "private, max-age=60")
+		w.Header().Set("Vary", "Accept-Encoding")
+		return
+	}
+	if isPublicAnnouncementsRequest(r) {
+		w.Header().Set("Cache-Control", "public, max-age=60, s-maxage=120, stale-while-revalidate=300")
+		w.Header().Set("Vary", "Accept-Encoding")
+		return
+	}
 	if isPublicCatalogRequest(r) {
 		w.Header().Set("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600")
 		w.Header().Set("Vary", "Accept-Encoding")
 		w.Header().Set("Expires", time.Now().Add(time.Minute).UTC().Format(http.TimeFormat))
-		w.Header().Set("Pragma", "")
 		return
 	}
 	w.Header().Set("Cache-Control", "no-cache, no-store, max-age=0, must-revalidate")
 	w.Header().Set("Pragma", "no-cache")
 	w.Header().Set("Expires", "0")
+}
+
+func isWatchProvidersRequest(r *http.Request) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	return strings.HasPrefix(r.URL.Path, "/api/media/") && strings.HasSuffix(r.URL.Path, "/watch-providers")
+}
+
+func isPublicAnnouncementsRequest(r *http.Request) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	return r.URL.Path == "/api/announcements/active"
 }
 
 func isPublicCatalogRequest(r *http.Request) bool {

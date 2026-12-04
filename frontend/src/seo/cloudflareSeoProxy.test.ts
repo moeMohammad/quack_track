@@ -223,7 +223,7 @@ describe('Cloudflare Pages SEO proxy', () => {
     expect(seoRequest.headers.get('accept')).toBe('application/json');
     expect(seoRequest.headers.get('user-agent')).toContain('Googlebot');
     expect(response.headers.get('content-type')).toContain('text/html');
-    expect(response.headers.get('cache-control')).toBe('public, max-age=3600, s-maxage=86400');
+    expect(response.headers.get('cache-control')).toBe('public, max-age=3600, s-maxage=86400, stale-while-revalidate=86400');
     expect(response.headers.get('vary')).toBe('Accept, User-Agent');
     expect(html).toContain('<title>Murder Mystery (2019) - Cast, Reviews &amp; Watchlist | QuackTrack</title>');
     expect(html).toContain('<meta name="description" content="A New York City cop and his wife solve a baffling murder aboard a yacht.">');
@@ -556,7 +556,121 @@ describe('Cloudflare Pages SEO proxy', () => {
 
     expect(first.status).toBe(200);
     expect(second.status).toBe(200);
+    expect(first.headers.get('vary')).toBe('Accept, User-Agent');
+    expect(second.headers.get('vary')).toBe('Accept, User-Agent');
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(cacheMock.put).toHaveBeenCalledOnce();
+  });
+
+  test('canonicalizes crawler query strings and caches sitemaps, 301 redirects, and 404s', async () => {
+    const store = new Map<string, Response>();
+    const cacheMock = {
+      match: vi.fn(async (req: Request) => store.get(req.url)?.clone()),
+      put: vi.fn(async (req: Request, res: Response) => {
+        store.set(req.url, res.clone());
+      }),
+    };
+    vi.stubGlobal('caches', { default: cacheMock });
+
+    const requestedUrls: string[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const request = input instanceof Request ? input : new Request(input);
+      requestedUrls.push(request.url);
+      if (request.url.endsWith('/sitemap.xml')) {
+        return new Response('<sitemapindex />', { headers: { 'content-type': 'application/xml' } });
+      }
+      if (request.url.includes('path=%2Fmedia%2Fmovie%2F101')) {
+        return Response.json({
+          title: 'Redirected',
+          description: '',
+          canonicalPath: '/movie/101-the-quiet-hour',
+          redirectPath: '/movie/101-the-quiet-hour',
+          robots: 'index,follow',
+          imageUrl: null,
+          structuredData: [],
+          snapshot: null,
+        });
+      }
+      if (request.url.includes('path=%2Fuser%2Fmissing')) {
+        return new Response('Not Found', { status: 404 });
+      }
+      return Response.json({
+        title: 'User Reviews',
+        description: 'Reviews page 2.',
+        canonicalPath: '/user/duckfan/reviews',
+        redirectPath: null,
+        robots: 'noindex,follow',
+        imageUrl: null,
+        structuredData: [],
+        snapshot: { type: 'website', title: 'User Reviews', description: 'Reviews page 2.' },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const nextMock = vi.fn(async () => new Response('spa fallback'));
+    const { onRequest } = await import(pathToFileURL(`${process.cwd()}/functions/_middleware.js`).href) as SeoProxyModule;
+
+    // Sitemap strips tracking query params and caches 200 GET responses.
+    const sm1 = await onRequest({ request: new Request('https://quacktrack.tv/sitemap.xml?utm_source=bot'), next: nextMock });
+    const sm2 = await onRequest({ request: new Request('https://quacktrack.tv/sitemap.xml?ref=other'), next: nextMock });
+    expect(sm1.status).toBe(200);
+    expect(sm2.status).toBe(200);
+
+    // Reviews pagination preserves ?page=2 while stripping tracking params.
+    const rev1 = await onRequest({
+      request: new Request('https://quacktrack.tv/user/duckfan/reviews?page=2&utm_campaign=x', {
+        headers: { accept: 'text/html', 'user-agent': 'Googlebot/2.1' },
+      }),
+      next: nextMock,
+    });
+    const rev2 = await onRequest({
+      request: new Request('https://quacktrack.tv/user/duckfan/reviews?page=2&fbclid=y', {
+        headers: { accept: 'text/html', 'user-agent': 'Googlebot/2.1' },
+      }),
+      next: nextMock,
+    });
+    expect(rev1.status).toBe(200);
+    expect(rev2.status).toBe(200);
+
+    // 301 canonical redirects are cached at the edge.
+    const redir1 = await onRequest({
+      request: new Request('https://quacktrack.tv/media/movie/101?utm=1', {
+        headers: { accept: 'text/html', 'user-agent': 'Googlebot/2.1' },
+      }),
+      next: nextMock,
+    });
+    const redir2 = await onRequest({
+      request: new Request('https://quacktrack.tv/media/movie/101?utm=2', {
+        headers: { accept: 'text/html', 'user-agent': 'Googlebot/2.1' },
+      }),
+      next: nextMock,
+    });
+    expect(redir1.status).toBe(301);
+    expect(redir2.status).toBe(301);
+
+    // Crawler 404s return minimal cached HTML without calling context.next().
+    const nf1 = await onRequest({
+      request: new Request('https://quacktrack.tv/user/missing', {
+        headers: { accept: 'text/html', 'user-agent': 'Googlebot/2.1' },
+      }),
+      next: nextMock,
+    });
+    const nf2 = await onRequest({
+      request: new Request('https://quacktrack.tv/user/missing', {
+        headers: { accept: 'text/html', 'user-agent': 'Googlebot/2.1' },
+      }),
+      next: nextMock,
+    });
+    expect(nf1.status).toBe(404);
+    expect(nf2.status).toBe(404);
+    expect(nf1.headers.get('x-robots-tag')).toBe('noindex');
+    expect(nextMock).not.toHaveBeenCalled();
+
+    expect(requestedUrls).toEqual([
+      'https://api.quacktrack.tv/sitemap.xml',
+      'https://api.quacktrack.tv/api/seo/render?path=%2Fuser%2Fduckfan%2Freviews%3Fpage%3D2',
+      'https://api.quacktrack.tv/api/seo/render?path=%2Fmedia%2Fmovie%2F101',
+      'https://api.quacktrack.tv/api/seo/render?path=%2Fuser%2Fmissing',
+    ]);
   });
 });

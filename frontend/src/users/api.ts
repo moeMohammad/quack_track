@@ -40,20 +40,20 @@ export interface UserSummary {
   avatarUrl: string | null;
 }
 
-export function getUserProfile(username: string) {
-  return apiFetch<UserProfile>(`/api/users/${encodeURIComponent(username)}`);
+export function getUserProfile(username: string, init?: RequestInit) {
+  return apiFetch<UserProfile>(`/api/users/${encodeURIComponent(username)}`, init);
 }
 
-export function searchUsers(query: string) {
-  return apiFetch<UserSummary[]>(`/api/users?q=${encodeURIComponent(query)}`);
+export function searchUsers(query: string, init?: RequestInit) {
+  return apiFetch<UserSummary[]>(`/api/users?q=${encodeURIComponent(query)}`, init);
 }
 
-export function getUserFollowing(username: string) {
-  return apiFetch<UserSummary[]>(`/api/users/${encodeURIComponent(username)}/following`);
+export function getUserFollowing(username: string, init?: RequestInit) {
+  return apiFetch<UserSummary[]>(`/api/users/${encodeURIComponent(username)}/following`, init);
 }
 
-export function getUserFollowers(username: string) {
-  return apiFetch<UserSummary[]>(`/api/users/${encodeURIComponent(username)}/followers`);
+export function getUserFollowers(username: string, init?: RequestInit) {
+  return apiFetch<UserSummary[]>(`/api/users/${encodeURIComponent(username)}/followers`, init);
 }
 
 export function followUser(username: string) {

@@ -55,18 +55,19 @@ function targetQuery(target: ReviewTargetParams, extra: Record<string, string | 
   });
 }
 
-export function listReviews(params: ReviewListParams) {
+export function listReviews(params: ReviewListParams, init?: RequestInit) {
   return apiFetch<PagedResponse<MediaReview>>(
     `/api/media/${params.mediaType}/${params.tmdbId}/reviews${targetQuery(params, {
       sort: params.sort ?? 'top',
       page: params.page ?? 0,
       size: params.size ?? 20,
     })}`,
+    init,
   );
 }
 
-export function getReview(reviewId: string) {
-  return apiFetch<MediaReview>(`/api/reviews/${encodeURIComponent(reviewId)}`);
+export function getReview(reviewId: string, init?: RequestInit) {
+  return apiFetch<MediaReview>(`/api/reviews/${encodeURIComponent(reviewId)}`, init);
 }
 
 export function upsertReview(target: ReviewTargetParams, draft: ReviewDraft) {
@@ -112,8 +113,9 @@ export function clearReviewVote(reviewId: string) {
   return apiFetch<void>(`/api/reviews/${reviewId}/vote`, { method: 'DELETE' });
 }
 
-export function listUserReviews(username: string, page = 0, size = 20) {
+export function listUserReviews(username: string, page = 0, size = 20, init?: RequestInit) {
   return apiFetch<PagedResponse<MediaReview>>(
     `/api/users/${encodeURIComponent(username)}/reviews${query({ page, size })}`,
+    init,
   );
 }
