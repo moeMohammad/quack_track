@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useCatalogSearch } from '../catalog/queryHooks';
+import { useDebouncedValue } from '../components/useDebouncedValue';
 import { mediaImageAlt, tmdbImageDimensions, tmdbImageUrl } from '../catalog/utils';
 import { buildCollectionHref, buildMediaHrefFromTmdb, buildUserHref } from '../routing/seoUrls';
 import { JsonLd } from '../seo/JsonLdScript';
@@ -45,7 +46,8 @@ function CollectionDetailView({ username, collectionSlug }: { username: string; 
   const [resultsOpen, setResultsOpen] = useState(false);
   const [addedMediaKeys, setAddedMediaKeys] = useState<Set<string>>(() => new Set());
   const searchInputRef = useRef<HTMLInputElement | null>(null);
-  const searchQuery = useCatalogSearch(search);
+  const debouncedSearch = useDebouncedValue(search.trim(), 220);
+  const searchQuery = useCatalogSearch(debouncedSearch);
   const mediaResults = useMemo(
     () => (searchQuery.data?.content ?? []).filter(isMediaResult),
     [searchQuery.data],
@@ -411,6 +413,8 @@ function SearchResultRow({
             alt={mediaImageAlt(result.title, result.mediaType)}
             width={imageDimensions.width}
             height={imageDimensions.height}
+            loading="lazy"
+            decoding="async"
             style={{ width: '100%', height: '100%', objectFit: 'cover' }}
           />
         )}
@@ -498,6 +502,8 @@ function CollectionPosterCard({
               alt={mediaImageAlt(item.title, item.mediaType)}
               width={imageDimensions.width}
               height={imageDimensions.height}
+              loading="lazy"
+              decoding="async"
               style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
             />
           )}

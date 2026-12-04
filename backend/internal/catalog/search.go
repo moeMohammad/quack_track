@@ -48,7 +48,10 @@ var abbreviationExpansions = map[string]string{
 var abbreviationContractions = invertTokenMap(abbreviationExpansions)
 
 func (s *Service) searchPage(ctx context.Context, query string, page int) (tmdbPage[tmdbSearchItem], error) {
-	payload, err := s.gateway.SearchMulti(ctx, query, page)
+	cacheKey := "search:" + strings.ToLower(strings.TrimSpace(query)) + ":" + strconv.Itoa(page)
+	payload, err := s.pageCache.getOrLoad(ctx, cacheKey, searchPageCacheTTL, func(loadCtx context.Context) (json.RawMessage, error) {
+		return s.gateway.SearchMulti(loadCtx, query, page)
+	})
 	if err != nil {
 		return tmdbPage[tmdbSearchItem]{}, err
 	}
@@ -149,9 +152,11 @@ func searchQueryForms(variants []string) []string {
 // "&" to "and", removes apostrophes, and collapses whitespace.
 func normalizeSearchQuery(value string) string {
 	lower := strings.ToLower(value)
-	folder := transform.Chain(norm.NFD, runes.Remove(runes.In(unicode.Mn)), norm.NFC)
-	if folded, _, err := transform.String(folder, lower); err == nil {
-		lower = folded
+	if !isASCII(lower) {
+		folder := transform.Chain(norm.NFD, runes.Remove(runes.In(unicode.Mn)), norm.NFC)
+		if folded, _, err := transform.String(folder, lower); err == nil {
+			lower = folded
+		}
 	}
 	var builder strings.Builder
 	builder.Grow(len(lower))
@@ -168,6 +173,15 @@ func normalizeSearchQuery(value string) string {
 		}
 	}
 	return strings.Join(strings.Fields(builder.String()), " ")
+}
+
+func isASCII(value string) bool {
+	for i := 0; i < len(value); i++ {
+		if value[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
 }
 
 func compactForm(value string) string {

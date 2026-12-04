@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import type { MediaSearchResult, PageId, Theme } from '../types';
 import { useCatalogSearch } from '../catalog/queryHooks';
@@ -24,13 +24,17 @@ import {
   isEmailVerificationNotification,
   type DisplayNotificationItem,
 } from '../notifications/emailVerification';
-import { notificationHref, notificationLabel, timeAgo } from '../notifications/utils';
+import { notificationHref } from '../notifications/utils';
 import { VerificationEmailDialog } from '../notifications/VerificationEmailDialog';
 import { HomeScreenBackButton } from '../pwa/HomeScreenBackButton';
 import { pathForPage } from '../routes';
 import { DuckMark } from './DuckMark';
 import { Avatar } from './Avatar';
-import { MarkdownContent } from './MarkdownContent';
+import { useDebouncedValue } from './useDebouncedValue';
+
+const NotificationDropdown = lazy(() =>
+  import('./NotificationDropdown').then(({ NotificationDropdown }) => ({ default: NotificationDropdown })),
+);
 
 interface Props {
   current: PageId;
@@ -40,33 +44,47 @@ interface Props {
 
 export function Navbar({ current, theme, onToggleTheme }: Props) {
   const location = useLocation();
+  const pathname = location.pathname;
+  const [searchFocusPath, setSearchFocusPath] = useState<string | null>(null);
+  const [searchState, setSearchState] = useState<{ pathname: string; value: string }>({ pathname, value: '' });
+  const searchFocus = searchFocusPath === pathname;
+  const searchQ = searchState.pathname === pathname ? searchState.value : '';
+  const setSearchFocus = (focused: boolean) => setSearchFocusPath(focused ? pathname : null);
+  const setSearchQ = (value: string) => setSearchState({ pathname, value });
 
-  return (
-    <NavbarContent
-      key={location.pathname}
-      current={current}
-      theme={theme}
-      onToggleTheme={onToggleTheme}
-    />
-  );
-}
-
-function NavbarContent({ current, theme, onToggleTheme }: Props) {
-  const [searchFocus, setSearchFocus] = useState(false);
-  const [searchQ, setSearchQ] = useState('');
-  const deferredSearchQ = useDeferredValue(searchQ.trim());
+  const trimmedSearchQ = searchQ.trim();
+  const debouncedSearchQ = useDebouncedValue(trimmedSearchQ, 220);
   const navigate = useNavigate();
-  const searchQuery = useCatalogSearch(deferredSearchQ);
+  const searchQuery = useCatalogSearch(debouncedSearchQ);
   const results = (searchQuery.data?.content ?? []).filter(
     (result): result is MediaSearchResult => result.resultType === 'media',
   );
 
   const meQuery = useMe();
   const logoutMutation = useLogout();
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [notificationOpen, setNotificationOpen] = useState(false);
-  const [verificationDialogOpen, setVerificationDialogOpen] = useState(false);
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [menuOpenPath, setMenuOpenPath] = useState<string | null>(null);
+  const [notificationOpenPath, setNotificationOpenPath] = useState<string | null>(null);
+  const [verificationDialogOpenPath, setVerificationDialogOpenPath] = useState<string | null>(null);
+  const [mobileNavOpenPath, setMobileNavOpenPath] = useState<string | null>(null);
+
+  const menuOpen = menuOpenPath === pathname;
+  const notificationOpen = notificationOpenPath === pathname;
+  const verificationDialogOpen = verificationDialogOpenPath === pathname;
+  const mobileNavOpen = mobileNavOpenPath === pathname;
+
+  const setMenuOpen = (open: boolean | ((prev: boolean) => boolean)) =>
+    setMenuOpenPath((prev) => {
+      const next = typeof open === 'function' ? open(prev === pathname) : open;
+      return next ? pathname : null;
+    });
+  const setNotificationOpen = (open: boolean | ((prev: boolean) => boolean)) =>
+    setNotificationOpenPath((prev) => {
+      const next = typeof open === 'function' ? open(prev === pathname) : open;
+      return next ? pathname : null;
+    });
+  const setVerificationDialogOpen = (open: boolean) => setVerificationDialogOpenPath(open ? pathname : null);
+  const setMobileNavOpen = (open: boolean) => setMobileNavOpenPath(open ? pathname : null);
+
   const unreadQuery = useUnreadNotificationCount({ enabled: Boolean(meQuery.data) });
   const notifications = useNotifications({ enabled: Boolean(meQuery.data) && notificationOpen, size: 5 });
   const markNotificationRead = useMarkNotificationRead();
@@ -86,7 +104,7 @@ function NavbarContent({ current, theme, onToggleTheme }: Props) {
     if (!menuOpen) return;
     const onMouseDown = (event: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
-        setMenuOpen(false);
+        setMenuOpenPath(null);
       }
     };
     document.addEventListener('mousedown', onMouseDown);
@@ -97,7 +115,7 @@ function NavbarContent({ current, theme, onToggleTheme }: Props) {
     if (!notificationOpen) return;
     const onMouseDown = (event: MouseEvent) => {
       if (notificationRef.current && !notificationRef.current.contains(event.target as Node)) {
-        setNotificationOpen(false);
+        setNotificationOpenPath(null);
       }
     };
     document.addEventListener('mousedown', onMouseDown);
@@ -108,7 +126,7 @@ function NavbarContent({ current, theme, onToggleTheme }: Props) {
     if (!mobileNavOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        setMobileNavOpen(false);
+        setMobileNavOpenPath(null);
       }
     };
     document.addEventListener('keydown', onKeyDown);
@@ -137,7 +155,7 @@ function NavbarContent({ current, theme, onToggleTheme }: Props) {
   };
 
   const handleShowAllResults = () => {
-    const query = deferredSearchQ.trim();
+    const query = trimmedSearchQ;
     if (!query) return;
     navigate(`/search?q=${encodeURIComponent(query)}`);
     setSearchQ('');
@@ -184,7 +202,7 @@ function NavbarContent({ current, theme, onToggleTheme }: Props) {
           className="navbar-search navbar-search-header"
           searchFocus={searchFocus}
           searchQ={searchQ}
-          deferredSearchQ={deferredSearchQ}
+          trimmedSearchQ={trimmedSearchQ}
           searchQuery={searchQuery}
           results={results}
           onFocusChange={setSearchFocus}
@@ -252,30 +270,32 @@ function NavbarContent({ current, theme, onToggleTheme }: Props) {
                 )}
               </button>
               {notificationOpen && (
-                <NotificationDropdown
-                  items={notificationItems}
-                  canMarkAll={serverUnreadCount > 0}
-                  loading={notifications.isLoading}
-                  onShowAll={() => setNotificationOpen(false)}
-                  onMarkAll={() => markAllNotificationsRead.mutate()}
-                  onOpen={(item) => {
-                    if (isEmailVerificationNotification(item)) {
-                      setNotificationOpen(false);
-                      setVerificationDialogOpen(true);
-                      return;
-                    }
-                    const href = notificationHref(item);
-                    const afterRead = () => {
-                      setNotificationOpen(false);
-                      navigate(href);
-                    };
-                    if (item.readAt) {
-                      afterRead();
-                    } else {
-                      markNotificationRead.mutate(item.id, { onSettled: afterRead });
-                    }
-                  }}
-                />
+                <Suspense fallback={null}>
+                  <NotificationDropdown
+                    items={notificationItems}
+                    canMarkAll={serverUnreadCount > 0}
+                    loading={notifications.isLoading}
+                    onShowAll={() => setNotificationOpen(false)}
+                    onMarkAll={() => markAllNotificationsRead.mutate()}
+                    onOpen={(item) => {
+                      if (isEmailVerificationNotification(item)) {
+                        setNotificationOpen(false);
+                        setVerificationDialogOpen(true);
+                        return;
+                      }
+                      const href = notificationHref(item);
+                      const afterRead = () => {
+                        setNotificationOpen(false);
+                        navigate(href);
+                      };
+                      if (item.readAt) {
+                        afterRead();
+                      } else {
+                        markNotificationRead.mutate(item.id, { onSettled: afterRead });
+                      }
+                    }}
+                  />
+                </Suspense>
               )}
             </div>
           )}
@@ -303,6 +323,7 @@ function NavbarContent({ current, theme, onToggleTheme }: Props) {
                   imageUrl={meQuery.data.avatarUrl}
                   hue={28}
                   size={30}
+                  eager
                 />
               </button>
               {menuOpen && (
@@ -410,7 +431,7 @@ function NavbarContent({ current, theme, onToggleTheme }: Props) {
               className="navbar-search navbar-drawer-search"
               searchFocus={searchFocus}
               searchQ={searchQ}
-              deferredSearchQ={deferredSearchQ}
+              trimmedSearchQ={trimmedSearchQ}
               searchQuery={searchQuery}
               results={results}
               onFocusChange={setSearchFocus}
@@ -461,7 +482,7 @@ function NavbarSearch({
   className,
   searchFocus,
   searchQ,
-  deferredSearchQ,
+  trimmedSearchQ,
   searchQuery,
   results,
   onFocusChange,
@@ -472,7 +493,7 @@ function NavbarSearch({
   className: string;
   searchFocus: boolean;
   searchQ: string;
-  deferredSearchQ: string;
+  trimmedSearchQ: string;
   searchQuery: ReturnType<typeof useCatalogSearch>;
   results: MediaSearchResult[];
   onFocusChange: (focused: boolean) => void;
@@ -506,7 +527,7 @@ function NavbarSearch({
         />
       </div>
 
-      {deferredSearchQ.length >= 2 && (
+      {trimmedSearchQ.length >= 2 && (
         <div
           style={{
             position: 'absolute',
@@ -536,8 +557,8 @@ function NavbarSearch({
           )}
 
           {visibleResults.map((result) => {
-            const imageUrl = tmdbImageUrl(result.posterPath, 'w185');
-            const imageDimensions = tmdbImageDimensions('w185', 'poster');
+            const imageUrl = tmdbImageUrl(result.posterPath, 'w92');
+            const imageDimensions = tmdbImageDimensions('w92', 'poster');
 
             return (
               <button
@@ -570,6 +591,8 @@ function NavbarSearch({
                       alt={mediaImageAlt(searchResultLabel(result), result.mediaType)}
                       width={imageDimensions.width}
                       height={imageDimensions.height}
+                      loading="lazy"
+                      decoding="async"
                       style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
                     />
                   ) : null}
@@ -638,17 +661,6 @@ function CloseIcon() {
   );
 }
 
-function EmailVerificationIcon() {
-  return (
-    <span className="email-verification-icon" aria-hidden="true">
-      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-        <path d="M4 6h16v12H4z" />
-        <path d="m4 7 8 6 8-6" />
-      </svg>
-    </span>
-  );
-}
-
 const menuItemStyle: React.CSSProperties = {
   display: 'block',
   width: '100%',
@@ -658,140 +670,3 @@ const menuItemStyle: React.CSSProperties = {
   fontSize: 13,
   color: 'var(--text)',
 };
-
-function NotificationDropdown({
-  items,
-  canMarkAll,
-  loading,
-  onOpen,
-  onShowAll,
-  onMarkAll,
-}: {
-  items: DisplayNotificationItem[];
-  canMarkAll: boolean;
-  loading: boolean;
-  onOpen: (item: DisplayNotificationItem) => void;
-  onShowAll: () => void;
-  onMarkAll: () => void;
-}) {
-  return (
-    <div
-      role="menu"
-      style={{
-        position: 'absolute',
-        top: 'calc(100% + 8px)',
-        right: 0,
-        width: 340,
-        maxWidth: 'calc(100vw - 24px)',
-        background: 'var(--bg-elev)',
-        border: '1px solid var(--border)',
-        borderRadius: 10,
-        boxShadow: 'var(--shadow)',
-        padding: 6,
-        zIndex: 200,
-      }}
-    >
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 10,
-          padding: '8px 10px',
-          borderBottom: '1px solid var(--border-soft)',
-          marginBottom: 4,
-        }}
-      >
-        <div style={{ fontSize: 13, fontWeight: 700 }}>Notifications</div>
-        <button
-          type="button"
-          disabled={!canMarkAll}
-          onClick={onMarkAll}
-          style={{ color: canMarkAll ? 'var(--accent)' : 'var(--text-mute)', fontSize: 11.5, fontWeight: 700, padding: 0 }}
-        >
-          Mark all as read
-        </button>
-      </div>
-
-      {loading ? (
-        <div style={{ padding: 12, color: 'var(--text-dim)', fontSize: 12 }}>Loading notifications…</div>
-      ) : items.length === 0 ? (
-        <div style={{ padding: 12, color: 'var(--text-dim)', fontSize: 12 }}>No notifications yet</div>
-      ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-          {items.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              role="menuitem"
-              onClick={() => onOpen(item)}
-              style={{
-                display: 'flex',
-                alignItems: 'flex-start',
-                gap: 10,
-                width: '100%',
-                padding: 8,
-                borderRadius: 6,
-                textAlign: 'left',
-                background: item.readAt ? 'transparent' : 'color-mix(in srgb, var(--accent) 8%, transparent)',
-              }}
-            >
-              {isEmailVerificationNotification(item) ? (
-                <EmailVerificationIcon />
-              ) : (
-                <Avatar
-                  name={item.actor?.username ?? 'QuackTrack'}
-                  imageUrl={item.actor?.avatarUrl ?? null}
-                  hue={28}
-                  size={30}
-                />
-              )}
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <span style={{ display: 'block', color: 'var(--text)', fontSize: 12.5, fontWeight: item.readAt ? 500 : 700 }}>
-                  {notificationLabel(item)}
-                </span>
-                {item.preview && (
-                  <div
-                    className="notification-preview"
-                    style={{
-                      color: 'var(--text-dim)',
-                      fontSize: 11.5,
-                      lineHeight: 1.35,
-                      marginTop: 3,
-                      whiteSpace: 'nowrap',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                    }}
-                  >
-                    <MarkdownContent className="notification-preview-markdown" content={item.preview} />
-                  </div>
-                )}
-                <span style={{ display: 'block', color: 'var(--text-mute)', fontSize: 10.5, marginTop: 4 }}>
-                  {isEmailVerificationNotification(item) ? 'Action required' : `${timeAgo(item.createdAt)} ago`}
-                </span>
-              </div>
-            </button>
-          ))}
-        </div>
-      )}
-
-      <Link
-        to={pathForPage('notifications')}
-        onClick={onShowAll}
-        style={{
-          display: 'block',
-          width: '100%',
-          marginTop: 4,
-          padding: '8px 10px',
-          borderTop: '1px solid var(--border-soft)',
-          color: 'var(--accent)',
-          fontSize: 12,
-          fontWeight: 700,
-          textAlign: 'center',
-        }}
-      >
-        Show all
-      </Link>
-    </div>
-  );
-}

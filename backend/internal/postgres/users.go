@@ -18,34 +18,24 @@ import (
 const pgInvalidTextEncoding = "22021"
 
 func (s *Store) CreateUser(ctx context.Context, user app.User, passwordHash string) (app.User, error) {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return app.User{}, err
-	}
-	defer func() {
-		_ = tx.Rollback(ctx)
-	}()
-
-	row := tx.QueryRow(ctx, `
-		insert into public.users (email, username, bio, avatar_url, banner_url, age_confirmed_at, terms_accepted_at)
-		values ($1, $2, $3, $4, $5, now(), now())
-		returning id::text, email, username, role::text, bio, avatar_url, banner_url,
+	row := s.pool.QueryRow(ctx, `
+		with created as (
+			insert into public.users (email, username, bio, avatar_url, banner_url, age_confirmed_at, terms_accepted_at)
+			values ($1, $2, $3, $4, $5, now(), now())
+			returning id, email, username, role, bio, avatar_url, banner_url,
+				email_verified_at, is_active, account_status, created_at, profile_visibility
+		),
+		creds as (
+			insert into private.user_credentials (user_id, password_hash)
+			select id, $6 from created
+		)
+		select id::text, email, username, role::text, bio, avatar_url, banner_url,
 			email_verified_at, is_active, account_status::text, created_at, profile_visibility::text
-	`, user.Email, user.Username, user.Bio, user.AvatarURL, user.BannerURL)
+		from created
+	`, user.Email, user.Username, user.Bio, user.AvatarURL, user.BannerURL, passwordHash)
 	created, err := scanUser(row)
 	if err != nil {
 		return app.User{}, mapCreateUserError(err)
-	}
-
-	if _, err = tx.Exec(ctx, `
-		insert into private.user_credentials (user_id, password_hash)
-		values ($1::uuid, $2)
-	`, created.ID, passwordHash); err != nil {
-		return app.User{}, err
-	}
-
-	if err = tx.Commit(ctx); err != nil {
-		return app.User{}, err
 	}
 	return created, nil
 }

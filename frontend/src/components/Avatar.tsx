@@ -3,10 +3,11 @@ interface Props {
   hue?: number;
   size?: number;
   imageUrl?: string | null;
+  eager?: boolean;
   onClick?: () => void;
 }
 
-export function Avatar({ name, hue = 28, size = 32, imageUrl, onClick }: Props) {
+export function Avatar({ name, hue = 28, size = 32, imageUrl, eager = false, onClick }: Props) {
   const initials = (name || '??').slice(0, 2).toUpperCase();
   return (
     <div
@@ -33,6 +34,8 @@ export function Avatar({ name, hue = 28, size = 32, imageUrl, onClick }: Props) 
           alt={name}
           width={size}
           height={size}
+          loading={eager ? 'eager' : 'lazy'}
+          decoding="async"
           style={{
             width: '100%',
             height: '100%',

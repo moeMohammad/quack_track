@@ -70,10 +70,11 @@ type ServerConfig struct {
 }
 
 type Server struct {
-	config      ServerConfig
-	mux         *http.ServeMux
-	limits      *rateLimiter
-	redisLimits RateLimiter
+	config       ServerConfig
+	mux          *http.ServeMux
+	limits       *rateLimiter
+	redisLimits  RateLimiter
+	redisCircuit redisCircuitBreaker
 }
 
 func NewServer(config ServerConfig) *Server {
@@ -166,6 +167,13 @@ func NewServer(config ServerConfig) *Server {
 	return server
 }
 
+func (s *Server) Close() error {
+	if closer, ok := s.redisLimits.(interface{ Close() error }); ok {
+		return closer.Close()
+	}
+	return nil
+}
+
 func (s *Server) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	w := newRequestWriter(rw, r)
 	defer w.recoverPanic()
@@ -178,6 +186,12 @@ func (s *Server) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.checkCSRF(w, r) {
+		return
+	}
+	if acceptsGzip(r) {
+		gzw := &gzipResponseWriter{ResponseWriter: w}
+		defer gzw.Close()
+		s.mux.ServeHTTP(gzw, r)
 		return
 	}
 	s.mux.ServeHTTP(w, r)
@@ -260,6 +274,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/admin/recommendations/refresh-neighbors", s.handleAdminRefreshRecommendationNeighbors)
 	s.mux.HandleFunc("GET /api/recommendations/browse", s.handleRecommendationBrowse)
 	s.mux.HandleFunc("POST /api/recommendations/events", s.handleRecommendationEvent)
+	s.mux.HandleFunc("POST /api/recommendations/events/batch", s.handleRecommendationEventBatch)
 	s.mux.HandleFunc("GET /api/seo/render", s.handleSEORender)
 	s.mux.HandleFunc("GET /robots.txt", s.handleRobotsTxt)
 	s.mux.HandleFunc("GET /sitemap_index.xml", s.handleSitemapIndex)
@@ -461,7 +476,11 @@ func (s *Server) requireOwnerUser(w http.ResponseWriter, r *http.Request) (AuthU
 }
 
 func (s *Server) viewerIDOrNil(r *http.Request) *string {
-	user, err := s.requireApp().Me(r.Context(), s.readSessionCookie(r))
+	token := s.readSessionCookie(r)
+	if token == "" {
+		return nil
+	}
+	user, err := s.requireApp().Me(r.Context(), token)
 	if err != nil {
 		// Public pages still render signed out, but a failed lookup isn't the
 		// same as having no session and must stay visible in the logs.

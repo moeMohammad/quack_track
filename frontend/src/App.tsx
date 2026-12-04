@@ -8,12 +8,16 @@ import { DuckMark } from './components/DuckMark';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import type { ProfileTab } from './pages/ProfilePage';
 import { useMe } from './auth/queryHooks';
+import { warmCsrfToken } from './api/client';
 import { buildCollectionHref, buildUserHref, buildUserTabHref } from './routing/seoUrls';
 import { pathForPage } from './routes';
 
-const HomePage = lazy(() => import('./pages/HomePage').then(({ HomePage }) => ({ default: HomePage })));
+const loadHomePage = () => import('./pages/HomePage').then(({ HomePage }) => ({ default: HomePage }));
+const loadBrowsePage = () => import('./pages/BrowsePage').then(({ BrowsePage }) => ({ default: BrowsePage }));
+
+const HomePage = lazy(loadHomePage);
 const ProfilePage = lazy(() => import('./pages/ProfilePage').then(({ ProfilePage }) => ({ default: ProfilePage })));
-const BrowsePage = lazy(() => import('./pages/BrowsePage').then(({ BrowsePage }) => ({ default: BrowsePage })));
+const BrowsePage = lazy(loadBrowsePage);
 const SearchResultsPage = lazy(() => import('./pages/SearchResultsPage').then(({ SearchResultsPage }) => ({ default: SearchResultsPage })));
 const MediaPage = lazy(() => import('./pages/MediaPage').then(({ MediaPage }) => ({ default: MediaPage })));
 const EpisodePage = lazy(() => import('./pages/EpisodePage').then(({ EpisodePage }) => ({ default: EpisodePage })));
@@ -36,8 +40,6 @@ const AdminShell = lazy(() => import('./admin/AdminShell').then(({ AdminShell })
 const NotFoundPage = lazy(() => import('./pages/NotFoundPage').then(({ NotFoundPage }) => ({ default: NotFoundPage })));
 
 const STORAGE_THEME = 'qt-theme';
-const ACCENT_HUE = 60;
-const ACCENT_CHROMA = 0.15;
 
 type EmailVerificationStatus = 'success' | 'failed' | 'error' | null;
 
@@ -115,8 +117,14 @@ function LegacyCollectionRoute() {
 
 function RootRoute({ onNav }: { onNav: (page: PageId) => void }) {
   const me = useMe();
+  useEffect(() => {
+    if (me.isLoading) {
+      void loadBrowsePage();
+      void loadHomePage();
+    }
+  }, [me.isLoading]);
   if (me.isLoading) {
-    return null;
+    return <RouteFallback />;
   }
   if (!me.data) {
     return <BrowsePage />;
@@ -127,7 +135,7 @@ function RootRoute({ onNav }: { onNav: (page: PageId) => void }) {
 function RequireAuth({ children }: { children: React.ReactElement }) {
   const me = useMe();
   if (me.isLoading) {
-    return null;
+    return <RouteFallback />;
   }
   if (!me.data) {
     return <Navigate to="/browse" replace />;
@@ -138,7 +146,7 @@ function RequireAuth({ children }: { children: React.ReactElement }) {
 function RequireAdmin({ children }: { children: React.ReactElement }) {
   const me = useMe();
   if (me.isLoading) {
-    return null;
+    return <RouteFallback />;
   }
   if (!me.data) {
     return <Navigate to="/browse" replace />;
@@ -180,12 +188,19 @@ function App() {
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     localStorage.setItem(STORAGE_THEME, theme);
-    const root = document.documentElement;
-    const L = theme === 'dark' ? 75 : 62;
-    root.style.setProperty('--accent', `oklch(${L}% ${ACCENT_CHROMA} ${ACCENT_HUE})`);
-    root.style.setProperty('--accent-soft', `oklch(${Math.min(L + 12, 92)}% ${ACCENT_CHROMA * 0.8} ${ACCENT_HUE})`);
-    root.style.setProperty('--accent-deep', `oklch(${L - 15}% ${ACCENT_CHROMA} ${ACCENT_HUE})`);
   }, [theme]);
+
+  useEffect(() => {
+    if (!meQuery.data || typeof window === 'undefined') {
+      return;
+    }
+    if (typeof window.requestIdleCallback === 'function') {
+      const id = window.requestIdleCallback(() => warmCsrfToken());
+      return () => window.cancelIdleCallback(id);
+    }
+    const timer = globalThis.setTimeout(() => warmCsrfToken(), 250);
+    return () => globalThis.clearTimeout(timer);
+  }, [meQuery.data]);
 
   const toggleTheme = () => setTheme((t) => (t === 'dark' ? 'light' : 'dark'));
   const nav = (page: PageId) => navigate(pathForPage(page));
@@ -310,7 +325,7 @@ function App() {
 
 function RouteFallback() {
   return (
-    <main className="container page-shell" style={{ minHeight: '40vh', color: 'var(--text-dim)', fontSize: 13 }}>
+    <main className="container page-shell" style={{ minHeight: '70vh', color: 'var(--text-dim)', fontSize: 13 }}>
       Loading…
     </main>
   );

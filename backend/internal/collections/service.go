@@ -81,13 +81,18 @@ func (s *Service) ListUserCollections(ctx context.Context, username string, view
 	if err != nil {
 		return nil, err
 	}
-	mediaByID, err := s.mediaByID(ctx, items)
+	itemsByCollection := map[string][]CollectionItem{}
+	previewItems := make([]CollectionItem, 0, len(collections)*previewLimit)
+	for _, item := range items {
+		list := append(itemsByCollection[item.CollectionID], item)
+		itemsByCollection[item.CollectionID] = list
+		if len(list) <= previewLimit {
+			previewItems = append(previewItems, item)
+		}
+	}
+	mediaByID, err := s.mediaByID(ctx, previewItems)
 	if err != nil {
 		return nil, err
-	}
-	itemsByCollection := map[string][]CollectionItem{}
-	for _, item := range items {
-		itemsByCollection[item.CollectionID] = append(itemsByCollection[item.CollectionID], item)
 	}
 	responses := make([]CollectionSummaryResponse, 0, len(collections))
 	for _, collection := range collections {
@@ -149,13 +154,18 @@ func (s *Service) ListCurrentUserCollections(ctx context.Context, userID string,
 	if err != nil {
 		return nil, err
 	}
-	mediaByID, err := s.mediaByID(ctx, items)
+	itemsByCollection := map[string][]CollectionItem{}
+	previewItems := make([]CollectionItem, 0, len(collections)*previewLimit)
+	for _, item := range items {
+		list := append(itemsByCollection[item.CollectionID], item)
+		itemsByCollection[item.CollectionID] = list
+		if len(list) <= previewLimit {
+			previewItems = append(previewItems, item)
+		}
+	}
+	mediaByID, err := s.mediaByID(ctx, previewItems)
 	if err != nil {
 		return nil, err
-	}
-	itemsByCollection := map[string][]CollectionItem{}
-	for _, item := range items {
-		itemsByCollection[item.CollectionID] = append(itemsByCollection[item.CollectionID], item)
 	}
 	responses := make([]CollectionSummaryResponse, 0, len(collections))
 	for _, collection := range collections {
@@ -239,7 +249,11 @@ func (s *Service) UpdateCollection(ctx context.Context, userID string, collectio
 	if err != nil {
 		return CollectionSummaryResponse{}, err
 	}
-	mediaByID, err := s.mediaByID(ctx, items)
+	previewItems := items
+	if len(previewItems) > previewLimit {
+		previewItems = previewItems[:previewLimit]
+	}
+	mediaByID, err := s.mediaByID(ctx, previewItems)
 	if err != nil {
 		return CollectionSummaryResponse{}, err
 	}
@@ -268,7 +282,7 @@ func (s *Service) AddItem(ctx context.Context, userID string, collectionID strin
 	if err != nil {
 		return CollectionItemResponse{}, err
 	}
-	if err := s.ensurePlanningLibraryEntry(ctx, userID, media.ID); err != nil {
+	if err := s.ensurePlanningLibraryEntry(ctx, userID, media); err != nil {
 		return CollectionItemResponse{}, err
 	}
 	if item, ok, err := s.store.FindCollectionItemByCollectionAndMedia(ctx, collectionID, media.ID); err != nil || ok {
@@ -399,7 +413,13 @@ func (s *Service) resolveOrCreateMedia(ctx context.Context, mediaType string, tm
 		parent = &parentMedia
 		detail, err = s.catalog.SpecialsDetail(ctx, int(tmdbID))
 	} else {
-		detail, err = s.catalog.MediaDetail(ctx, mediaType, int(tmdbID))
+		if light, ok := s.catalog.(interface {
+			MediaMetadata(context.Context, string, int) (catalog.MediaDetail, error)
+		}); ok {
+			detail, err = light.MediaMetadata(ctx, mediaType, int(tmdbID))
+		} else {
+			detail, err = s.catalog.MediaDetail(ctx, mediaType, int(tmdbID))
+		}
 	}
 	if err != nil {
 		return Media{}, err
@@ -422,29 +442,22 @@ func (s *Service) resolveOrCreateMedia(ctx context.Context, mediaType string, tm
 	return s.store.PersistCollectionMedia(ctx, media)
 }
 
-func (s *Service) ensurePlanningLibraryEntry(ctx context.Context, userID string, mediaID string) error {
-	exists, err := s.store.LibraryEntryExists(ctx, userID, mediaID)
+func (s *Service) ensurePlanningLibraryEntry(ctx context.Context, userID string, media Media) error {
+	exists, err := s.store.LibraryEntryExists(ctx, userID, media.ID)
 	if err != nil {
 		return err
 	}
 	if exists {
 		return nil
 	}
-	entryID, err := s.store.PersistPlanningLibraryEntry(ctx, userID, mediaID)
+	entryID, err := s.store.PersistPlanningLibraryEntry(ctx, userID, media.ID)
 	if err != nil {
 		return err
-	}
-	media, ok, err := s.findMediaByID(ctx, mediaID)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return nil
 	}
 	return s.store.CreateCollectionActivity(ctx, CollectionActivity{
 		ActorID:        userID,
 		ActivityType:   "status_changed",
-		MediaID:        mediaID,
+		MediaID:        media.ID,
 		LibraryEntryID: entryID,
 		Body:           capitalize(libraryStatusBody(media, "planning")),
 		Metadata:       `{"status":"planning","previousStatus":null}`,

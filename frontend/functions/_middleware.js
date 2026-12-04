@@ -30,7 +30,11 @@ const CRAWLER_USER_AGENT_PATTERN =
 const URL_FIELD_NAMES = new Set(['@id', 'href', 'image', 'logo', 'url']);
 const MEDIA_PATH_PATTERN = /^\/(?:movie|tv)\/([^/]+)(?:\/|$)/;
 const MEDIA_ID_SLUG_PATTERN = /^\d+(?:-.*)?$/;
-const SNAPSHOT_CACHE_VERSION = 'v3';
+const REVIEW_LIST_SEO_PATH_PATTERN = /^\/(?:user|u)\/[^/]+\/reviews$/;
+const SNAPSHOT_CACHE_VERSION = 'v4';
+const UPSTREAM_FETCH_TIMEOUT_MS = 8000;
+const CRAWLER_NOT_FOUND_HTML =
+  '<!doctype html><html lang="en"><head><meta charset="UTF-8"><title>Not Found | QuackTrack</title><meta name="robots" content="noindex"></head><body><main><h1>Page Not Found</h1></main></body></html>';
 
 // These can't interfere with Cloudflare's challenges. The enforced policy must
 // not gain script-src or default-src until the report-only policy below is
@@ -65,15 +69,22 @@ function createNonce() {
   return btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
 }
 
+function applySecurityHeaders(headers) {
+  for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
+    headers.set(name, value);
+  }
+  headers.set('content-security-policy-report-only', reportOnlyPolicy(createNonce()));
+}
+
 function withSecurityHeaders(response) {
   if (!response.headers.get('content-type')?.includes('text/html')) {
     return response;
   }
-  const secured = new Response(response.body, response);
-  for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
-    secured.headers.set(name, value);
+  if (response.headers.has('content-security-policy-report-only')) {
+    return response;
   }
-  secured.headers.set('content-security-policy-report-only', reportOnlyPolicy(createNonce()));
+  const secured = new Response(response.body, response);
+  applySecurityHeaders(secured.headers);
   return secured;
 }
 
@@ -127,6 +138,7 @@ async function routeRequest(context) {
   if (NOINDEX_APP_PATH_PATTERN.test(url.pathname)) {
     const headers = new Headers(response.headers);
     headers.set('x-robots-tag', 'noindex, nofollow');
+    applySecurityHeaders(headers);
     return new Response(response.body, {
       status: response.status,
       statusText: response.statusText,
@@ -144,6 +156,9 @@ function isKnownSpaRoute(pathname) {
 function withNotFoundHtmlHeaders(response) {
   const headers = new Headers(response.headers);
   headers.set('x-robots-tag', 'noindex');
+  if (headers.get('content-type')?.includes('text/html')) {
+    applySecurityHeaders(headers);
+  }
   return new Response(response.body, {
     status: 404,
     headers,
@@ -153,6 +168,21 @@ function withNotFoundHtmlHeaders(response) {
 async function notFoundSpaFallback(context) {
   const response = await context.next();
   return withNotFoundHtmlHeaders(response);
+}
+
+function fetchTimeoutSignal() {
+  return typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+    ? AbortSignal.timeout(UPSTREAM_FETCH_TIMEOUT_MS)
+    : undefined;
+}
+
+async function storeInCache(context, cache, cacheKey, response) {
+  const putPromise = cache.put(cacheKey, response);
+  if (typeof context.waitUntil === 'function') {
+    context.waitUntil(putPromise);
+  } else {
+    await putPromise;
+  }
 }
 
 async function proxySeoAsset(context, url) {
@@ -165,11 +195,56 @@ async function proxySeoAsset(context, url) {
     });
   }
 
-  const upstreamUrl = new URL(url.pathname + url.search, seoBackendOrigin(context.env));
-  const upstreamResponse = await fetch(new Request(upstreamUrl, {
-    method: context.request.method,
-    headers: proxiedHeaders(context.request.headers),
-  }));
+  const cache = globalThis.caches?.default;
+  const cacheKey = cache
+    ? new Request(`https://seo-asset.quacktrack.internal/${SNAPSHOT_CACHE_VERSION}${url.pathname}`, { method: 'GET' })
+    : null;
+  if (cache && cacheKey) {
+    const cached = await cache.match(cacheKey);
+    if (cached) {
+      if (context.request.method === 'HEAD') {
+        return new Response(null, { status: cached.status, headers: cached.headers });
+      }
+      return cached;
+    }
+  }
+
+  const upstreamUrl = new URL(url.pathname, seoBackendOrigin(context.env));
+  let upstreamResponse;
+  try {
+    upstreamResponse = await fetch(
+      new Request(upstreamUrl, {
+        method: context.request.method,
+        headers: proxiedHeaders(context.request.headers),
+      }),
+      { signal: fetchTimeoutSignal() },
+    );
+  } catch {
+    return new Response('SEO asset temporarily unavailable', {
+      status: 503,
+      headers: {
+        'retry-after': '300',
+        'cache-control': 'no-store',
+      },
+    });
+  }
+
+  if (cache && cacheKey && context.request.method === 'GET' && upstreamResponse.status === 200) {
+    const response = new Response(upstreamResponse.body, upstreamResponse);
+    const cacheCopy = response.clone();
+    const cacheHeaders = new Headers(cacheCopy.headers);
+    if (!cacheHeaders.has('cache-control')) {
+      cacheHeaders.set('cache-control', 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400');
+    }
+    cacheHeaders.set('vary', 'Accept-Encoding');
+    await storeInCache(
+      context,
+      cache,
+      cacheKey,
+      new Response(cacheCopy.body, { status: 200, headers: cacheHeaders }),
+    );
+    return response;
+  }
 
   return new Response(upstreamResponse.body, upstreamResponse);
 }
@@ -184,21 +259,42 @@ async function renderCrawlerSnapshot(context, url) {
     });
   }
 
+  const canonicalPath = canonicalSnapshotPath(url);
   const cache = globalThis.caches?.default;
-  const cacheKey = cache ? buildSnapshotCacheKey(url) : null;
+  const cacheKey = cache ? buildSnapshotCacheKey(canonicalPath) : null;
   if (cache && cacheKey) {
     const cached = await cache.match(cacheKey);
     if (cached) {
-      if (context.request.method === 'HEAD') {
-        return new Response(null, { status: cached.status, headers: cached.headers });
+      const headers = new Headers(cached.headers);
+      headers.set('vary', 'Accept, User-Agent');
+      if (headers.get('content-type')?.includes('text/html')) {
+        applySecurityHeaders(headers);
       }
-      return cached;
+      return new Response(context.request.method === 'HEAD' ? null : cached.body, {
+        status: cached.status,
+        headers,
+      });
     }
   }
 
-  const upstream = await fetchSeoPayload(context, url);
+  const upstream = await fetchSeoPayload(context, canonicalPath);
   if (upstream.status === 'not-found') {
-    return notFoundSpaFallback(context);
+    const headers = new Headers({
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'public, max-age=60, s-maxage=300',
+      'x-robots-tag': 'noindex',
+      vary: 'Accept, User-Agent',
+    });
+    if (cache && cacheKey) {
+      const cacheHeaders = new Headers(headers);
+      cacheHeaders.set('vary', 'Accept-Encoding');
+      await storeInCache(context, cache, cacheKey, new Response(CRAWLER_NOT_FOUND_HTML, { status: 404, headers: cacheHeaders }));
+    }
+    applySecurityHeaders(headers);
+    return new Response(context.request.method === 'HEAD' ? null : CRAWLER_NOT_FOUND_HTML, {
+      status: 404,
+      headers,
+    });
   }
   if (upstream.status === 'error') {
     return new Response('Snapshot temporarily unavailable', {
@@ -212,18 +308,25 @@ async function renderCrawlerSnapshot(context, url) {
   const payload = upstream.payload;
 
   if (payload.redirectPath) {
+    const headers = new Headers({
+      location: absoluteUrl(payload.redirectPath, url.origin),
+      'cache-control': 'public, max-age=3600, s-maxage=86400',
+      vary: 'Accept, User-Agent',
+    });
+    if (cache && cacheKey) {
+      const cacheHeaders = new Headers(headers);
+      cacheHeaders.set('vary', 'Accept-Encoding');
+      await storeInCache(context, cache, cacheKey, new Response(null, { status: 301, headers: cacheHeaders }));
+    }
     return new Response(null, {
       status: 301,
-      headers: {
-        location: absoluteUrl(payload.redirectPath, url.origin),
-        vary: 'Accept, User-Agent',
-      },
+      headers,
     });
   }
 
   const headers = new Headers({
     'content-type': 'text/html; charset=utf-8',
-    'cache-control': 'public, max-age=3600, s-maxage=86400',
+    'cache-control': 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=86400',
     vary: 'Accept, User-Agent',
   });
   if (payload.robots) {
@@ -236,15 +339,10 @@ async function renderCrawlerSnapshot(context, url) {
     // Cloudflare Cache API refuses to store responses with Vary: User-Agent;
     // the synthetic cacheKey already scopes entries strictly to crawler snapshots.
     cacheHeaders.set('vary', 'Accept-Encoding');
-    const toStore = new Response(html, { status: 200, headers: cacheHeaders });
-    const putPromise = cache.put(cacheKey, toStore);
-    if (typeof context.waitUntil === 'function') {
-      context.waitUntil(putPromise);
-    } else {
-      await putPromise;
-    }
+    await storeInCache(context, cache, cacheKey, new Response(html, { status: 200, headers: cacheHeaders }));
   }
 
+  applySecurityHeaders(headers);
   return new Response(
     context.request.method === 'HEAD' ? null : html,
     {
@@ -254,22 +352,38 @@ async function renderCrawlerSnapshot(context, url) {
   );
 }
 
-function buildSnapshotCacheKey(url) {
+function canonicalSnapshotPath(url) {
+  if (REVIEW_LIST_SEO_PATH_PATTERN.test(url.pathname)) {
+    const rawPage = url.searchParams.get('page');
+    if (rawPage && /^\d+$/.test(rawPage)) {
+      const page = Number.parseInt(rawPage, 10);
+      if (page > 1) {
+        return `${url.pathname}?page=${page}`;
+      }
+    }
+  }
+  return url.pathname;
+}
+
+function buildSnapshotCacheKey(canonicalPath) {
   return new Request(
-    `https://seo-snapshot.quacktrack.internal/${SNAPSHOT_CACHE_VERSION}${url.pathname}${url.search}`,
+    `https://seo-snapshot.quacktrack.internal/${SNAPSHOT_CACHE_VERSION}${canonicalPath}`,
     { method: 'GET' },
   );
 }
 
-async function fetchSeoPayload(context, url) {
+async function fetchSeoPayload(context, canonicalPath) {
   const upstreamUrl = new URL('/api/seo/render', seoBackendOrigin(context.env));
-  upstreamUrl.searchParams.set('path', url.pathname + url.search);
+  upstreamUrl.searchParams.set('path', canonicalPath);
 
   try {
-    const upstreamResponse = await fetch(new Request(upstreamUrl, {
-      method: 'GET',
-      headers: seoRenderHeaders(context.request.headers),
-    }));
+    const upstreamResponse = await fetch(
+      new Request(upstreamUrl, {
+        method: 'GET',
+        headers: seoRenderHeaders(context.request.headers),
+      }),
+      { signal: fetchTimeoutSignal() },
+    );
     if (upstreamResponse.status === 404 || upstreamResponse.status === 410) {
       return { status: 'not-found' };
     }

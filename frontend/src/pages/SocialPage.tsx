@@ -1,10 +1,11 @@
-import { useDeferredValue, useState } from 'react';
+import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { buildUserHref } from '../routing/seoUrls';
 import type { NavFn } from '../types';
 import { ActivityCard } from '../components/ActivityCard';
 import { FeedFilterMenu } from '../components/FeedFilterMenu';
+import { useDebouncedValue } from '../components/useDebouncedValue';
 import { AnnouncementBanner } from '../announcements/AnnouncementBanner';
 import { useMe } from '../auth/queryHooks';
 import { ALL_FEED_TYPES, type FeedType } from '../feed/api';
@@ -24,8 +25,9 @@ export function SocialPage({ onNav }: Props) {
   const loggedIn = Boolean(me.data);
   const [peopleQuery, setPeopleQuery] = useState('');
   const [feedFilters, setFeedFilters] = useState<FeedType[]>([...ALL_FEED_TYPES]);
-  const deferredPeopleQuery = useDeferredValue(peopleQuery.trim());
-  const userSearch = useUserSearch(deferredPeopleQuery);
+  const trimmedPeopleQuery = peopleQuery.trim();
+  const debouncedPeopleQuery = useDebouncedValue(trimmedPeopleQuery, 220);
+  const userSearch = useUserSearch(debouncedPeopleQuery);
   const feed = useInfiniteFeed('global', feedFilters);
   const filtersActive = !isAllFeedTypesSelected(feedFilters);
   const people = userSearch.data ?? [];
@@ -82,9 +84,9 @@ export function SocialPage({ onNav }: Props) {
             }}
           />
           <PeopleSearchResults
-            query={deferredPeopleQuery}
+            query={trimmedPeopleQuery}
             people={people}
-            loading={userSearch.isLoading}
+            loading={userSearch.isLoading || trimmedPeopleQuery !== debouncedPeopleQuery}
             error={userSearch.isError}
           />
         </div>

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -33,9 +34,17 @@ type RateLimiter interface {
 	TryAcquire(ctx context.Context, key string, permits int, window time.Duration) (allowed bool, retryAfter time.Duration, err error)
 }
 
+const (
+	rateLimiterMaxBuckets        = 10000
+	rateLimiterSweepInterval     = 256
+	redisCircuitFailureThreshold = 3
+	redisCircuitOpenDuration     = 20 * time.Second
+)
+
 type rateLimiter struct {
 	mu      sync.Mutex
 	buckets map[string]rateBucket
+	ops     int
 }
 
 type rateBucket struct {
@@ -58,6 +67,11 @@ func (l *rateLimiter) TryAcquire(_ context.Context, key string, permits int, win
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
+	l.ops++
+	if l.ops%rateLimiterSweepInterval == 0 || len(l.buckets) >= rateLimiterMaxBuckets {
+		l.sweepExpiredLocked(now)
+	}
+
 	bucket := l.buckets[key]
 	if bucket.resetAt.IsZero() || !now.Before(bucket.resetAt) {
 		bucket = rateBucket{resetAt: now.Add(window)}
@@ -69,6 +83,51 @@ func (l *rateLimiter) TryAcquire(_ context.Context, key string, permits int, win
 	bucket.count++
 	l.buckets[key] = bucket
 	return true, 0, nil
+}
+
+func (l *rateLimiter) sweepExpiredLocked(now time.Time) {
+	for key, bucket := range l.buckets {
+		if !now.Before(bucket.resetAt) {
+			delete(l.buckets, key)
+		}
+	}
+	// Hard cap: if the map is still full under a flood, drop oldest windows so
+	// memory cannot grow unbounded inside the container.
+	for len(l.buckets) >= rateLimiterMaxBuckets {
+		var oldestKey string
+		var oldestReset time.Time
+		for key, bucket := range l.buckets {
+			if oldestKey == "" || bucket.resetAt.Before(oldestReset) {
+				oldestKey = key
+				oldestReset = bucket.resetAt
+			}
+		}
+		if oldestKey == "" {
+			break
+		}
+		delete(l.buckets, oldestKey)
+	}
+}
+
+type redisCircuitBreaker struct {
+	consecutiveFailures atomic.Int32
+	openUntilUnixNano   atomic.Int64
+}
+
+func (c *redisCircuitBreaker) allow(now time.Time) bool {
+	openUntil := c.openUntilUnixNano.Load()
+	return openUntil == 0 || now.UnixNano() >= openUntil
+}
+
+func (c *redisCircuitBreaker) recordSuccess() {
+	c.consecutiveFailures.Store(0)
+	c.openUntilUnixNano.Store(0)
+}
+
+func (c *redisCircuitBreaker) recordFailure(now time.Time) {
+	if c.consecutiveFailures.Add(1) >= redisCircuitFailureThreshold {
+		c.openUntilUnixNano.Store(now.Add(redisCircuitOpenDuration).UnixNano())
+	}
 }
 
 // rateLimitScript implements an atomic fixed-window counter: the first hit
@@ -93,6 +152,7 @@ return {1, 0}
 
 type redisRateLimiter struct {
 	client redis.Scripter
+	closer func() error
 }
 
 func newRedisRateLimiter(rawURL string) (*redisRateLimiter, error) {
@@ -106,7 +166,15 @@ func newRedisRateLimiter(rawURL string) (*redisRateLimiter, error) {
 	options.ReadTimeout = time.Second
 	options.WriteTimeout = time.Second
 	options.MaxRetries = -1
-	return &redisRateLimiter{client: redis.NewClient(options)}, nil
+	client := redis.NewClient(options)
+	return &redisRateLimiter{client: client, closer: client.Close}, nil
+}
+
+func (l *redisRateLimiter) Close() error {
+	if l.closer != nil {
+		return l.closer()
+	}
+	return nil
 }
 
 func (l *redisRateLimiter) TryAcquire(ctx context.Context, key string, permits int, window time.Duration) (bool, time.Duration, error) {
@@ -149,11 +217,13 @@ func (s *Server) checkRateLimit(w http.ResponseWriter, r *http.Request) bool {
 }
 
 func (s *Server) acquireRateLimit(ctx context.Context, key string, permits int, window time.Duration) (bool, time.Duration) {
-	if s.redisLimits != nil {
+	if s.redisLimits != nil && s.redisCircuit.allow(time.Now()) {
 		allowed, retryAfter, err := s.redisLimits.TryAcquire(ctx, key, permits, window)
 		if err == nil {
+			s.redisCircuit.recordSuccess()
 			return allowed, retryAfter
 		}
+		s.redisCircuit.recordFailure(time.Now())
 		slog.Error("redis unavailable, falling back to in-memory rate limiter", "error", err)
 	}
 	allowed, retryAfter, _ := s.limits.TryAcquire(ctx, key, permits, window)

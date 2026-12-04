@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -49,12 +50,12 @@ const banPurgeBatchSize = 50
 
 // ProfileMediaDeleter removes a user's stored avatar and banner objects.
 type ProfileMediaDeleter interface {
-	DeleteUserMedia(avatarURL *string, bannerURL *string) error
+	DeleteUserMedia(ctx context.Context, avatarURL *string, bannerURL *string) error
 }
 
 type noProfileMedia struct{}
 
-func (noProfileMedia) DeleteUserMedia(*string, *string) error {
+func (noProfileMedia) DeleteUserMedia(context.Context, *string, *string) error {
 	return nil
 }
 
@@ -79,7 +80,7 @@ type Store interface {
 	FindUserByEmail(ctx context.Context, email string) (User, error)
 	FindUserByID(ctx context.Context, userID string) (User, error)
 	FindUserByUsername(ctx context.Context, username string) (User, error)
-	FindUserBySessionHash(ctx context.Context, sessionHash string, now time.Time) (User, error)
+	FindUserBySessionHash(ctx context.Context, sessionHash string, now time.Time) (User, time.Time, error)
 	FindCredentialByUserID(ctx context.Context, userID string) (Credential, error)
 	UpsertCredential(ctx context.Context, credential Credential) error
 	UpdateUserProfile(ctx context.Context, userID string, bio *string) (User, error)
@@ -221,8 +222,22 @@ func (s *Service) Register(ctx context.Context, request httpapi.RegisterRequest,
 	if err != nil {
 		return httpapi.SessionAuthResult{}, err
 	}
-	_ = s.createEmailVerificationToken(ctx, user)
-	return s.issueSession(ctx, user, info, now)
+	var (
+		sessionResult httpapi.SessionAuthResult
+		sessionErr    error
+		wg            sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		_ = s.createEmailVerificationToken(ctx, user)
+	}()
+	go func() {
+		defer wg.Done()
+		sessionResult, sessionErr = s.issueSession(ctx, user, info, now)
+	}()
+	wg.Wait()
+	return sessionResult, sessionErr
 }
 
 func (s *Service) Login(ctx context.Context, request httpapi.LoginRequest, info httpapi.RequestInfo) (httpapi.SessionAuthResult, error) {
@@ -402,7 +417,7 @@ func (s *Service) DeleteMe(ctx context.Context, token string, password string) e
 	}
 	// Media goes first: a failure here leaves the account in place to retry,
 	// while the other order would lose the only record of the object keys.
-	if err := s.config.ProfileMedia.DeleteUserMedia(user.AvatarURL, user.BannerURL); err != nil {
+	if err := s.config.ProfileMedia.DeleteUserMedia(ctx, user.AvatarURL, user.BannerURL); err != nil {
 		return fmt.Errorf("delete profile media: %w", err)
 	}
 	if err := s.store.DeleteUser(ctx, user.ID); err != nil {
@@ -425,7 +440,7 @@ func (s *Service) PurgeExpiredBans(ctx context.Context, now time.Time) (int, err
 	purged := 0
 	var failures []error
 	for _, user := range users {
-		if err := s.config.ProfileMedia.DeleteUserMedia(user.AvatarURL, user.BannerURL); err != nil {
+		if err := s.config.ProfileMedia.DeleteUserMedia(ctx, user.AvatarURL, user.BannerURL); err != nil {
 			failures = append(failures, fmt.Errorf("delete profile media for user %s: %w", user.ID, err))
 			continue
 		}
@@ -606,25 +621,50 @@ func (s *Service) requireFollowTarget(ctx context.Context, username string, view
 }
 
 func (s *Service) toProfileResponse(ctx context.Context, user User, viewerID *string) (httpapi.UserProfileResponse, error) {
-	followers, err := s.store.CountFollowers(ctx, user.ID)
-	if err != nil {
-		return httpapi.UserProfileResponse{}, err
-	}
-	followingCount, err := s.store.CountFollowing(ctx, user.ID)
-	if err != nil {
-		return httpapi.UserProfileResponse{}, err
-	}
 	isSelf := viewerID != nil && *viewerID == user.ID
-	isFollowing := false
+	var (
+		followers      int64
+		followersErr   error
+		followingCount int64
+		followingErr   error
+		isFollowing    bool
+		isFollowingErr error
+		stats          httpapi.ProfileStatsResponse
+		statsErr       error
+		wg             sync.WaitGroup
+	)
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		followers, followersErr = s.store.CountFollowers(ctx, user.ID)
+	}()
+	go func() {
+		defer wg.Done()
+		followingCount, followingErr = s.store.CountFollowing(ctx, user.ID)
+	}()
+	go func() {
+		defer wg.Done()
+		stats, statsErr = s.store.ProfileStats(ctx, user.ID)
+	}()
 	if viewerID != nil && !isSelf {
-		isFollowing, err = s.store.IsFollowing(ctx, *viewerID, user.ID)
-		if err != nil {
-			return httpapi.UserProfileResponse{}, err
-		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			isFollowing, isFollowingErr = s.store.IsFollowing(ctx, *viewerID, user.ID)
+		}()
 	}
-	stats, err := s.store.ProfileStats(ctx, user.ID)
-	if err != nil {
-		return httpapi.UserProfileResponse{}, err
+	wg.Wait()
+	if followersErr != nil {
+		return httpapi.UserProfileResponse{}, followersErr
+	}
+	if followingErr != nil {
+		return httpapi.UserProfileResponse{}, followingErr
+	}
+	if isFollowingErr != nil {
+		return httpapi.UserProfileResponse{}, isFollowingErr
+	}
+	if statsErr != nil {
+		return httpapi.UserProfileResponse{}, statsErr
 	}
 	return httpapi.UserProfileResponse{
 		ID:             user.ID,
@@ -650,7 +690,7 @@ func (s *Service) authenticatedUser(ctx context.Context, token string) (User, er
 	}
 	now := time.Now().UTC()
 	sessionHash := hashToken(token)
-	user, err := s.store.FindUserBySessionHash(ctx, sessionHash, now)
+	user, lastSeenAt, err := s.store.FindUserBySessionHash(ctx, sessionHash, now)
 	if errors.Is(err, ErrSessionNotFound) {
 		return User{}, httpapi.NewHTTPError(401, "Authentication required")
 	}
@@ -660,9 +700,11 @@ func (s *Service) authenticatedUser(ctx context.Context, token string) (User, er
 	if !user.IsActive || user.AccountStatus != "active" {
 		return User{}, httpapi.NewHTTPError(401, "Authentication required")
 	}
-	// Sliding expiry: activity keeps the session alive, so only an inactive
-	// session reaches expires_at. Best effort — auth must not fail on it.
-	_ = s.store.TouchSession(ctx, sessionHash, now, now.Add(time.Duration(s.config.SessionDays)*24*time.Hour))
+	// Sliding expiry: activity keeps the session alive, throttled to once per
+	// hour in Go as well as SQL so hot requests skip the extra round-trip.
+	if lastSeenAt.IsZero() || now.Sub(lastSeenAt) >= time.Hour {
+		_ = s.store.TouchSession(ctx, sessionHash, now, now.Add(time.Duration(s.config.SessionDays)*24*time.Hour))
+	}
 	return user, nil
 }
 

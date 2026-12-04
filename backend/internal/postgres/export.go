@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // listAsJSON wraps a query so an empty result is [] rather than null.
@@ -130,13 +132,35 @@ var exportSections = []struct {
 }
 
 func (s *Store) ExportUserData(ctx context.Context, userID string) (map[string]json.RawMessage, error) {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+	if _, err := tx.Exec(ctx, `set local statement_timeout = '60s'`); err != nil {
+		return nil, err
+	}
+	var batch pgx.Batch
+	for _, section := range exportSections {
+		batch.Queue(section.query, userID)
+	}
+	results := tx.SendBatch(ctx, &batch)
 	sections := make(map[string]json.RawMessage, len(exportSections))
 	for _, section := range exportSections {
 		var payload string
-		if err := s.pool.QueryRow(ctx, section.query, userID).Scan(&payload); err != nil {
+		if err := results.QueryRow().Scan(&payload); err != nil {
+			_ = results.Close()
 			return nil, fmt.Errorf("export %s: %w", section.name, err)
 		}
 		sections[section.name] = json.RawMessage(payload)
+	}
+	if err := results.Close(); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
 	}
 	return sections, nil
 }

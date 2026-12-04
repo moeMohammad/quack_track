@@ -114,6 +114,15 @@ export function clearCsrfTokenForTests() {
   csrfTokenPromise = null;
 }
 
+export function warmCsrfToken() {
+  if (import.meta.env.MODE === 'test' || csrfToken || csrfTokenPromise) {
+    return;
+  }
+  void getCsrfToken().catch(() => {
+    // Best-effort warmup; mutations will retry lazily if this fails.
+  });
+}
+
 async function getCsrfToken(): Promise<CsrfTokenPayload> {
   if (csrfToken) {
     return csrfToken;

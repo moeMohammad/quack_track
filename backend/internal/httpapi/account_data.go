@@ -111,10 +111,17 @@ func (s *Server) handleCalendarFeed(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	raw := []byte(body)
+	etag := computeETag(raw)
 	w.Header().Set("Content-Type", "text/calendar; charset=utf-8")
 	w.Header().Set("Cache-Control", "private, max-age=3600")
+	w.Header().Set("ETag", etag)
 	w.Header().Del("Pragma")
 	w.Header().Del("Expires")
+	if etagMatches(r.Header.Get("If-None-Match"), etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(body))
+	_, _ = w.Write(raw)
 }

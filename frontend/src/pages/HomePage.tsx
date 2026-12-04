@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useDeferredValue, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { NavFn } from '../types';
 import { Avatar } from '../components/Avatar';
@@ -7,6 +7,7 @@ import { MarkdownContent } from '../components/MarkdownContent';
 import { MarkdownToolbar } from '../components/MarkdownToolbar';
 import { ActivityCard } from '../components/ActivityCard';
 import { useAutosizeTextarea } from '../components/useAutosizeTextarea';
+import { useMediaQuery } from '../components/useMediaQuery';
 import { AnnouncementBanner } from '../announcements/AnnouncementBanner';
 import { useMe } from '../auth/queryHooks';
 import { ALL_FEED_TYPES, type FeedType } from '../feed/api';
@@ -255,7 +256,8 @@ function FeedList({
 }
 
 function InProgressSection({ username, onNav }: { username: string; onNav: NavFn }) {
-  const query = useUserLibrary(username || null);
+  const query = useUserLibrary(username || null, { inProgress: true });
+  const touchControlsVisible = useMediaQuery('(max-width: 640px), (hover: none), (pointer: coarse)');
   const [continuationPrompts, setContinuationPrompts] = useState<Record<string, number>>({});
   const items = (query.data ?? [])
     .flatMap((entry): InProgressItem[] => {
@@ -332,6 +334,7 @@ function InProgressSection({ username, onNav }: { username: string; onNav: NavFn
               key={item.key}
               entry={item.entry}
               mode={item.mode}
+              touchControlsVisible={touchControlsVisible}
               continuationSeasonNumber={
                 item.mode === 'rewatch'
                   ? continuationPrompts[libraryEntryKey(item.entry)] ?? null
@@ -410,8 +413,8 @@ function AiringSoonSection({ username }: { username: string }) {
 }
 
 function AiringCard({ item }: { item: AiringSoonItem }) {
-  const posterUrl = tmdbImageUrl(item.posterPath, 'w342');
-  const posterDimensions = tmdbImageDimensions('w342', 'poster');
+  const posterUrl = tmdbImageUrl(item.posterPath, 'w185');
+  const posterDimensions = tmdbImageDimensions('w185', 'poster');
   const hue = 210;
   return (
     <Link
@@ -465,6 +468,7 @@ function AiringCard({ item }: { item: AiringSoonItem }) {
 
 function StatusComposer({ username, avatarUrl }: { username: string; avatarUrl: string | null }) {
   const [draft, setDraft] = useState('');
+  const deferredDraft = useDeferredValue(draft);
   const [error, setError] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const createPost = useCreatePost();
@@ -593,7 +597,7 @@ function StatusComposer({ username, avatarUrl }: { username: string; avatarUrl: 
                   {username || 'You'}
                 </div>
               </div>
-              <MarkdownContent content={draft} />
+              <MarkdownContent content={deferredDraft} />
             </div>
           </div>
         )}
@@ -620,20 +624,21 @@ function nextRewatchableSeasonNumber(entry: LibraryEntryDetail, currentSeasonNum
 function InProgressCard({
   entry,
   mode,
+  touchControlsVisible,
   continuationSeasonNumber,
   onContinuationPrompt,
   onDismissContinuation,
 }: {
   entry: LibraryEntryDetail;
   mode: InProgressMode;
+  touchControlsVisible: boolean;
   continuationSeasonNumber: number | null;
   onContinuationPrompt: (seasonNumber: number) => void;
   onDismissContinuation: () => void;
 }) {
   const [hovered, setHovered] = useState(false);
-  const touchControlsVisible = useMediaQuery('(max-width: 640px), (hover: none), (pointer: coarse)');
-  const posterUrl = tmdbImageUrl(entry.posterPath, 'w342');
-  const posterDimensions = tmdbImageDimensions('w342', 'poster');
+  const posterUrl = tmdbImageUrl(entry.posterPath, 'w185');
+  const posterDimensions = tmdbImageDimensions('w185', 'poster');
   const hue = entry.mediaType === 'movie' ? 24 : 210;
   const activeRewatch = mode === 'rewatch' ? entry.activeRewatch : null;
   const markNext = useMarkNextEpisode(entry.mediaType, entry.tmdbId);
@@ -650,7 +655,7 @@ function InProgressCard({
   const nextEpisode = useNextAiredEpisode(
     entry.mediaType,
     entry.tmdbId,
-    entry.mediaType === 'tv' && !activeRewatch,
+    entry.mediaType === 'tv' && !activeRewatch && (hovered || touchControlsVisible),
   );
   const lastWatched = nextEpisode.data?.lastWatched ?? null;
   const currentLabel = lastWatched
@@ -748,6 +753,8 @@ function InProgressCard({
             alt={mediaImageAlt(entry.title, entry.mediaType)}
             width={posterDimensions.width}
             height={posterDimensions.height}
+            loading="lazy"
+            decoding="async"
             style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
           />
         )}
@@ -920,29 +927,4 @@ function InProgressCard({
       </div>
     </Link>
   );
-}
-
-function useMediaQuery(query: string) {
-  const [matches, setMatches] = useState(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
-    return window.matchMedia(query).matches;
-  });
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-
-    const mediaQuery = window.matchMedia(query);
-    const update = () => setMatches(mediaQuery.matches);
-    update();
-
-    if (typeof mediaQuery.addEventListener === 'function') {
-      mediaQuery.addEventListener('change', update);
-      return () => mediaQuery.removeEventListener('change', update);
-    }
-
-    mediaQuery.addListener(update);
-    return () => mediaQuery.removeListener(update);
-  }, [query]);
-
-  return matches;
 }

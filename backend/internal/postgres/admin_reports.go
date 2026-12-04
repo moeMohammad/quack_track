@@ -67,12 +67,31 @@ func (s *Store) DeleteAdminTargetContent(ctx context.Context, actorID string, ta
 	return tag.RowsAffected() > 0, nil
 }
 
+func reportTargetColumn(targetType string) (string, bool) {
+	switch targetType {
+	case "post":
+		return "post_id", true
+	case "review":
+		return "review_id", true
+	case "comment":
+		return "comment_id", true
+	case "user":
+		return "reported_user_id", true
+	default:
+		return "", false
+	}
+}
+
 func (s *Store) UpdateReportGroupStatus(ctx context.Context, targetType string, targetID string, status string) error {
+	col, ok := reportTargetColumn(targetType)
+	if !ok {
+		return admin.NewHTTPError(400, "Unsupported target type")
+	}
 	_, err := s.pool.Exec(ctx, `
 		update private.reports
 		set status = $3, updated_at = now()
 		where target_type = $1
-			and coalesce(post_id, review_id, reported_user_id, comment_id) = $2::uuid
+			and `+col+` = $2::uuid
 			and status = 'open'
 	`, targetType, targetID, status)
 	return err
@@ -105,6 +124,67 @@ func (s *Store) CountReportGroups(ctx context.Context, status *string, targetTyp
 		) grouped
 	`, args...).Scan(&count)
 	return count, err
+}
+
+func (s *Store) ListReportGroupsWithCount(ctx context.Context, status *string, targetType *string, limit int, offset int) ([]admin.ReportGroup, int64, error) {
+	where, args := adminReportFilter(status, targetType)
+	args = append(args, limit, offset)
+	rows, err := s.pool.Query(ctx, `
+		select
+			r.target_type,
+			coalesce(r.post_id, r.review_id, r.reported_user_id, r.comment_id)::text as target_id,
+			min(r.status) as status,
+			count(*)::bigint as report_count,
+			min(r.created_at) as first_reported_at,
+			max(r.created_at) as latest_reported_at,
+			max(left(r.reason, 160)) as target_preview,
+			count(*) over()::bigint as total_count
+		from private.reports r
+		`+where+`
+		group by r.target_type, coalesce(r.post_id, r.review_id, r.reported_user_id, r.comment_id)
+		order by max(r.created_at) desc
+		limit $`+strconv.Itoa(len(args)-1)+` offset $`+strconv.Itoa(len(args))+`
+	`, args...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	groups := []admin.ReportGroup{}
+	var total int64
+	for rows.Next() {
+		var group admin.ReportGroup
+		var firstReportedAt pgtype.Timestamptz
+		var latestReportedAt pgtype.Timestamptz
+		if err := rows.Scan(
+			&group.TargetType,
+			&group.TargetID,
+			&group.Status,
+			&group.ReportCount,
+			&firstReportedAt,
+			&latestReportedAt,
+			&group.TargetPreview,
+			&total,
+		); err != nil {
+			return nil, 0, err
+		}
+		if firstReportedAt.Valid {
+			group.FirstReportedAt = firstReportedAt.Time
+		}
+		if latestReportedAt.Valid {
+			group.LatestReportedAt = latestReportedAt.Time
+		}
+		groups = append(groups, group)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	if len(groups) == 0 && offset > 0 {
+		total, err = s.CountReportGroups(ctx, status, targetType)
+		if err != nil {
+			return nil, 0, err
+		}
+	}
+	return groups, total, nil
 }
 
 func (s *Store) ListReportGroups(ctx context.Context, status *string, targetType *string, limit int, offset int) ([]admin.ReportGroup, error) {
@@ -369,6 +449,10 @@ func (s *Store) ResolveTargetOwner(ctx context.Context, targetType string, targe
 }
 
 func (s *Store) ListReportEntries(ctx context.Context, targetType string, targetID string) ([]admin.ReportEntry, error) {
+	col, ok := reportTargetColumn(targetType)
+	if !ok {
+		return []admin.ReportEntry{}, nil
+	}
 	rows, err := s.pool.Query(ctx, `
 		select
 			r.id::text, r.reason, r.status, r.created_at,
@@ -376,7 +460,7 @@ func (s *Store) ListReportEntries(ctx context.Context, targetType string, target
 		from private.reports r
 		join public.users u on u.id = r.reporter_id
 		where r.target_type = $1
-			and coalesce(r.post_id, r.review_id, r.reported_user_id, r.comment_id) = $2::uuid
+			and r.`+col+` = $2::uuid
 		order by r.created_at desc
 	`, targetType, targetID)
 	if err != nil {
@@ -392,6 +476,66 @@ func (s *Store) ListReportEntries(ctx context.Context, targetType string, target
 		entries = append(entries, entry)
 	}
 	return entries, rows.Err()
+}
+
+func (s *Store) BatchListReportEntries(ctx context.Context, groups []admin.ReportGroup) ([][]admin.ReportEntry, error) {
+	if len(groups) == 0 {
+		return nil, nil
+	}
+	result := make([][]admin.ReportEntry, len(groups))
+	var batch pgx.Batch
+	queuedIndices := make([]int, 0, len(groups))
+	for i, group := range groups {
+		col, ok := reportTargetColumn(group.TargetType)
+		if !ok {
+			result[i] = []admin.ReportEntry{}
+			continue
+		}
+		batch.Queue(`
+			select
+				r.id::text, r.reason, r.status, r.created_at,
+				u.id::text as reporter_id, u.username as reporter_username, u.avatar_url as reporter_avatar, u.role::text as reporter_role
+			from private.reports r
+			join public.users u on u.id = r.reporter_id
+			where r.target_type = $1
+				and r.`+col+` = $2::uuid
+			order by r.created_at desc
+		`, group.TargetType, group.TargetID)
+		queuedIndices = append(queuedIndices, i)
+	}
+	if len(queuedIndices) == 0 {
+		return result, nil
+	}
+	br := s.pool.SendBatch(ctx, &batch)
+	for _, idx := range queuedIndices {
+		group := groups[idx]
+		rows, err := br.Query()
+		if err != nil {
+			_ = br.Close()
+			return nil, err
+		}
+		entries := []admin.ReportEntry{}
+		for rows.Next() {
+			entry, err := scanAdminReportEntry(rows, group.TargetType, group.TargetID)
+			if err != nil {
+				rows.Close()
+				_ = br.Close()
+				return nil, err
+			}
+			entries = append(entries, entry)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			_ = br.Close()
+			return nil, err
+		}
+		rows.Close()
+		result[idx] = entries
+	}
+	if err := br.Close(); err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 
 func (s *Store) CountAuditLog(ctx context.Context, actionType *string, targetType *string) (int64, error) {

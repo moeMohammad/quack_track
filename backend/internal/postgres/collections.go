@@ -136,7 +136,7 @@ func (s *Store) ListCollectionItemsByCollectionIDs(ctx context.Context, collecti
 	rows, err := s.pool.Query(ctx, `
 		select id::text, collection_id::text, media_id::text, position, added_at
 		from public.collection_items
-		where collection_id::text = any($1)
+		where collection_id = any($1::uuid[])
 		order by collection_id asc, position asc, added_at asc
 	`, collectionIDs)
 	if err != nil {
@@ -221,30 +221,31 @@ func (s *Store) PersistCollectionItems(ctx context.Context, items []collections.
 	if len(items) == 0 {
 		return []collections.CollectionItem{}, nil
 	}
-	tx, err := s.pool.Begin(ctx)
+	ids := make([]string, len(items))
+	positions := make([]int, len(items))
+	collectionID := items[0].CollectionID
+	for i, item := range items {
+		ids[i] = item.ID
+		positions[i] = item.Position
+	}
+	rows, err := s.pool.Query(ctx, `
+		update public.collection_items ci
+		set position = v.position
+		from unnest($1::uuid[], $2::int[]) with ordinality as v(id, position, ord)
+		where ci.id = v.id
+			and ci.collection_id = $3::uuid
+		returning ci.id::text, ci.collection_id::text, ci.media_id::text, ci.position, ci.added_at
+	`, ids, positions, collectionID)
 	if err != nil {
 		return nil, err
 	}
-	defer func() {
-		_ = tx.Rollback(ctx)
-	}()
-	updated := make([]collections.CollectionItem, 0, len(items))
-	for _, item := range items {
-		row := tx.QueryRow(ctx, `
-			update public.collection_items
-			set position = $3
-			where id = $1::uuid
-				and collection_id = $2::uuid
-			returning id::text, collection_id::text, media_id::text, position, added_at
-		`, item.ID, item.CollectionID, item.Position)
-		saved, err := scanCollectionItem(row)
-		if err != nil {
-			return nil, err
-		}
-		updated = append(updated, saved)
-	}
-	if err := tx.Commit(ctx); err != nil {
+	defer rows.Close()
+	updated, err := scanCollectionItems(rows)
+	if err != nil {
 		return nil, err
+	}
+	if len(updated) != len(items) {
+		return nil, pgx.ErrNoRows
 	}
 	return updated, nil
 }
@@ -265,7 +266,7 @@ func (s *Store) ListCollectionMediaByIDs(ctx context.Context, ids []string) ([]c
 		select id::text, media_type::text, tmdb_id, title, release_year,
 			poster_path, backdrop_path, media_variant::text, parent_media_id::text, variant_season_number
 		from public.media
-		where id::text = any($1)
+		where id = any($1::uuid[])
 	`, ids)
 	if err != nil {
 		return nil, err
@@ -356,30 +357,19 @@ func (s *Store) PersistPlanningLibraryEntry(ctx context.Context, userID string, 
 }
 
 func (s *Store) CreateCollectionActivity(ctx context.Context, activity collections.CollectionActivity) error {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		_ = tx.Rollback(ctx)
-	}()
-	var postID string
-	if err := tx.QueryRow(ctx, `
-		insert into public.posts (user_id, media_id, body)
-		values ($1::uuid, $2::uuid, $3)
-		returning id::text
-	`, activity.ActorID, activity.MediaID, activity.Body).Scan(&postID); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `
+	_, err := s.pool.Exec(ctx, `
+		with created_post as (
+			insert into public.posts (user_id, media_id, body)
+			values ($1::uuid, $2::uuid, $3)
+			returning id
+		)
 		insert into public.activity_events (
 			actor_id, activity_type, media_id, library_entry_id, post_id, metadata
 		)
-		values ($1::uuid, $2::public.activity_type, $3::uuid, $4::uuid, $5::uuid, $6::jsonb)
-	`, activity.ActorID, activity.ActivityType, activity.MediaID, activity.LibraryEntryID, postID, activity.Metadata); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
+		select $1::uuid, $4::public.activity_type, $2::uuid, $5::uuid, created_post.id, $6::jsonb
+		from created_post
+	`, activity.ActorID, activity.MediaID, activity.Body, activity.ActivityType, activity.LibraryEntryID, activity.Metadata)
+	return err
 }
 
 func scanCollectionUser(row rowScanner) (collections.User, error) {

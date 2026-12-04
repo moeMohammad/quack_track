@@ -154,6 +154,9 @@ export function EpisodePage({ mediaTypeOverride, mediaVariantOverride = 'main' }
                 alt={mediaImageAlt(episode.title, 'tv', 'still')}
                 width={stillDimensions.width}
                 height={stillDimensions.height}
+                loading="eager"
+                fetchPriority="high"
+                decoding="async"
                 style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
               />
             )}

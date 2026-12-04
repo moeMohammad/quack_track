@@ -104,21 +104,21 @@ func (s *Store) UpdateMediaReleaseDate(ctx context.Context, mediaType string, tm
 // inserting there lets crawls grow public.media without bound. User flows
 // (library, reviews, collections) create media rows on demand themselves.
 func (s *Store) SyncMedia(ctx context.Context, mediaType string, tmdbID int64, variant string, detail catalog.MediaDetail) error {
-	existing, ok, err := s.FindMedia(ctx, mediaType, tmdbID, variant)
-	if err != nil || !ok {
-		return err
-	}
 	expectedTitle := defaultTitle(detail.Title)
-	if existing.Title == expectedTitle {
-		return nil
-	}
-	existing.Title = expectedTitle
-	existing.ReleaseYear = detail.ReleaseYear
-	existing.PosterPath = detail.PosterPath
-	existing.BackdropPath = detail.BackdropPath
-	existing.Rating10 = detail.Rating10
-	existing.Genres = nonNilStrings(detail.Genres)
-	_, err = s.SaveMedia(ctx, existing)
+	_, err := s.pool.Exec(ctx, `
+		update public.media
+		set title = $4,
+			release_year = $5,
+			poster_path = $6,
+			backdrop_path = $7,
+			rating_10 = $8,
+			genres = $9,
+			updated_at = now()
+		where media_type = $1::public.media_type
+			and tmdb_id = $2
+			and media_variant = $3::public.media_variant
+			and title is distinct from $4
+	`, mediaType, tmdbID, variant, expectedTitle, detail.ReleaseYear, detail.PosterPath, detail.BackdropPath, detail.Rating10, nonNilStrings(detail.Genres))
 	return err
 }
 

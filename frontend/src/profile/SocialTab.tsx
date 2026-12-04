@@ -51,8 +51,8 @@ function SocialPeopleSkeletonTiles() {
 export function SocialTab({ username, isSelf }: { username: string | null; isSelf: boolean }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const active = socialListTabFromParam(searchParams.get('section'));
-  const following = useUserFollowing(username);
-  const followers = useUserFollowers(username);
+  const following = useUserFollowing(active === 'following' ? username : null);
+  const followers = useUserFollowers(active === 'followers' ? username : null);
   const activeQuery = active === 'following' ? following : followers;
   const people = activeQuery.data ?? [];
   const loading = activeQuery.isLoading;
@@ -168,6 +168,8 @@ function ProfileSocialTile({ user }: { user: UserSummary }) {
           alt={`${user.username} Avatar`}
           width={100}
           height={100}
+          loading="lazy"
+          decoding="async"
           style={{ width: '100%', height: '100%', objectFit: 'cover' }}
         />
       ) : (

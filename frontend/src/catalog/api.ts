@@ -1,10 +1,8 @@
 import { apiFetch as backendFetch } from '../api/client';
-import { resolveBrowserWatchRegion } from './watchRegion';
 import type {
   EpisodeDetail,
   MediaDetail,
   MediaSummary,
-  WatchProviders,
   MediaType,
   PagedResponse,
   PersonDetail,
@@ -71,15 +69,6 @@ export function discoverMedia(params: DiscoverParams, init?: RequestInit) {
 
 export function getMediaDetail(mediaType: MediaType, tmdbId: number, init?: RequestInit) {
   return apiFetch<MediaDetail>(`/api/media/${mediaType}/${tmdbId}`, undefined, init);
-}
-
-export function getWatchProviders(mediaType: MediaType, tmdbId: number, init?: RequestInit) {
-  const region = resolveBrowserWatchRegion();
-  return apiFetch<WatchProviders>(
-    `/api/media/${mediaType}/${tmdbId}/watch-providers`,
-    region ? { region } : undefined,
-    init,
-  );
 }
 
 export function getSpecialsDetail(tmdbId: number, init?: RequestInit) {

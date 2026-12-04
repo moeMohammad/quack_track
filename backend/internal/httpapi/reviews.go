@@ -127,16 +127,31 @@ func (s *Server) handleReviewClearVote(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUserReviews(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.publicUser(w, r); !ok {
+	user, ok := s.publicUser(w, r)
+	if !ok {
 		return
 	}
-	response, err := s.requireReviews().ListUserReviews(
-		r.Context(),
-		s.viewerIDOrNil(r),
-		r.PathValue("username"),
-		queryInt(r, "page", 0),
-		queryInt(r, "size", 20),
+	viewerID := s.viewerIDOrNil(r)
+	page := queryInt(r, "page", 0)
+	size := queryInt(r, "size", 20)
+	reviewApp := s.requireReviews()
+	var (
+		response reviews.PagedResponse[reviews.ReviewResponse]
+		err      error
 	)
+	if byAuthor, ok := reviewApp.(interface {
+		ListUserReviewsForAuthor(context.Context, *string, reviews.User, int, int) (reviews.PagedResponse[reviews.ReviewResponse], error)
+	}); ok {
+		response, err = byAuthor.ListUserReviewsForAuthor(r.Context(), viewerID, reviews.User{
+			ID:        user.ID,
+			Username:  user.Username,
+			AvatarURL: user.AvatarURL,
+			Role:      user.Role,
+			IsActive:  true,
+		}, page, size)
+	} else {
+		response, err = reviewApp.ListUserReviews(r.Context(), viewerID, user.Username, page, size)
+	}
 	if err != nil {
 		writeError(w, err)
 		return

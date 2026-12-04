@@ -6,6 +6,7 @@ import (
 	"quacktrack/backend/internal/httpapi"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
@@ -127,9 +128,8 @@ func (s *Store) DeleteFollow(ctx context.Context, followerID string, followeeID 
 }
 
 func (s *Store) ProfileStats(ctx context.Context, userID string) (httpapi.ProfileStatsResponse, error) {
-	var stats httpapi.ProfileStatsResponse
-	var mean pgtype.Float8
-	if err := s.pool.QueryRow(ctx, `
+	var batch pgx.Batch
+	batch.Queue(`
 		select
 			coalesce(sum(case when m.media_type = 'tv' then 1 else 0 end), 0)::bigint as total_shows,
 			coalesce(sum(case when m.media_type = 'movie' then 1 else 0 end), 0)::bigint as total_movies,
@@ -138,11 +138,36 @@ func (s *Store) ProfileStats(ctx context.Context, userID string) (httpapi.Profil
 			coalesce(sum(case when le.status = 'planning' then 1 else 0 end), 0)::bigint as planning_count,
 			coalesce(sum(case when le.status = 'paused' then 1 else 0 end), 0)::bigint as paused_count,
 			coalesce(sum(case when le.status = 'dropped' then 1 else 0 end), 0)::bigint as dropped_count,
-			avg(le.score)::float8 as mean_score
+			avg(le.score)::float8 as mean_score,
+			coalesce(sum(case when m.media_type = 'movie' and le.status = 'completed' then coalesce(m.runtime_minutes, 0) else 0 end), 0)::bigint as movie_minutes
 		from public.library_entries le
 		join public.media m on m.id = le.media_id
 		where le.user_id = $1::uuid
-	`, userID).Scan(
+	`, userID)
+	batch.Queue(`
+		select
+			count(*)::bigint as episodes_watched,
+			coalesce(sum(case when m.media_type = 'tv' then coalesce(m.runtime_minutes, 0) else 0 end), 0)::bigint as tv_minutes
+		from public.episode_progress ep
+		join public.library_entries le on le.id = ep.library_entry_id
+		join public.media m on m.id = le.media_id
+		where le.user_id = $1::uuid
+			and ep.watched = true
+	`, userID)
+	batch.Queue(`
+		select count(*)::bigint
+		from public.reviews
+		where user_id = $1::uuid
+			and deleted_at is null
+	`, userID)
+
+	results := s.pool.SendBatch(ctx, &batch)
+	defer results.Close()
+
+	var stats httpapi.ProfileStatsResponse
+	var mean pgtype.Float8
+	var movieMinutes int64
+	if err := results.QueryRow().Scan(
 		&stats.TotalShows,
 		&stats.TotalMovies,
 		&stats.WatchingCount,
@@ -151,6 +176,7 @@ func (s *Store) ProfileStats(ctx context.Context, userID string) (httpapi.Profil
 		&stats.PausedCount,
 		&stats.DroppedCount,
 		&mean,
+		&movieMinutes,
 	); err != nil {
 		return httpapi.ProfileStatsResponse{}, err
 	}
@@ -158,46 +184,12 @@ func (s *Store) ProfileStats(ctx context.Context, userID string) (httpapi.Profil
 		stats.MeanScore = &mean.Float64
 	}
 	var tvMinutes int64
-	if err := s.pool.QueryRow(ctx, `
-		select coalesce(sum(coalesce(m.runtime_minutes, 0)), 0)::bigint
-		from public.episode_progress ep
-		join public.library_entries le on le.id = ep.library_entry_id
-		join public.media m on m.id = le.media_id
-		where le.user_id = $1::uuid
-			and ep.watched = true
-			and m.media_type = 'tv'
-	`, userID).Scan(&tvMinutes); err != nil {
-		return httpapi.ProfileStatsResponse{}, err
-	}
-	var movieMinutes int64
-	if err := s.pool.QueryRow(ctx, `
-		select coalesce(sum(coalesce(m.runtime_minutes, 0)), 0)::bigint
-		from public.library_entries le
-		join public.media m on m.id = le.media_id
-		where le.user_id = $1::uuid
-			and m.media_type = 'movie'
-			and le.status = 'completed'
-	`, userID).Scan(&movieMinutes); err != nil {
+	if err := results.QueryRow().Scan(&stats.EpisodesWatched, &tvMinutes); err != nil {
 		return httpapi.ProfileStatsResponse{}, err
 	}
 	stats.DaysWatched = float64(tvMinutes+movieMinutes) / 1440.0
-	if err := s.pool.QueryRow(ctx, `
-		select count(*)
-		from public.episode_progress ep
-		join public.library_entries le on le.id = ep.library_entry_id
-		where le.user_id = $1::uuid
-			and ep.watched = true
-	`, userID).Scan(&stats.EpisodesWatched); err != nil {
+	if err := results.QueryRow().Scan(&stats.ReviewsWritten); err != nil {
 		return httpapi.ProfileStatsResponse{}, err
 	}
-	if err := s.pool.QueryRow(ctx, `
-		select count(*)
-		from public.reviews
-		where user_id = $1::uuid
-			and deleted_at is null
-			and char_length(btrim(body)) > 0
-	`, userID).Scan(&stats.ReviewsWritten); err != nil {
-		return httpapi.ProfileStatsResponse{}, err
-	}
-	return stats, nil
+	return stats, results.Close()
 }

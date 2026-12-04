@@ -1752,7 +1752,10 @@ function mockApi(options: {
       });
     }
 
-    if (url.pathname === '/api/recommendations/events' && init?.method === 'POST') {
+    if (
+      (url.pathname === '/api/recommendations/events' || url.pathname === '/api/recommendations/events/batch') &&
+      init?.method === 'POST'
+    ) {
       return new Response(null, { status: 204 });
     }
 
@@ -2303,11 +2306,19 @@ function lastJsonBodyFor(pathname: string, method: string) {
 
 function hasRecommendationEvent(eventType: string, tmdbId: number) {
   return fetchMock.mock.calls.some(([input, init]) => {
-    if (requestPath(input) !== '/api/recommendations/events' || init?.method !== 'POST' || typeof init.body !== 'string') {
+    const pathname = requestPath(input);
+    if (init?.method !== 'POST' || typeof init.body !== 'string') {
       return false;
     }
-    const body = JSON.parse(init.body) as { eventType?: string; tmdbId?: number };
-    return body.eventType === eventType && body.tmdbId === tmdbId;
+    if (pathname === '/api/recommendations/events') {
+      const body = JSON.parse(init.body) as { eventType?: string; tmdbId?: number };
+      return body.eventType === eventType && body.tmdbId === tmdbId;
+    }
+    if (pathname === '/api/recommendations/events/batch') {
+      const body = JSON.parse(init.body) as { events?: Array<{ eventType?: string; tmdbId?: number }> };
+      return (body.events ?? []).some((event) => event.eventType === eventType && event.tmdbId === tmdbId);
+    }
+    return false;
   });
 }
 

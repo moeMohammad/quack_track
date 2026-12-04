@@ -3,8 +3,10 @@ package postgres
 import (
 	"context"
 	"errors"
+	"quacktrack/backend/internal/library"
 	"quacktrack/backend/internal/reviews"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -146,29 +148,247 @@ func (s *Store) ListReviewsByUser(ctx context.Context, userID string) ([]reviews
 	return scanReviews(rows)
 }
 
-func (s *Store) SetReviewVote(ctx context.Context, userID string, reviewID string, vote string) error {
-	tx, err := s.pool.Begin(ctx)
+const reviewWilsonSQL = `
+	case
+		when coalesce(v.upvote_count, 0) + coalesce(v.downvote_count, 0) = 0 then 0.0::float8
+		else (
+			(
+				(coalesce(v.upvote_count, 0)::float8 / (coalesce(v.upvote_count, 0) + coalesce(v.downvote_count, 0)))
+				+ 3.8416 / (2.0 * (coalesce(v.upvote_count, 0) + coalesce(v.downvote_count, 0)))
+				- 1.96 * sqrt(
+					(
+						(coalesce(v.upvote_count, 0)::float8 / (coalesce(v.upvote_count, 0) + coalesce(v.downvote_count, 0)))
+						* (1.0 - (coalesce(v.upvote_count, 0)::float8 / (coalesce(v.upvote_count, 0) + coalesce(v.downvote_count, 0))))
+						+ 3.8416 / (4.0 * (coalesce(v.upvote_count, 0) + coalesce(v.downvote_count, 0)))
+					) / (coalesce(v.upvote_count, 0) + coalesce(v.downvote_count, 0))
+				)
+			) / (1.0 + 3.8416 / (coalesce(v.upvote_count, 0) + coalesce(v.downvote_count, 0)))
+		)
+	end
+`
+
+func (s *Store) ListReviewPageByTarget(ctx context.Context, viewerID *string, media library.Media, target reviews.ReviewTarget, sortField string, limit int, offset int) ([]reviews.ReviewListRow, int64, error) {
+	orderBy := reviewWilsonSQL + ` desc, coalesce(v.upvote_count, 0) desc, r.updated_at desc, r.id desc`
+	if strings.EqualFold(sortField, "recent") {
+		orderBy = `r.updated_at desc, r.id desc`
+	}
+	rows, err := s.pool.Query(ctx, `
+		select
+			r.id::text, r.user_id::text, r.media_id::text, r.target_type,
+			r.season_number, r.episode_number, r.sentiment, r.body,
+			r.created_at, r.updated_at, coalesce(r.visibility::text, 'public') as visibility,
+			u.id::text, u.username, u.avatar_url, u.role::text, u.is_active,
+			coalesce(v.upvote_count, 0)::bigint,
+			coalesce(v.downvote_count, 0)::bigint,
+			v.viewer_vote,
+			count(*) over()::bigint as total_count
+		from public.reviews r
+		join public.users u on u.id = r.user_id and u.is_active = true
+		left join lateral (
+			select
+				count(*) filter (where rx.reaction_type = 'upvote'::public.reaction_type)::bigint as upvote_count,
+				count(*) filter (where rx.reaction_type = 'downvote'::public.reaction_type)::bigint as downvote_count,
+				max(rx.reaction_type::text) filter (where $5::uuid is not null and rx.user_id = $5::uuid) as viewer_vote
+			from public.reactions rx
+			where rx.review_id = r.id
+				and rx.target_type = 'review'::public.content_target_type
+				and rx.reaction_type in ('upvote'::public.reaction_type, 'downvote'::public.reaction_type)
+		) v on true
+		where r.media_id = $1::uuid
+			and r.target_type = $2
+			and coalesce(r.season_number, 0) = $3
+			and coalesce(r.episode_number, 0) = $4
+			and r.deleted_at is null
+		order by `+orderBy+`
+		limit $6 offset $7
+	`, media.ID, target.TargetType, intPointerValue(target.SeasonNumber), intPointerValue(target.EpisodeNumber), viewerID, limit, offset)
 	if err != nil {
-		return err
+		return nil, 0, err
 	}
-	defer func() {
-		_ = tx.Rollback(ctx)
-	}()
-	if _, err := tx.Exec(ctx, `
-		delete from public.reactions
-		where user_id = $1::uuid
-			and review_id = $2::uuid
-			and reaction_type::text in ('upvote', 'downvote')
-	`, userID, reviewID); err != nil {
-		return err
+	defer rows.Close()
+
+	items := []reviews.ReviewListRow{}
+	var total int64
+	for rows.Next() {
+		var row reviews.ReviewListRow
+		var createdAt pgtype.Timestamptz
+		var updatedAt pgtype.Timestamptz
+		if err := rows.Scan(
+			&row.Review.ID,
+			&row.Review.UserID,
+			&row.Review.MediaID,
+			&row.Review.TargetType,
+			&row.Review.SeasonNumber,
+			&row.Review.EpisodeNumber,
+			&row.Review.Sentiment,
+			&row.Review.Body,
+			&createdAt,
+			&updatedAt,
+			&row.Review.Visibility,
+			&row.Author.ID,
+			&row.Author.Username,
+			&row.Author.AvatarURL,
+			&row.Author.Role,
+			&row.Author.IsActive,
+			&row.UpvoteCount,
+			&row.DownvoteCount,
+			&row.ViewerVote,
+			&total,
+		); err != nil {
+			return nil, 0, err
+		}
+		if createdAt.Valid {
+			row.Review.CreatedAt = createdAt.Time
+		}
+		if updatedAt.Valid {
+			row.Review.UpdatedAt = updatedAt.Time
+		}
+		if row.Review.Visibility == "" {
+			row.Review.Visibility = "public"
+		}
+		row.Media = media
+		items = append(items, row)
 	}
-	if _, err := tx.Exec(ctx, `
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	if len(items) == 0 && offset > 0 {
+		if err := s.pool.QueryRow(ctx, `
+			select count(*)
+			from public.reviews r
+			join public.users u on u.id = r.user_id and u.is_active = true
+			where r.media_id = $1::uuid
+				and r.target_type = $2
+				and coalesce(r.season_number, 0) = $3
+				and coalesce(r.episode_number, 0) = $4
+				and r.deleted_at is null
+		`, media.ID, target.TargetType, intPointerValue(target.SeasonNumber), intPointerValue(target.EpisodeNumber)).Scan(&total); err != nil {
+			return nil, 0, err
+		}
+	}
+	return items, total, nil
+}
+
+func (s *Store) ListReviewPageByUser(ctx context.Context, viewerID *string, author reviews.User, limit int, offset int) ([]reviews.ReviewListRow, int64, error) {
+	rows, err := s.pool.Query(ctx, `
+		select
+			r.id::text, r.user_id::text, r.media_id::text, r.target_type,
+			r.season_number, r.episode_number, r.sentiment, r.body,
+			r.created_at, r.updated_at, coalesce(r.visibility::text, 'public') as visibility,
+			m.id::text, m.media_type::text, m.tmdb_id, m.media_variant::text,
+			m.parent_media_id::text, m.variant_season_number, m.title,
+			m.release_date::text, m.release_year, m.poster_path, m.backdrop_path,
+			m.rating_10::float8, m.genres,
+			coalesce(v.upvote_count, 0)::bigint,
+			coalesce(v.downvote_count, 0)::bigint,
+			v.viewer_vote,
+			count(*) over()::bigint as total_count
+		from public.reviews r
+		join public.media m on m.id = r.media_id
+		left join lateral (
+			select
+				count(*) filter (where rx.reaction_type = 'upvote'::public.reaction_type)::bigint as upvote_count,
+				count(*) filter (where rx.reaction_type = 'downvote'::public.reaction_type)::bigint as downvote_count,
+				max(rx.reaction_type::text) filter (where $2::uuid is not null and rx.user_id = $2::uuid) as viewer_vote
+			from public.reactions rx
+			where rx.review_id = r.id
+				and rx.target_type = 'review'::public.content_target_type
+				and rx.reaction_type in ('upvote'::public.reaction_type, 'downvote'::public.reaction_type)
+		) v on true
+		where r.user_id = $1::uuid
+			and r.deleted_at is null
+		order by r.updated_at desc, r.created_at desc, r.id desc
+		limit $3 offset $4
+	`, author.ID, viewerID, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+
+	items := []reviews.ReviewListRow{}
+	var total int64
+	for rows.Next() {
+		var row reviews.ReviewListRow
+		var createdAt pgtype.Timestamptz
+		var updatedAt pgtype.Timestamptz
+		var releaseDate *string
+		if err := rows.Scan(
+			&row.Review.ID,
+			&row.Review.UserID,
+			&row.Review.MediaID,
+			&row.Review.TargetType,
+			&row.Review.SeasonNumber,
+			&row.Review.EpisodeNumber,
+			&row.Review.Sentiment,
+			&row.Review.Body,
+			&createdAt,
+			&updatedAt,
+			&row.Review.Visibility,
+			&row.Media.ID,
+			&row.Media.MediaType,
+			&row.Media.TMDBID,
+			&row.Media.Variant,
+			&row.Media.ParentMediaID,
+			&row.Media.VariantSeasonNumber,
+			&row.Media.Title,
+			&releaseDate,
+			&row.Media.ReleaseYear,
+			&row.Media.PosterPath,
+			&row.Media.BackdropPath,
+			&row.Media.Rating10,
+			&row.Media.Genres,
+			&row.UpvoteCount,
+			&row.DownvoteCount,
+			&row.ViewerVote,
+			&total,
+		); err != nil {
+			return nil, 0, err
+		}
+		if createdAt.Valid {
+			row.Review.CreatedAt = createdAt.Time
+		}
+		if updatedAt.Valid {
+			row.Review.UpdatedAt = updatedAt.Time
+		}
+		if row.Review.Visibility == "" {
+			row.Review.Visibility = "public"
+		}
+		if releaseDate != nil && *releaseDate != "" {
+			if parsed, err := time.Parse(time.DateOnly, *releaseDate); err == nil {
+				row.Media.ReleaseDate = &parsed
+			}
+		}
+		if row.Media.Genres == nil {
+			row.Media.Genres = []string{}
+		}
+		row.Author = author
+		items = append(items, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	if len(items) == 0 && offset > 0 {
+		if err := s.pool.QueryRow(ctx, `
+			select count(*)
+			from public.reviews r
+			join public.media m on m.id = r.media_id
+			where r.user_id = $1::uuid
+				and r.deleted_at is null
+		`, author.ID).Scan(&total); err != nil {
+			return nil, 0, err
+		}
+	}
+	return items, total, nil
+}
+
+func (s *Store) SetReviewVote(ctx context.Context, userID string, reviewID string, vote string) error {
+	_, err := s.pool.Exec(ctx, `
 		insert into public.reactions (user_id, target_type, review_id, reaction_type)
 		values ($1::uuid, 'review'::public.content_target_type, $2::uuid, $3::public.reaction_type)
-	`, userID, reviewID, vote); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
+		on conflict (user_id, review_id) where review_id is not null and target_type = 'review'
+		do update set reaction_type = excluded.reaction_type
+	`, userID, reviewID, vote)
+	return err
 }
 
 func (s *Store) ClearReviewVote(ctx context.Context, userID string, reviewID string) error {
@@ -176,7 +396,8 @@ func (s *Store) ClearReviewVote(ctx context.Context, userID string, reviewID str
 		delete from public.reactions
 		where user_id = $1::uuid
 			and review_id = $2::uuid
-			and reaction_type::text in ('upvote', 'downvote')
+			and target_type = 'review'::public.content_target_type
+			and reaction_type in ('upvote'::public.reaction_type, 'downvote'::public.reaction_type)
 	`, userID, reviewID)
 	return err
 }
@@ -184,11 +405,12 @@ func (s *Store) ClearReviewVote(ctx context.Context, userID string, reviewID str
 func (s *Store) ReviewVoteCounts(ctx context.Context, reviewID string) (int64, int64, error) {
 	row := s.pool.QueryRow(ctx, `
 		select
-			count(*) filter (where reaction_type::text = 'upvote')::bigint as upvote_count,
-			count(*) filter (where reaction_type::text = 'downvote')::bigint as downvote_count
+			count(*) filter (where reaction_type = 'upvote'::public.reaction_type)::bigint as upvote_count,
+			count(*) filter (where reaction_type = 'downvote'::public.reaction_type)::bigint as downvote_count
 		from public.reactions
 		where review_id = $1::uuid
-			and reaction_type::text in ('upvote', 'downvote')
+			and target_type = 'review'::public.content_target_type
+			and reaction_type in ('upvote'::public.reaction_type, 'downvote'::public.reaction_type)
 	`, reviewID)
 	var upvotes int64
 	var downvotes int64
@@ -204,7 +426,8 @@ func (s *Store) ViewerVote(ctx context.Context, userID string, reviewID string) 
 		from public.reactions
 		where user_id = $1::uuid
 			and review_id = $2::uuid
-			and reaction_type::text in ('upvote', 'downvote')
+			and target_type = 'review'::public.content_target_type
+			and reaction_type in ('upvote'::public.reaction_type, 'downvote'::public.reaction_type)
 		limit 1
 	`, userID, reviewID)
 	var vote string

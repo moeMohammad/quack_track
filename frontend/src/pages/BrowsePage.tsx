@@ -1,10 +1,15 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { CatalogPosterCard } from '../components/CatalogPosterCard';
+import { useDebouncedValue } from '../components/useDebouncedValue';
 import { useCatalogSearch, useDiscoveredCatalog, useTrendingCatalog } from '../catalog/queryHooks';
 import type { MediaSearchResult, MediaSummary, SearchResult } from '../types';
 import { useBrowseRecommendations } from '../recommendations/queryHooks';
-import { recordRecommendationEvent } from '../recommendations/api';
+import {
+  recordRecommendationEvent,
+  recordRecommendationEventsBatch,
+  type RecommendationEventRequest,
+} from '../recommendations/api';
 import { JsonLd } from '../seo/JsonLdScript';
 import { buildBreadcrumbJsonLd, buildOrganizationJsonLd, buildWebsiteJsonLd } from '../seo/jsonLd';
 import { Seo } from '../seo/Seo';
@@ -43,11 +48,13 @@ export function BrowsePage() {
   const deferredGenreValue = useDeferredValue(genreValue);
   const deferredYearValue = useDeferredValue(yearValue);
   const deferredFormatValue = useDeferredValue(formatValue);
-  const liveSearchText = deferredSearchValue.trim();
-  const liveSearchActive = liveSearchText.length >= 2;
-  const searchQuery = useCatalogSearch(liveSearchText);
+  const trimmedSearchText = searchValue.trim();
+  const debouncedSearchText = useDebouncedValue(trimmedSearchText, 220);
+  const liveSearchActive = trimmedSearchText.length >= 2;
+  const searchQuery = useCatalogSearch(debouncedSearchText);
   const filtersPending =
     searchValue !== deferredSearchValue ||
+    trimmedSearchText !== debouncedSearchText ||
     genreValue !== deferredGenreValue ||
     yearValue !== deferredYearValue ||
     formatValue !== deferredFormatValue;
@@ -87,15 +94,28 @@ export function BrowsePage() {
   const showRecommendedForYou =
     recommendationsQuery.isLoading || recommendationsQuery.isError || recommendedForYou.length > 0;
   const trending = trendingQuery.data?.content ?? EMPTY_MEDIA_ITEMS;
-  const topRated = uniqueMedia(topRatedQuery.data?.content ?? EMPTY_MEDIA_ITEMS, trending);
-  const recentlyAdded = uniqueMedia(recentlyAddedQuery.data?.content ?? EMPTY_MEDIA_ITEMS, [...trending, ...topRated]);
-  const seasonal = uniqueMedia(
-    (seasonalQuery.data?.content ?? EMPTY_MEDIA_ITEMS).filter((item) => item.mediaType === 'tv'),
-    [...trending, ...topRated, ...recentlyAdded],
+  const topRated = useMemo(
+    () => uniqueMedia(topRatedQuery.data?.content ?? EMPTY_MEDIA_ITEMS, trending),
+    [topRatedQuery.data?.content, trending],
   );
-  const allSections = [...recommendedForYou, ...peopleYouFollowWatched, ...trending, ...topRated, ...recentlyAdded, ...seasonal];
-  const genreOptions = uniqueGenres(allSections);
-  const yearOptions = uniqueYears(allSections);
+  const recentlyAdded = useMemo(
+    () => uniqueMedia(recentlyAddedQuery.data?.content ?? EMPTY_MEDIA_ITEMS, [...trending, ...topRated]),
+    [recentlyAddedQuery.data?.content, topRated, trending],
+  );
+  const seasonal = useMemo(
+    () =>
+      uniqueMedia(
+        (seasonalQuery.data?.content ?? EMPTY_MEDIA_ITEMS).filter((item) => item.mediaType === 'tv'),
+        [...trending, ...topRated, ...recentlyAdded],
+      ),
+    [recentlyAdded, seasonalQuery.data?.content, topRated, trending],
+  );
+  const allSections = useMemo(
+    () => [...recommendedForYou, ...peopleYouFollowWatched, ...trending, ...topRated, ...recentlyAdded, ...seasonal],
+    [peopleYouFollowWatched, recentlyAdded, recommendedForYou, seasonal, topRated, trending],
+  );
+  const genreOptions = useMemo(() => uniqueGenres(allSections), [allSections]);
+  const yearOptions = useMemo(() => uniqueYears(allSections), [allSections]);
   const hasActiveFilters =
     searchValue.trim().length > 0 || genreValue !== 'all' || yearValue !== 'all' || formatValue !== 'all';
   const filteredRecommendedForYou = useMemo(
@@ -146,17 +166,29 @@ export function BrowsePage() {
   );
   const logImpressions = useCallback(
     (items: BrowseMediaItem[], section: RecommendationSectionKey) => {
+      const batch: RecommendationEventRequest[] = [];
       items.forEach((item, index) => {
         const rank = index + 1;
-        const key = `${recommendationRequestIdRef.current}-${section}-${item.mediaType}-${item.id}-${rank}`;
+        const key = `${recommendationRequestIdRef.current}-${section}-${item.mediaType}-${item.id}`;
         if (loggedImpressionsRef.current.has(key)) {
           return;
         }
         loggedImpressionsRef.current.add(key);
-        logRecommendationEvent('impression', item, section, rank);
+        batch.push({
+          eventType: 'impression',
+          mediaType: item.mediaType,
+          tmdbId: item.id,
+          section,
+          rank,
+          reasonCode: item.reasonCode ?? null,
+          requestId: recommendationRequestIdRef.current,
+        });
       });
+      if (batch.length > 0) {
+        void recordRecommendationEventsBatch(batch);
+      }
     },
-    [logRecommendationEvent],
+    [],
   );
   useEffect(() => {
     logImpressions(filteredRecommendedForYou, 'personal');
@@ -173,10 +205,19 @@ export function BrowsePage() {
   const handleNotInterested = useCallback(
     (item: BrowseMediaItem, section: RecommendationSectionKey, rank: number) => {
       setHiddenRecommendations((current) => new Set(current).add(recommendationKey(item, section)));
-      logRecommendationEvent('not_interested', item, section, rank);
-      void queryClient.invalidateQueries({ queryKey: ['recommendations', 'browse'] });
+      void recordRecommendationEvent({
+        eventType: 'not_interested',
+        mediaType: item.mediaType,
+        tmdbId: item.id,
+        section,
+        rank,
+        reasonCode: item.reasonCode ?? null,
+        requestId: recommendationRequestIdRef.current,
+      }).finally(() => {
+        void queryClient.invalidateQueries({ queryKey: ['recommendations', 'browse'] });
+      });
     },
-    [logRecommendationEvent, queryClient],
+    [queryClient],
   );
 
   const browseDescription =
@@ -239,11 +280,12 @@ export function BrowsePage() {
           title="Search results"
           moreLabel="Live from TMDB"
           items={filteredLiveSearchResults}
-          isLoading={searchQuery.isLoading}
+          isLoading={searchQuery.isLoading || trimmedSearchText !== debouncedSearchText}
           isError={searchQuery.isError}
           loadingLabel="Searching live titles..."
           errorLabel="Live search failed."
           emptyLabel="No titles found for this search."
+          priorityFirstRow
         />
       ) : (
         <>
@@ -260,6 +302,7 @@ export function BrowsePage() {
               loadingLabel="Loading personalized recommendations..."
               errorLabel="Personalized recommendations failed to load."
               emptyLabel="No recommended titles match the current filters."
+              priorityFirstRow
             />
           )}
 
@@ -285,6 +328,7 @@ export function BrowsePage() {
             isError={trendingQuery.isError}
             emptyLabel="No trending titles match the current filters."
             ranked
+            priorityFirstRow={!showRecommendedForYou && peopleYouFollowWatched.length === 0}
           />
 
           <CatalogSection
@@ -462,6 +506,7 @@ function CatalogSection({
   errorLabel,
   emptyLabel,
   ranked = false,
+  priorityFirstRow = false,
 }: {
   title: string;
   moreLabel: string;
@@ -475,6 +520,7 @@ function CatalogSection({
   errorLabel?: string;
   emptyLabel: string;
   ranked?: boolean;
+  priorityFirstRow?: boolean;
 }) {
   return (
     <section style={{ marginBottom: 52 }}>
@@ -490,6 +536,7 @@ function CatalogSection({
         errorLabel={errorLabel}
         emptyLabel={emptyLabel}
         ranked={ranked}
+        priorityFirstRow={priorityFirstRow}
         recommendationSection={recommendationSection}
         onRecommendationOpen={onRecommendationOpen}
         onNotInterested={onNotInterested}
@@ -506,6 +553,7 @@ function CatalogGrid({
   errorLabel = 'Live catalog results are temporarily unavailable.',
   emptyLabel,
   ranked = false,
+  priorityFirstRow = false,
   recommendationSection,
   onRecommendationOpen,
   onNotInterested,
@@ -517,6 +565,7 @@ function CatalogGrid({
   errorLabel?: string;
   emptyLabel: string;
   ranked?: boolean;
+  priorityFirstRow?: boolean;
   recommendationSection?: RecommendationSectionKey;
   onRecommendationOpen?: (item: BrowseMediaItem, section: RecommendationSectionKey, rank: number) => void;
   onNotInterested?: (item: BrowseMediaItem, section: RecommendationSectionKey, rank: number) => void;
@@ -543,6 +592,7 @@ function CatalogGrid({
               media={item}
               rank={ranked ? index + 1 : undefined}
               reason={item.reason}
+              priority={priorityFirstRow && index < 5}
               onOpen={
                 recommendationSection
                   ? () => onRecommendationOpen?.(item, recommendationSection, recommendationRank)

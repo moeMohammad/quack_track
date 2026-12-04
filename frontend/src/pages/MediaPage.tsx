@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { useMediaDetail, useSeasonEpisodes, useSpecialsDetail, useWatchProviders } from '../catalog/queryHooks';
+import { useMediaDetail, useSeasonEpisodes, useSpecialsDetail } from '../catalog/queryHooks';
+import { useWatchProviders } from '../catalog/watchProviders';
 import { WatchRegionSelect } from '../catalog/WatchRegionSelect';
 import {
   formatRating10,
@@ -124,7 +125,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
   const [clearError, setClearError] = useState<string | null>(null);
 
-  const mainDetailQuery = useMediaDetail(mediaType, tmdbId);
+  const mainDetailQuery = useMediaDetail(isSpecialsPage ? null : mediaType, tmdbId);
   const watchProvidersQuery = useWatchProviders(mediaType, tmdbId);
   const specialsDetailQuery = useSpecialsDetail(isSpecialsPage ? tmdbId : null);
   const detailQuery = isSpecialsPage ? specialsDetailQuery : mainDetailQuery;
@@ -244,7 +245,12 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
     selectedSeason ?? 0,
     mediaVariant,
   );
-  const rewatchQuery = useSeasonRewatch(mediaType, tmdbId, selectedSeason, mediaVariant);
+  const rewatchQuery = useSeasonRewatch(
+    mediaType,
+    tmdbId,
+    episodeMode === 'rewatch' ? selectedSeason : null,
+    mediaVariant,
+  );
   const startRewatch = useStartSeasonRewatch(
     mediaType as MediaType,
     tmdbId as number,
@@ -258,7 +264,11 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
     mediaVariant,
   );
   const seasonEntryQuery = useSeasonEntry(mediaType, tmdbId, selectedSeason, mediaVariant);
-  const seasonOneEntryQuery = useSeasonEntry(mediaType, tmdbId, seasonOneNumber);
+  const seasonOneEntryQuery = useSeasonEntry(
+    mediaType,
+    tmdbId,
+    !libraryItem?.startedAt ? seasonOneNumber : null,
+  );
   const upsertSeason = useUpsertSeasonEntry(
     mediaType as MediaType,
     tmdbId as number,
@@ -298,7 +308,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
   const posterUrl = tmdbImageUrl(detail?.posterPath, 'w500');
   const backdropDimensions = tmdbImageDimensions('w780', 'backdrop');
   const posterDimensions = tmdbImageDimensions('w500', 'poster');
-  const episodeStillDimensions = tmdbImageDimensions('w342', 'backdrop');
+  const episodeStillDimensions = tmdbImageDimensions('w185', 'backdrop');
 
   if (!mediaType || !tmdbId) {
     return <InvalidState title="That media page doesn't exist." />;
@@ -570,7 +580,6 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
               width: '100%',
               height: '100%',
               objectFit: 'cover',
-              filter: 'saturate(0.95)',
             }}
           />
         ) : (
@@ -613,7 +622,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
                     width={posterDimensions.width}
                     height={posterDimensions.height}
                     loading="eager"
-                    fetchPriority="high"
+                    fetchPriority={backdropUrl ? undefined : 'high'}
                     decoding="async"
                     style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
                   />
@@ -822,6 +831,8 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
                               alt=""
                               width={28}
                               height={28}
+                              loading="lazy"
+                              decoding="async"
                               style={{ borderRadius: 6, objectFit: 'contain', background: 'var(--bg-soft)', flexShrink: 0 }}
                             />
                           ) : null}
@@ -1440,7 +1451,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
                         >
                           {episode.stillPath ? (
                             <img
-                              src={tmdbImageUrl(episode.stillPath, 'w342') || undefined}
+                              src={tmdbImageUrl(episode.stillPath, 'w185') || undefined}
                               alt={mediaImageAlt(episode.title, 'tv', 'still')}
                               width={episodeStillDimensions.width}
                               height={episodeStillDimensions.height}
@@ -1541,7 +1552,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
                         name={person.name}
                         hue={(index * 38 + 24) % 360}
                         size={42}
-                        imageUrl={tmdbImageUrl(person.profilePath, 'w185')}
+                        imageUrl={tmdbImageUrl(person.profilePath, 'w92')}
                       />
                       <div style={{ minWidth: 0 }}>
                         <div style={{ fontSize: 13, fontWeight: 600 }}>{person.name}</div>

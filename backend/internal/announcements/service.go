@@ -4,8 +4,11 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
+
+const activeCacheTTL = 60 * time.Second
 
 var allowedPlacements = map[string]bool{
 	"home":   true,
@@ -27,12 +30,28 @@ type Store interface {
 	UpdateAnnouncementStatus(context.Context, string, string, string, time.Time) (Announcement, bool, error)
 }
 
+type cachedAnnouncements struct {
+	items     []Response
+	expiresAt time.Time
+}
+
 type Service struct {
 	store Store
+	mu    sync.RWMutex
+	cache map[string]cachedAnnouncements
 }
 
 func NewService(store Store) *Service {
-	return &Service{store: store}
+	return &Service{
+		store: store,
+		cache: make(map[string]cachedAnnouncements, len(allowedPlacements)),
+	}
+}
+
+func (s *Service) invalidateCache() {
+	s.mu.Lock()
+	clear(s.cache)
+	s.mu.Unlock()
 }
 
 func (s *Service) Active(ctx context.Context, placement string) ([]Response, error) {
@@ -40,7 +59,15 @@ func (s *Service) Active(ctx context.Context, placement string) ([]Response, err
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.store.ListActiveAnnouncements(ctx, normalized, time.Now().UTC())
+	now := time.Now().UTC()
+	s.mu.RLock()
+	if entry, ok := s.cache[normalized]; ok && now.Before(entry.expiresAt) {
+		s.mu.RUnlock()
+		return cloneResponses(entry.items), nil
+	}
+	s.mu.RUnlock()
+
+	rows, err := s.store.ListActiveAnnouncements(ctx, normalized, now)
 	if err != nil {
 		return nil, err
 	}
@@ -48,7 +75,22 @@ func (s *Service) Active(ctx context.Context, placement string) ([]Response, err
 	for _, row := range rows {
 		responses = append(responses, toResponse(row))
 	}
+	s.mu.Lock()
+	s.cache[normalized] = cachedAnnouncements{
+		items:     cloneResponses(responses),
+		expiresAt: now.Add(activeCacheTTL),
+	}
+	s.mu.Unlock()
 	return responses, nil
+}
+
+func cloneResponses(items []Response) []Response {
+	copied := make([]Response, len(items))
+	for i, item := range items {
+		item.Placements = append([]string(nil), item.Placements...)
+		copied[i] = item
+	}
+	return copied
 }
 
 func (s *Service) ListAll(ctx context.Context) ([]Response, error) {
@@ -68,6 +110,7 @@ func (s *Service) Create(ctx context.Context, actorID string, request Request) (
 	if err != nil {
 		return Response{}, err
 	}
+	s.invalidateCache()
 	return toResponse(announcement), nil
 }
 
@@ -83,6 +126,7 @@ func (s *Service) Update(ctx context.Context, actorID string, announcementID str
 	if !found {
 		return Response{}, NewHTTPError(http.StatusNotFound, "Announcement not found")
 	}
+	s.invalidateCache()
 	return toResponse(announcement), nil
 }
 
@@ -102,6 +146,7 @@ func (s *Service) updateStatus(ctx context.Context, actorID string, announcement
 	if !found {
 		return Response{}, NewHTTPError(http.StatusNotFound, "Announcement not found")
 	}
+	s.invalidateCache()
 	return toResponse(announcement), nil
 }
 

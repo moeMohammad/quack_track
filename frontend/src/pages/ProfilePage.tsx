@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { lazy, Suspense, useRef, useState } from 'react';
 import { useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import type { NavFn } from '../types';
@@ -11,14 +11,10 @@ import { useMe } from '../auth/queryHooks';
 import type { AuthUser } from '../auth/types';
 import { useUserProfile } from '../users/queryHooks';
 import type { FeedItem } from '../feed/api';
-import { ShowListTab, ShowListSkeleton } from '../library/ShowListTab';
-import { SectionTitleSkeleton } from '../library/PosterGrid';
 import { buildUserHref } from '../routing/seoUrls';
 import type { ProfileStats, UserProfile } from '../users/api';
-import { OverviewTab, OverviewSkeleton } from '../profile/OverviewTab';
-import { StatsTab, StatsTabSkeleton } from '../profile/StatsTab';
-import { SocialTab, SocialListSkeleton, type SocialListTab } from '../profile/SocialTab';
-import { ReviewsTab, ReviewsSkeleton } from '../profile/ReviewsTab';
+import type { SocialListTab } from '../profile/SocialTab';
+import { ProfileTabLoadingSkeleton } from '../profile/tabSkeletons';
 import { EditableBio } from '../profile/EditableBio';
 import { ProfileActions } from '../profile/ProfileActions';
 import {
@@ -27,13 +23,33 @@ import {
   uploadProfileMediaBlob,
   type ProfileMediaSlot,
 } from '../profile/api';
-import { ProfileMediaEditor } from '../profile/ProfileMediaEditor';
-import { CollectionsTab } from '../collections/CollectionsTab';
 import { JsonLd } from '../seo/JsonLdScript';
 import { buildBreadcrumbJsonLd, buildProfileJsonLd } from '../seo/jsonLd';
 import { Seo } from '../seo/Seo';
 import { profileRobots, reviewPageRobots } from '../seo/robots';
 import { plainTextSummary, profileSeoTitle } from '../seo/utils';
+
+const OverviewTab = lazy(() =>
+  import('../profile/OverviewTab').then((m) => ({ default: m.OverviewTab })),
+);
+const ShowListTab = lazy(() =>
+  import('../library/ShowListTab').then((m) => ({ default: m.ShowListTab })),
+);
+const StatsTab = lazy(() =>
+  import('../profile/StatsTab').then((m) => ({ default: m.StatsTab })),
+);
+const SocialTab = lazy(() =>
+  import('../profile/SocialTab').then((m) => ({ default: m.SocialTab })),
+);
+const ReviewsTab = lazy(() =>
+  import('../profile/ReviewsTab').then((m) => ({ default: m.ReviewsTab })),
+);
+const CollectionsTab = lazy(() =>
+  import('../collections/CollectionsTab').then((m) => ({ default: m.CollectionsTab })),
+);
+const ProfileMediaEditor = lazy(() =>
+  import('../profile/ProfileMediaEditor').then((m) => ({ default: m.ProfileMediaEditor })),
+);
 
 const ACCEPTED_PROFILE_MEDIA_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
@@ -84,7 +100,8 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
   const isSelf = profile?.isSelf ?? (!username || username.toLowerCase() === viewerUsername?.toLowerCase());
   const profileIdentityLoading = showingExternalProfile && !profile && profileQuery.isLoading;
   const profileStatsLoading = !profile && (me.isLoading || profileQuery.isLoading);
-  const profileContentLoading = !profile && (profileQuery.isLoading || (!targetUsername && me.isLoading));
+  const profileContentLoading = !targetUsername && me.isLoading;
+  const selfUserId = isSelf ? profile?.id ?? me.data?.id ?? null : null;
   const profileContentKey = targetUsername?.toLowerCase() ?? 'none';
   const displayName = user?.username || '—';
   const avatarInitials = user?.username ? user.username.slice(0, 2).toUpperCase() : '··';
@@ -222,6 +239,7 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
           alt={`${displayName} Avatar`}
           width={132}
           height={132}
+          decoding="async"
         />
       ) : (
         <div
@@ -249,33 +267,37 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
   const canonicalPath = username && user && tab === 'reviews' ? `${profileBasePath}/reviews` : profileBasePath;
   const profileTabContent = profileContentLoading ? (
     <ProfileTabLoadingSkeleton key={`loading:${tab}:${profileContentKey}`} tab={tab} />
-  ) : tab === 'overview' ? (
-    <OverviewTab key={`overview:${profileContentKey}`} onNav={onNav} username={targetUsername} isSelf={isSelf} />
-  ) : tab === 'shows' ? (
-    <ShowListTab
-      key={`shows:${profileContentKey}`}
-      onNav={onNav}
-      username={targetUsername}
-      isSelf={isSelf}
-      selfUserId={isSelf ? profile?.id ?? null : null}
-    />
-  ) : tab === 'movies' ? (
-    <ShowListTab
-      key={`movies:${profileContentKey}`}
-      onNav={onNav}
-      username={targetUsername}
-      isSelf={isSelf}
-      selfUserId={isSelf ? profile?.id ?? null : null}
-      moviesOnly
-    />
-  ) : tab === 'collections' ? (
-    <CollectionsTab key={`collections:${profileContentKey}`} onNav={onNav} username={targetUsername} isSelf={isSelf} />
-  ) : tab === 'stats' ? (
-    <StatsTab key={`stats:${profileContentKey}`} onNav={onNav} username={targetUsername} />
-  ) : tab === 'social' ? (
-    <SocialTab key={`social:${profileContentKey}`} username={targetUsername} isSelf={isSelf} />
   ) : (
-    <ReviewsTab key={`reviews:${profileContentKey}`} username={targetUsername} />
+    <Suspense fallback={<ProfileTabLoadingSkeleton tab={tab} />}>
+      {tab === 'overview' ? (
+        <OverviewTab key={`overview:${profileContentKey}`} onNav={onNav} username={targetUsername} isSelf={isSelf} />
+      ) : tab === 'shows' ? (
+        <ShowListTab
+          key={`shows:${profileContentKey}`}
+          onNav={onNav}
+          username={targetUsername}
+          isSelf={isSelf}
+          selfUserId={selfUserId}
+        />
+      ) : tab === 'movies' ? (
+        <ShowListTab
+          key={`movies:${profileContentKey}`}
+          onNav={onNav}
+          username={targetUsername}
+          isSelf={isSelf}
+          selfUserId={selfUserId}
+          moviesOnly
+        />
+      ) : tab === 'collections' ? (
+        <CollectionsTab key={`collections:${profileContentKey}`} onNav={onNav} username={targetUsername} isSelf={isSelf} />
+      ) : tab === 'stats' ? (
+        <StatsTab key={`stats:${profileContentKey}`} onNav={onNav} username={targetUsername} />
+      ) : tab === 'social' ? (
+        <SocialTab key={`social:${profileContentKey}`} username={targetUsername} isSelf={isSelf} />
+      ) : (
+        <ReviewsTab key={`reviews:${profileContentKey}`} username={targetUsername} />
+      )}
+    </Suspense>
   );
 
   if (showingExternalProfile && !profileIdentityLoading && (profileQuery.isError || !profile)) {
@@ -359,8 +381,10 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
           <img
             src={user.bannerUrl}
             alt={`${displayName} Banner`}
-            width={1600}
-            height={450}
+            width={1500}
+            height={500}
+            fetchPriority="high"
+            decoding="async"
             style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }}
           />
         )}
@@ -491,14 +515,16 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
       </div>
 
       {editor && (
-        <ProfileMediaEditor
-          slot={editor.slot}
-          sourceUrl={editor.sourceUrl}
-          saving={savingMedia}
-          error={mediaError}
-          onCancel={closeEditor}
-          onSave={saveProfileMedia}
-        />
+        <Suspense fallback={null}>
+          <ProfileMediaEditor
+            slot={editor.slot}
+            sourceUrl={editor.sourceUrl}
+            saving={savingMedia}
+            error={mediaError}
+            onCancel={closeEditor}
+            onSave={saveProfileMedia}
+          />
+        </Suspense>
       )}
     </main>
   );
@@ -584,44 +610,6 @@ function ProfileHeaderSkeleton() {
         <Skeleton style={{ width: 180, height: 34 }} />
         <Skeleton style={{ width: '80%', maxWidth: 420, height: 16 }} />
         <Skeleton style={{ width: '64%', maxWidth: 300, height: 13 }} />
-      </div>
-    </div>
-  );
-}
-
-function ProfileTabLoadingSkeleton({ tab }: { tab: ProfileTab }) {
-  if (tab === 'shows' || tab === 'movies') {
-    return <ShowListSkeleton moviesOnly={tab === 'movies'} />;
-  }
-  if (tab === 'stats') {
-    return <StatsTabSkeleton />;
-  }
-  if (tab === 'social') {
-    return <SocialListSkeleton />;
-  }
-  if (tab === 'reviews') {
-    return <ReviewsSkeleton />;
-  }
-  if (tab === 'collections') {
-    return <CollectionsSkeleton />;
-  }
-  return <OverviewSkeleton />;
-}
-
-function CollectionsSkeleton() {
-  return (
-    <div style={{ paddingBottom: 80 }} aria-label="Loading collections" aria-busy="true">
-      <div className="section-head">
-        <SectionTitleSkeleton width={130} />
-      </div>
-      <div className="collection-folder-grid">
-        {Array.from({ length: 3 }, (_, index) => (
-          <div key={index} className="card" style={{ padding: 18 }}>
-            <Skeleton style={{ width: '100%', height: 80, marginBottom: 14 }} />
-            <Skeleton style={{ width: '70%', height: 16, marginBottom: 10 }} />
-            <Skeleton style={{ width: '46%', height: 12 }} />
-          </div>
-        ))}
       </div>
     </div>
   );

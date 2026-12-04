@@ -111,8 +111,8 @@ func (s failingLookupStore) FindUserByIdentifier(context.Context, string) (User,
 	return User{}, Credential{}, s.err
 }
 
-func (s failingLookupStore) FindUserBySessionHash(context.Context, string, time.Time) (User, error) {
-	return User{}, s.err
+func (s failingLookupStore) FindUserBySessionHash(context.Context, string, time.Time) (User, time.Time, error) {
+	return User{}, time.Time{}, s.err
 }
 
 // partialLookupStore fails one named lookup and leaves the rest working, for
@@ -361,7 +361,7 @@ type recordingMediaDeleter struct {
 	err        error
 }
 
-func (d *recordingMediaDeleter) DeleteUserMedia(avatarURL *string, _ *string) error {
+func (d *recordingMediaDeleter) DeleteUserMedia(_ context.Context, avatarURL *string, _ *string) error {
 	d.deletedFor = append(d.deletedFor, avatarURL)
 	return d.err
 }

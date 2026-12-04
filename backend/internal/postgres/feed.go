@@ -37,29 +37,68 @@ func (s *Store) PersistPost(ctx context.Context, post feed.Post) (feed.Post, err
 }
 
 func (s *Store) ListFeed(ctx context.Context, viewerID *string, following bool, types feed.FeedTypeSet, limit int, offset int) ([]feed.FeedItem, error) {
-	rows, err := s.pool.Query(ctx, `
+	allTypes := types.Post && types.Review && types.Status
+	var (
+		query string
+		args  []any
+	)
+	if allTypes {
+		followingFilter := ""
+		if following {
+			followingFilter = `
+				and (
+					f.actor_id = $1::uuid
+					or exists (
+						select 1
+						from public.follows fl
+						where fl.follower_id = $1::uuid
+							and fl.followee_id = f.actor_id
+					)
+				)`
+		}
+		query = `
+		with page_items as (
+			select
+				f.feed_item_id, f.feed_item_type, f.actor_id, f.media_id, f.post_id,
+				f.activity_event_id, f.body, f.activity_type, f.metadata,
+				f.season_number, f.episode_number, f.created_at,
+				u.username as actor_username, u.avatar_url as actor_avatar, u.role::text as actor_role,
+				ae.review_id
+			from public.feed_items_v f
+			join public.users u on u.id = f.actor_id
+			left join public.activity_events ae on ae.id = f.activity_event_id
+			left join public.reviews rv on rv.id = ae.review_id
+			where (f.feed_item_type = 'post' or f.post_id is null)
+				and u.is_active = true
+				and (
+					f.activity_type is distinct from 'review_published'::public.activity_type
+					or (rv.id is not null and rv.deleted_at is null)
+				)` + followingFilter + `
+			order by f.created_at desc
+			limit $2 offset $3
+		)
 		select
 			f.feed_item_id::text, f.feed_item_type, f.actor_id::text,
-			u.username as actor_username, u.avatar_url as actor_avatar, u.role::text as actor_role,
+			f.actor_username, f.actor_avatar, f.actor_role,
 			m.media_type::text as m_type, m.tmdb_id as m_tmdb, m.title as m_title, m.poster_path as m_poster,
 			m.media_variant::text as m_variant,
 			f.body,
 			coalesce(f.activity_type, generated_post_activity.activity_type)::text as activity_type,
-			ae.review_id::text as review_id,
+			f.review_id::text as review_id,
 			case
-				when f.activity_type::text = 'review_published'
+				when f.activity_type = 'review_published'::public.activity_type
 					and f.metadata ->> 'scope' in ('season', 'episode')
 				then nullif(f.metadata ->> 'seasonNumber', '')::integer
 				else f.season_number
 			end as season_number,
 			case
-				when f.activity_type::text = 'review_published'
+				when f.activity_type = 'review_published'::public.activity_type
 					and f.metadata ->> 'scope' = 'episode'
 				then nullif(f.metadata ->> 'episodeNumber', '')::integer
 				else f.episode_number
 			end as episode_number,
 			f.created_at,
-			(select count(*) from public.reactions r where r.post_id = f.post_id and r.reaction_type = 'like')::bigint as like_count,
+			(select count(*) from public.reactions r where r.post_id = f.post_id and r.target_type = 'post'::public.content_target_type and r.reaction_type = 'like'::public.reaction_type)::bigint as like_count,
 			(
 				select count(*)
 				from public.comments c
@@ -72,13 +111,12 @@ func (s *Store) ListFeed(ctx context.Context, viewerID *string, following bool, 
 				select 1
 				from public.reactions vr
 				where vr.post_id = f.post_id
+					and vr.target_type = 'post'::public.content_target_type
 					and vr.user_id = $1::uuid
-					and vr.reaction_type = 'like'
+					and vr.reaction_type = 'like'::public.reaction_type
 			) as liked_by_viewer
-		from public.feed_items_v f
-		join public.users u on u.id = f.actor_id
+		from page_items f
 		left join public.media m on m.id = f.media_id
-		left join public.activity_events ae on ae.id = f.activity_event_id
 		left join lateral (
 			select pae.activity_type
 			from public.activity_events pae
@@ -88,30 +126,107 @@ func (s *Store) ListFeed(ctx context.Context, viewerID *string, following bool, 
 			order by pae.created_at desc
 			limit 1
 		) generated_post_activity on true
-		left join public.reviews rv on rv.id = ae.review_id
-		where (f.feed_item_type = 'post' or f.post_id is null)
-			and u.is_active = true
-			and (
-				f.activity_type::text is distinct from 'review_published'
-				or (rv.id is not null and rv.deleted_at is null)
-			)
-			and (
-				$2::boolean = false
-				or f.actor_id = $1::uuid
-				or f.actor_id in (select followee_id from public.follows where follower_id = $1::uuid)
-			)
-			and (
-				($3::boolean and f.feed_item_type = 'post' and generated_post_activity.activity_type is null)
-				or ($4::boolean and coalesce(f.activity_type, generated_post_activity.activity_type)::text = 'review_published')
-				or (
-					$5::boolean
-					and coalesce(f.activity_type, generated_post_activity.activity_type)::text is distinct from 'review_published'
-					and not (f.feed_item_type = 'post' and generated_post_activity.activity_type is null)
+		order by f.created_at desc`
+		args = []any{viewerID, limit, offset}
+	} else {
+		followingFilter := ""
+		if following {
+			followingFilter = `
+				and (
+					f.actor_id = $1::uuid
+					or exists (
+						select 1
+						from public.follows fl
+						where fl.follower_id = $1::uuid
+							and fl.followee_id = f.actor_id
+					)
+				)`
+		}
+		query = `
+		with page_items as (
+			select
+				f.feed_item_id, f.feed_item_type, f.actor_id, f.media_id, f.post_id,
+				f.activity_event_id, f.body, f.activity_type, f.metadata,
+				f.season_number, f.episode_number, f.created_at,
+				u.username as actor_username, u.avatar_url as actor_avatar, u.role::text as actor_role,
+				ae.review_id,
+				generated_post_activity.activity_type as generated_activity_type
+			from public.feed_items_v f
+			join public.users u on u.id = f.actor_id
+			left join public.activity_events ae on ae.id = f.activity_event_id
+			left join lateral (
+				select pae.activity_type
+				from public.activity_events pae
+				where pae.post_id = f.post_id
+					and f.feed_item_type = 'post'
+					and pae.activity_type <> 'post_created'::public.activity_type
+				order by pae.created_at desc
+				limit 1
+			) generated_post_activity on true
+			left join public.reviews rv on rv.id = ae.review_id
+			where (f.feed_item_type = 'post' or f.post_id is null)
+				and u.is_active = true
+				and (
+					f.activity_type is distinct from 'review_published'::public.activity_type
+					or (rv.id is not null and rv.deleted_at is null)
+				)` + followingFilter + `
+				and (
+					($2::boolean and f.feed_item_type = 'post' and generated_post_activity.activity_type is null)
+					or ($3::boolean and coalesce(f.activity_type, generated_post_activity.activity_type) = 'review_published'::public.activity_type)
+					or (
+						$4::boolean
+						and coalesce(f.activity_type, generated_post_activity.activity_type) is distinct from 'review_published'::public.activity_type
+						and not (f.feed_item_type = 'post' and generated_post_activity.activity_type is null)
+					)
 				)
-			)
-		order by f.created_at desc
-		limit $6 offset $7
-	`, viewerID, following, types.Post, types.Review, types.Status, limit, offset)
+			order by f.created_at desc
+			limit $5 offset $6
+		)
+		select
+			f.feed_item_id::text, f.feed_item_type, f.actor_id::text,
+			f.actor_username, f.actor_avatar, f.actor_role,
+			m.media_type::text as m_type, m.tmdb_id as m_tmdb, m.title as m_title, m.poster_path as m_poster,
+			m.media_variant::text as m_variant,
+			f.body,
+			coalesce(f.activity_type, f.generated_activity_type)::text as activity_type,
+			f.review_id::text as review_id,
+			case
+				when f.activity_type = 'review_published'::public.activity_type
+					and f.metadata ->> 'scope' in ('season', 'episode')
+				then nullif(f.metadata ->> 'seasonNumber', '')::integer
+				else f.season_number
+			end as season_number,
+			case
+				when f.activity_type = 'review_published'::public.activity_type
+					and f.metadata ->> 'scope' = 'episode'
+				then nullif(f.metadata ->> 'episodeNumber', '')::integer
+				else f.episode_number
+			end as episode_number,
+			f.created_at,
+			(select count(*) from public.reactions r where r.post_id = f.post_id and r.target_type = 'post'::public.content_target_type and r.reaction_type = 'like'::public.reaction_type)::bigint as like_count,
+			(
+				select count(*)
+				from public.comments c
+				join public.users ca on ca.id = c.author_id
+				where c.post_id = f.post_id
+					and c.deleted_at is null
+					and ca.is_active = true
+			)::bigint as comment_count,
+			exists (
+				select 1
+				from public.reactions vr
+				where vr.post_id = f.post_id
+					and vr.target_type = 'post'::public.content_target_type
+					and vr.user_id = $1::uuid
+					and vr.reaction_type = 'like'::public.reaction_type
+			) as liked_by_viewer
+		from page_items f
+		left join public.media m on m.id = f.media_id
+		order by f.created_at desc`
+		args = []any{viewerID, types.Post, types.Review, types.Status, limit, offset}
+	}
+
+	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

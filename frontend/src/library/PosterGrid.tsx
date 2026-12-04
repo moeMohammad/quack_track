@@ -9,6 +9,7 @@ import {
   useUpsertLibraryItem,
 } from './queryHooks';
 import type { LibraryEntryDetail } from './api';
+import { isCatalogDateReleased } from './airDates';
 import { completedSeasonRatioLabel, formatRewatchCount, posterButtonKind } from './entryDisplay';
 import { mediaImageAlt, tmdbImageDimensions, tmdbImageUrl } from '../catalog/utils';
 import { buildMediaHrefFromTmdb } from '../routing/seoUrls';
@@ -120,6 +121,7 @@ export function PosterGrid({
   canMarkNext?: boolean;
   compact?: boolean;
 }) {
+  const touchControlsVisible = useMediaQuery('(max-width: 640px), (hover: none), (pointer: coarse)');
   return (
     <div className={`poster-grid${compact ? ' poster-grid-compact' : ''}`}>
       {entries.map((entry) => (
@@ -127,6 +129,7 @@ export function PosterGrid({
           key={`${entry.mediaType}-${entry.tmdbId}`}
           entry={entry}
           canMarkNext={canMarkNext}
+          touchControlsVisible={touchControlsVisible}
         />
       ))}
     </div>
@@ -136,15 +139,16 @@ export function PosterGrid({
 function LibraryPoster({
   entry,
   canMarkNext = false,
+  touchControlsVisible = false,
 }: {
   entry: LibraryEntryDetail;
   canMarkNext?: boolean;
+  touchControlsVisible?: boolean;
 }) {
   const posterUrl = tmdbImageUrl(entry.posterPath, 'w342');
   const posterDimensions = tmdbImageDimensions('w342', 'poster');
   const hue = entry.mediaType === 'movie' ? 24 : 210;
   const [hovered, setHovered] = useState(false);
-  const touchControlsVisible = useMediaQuery('(max-width: 640px), (hover: none), (pointer: coarse)');
   const compactTouchControls = touchControlsVisible;
   const markNext = useMarkNextEpisode(entry.mediaType, entry.tmdbId);
   const upsert = useUpsertLibraryItem(entry.mediaType, entry.tmdbId);
@@ -156,13 +160,19 @@ function LibraryPoster({
   const showOverlay = showMarkButton || showRemoveFromPlanning;
   const seasonRatioLabel = completedSeasonRatioLabel(entry);
 
-  const nextAired = useNextAiredEpisode(entry.mediaType, entry.tmdbId, showMarkButton);
+  const movieKnownReleased =
+    isMovieCheckButton && Boolean(entry.releaseDate) && isCatalogDateReleased(entry.releaseDate);
+  const nextAired = useNextAiredEpisode(
+    entry.mediaType,
+    entry.tmdbId,
+    showMarkButton && !movieKnownReleased && (hovered || touchControlsVisible),
+  );
   const lastWatched = nextAired.data?.lastWatched ?? null;
   const currentLabel = lastWatched
     ? `S${lastWatched.seasonNumber}E${lastWatched.episodeNumber}`
     : null;
-  const canAdvance = nextAired.data?.canAdvance === true;
-  const checking = nextAired.isLoading;
+  const canAdvance = movieKnownReleased ? true : nextAired.data?.canAdvance === true;
+  const checking = movieKnownReleased ? false : nextAired.isLoading;
   const posterActionSize = compactTouchControls ? 34 : 26;
   const posterActionIconSize = compactTouchControls ? 14 : 12;
 
@@ -211,6 +221,8 @@ function LibraryPoster({
             alt={mediaImageAlt(entry.title, entry.mediaType)}
             width={posterDimensions.width}
             height={posterDimensions.height}
+            loading="lazy"
+            decoding="async"
             style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
           />
         )}

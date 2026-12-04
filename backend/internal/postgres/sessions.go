@@ -10,11 +10,11 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-func (s *Store) FindUserBySessionHash(ctx context.Context, sessionHash string, now time.Time) (app.User, error) {
+func (s *Store) FindUserBySessionHash(ctx context.Context, sessionHash string, now time.Time) (app.User, time.Time, error) {
 	row := s.pool.QueryRow(ctx, `
 		select u.id::text, u.email, u.username, u.role::text, u.bio, u.avatar_url, u.banner_url,
 			u.email_verified_at, u.is_active, u.account_status::text, u.created_at,
-			u.profile_visibility::text
+			u.profile_visibility::text, s.last_seen_at
 		from private.user_sessions s
 		join public.users u on u.id = s.user_id
 		where s.token_hash = $1
@@ -25,12 +25,43 @@ func (s *Store) FindUserBySessionHash(ctx context.Context, sessionHash string, n
 	return scanSessionUser(row)
 }
 
-func scanSessionUser(row rowScanner) (app.User, error) {
-	user, err := scanUser(row)
+func scanSessionUser(row rowScanner) (app.User, time.Time, error) {
+	var user app.User
+	var emailVerifiedAt pgtype.Timestamptz
+	var createdAt pgtype.Timestamptz
+	var lastSeenAt pgtype.Timestamptz
+	err := row.Scan(
+		&user.ID,
+		&user.Email,
+		&user.Username,
+		&user.Role,
+		&user.Bio,
+		&user.AvatarURL,
+		&user.BannerURL,
+		&emailVerifiedAt,
+		&user.IsActive,
+		&user.AccountStatus,
+		&createdAt,
+		&user.ProfileVisibility,
+		&lastSeenAt,
+	)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return app.User{}, app.ErrSessionNotFound
+		return app.User{}, time.Time{}, app.ErrSessionNotFound
 	}
-	return user, err
+	if err != nil {
+		return app.User{}, time.Time{}, err
+	}
+	if emailVerifiedAt.Valid {
+		user.EmailVerifiedAt = &emailVerifiedAt.Time
+	}
+	if createdAt.Valid {
+		user.CreatedAt = createdAt.Time
+	}
+	var seen time.Time
+	if lastSeenAt.Valid {
+		seen = lastSeenAt.Time
+	}
+	return user, seen, nil
 }
 
 func (s *Store) CreateSession(ctx context.Context, session app.Session) error {

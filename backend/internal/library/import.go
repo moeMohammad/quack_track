@@ -5,10 +5,13 @@ import (
 	"errors"
 	"log/slog"
 	"math"
+	"sync"
 	"time"
 
 	"quacktrack/backend/internal/catalog"
 )
+
+const maxConcurrentImportLookups = 4
 
 const (
 	// Import runs in small batches driven by the browser, because Cloud Run
@@ -69,9 +72,51 @@ func (s *Service) ImportBatch(ctx context.Context, userID string, request Import
 	if episodes > maxImportBatchEpisodes {
 		return ImportResponse{}, NewHTTPError(400, "Import batch has too many episodes")
 	}
+	type resolvedTarget struct {
+		mediaType string
+		tmdbID    int64
+		found     bool
+		err       error
+	}
+	resolved := make([]resolvedTarget, len(request.Items))
+	workerCount := min(len(request.Items), maxConcurrentImportLookups)
+	indices := make(chan int, len(request.Items))
+	for i := range request.Items {
+		indices <- i
+	}
+	close(indices)
+	var wg sync.WaitGroup
+	for w := 0; w < workerCount; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range indices {
+				if ctx.Err() != nil {
+					return
+				}
+				mt, id, found, err := s.resolveImportTarget(ctx, request.Items[i])
+				resolved[i] = resolvedTarget{mediaType: mt, tmdbID: id, found: found, err: err}
+			}
+		}()
+	}
+	wg.Wait()
+	if ctx.Err() != nil {
+		return ImportResponse{}, ctx.Err()
+	}
+
 	results := make([]ImportResult, 0, len(request.Items))
-	for _, item := range request.Items {
-		result, err := s.importItem(ctx, userID, item)
+	for i, item := range request.Items {
+		res := resolved[i]
+		var result ImportResult
+		var err error
+		if res.err != nil {
+			result = ImportResult{Outcome: ImportOutcomeFailed, MediaType: item.MediaType, TMDBID: item.TMDBID, Title: item.Title}
+			err = res.err
+		} else if !res.found {
+			result = ImportResult{Outcome: ImportOutcomeUnmatched, MediaType: item.MediaType, TMDBID: item.TMDBID, Title: item.Title}
+		} else {
+			result, err = s.importResolvedItem(ctx, userID, item, res.mediaType, res.tmdbID)
+		}
 		if ctx.Err() != nil {
 			return ImportResponse{}, ctx.Err()
 		}
@@ -84,16 +129,8 @@ func (s *Service) ImportBatch(ctx context.Context, userID string, request Import
 	return ImportResponse{Results: results}, nil
 }
 
-func (s *Service) importItem(ctx context.Context, userID string, item ImportItem) (ImportResult, error) {
-	result := ImportResult{Outcome: ImportOutcomeUnmatched, MediaType: item.MediaType, TMDBID: item.TMDBID, Title: item.Title}
-	mediaType, tmdbID, found, err := s.resolveImportTarget(ctx, item)
-	if err != nil {
-		return result, err
-	}
-	if !found {
-		return result, nil
-	}
-	result.MediaType, result.TMDBID = &mediaType, &tmdbID
+func (s *Service) importResolvedItem(ctx context.Context, userID string, item ImportItem, mediaType string, tmdbID int64) (ImportResult, error) {
+	result := ImportResult{Outcome: ImportOutcomeUnmatched, MediaType: &mediaType, TMDBID: &tmdbID, Title: item.Title}
 	media, err := s.resolveOrCreateMedia(ctx, mediaType, tmdbID, "main")
 	if isCatalogNotFound(err) {
 		return result, nil
@@ -215,18 +252,32 @@ func parseImportDate(value *string, now time.Time) *time.Time {
 
 func (s *Service) importEpisodes(ctx context.Context, entry Entry, tmdbID int64, episodes []ImportEpisode) error {
 	seasons := map[int]bool{}
+	batchItems := make([]EpisodeBatchUpsertItem, 0, len(episodes))
 	for _, episode := range episodes {
 		// Season 0 belongs to the separate specials entry.
 		if episode.Season <= 0 || episode.Episode <= 0 {
 			continue
 		}
-		if _, _, err := s.setEpisode(ctx, entry.ID, episode.Season, episode.Episode, true); err != nil {
+		seasons[episode.Season] = true
+		batchItems = append(batchItems, EpisodeBatchUpsertItem{
+			SeasonNumber:  episode.Season,
+			EpisodeNumber: episode.Episode,
+			Watched:       true,
+		})
+	}
+	if len(batchItems) == 0 {
+		return nil
+	}
+	if batchStore, ok := s.store.(batchLibraryStore); ok {
+		if _, err := batchStore.SaveEpisodeProgressBatch(ctx, entry.ID, batchItems, time.Now().UTC()); err != nil {
 			return err
 		}
-		seasons[episode.Season] = true
-	}
-	if len(seasons) == 0 {
-		return nil
+	} else {
+		for _, item := range batchItems {
+			if _, _, err := s.setEpisode(ctx, entry.ID, item.SeasonNumber, item.EpisodeNumber, true); err != nil {
+				return err
+			}
+		}
 	}
 	for seasonNumber := range seasons {
 		if _, err := s.syncSeasonProgressCounts(ctx, entry.ID, seasonNumber); err != nil {
@@ -240,7 +291,7 @@ func (s *Service) importEpisodes(ctx context.Context, entry Entry, tmdbID int64,
 // the show once it has ended and every season is done. Without this, finished
 // shows would stay in "watching" and fill Airing soon with nothing to air.
 func (s *Service) completeImportedSeasons(ctx context.Context, entry Entry, tmdbID int64) error {
-	detail, err := s.catalog.MediaDetail(ctx, "tv", int(tmdbID))
+	detail, err := s.mediaMetadata(ctx, "tv", int(tmdbID))
 	if err != nil {
 		return err
 	}

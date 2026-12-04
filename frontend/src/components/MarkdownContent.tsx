@@ -1,5 +1,5 @@
-import { Fragment, isValidElement, useState, type ReactNode } from 'react';
-import ReactMarkdown from 'react-markdown';
+import { Fragment, isValidElement, memo, useState, type ReactNode } from 'react';
+import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
 interface Props {
@@ -7,44 +7,48 @@ interface Props {
   className?: string;
 }
 
-export function MarkdownContent({ content, className }: Props) {
+const REMARK_PLUGINS = [remarkGfm];
+
+const MARKDOWN_COMPONENTS: Components = {
+  img: () => null,
+  p: ({ children }) => <p>{processSpoilers(children)}</p>,
+  li: ({ children }) => <li>{processSpoilers(children)}</li>,
+  em: ({ children }) => <em>{processSpoilers(children)}</em>,
+  strong: ({ children }) => <strong>{processSpoilers(children)}</strong>,
+  del: ({ children }) => <del>{processSpoilers(children)}</del>,
+  blockquote: ({ children }) => <blockquote>{processSpoilers(children)}</blockquote>,
+  h1: ({ children }) => <h1>{processSpoilers(children)}</h1>,
+  h2: ({ children }) => <h2>{processSpoilers(children)}</h2>,
+  h3: ({ children }) => <h3>{processSpoilers(children)}</h3>,
+  h4: ({ children }) => <h4>{processSpoilers(children)}</h4>,
+  h5: ({ children }) => <h5>{processSpoilers(children)}</h5>,
+  h6: ({ children }) => <h6>{processSpoilers(children)}</h6>,
+  a: ({ href, children }) => {
+    const safeHref = safeLinkHref(href);
+    if (!safeHref) {
+      return <>{processSpoilers(children)}</>;
+    }
+    return (
+      <a href={safeHref} target="_blank" rel="noopener noreferrer">
+        {processSpoilers(children)}
+      </a>
+    );
+  },
+};
+
+export const MarkdownContent = memo(function MarkdownContent({ content, className }: Props) {
   return (
     <div className={`md-content ${className ?? ''}`.trim()}>
       <ReactMarkdown
         skipHtml
-        remarkPlugins={[remarkGfm]}
-        components={{
-          img: () => null,
-          p: ({ children }) => <p>{processSpoilers(children)}</p>,
-          li: ({ children }) => <li>{processSpoilers(children)}</li>,
-          em: ({ children }) => <em>{processSpoilers(children)}</em>,
-          strong: ({ children }) => <strong>{processSpoilers(children)}</strong>,
-          del: ({ children }) => <del>{processSpoilers(children)}</del>,
-          blockquote: ({ children }) => <blockquote>{processSpoilers(children)}</blockquote>,
-          h1: ({ children }) => <h1>{processSpoilers(children)}</h1>,
-          h2: ({ children }) => <h2>{processSpoilers(children)}</h2>,
-          h3: ({ children }) => <h3>{processSpoilers(children)}</h3>,
-          h4: ({ children }) => <h4>{processSpoilers(children)}</h4>,
-          h5: ({ children }) => <h5>{processSpoilers(children)}</h5>,
-          h6: ({ children }) => <h6>{processSpoilers(children)}</h6>,
-          a: ({ href, children }) => {
-            const safeHref = safeLinkHref(href);
-            if (!safeHref) {
-              return <>{processSpoilers(children)}</>;
-            }
-            return (
-              <a href={safeHref} target="_blank" rel="noopener noreferrer">
-                {processSpoilers(children)}
-              </a>
-            );
-          },
-        }}
+        remarkPlugins={REMARK_PLUGINS}
+        components={MARKDOWN_COMPONENTS}
       >
         {content}
       </ReactMarkdown>
     </div>
   );
-}
+});
 
 function safeLinkHref(href?: string): string | null {
   if (!href) {

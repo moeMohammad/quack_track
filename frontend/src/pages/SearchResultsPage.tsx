@@ -60,9 +60,9 @@ export function SearchResultsPage() {
       ) : (
         <>
           <div className="catalog-grid">
-            {results.map((result) => (
+            {results.map((result, index) => (
               <div key={`${result.mediaType}-${result.id}`} style={{ minWidth: 0 }}>
-                <CatalogPosterCard media={result} />
+                <CatalogPosterCard media={result} priority={index < 5} />
               </div>
             ))}
           </div>

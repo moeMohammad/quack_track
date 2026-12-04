@@ -439,31 +439,20 @@ func (s *Store) SaveRewatchEpisodeProgress(ctx context.Context, progress library
 }
 
 func (s *Store) CreateLibraryActivity(ctx context.Context, activity library.LibraryActivity) error {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		_ = tx.Rollback(ctx)
-	}()
-	var postID string
-	if err := tx.QueryRow(ctx, `
-		insert into public.posts (user_id, media_id, body)
-		values ($1::uuid, $2::uuid, $3)
-		returning id::text
-	`, activity.ActorID, activity.MediaID, activity.Body).Scan(&postID); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `
+	_, err := s.pool.Exec(ctx, `
+		with created_post as (
+			insert into public.posts (user_id, media_id, body)
+			values ($1::uuid, $2::uuid, $3)
+			returning id
+		)
 		insert into public.activity_events (
 			actor_id, activity_type, media_id, library_entry_id, post_id, metadata,
 			season_number, episode_number
 		)
-		values ($1::uuid, $2::public.activity_type, $3::uuid, $4::uuid, $5::uuid, $6::jsonb, $7, $8)
-	`, activity.ActorID, activity.ActivityType, activity.MediaID, activity.LibraryEntryID, postID, activity.Metadata, activity.SeasonNumber, activity.EpisodeNumber); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
+		select $1::uuid, $4::public.activity_type, $2::uuid, $5::uuid, created_post.id, $6::jsonb, $7, $8
+		from created_post
+	`, activity.ActorID, activity.MediaID, activity.Body, activity.ActivityType, activity.LibraryEntryID, activity.Metadata, activity.SeasonNumber, activity.EpisodeNumber)
+	return err
 }
 
 func (s *Store) UpsertEpisodeRangeActivity(ctx context.Context, activity library.LibraryActivity, since time.Time, merge func(existingEpisodes []int) (body string, metadata string, firstEpisode int)) (string, error) {

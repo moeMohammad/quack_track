@@ -12,8 +12,11 @@ export function JsonLd({ items }: JsonLdProps) {
     return schemas.map((schema) => serializeJsonLd(schema));
   }, [items]);
 
+  const serializedKey = serializedSchemas.join('\0');
+
   useEffect(() => {
-    const scripts = serializedSchemas.map((schema, index) => {
+    const schemas = serializedKey ? serializedKey.split('\0') : [];
+    const scripts = schemas.map((schema, index) => {
       const script = document.createElement('script');
       script.type = 'application/ld+json';
       script.text = schema;
@@ -26,7 +29,7 @@ export function JsonLd({ items }: JsonLdProps) {
     return () => {
       scripts.forEach((script) => script.parentElement?.removeChild(script));
     };
-  }, [instanceId, serializedSchemas]);
+  }, [instanceId, serializedKey]);
 
   return null;
 }
