@@ -1,6 +1,6 @@
 # Database Schema, Security & Migration Spec
 
-Authoritative specification of QuackTrack's **PostgreSQL 17** database (`supabase/config.toml` `major_version = 17`), reconstructed from all **41** migrations in `supabase/migrations/` (`20260419234300` through `20261204073000`).
+Authoritative specification of QuackTrack's **PostgreSQL 17** database (`supabase/config.toml` `major_version = 17`), reconstructed from all **41** migrations in `supabase/migrations/` (`20260419234300` through `20261204074843`).
 
 ---
 
@@ -92,11 +92,11 @@ Authoritative specification of QuackTrack's **PostgreSQL 17** database (`supabas
 - **15 `BEFORE UPDATE` `set_updated_at` triggers**: `users`, `user_credentials`, `media`, `tags`, `library_entries`, `episode_progress`, `season_progress`, `reviews`, `posts`, `comments`, `rewatch_passes`, `rewatch_episode_progress`, `collections`, `reports`, `announcements`.
 - **10 domain integrity triggers**: `episode_progress_tv_only`, `season_progress_tv_only`, `season_progress_sync_completion`, `episode_progress_refresh_season_progress_insert`, `episode_progress_refresh_season_progress_update`, `episode_progress_refresh_season_progress_delete` (all 3 `FOR EACH STATEMENT` with transition tables), `activity_events_validate_context`, `comments_validate_reply_depth`, `rewatch_passes_validate_context`, `rewatch_episode_progress_validate_context`.
 
-### Performance Index Strategy (`20261204071239`, `20261204073000`)
+### Performance Index Strategy (`20261204071239`, `20261204074843`)
 - **`20261204071239_additive_performance_indexes_and_calendar_rls.sql`** added 14 targeted indexes covering foreign keys and hot read paths:
   - FK coverage: `media(parent_media_id)`, `posts(media_id)`, `activity_events(post_id, review_id, library_entry_id)`, `notifications(actor_id, comment_id, post_id, review_id)`, `comments(reply_to_user_id)`, `moderation_warnings(issued_by)`.
   - Covering/hot-path indexes: `media` main non-adult popularity/rating rank partial index & GIN `genres` index, `library_entries(media_id, score) WHERE score IS NOT NULL`, `library_entries(user_id, updated_at desc)`, `episode_progress` watched recency partial index, `reviews` public sitemap/media partial indexes, and `recommendation_events` dedup/window index.
-- **`20261204073000_drop_redundant_indexes.sql`** drops 16 strictly redundant, duplicate, or low-cardinality legacy indexes (retaining full FK coverage) to reduce write amplification and vacuum overhead.
+- **`20261204074843_drop_redundant_indexes.sql`** drops 16 strictly redundant, duplicate, or low-cardinality legacy indexes (retaining full FK coverage) to reduce write amplification and vacuum overhead.
 
 ### `pg_cron` Scheduled Jobs (2)
 | Job | Schedule (UTC) | Command |
