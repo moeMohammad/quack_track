@@ -65,7 +65,7 @@ quack_track/
 │   └── src/                    # Feature-modular SPA (`api/`, `pages/`, `components/`, domain dirs)
 ├── supabase/
 │   ├── config.toml             # Local Supabase CLI config (PostgreSQL 17, port 54322)
-│   └── migrations/             # 41 sequential SQL migrations (source of truth for DB schema)
+│   └── migrations/             # 42 sequential SQL migrations (source of truth for DB schema)
 ├── ops/db-backup/              # Nightly Cloud Run Job `pg_dump` to GCS, atomic restore, alert script
 └── docs/
     ├── specs/                  # Authoritative current-state technical specifications

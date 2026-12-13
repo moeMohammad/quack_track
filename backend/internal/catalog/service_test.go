@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"sync"
 	"testing"
-	"time"
 )
 
 func TestSearchMultiMapsMovieTVAndPersonResults(t *testing.T) {
@@ -419,25 +418,29 @@ func TestMediaDetailAppliesCommunityStats(t *testing.T) {
 	}
 }
 
-func TestMediaDetailRefreshesCachedReleaseDate(t *testing.T) {
+func TestMediaDetailRefreshesCachedMedia(t *testing.T) {
 	gateway := &stubGateway{
 		movieDetail: json.RawMessage(`{
 			"id": 101,
 			"title": "The Quiet Hour",
 			"release_date": "2024-03-01",
+			"poster_path": "/quiet-new.jpg",
+			"backdrop_path": "/quiet-bg.jpg",
 			"genres": []
 		}`),
 		tvDetail: json.RawMessage(`{
 			"id": 202,
 			"name": "Northwind",
 			"first_air_date": "2025-01-10",
+			"poster_path": "/northwind-new.jpg",
 			"genres": [],
 			"seasons": [
 				{
 					"season_number": 0,
 					"episode_count": 1,
 					"name": "Specials",
-					"air_date": "2025-06-01"
+					"air_date": "2025-06-01",
+					"poster_path": "/northwind-specials-new.jpg"
 				}
 			]
 		}`),
@@ -451,7 +454,14 @@ func TestMediaDetailRefreshesCachedReleaseDate(t *testing.T) {
 	if _, err := service.SpecialsDetail(context.Background(), 202); err != nil {
 		t.Fatalf("SpecialsDetail returned error: %v", err)
 	}
-	want := []string{"movie:101:main:2024-03-01", "tv:202:specials:2025-06-01"}
+	// Repeat calls with identical metadata are deduplicated in memory.
+	if _, err := service.MediaDetail(context.Background(), "movie", 101); err != nil {
+		t.Fatalf("second MediaDetail returned error: %v", err)
+	}
+	want := []string{
+		"movie:101:main:2024-03-01:/quiet-new.jpg",
+		"tv:202:specials:2025-06-01:/northwind-specials-new.jpg",
+	}
 	if !sameStrings(refresher.calls, want) {
 		t.Fatalf("refresher calls = %#v, want %#v", refresher.calls, want)
 	}
@@ -725,16 +735,28 @@ func pointer[T any](value T) *T {
 }
 
 type fakeMediaCacheRefresher struct {
-	err   error
-	calls []string
+	err          error
+	calls        []string
+	artworkCalls [][]MediaArtworkSync
 }
 
-func (f *fakeMediaCacheRefresher) UpdateMediaReleaseDate(_ context.Context, mediaType string, tmdbID int64, variant string, releaseDate *time.Time) error {
+func (f *fakeMediaCacheRefresher) SyncMedia(_ context.Context, mediaType string, tmdbID int64, variant string, detail MediaDetail) error {
 	date := "nil"
-	if releaseDate != nil {
-		date = releaseDate.Format(time.DateOnly)
+	if detail.ReleaseDate != nil {
+		date = *detail.ReleaseDate
 	}
-	f.calls = append(f.calls, mediaType+":"+strconv.FormatInt(tmdbID, 10)+":"+variant+":"+date)
+	poster := "nil"
+	if detail.PosterPath != nil {
+		poster = *detail.PosterPath
+	}
+	f.calls = append(f.calls, mediaType+":"+strconv.FormatInt(tmdbID, 10)+":"+variant+":"+date+":"+poster)
+	return f.err
+}
+
+func (f *fakeMediaCacheRefresher) SyncMediaArtworkBatch(_ context.Context, items []MediaArtworkSync) error {
+	copied := make([]MediaArtworkSync, len(items))
+	copy(copied, items)
+	f.artworkCalls = append(f.artworkCalls, copied)
 	return f.err
 }
 

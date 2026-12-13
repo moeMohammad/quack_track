@@ -18,7 +18,6 @@ const (
 	personCacheTTL        = 30 * time.Minute
 	listPageCacheTTL      = 5 * time.Minute
 	searchPageCacheTTL    = 2 * time.Minute
-	releaseSyncCacheTTL   = 15 * time.Minute
 )
 
 type basicMediaDetailGateway interface {
@@ -52,7 +51,8 @@ type Service struct {
 	collectionCache  *ttlCache[json.RawMessage]
 	personCache      *ttlCache[json.RawMessage]
 	pageCache        *ttlCache[json.RawMessage]
-	releaseSyncCache *ttlCache[string]
+	mediaSyncCache   *ttlCache[string]
+	artworkSyncCache *ttlCache[artworkSyncEntry]
 }
 
 type Option func(*Service)
@@ -74,9 +74,9 @@ func WithCommunityStats(provider CommunityStatsProvider) Option {
 }
 
 // MediaCacheRefresher keeps locally cached media rows in sync with what TMDB
-// currently reports, so release-date gates never act on stale data.
+// currently reports, so posters, titles, release dates, and metadata stay fresh.
 type MediaCacheRefresher interface {
-	UpdateMediaReleaseDate(ctx context.Context, mediaType string, tmdbID int64, variant string, releaseDate *time.Time) error
+	SyncMedia(ctx context.Context, mediaType string, tmdbID int64, variant string, detail MediaDetail) error
 }
 
 func WithMediaCacheRefresher(refresher MediaCacheRefresher) Option {
@@ -96,7 +96,8 @@ func NewService(gateway Gateway, options ...Option) *Service {
 		collectionCache:  newTTLCache[json.RawMessage](128),
 		personCache:      newTTLCache[json.RawMessage](128),
 		pageCache:        newTTLCache[json.RawMessage](256),
-		releaseSyncCache: newTTLCache[string](1024),
+		mediaSyncCache:   newTTLCache[string](1024),
+		artworkSyncCache: newTTLCache[artworkSyncEntry](2048),
 	}
 	for _, option := range options {
 		option(service)
@@ -115,7 +116,9 @@ func (s *Service) SearchMulti(ctx context.Context, query string, page int) (Page
 		return PagedResponse[SearchResult]{}, err
 	}
 	if page > 1 {
-		return pageOf(primary.Page, primary.TotalResults, primary.TotalPages, mapSearchItems(primary.Results)), nil
+		response := pageOf(primary.Page, primary.TotalResults, primary.TotalPages, mapSearchItems(primary.Results))
+		s.refreshCachedArtworkFromSearch(ctx, response.Content)
+		return response, nil
 	}
 
 	queryForms := searchQueryForms(variants)
@@ -136,7 +139,9 @@ func (s *Service) SearchMulti(ctx context.Context, query string, page int) (Page
 	if totalPages < 1 && len(ranked) > 0 {
 		totalPages = 1
 	}
-	return pageOf(pageNumber, totalElements, totalPages, mapSearchItems(ranked)), nil
+	response := pageOf(pageNumber, totalElements, totalPages, mapSearchItems(ranked))
+	s.refreshCachedArtworkFromSearch(ctx, response.Content)
+	return response, nil
 }
 
 func (s *Service) Trending(ctx context.Context, mediaType string, window string, page int) (PagedResponse[MediaSummary], error) {
@@ -150,7 +155,12 @@ func (s *Service) Trending(ctx context.Context, mediaType string, window string,
 	if err != nil {
 		return PagedResponse[MediaSummary]{}, err
 	}
-	return s.mapMediaPage(ctx, payload, mediaType)
+	response, err := s.mapMediaPage(ctx, payload, mediaType)
+	if err != nil {
+		return PagedResponse[MediaSummary]{}, err
+	}
+	s.refreshCachedArtworkFromSummaries(ctx, response.Content)
+	return response, nil
 }
 
 func (s *Service) Discover(ctx context.Context, mediaType string, sort string, genre *int, year *int, page int) (PagedResponse[MediaSummary], error) {
@@ -172,7 +182,12 @@ func (s *Service) Discover(ctx context.Context, mediaType string, sort string, g
 	if err != nil {
 		return PagedResponse[MediaSummary]{}, err
 	}
-	return s.mapMediaPage(ctx, payload, mediaType)
+	response, err := s.mapMediaPage(ctx, payload, mediaType)
+	if err != nil {
+		return PagedResponse[MediaSummary]{}, err
+	}
+	s.refreshCachedArtworkFromSummaries(ctx, response.Content)
+	return response, nil
 }
 
 func (s *Service) GenreID(ctx context.Context, mediaType string, genreName string) (int, bool, error) {
@@ -210,25 +225,28 @@ func (s *Service) MediaMetadata(ctx context.Context, mediaType string, tmdbID in
 	if err := validateMediaType(mediaType); err != nil {
 		return MediaDetail{}, err
 	}
-	cacheKey := mediaType + ":" + strconv.Itoa(tmdbID)
-	payload, ok := s.detailCache.get(cacheKey)
-	if !ok {
-		var err error
-		payload, err = s.basicDetailCache.getOrLoad(ctx, cacheKey, detailCacheTTL, func(loadCtx context.Context) (json.RawMessage, error) {
-			if basic, supportsBasic := s.gateway.(basicMediaDetailGateway); supportsBasic {
-				return basic.BasicMediaDetail(loadCtx, mediaType, tmdbID)
-			}
-			return s.gateway.MediaDetail(loadCtx, mediaType, tmdbID)
-		})
-		if err != nil {
-			return MediaDetail{}, err
-		}
+	payload, err := s.rawBasicMediaDetail(ctx, mediaType, tmdbID)
+	if err != nil {
+		return MediaDetail{}, err
 	}
 	var root tmdbMediaDetail
 	if err := json.Unmarshal(payload, &root); err != nil {
 		return MediaDetail{}, err
 	}
 	return mapMediaDetail(root, mediaType), nil
+}
+
+func (s *Service) rawBasicMediaDetail(ctx context.Context, mediaType string, tmdbID int) (json.RawMessage, error) {
+	cacheKey := mediaType + ":" + strconv.Itoa(tmdbID)
+	if payload, ok := s.detailCache.get(cacheKey); ok {
+		return payload, nil
+	}
+	return s.basicDetailCache.getOrLoad(ctx, cacheKey, detailCacheTTL, func(loadCtx context.Context) (json.RawMessage, error) {
+		if basic, supportsBasic := s.gateway.(basicMediaDetailGateway); supportsBasic {
+			return basic.BasicMediaDetail(loadCtx, mediaType, tmdbID)
+		}
+		return s.gateway.MediaDetail(loadCtx, mediaType, tmdbID)
+	})
 }
 
 func (s *Service) mediaDetail(ctx context.Context, mediaType string, tmdbID int, includeNextMovie bool) (MediaDetail, error) {
@@ -250,10 +268,16 @@ func (s *Service) mediaDetail(ctx context.Context, mediaType string, tmdbID int,
 		nextMovie *MediaSummary
 		wg        sync.WaitGroup
 	)
+	detailSnapshot := detail
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		s.refreshCachedReleaseDate(ctx, mediaType, int64(tmdbID), "main", detail.ReleaseDate)
+		s.refreshCachedMedia(ctx, mediaType, int64(tmdbID), "main", detailSnapshot)
+		if mediaType == "tv" {
+			if specialsDetail, ok := mapSpecialsDetail(root); ok {
+				s.refreshCachedMedia(ctx, "tv", int64(tmdbID), "specials", specialsDetail)
+			}
+		}
 	}()
 	go func() {
 		defer wg.Done()
@@ -290,9 +314,35 @@ func (s *Service) SpecialsDetail(ctx context.Context, tmdbID int) (MediaDetail, 
 	if err := json.Unmarshal(payload, &root); err != nil {
 		return MediaDetail{}, err
 	}
+	detail, ok := mapSpecialsDetail(root)
+	if !ok {
+		return MediaDetail{}, NotFoundError{Resource: "Specials"}
+	}
+	var (
+		statsErr error
+		wg       sync.WaitGroup
+	)
+	detailSnapshot := detail
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		s.refreshCachedMedia(ctx, "tv", int64(tmdbID), "specials", detailSnapshot)
+	}()
+	go func() {
+		defer wg.Done()
+		statsErr = s.applyCommunityStats(ctx, &detail, int64(tmdbID), "specials")
+	}()
+	wg.Wait()
+	if statsErr != nil {
+		return MediaDetail{}, statsErr
+	}
+	return detail, nil
+}
+
+func mapSpecialsDetail(root tmdbMediaDetail) (MediaDetail, bool) {
 	special := specialSeason(root.Seasons)
 	if special == nil {
-		return MediaDetail{}, NotFoundError{Resource: "Specials"}
+		return MediaDetail{}, false
 	}
 	parentTitle := mediaDetailTitle(root, "tv")
 	title := parentTitle + ": Specials"
@@ -304,7 +354,7 @@ func (s *Service) SpecialsDetail(ctx context.Context, tmdbID int) (MediaDetail, 
 	if rating == nil {
 		rating = root.VoteAverage
 	}
-	detail := MediaDetail{
+	return MediaDetail{
 		ID:                   root.ID,
 		MediaType:            "tv",
 		Title:                title,
@@ -331,49 +381,7 @@ func (s *Service) SpecialsDetail(ctx context.Context, tmdbID int) (MediaDetail, 
 		Seasons:              []MediaSeason{*special},
 		MediaVariant:         "specials",
 		ParentTitle:          stringPointer(parentTitle),
-	}
-	var (
-		statsErr error
-		wg       sync.WaitGroup
-	)
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		s.refreshCachedReleaseDate(ctx, "tv", int64(tmdbID), "specials", detail.ReleaseDate)
-	}()
-	go func() {
-		defer wg.Done()
-		statsErr = s.applyCommunityStats(ctx, &detail, int64(tmdbID), "specials")
-	}()
-	wg.Wait()
-	if statsErr != nil {
-		return MediaDetail{}, statsErr
-	}
-	return detail, nil
-}
-
-// refreshCachedReleaseDate is best-effort: a cache write failure must never
-// fail the detail response. Identical release dates are deduplicated in memory
-// for releaseSyncCacheTTL so repeated page loads skip no-op DB updates.
-func (s *Service) refreshCachedReleaseDate(ctx context.Context, mediaType string, tmdbID int64, variant string, releaseDate *string) {
-	if s.mediaCache == nil {
-		return
-	}
-	dateKey := ""
-	if releaseDate != nil {
-		dateKey = *releaseDate
-	}
-	cacheKey := mediaType + ":" + strconv.FormatInt(tmdbID, 10) + ":" + variant
-	if lastDate, ok := s.releaseSyncCache.get(cacheKey); ok && lastDate == dateKey {
-		return
-	}
-	var parsed *time.Time
-	if releaseDate != nil {
-		parsed = parseDate(*releaseDate)
-	}
-	if err := s.mediaCache.UpdateMediaReleaseDate(ctx, mediaType, tmdbID, variant, parsed); err == nil {
-		s.releaseSyncCache.set(cacheKey, dateKey, releaseSyncCacheTTL)
-	}
+	}, true
 }
 
 func (s *Service) SeasonEpisodes(ctx context.Context, mediaType string, tmdbID int, seasonNumber int) ([]SeasonEpisode, error) {

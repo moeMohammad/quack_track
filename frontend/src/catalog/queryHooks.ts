@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import {
   discoverMedia,
   getEpisodeDetail,
@@ -9,7 +9,65 @@ import {
   getTrendingMedia,
   searchMulti,
 } from './api';
-import type { MediaType } from '../types';
+import type { MediaType, MediaVariant } from '../types';
+
+type CachedMediaEntry = {
+  mediaType?: MediaType;
+  mediaVariant?: MediaVariant;
+  tmdbId?: number;
+  title?: string;
+  posterPath?: string | null;
+};
+
+function hasStaleMediaEntry(
+  data: unknown,
+  mediaType: MediaType,
+  tmdbId: number,
+  mediaVariant: MediaVariant,
+  title: string,
+  posterPath: string | null,
+): boolean {
+  const matchesStale = (item: unknown): boolean => {
+    if (!item || typeof item !== 'object') return false;
+    const entry = item as CachedMediaEntry;
+    if (entry.mediaType !== mediaType || entry.tmdbId !== tmdbId) return false;
+    if ((entry.mediaVariant ?? 'main') !== mediaVariant) return false;
+    return entry.posterPath !== posterPath || (entry.title !== undefined && entry.title !== title);
+  };
+
+  if (Array.isArray(data)) {
+    return data.some(matchesStale);
+  }
+  if (data && typeof data === 'object' && 'pages' in data && Array.isArray((data as { pages?: unknown }).pages)) {
+    return (data as { pages: Array<{ content?: unknown[] }> }).pages.some(
+      (page) => Array.isArray(page?.content) && page.content.some(matchesStale),
+    );
+  }
+  return false;
+}
+
+export function invalidateStaleLibraryMedia(
+  queryClient: QueryClient,
+  mediaType: MediaType,
+  tmdbId: number,
+  mediaVariant: MediaVariant,
+  detail: { title: string; posterPath?: string | null },
+) {
+  const posterPath = detail.posterPath ?? null;
+  const cachedQueries = [
+    ...queryClient.getQueriesData({ queryKey: ['user-library'] }),
+    ...queryClient.getQueriesData({ queryKey: ['airing-soon'] }),
+  ];
+  const stale = cachedQueries.some(([, data]) =>
+    hasStaleMediaEntry(data, mediaType, tmdbId, mediaVariant, detail.title, posterPath),
+  );
+  if (!stale) return;
+  void queryClient.invalidateQueries({ queryKey: ['user-library'] });
+  void queryClient.invalidateQueries({ queryKey: ['airing-soon'] });
+  void queryClient.invalidateQueries({ queryKey: ['collections'] });
+  void queryClient.invalidateQueries({ queryKey: ['feed'] });
+  void queryClient.invalidateQueries({ queryKey: ['reviews'] });
+}
 
 export function useCatalogSearch(query: string, page = 1, options?: { keepPreviousData?: boolean }) {
   const trimmed = query.trim();
@@ -55,18 +113,28 @@ export function useDiscoveredCatalog(
 }
 
 export function useMediaDetail(mediaType: MediaType | null, tmdbId: number | null) {
+  const queryClient = useQueryClient();
   return useQuery({
     queryKey: ['catalog', 'detail', mediaType, tmdbId],
-    queryFn: ({ signal }) => getMediaDetail(mediaType as MediaType, tmdbId as number, { signal }),
+    queryFn: async ({ signal }) => {
+      const detail = await getMediaDetail(mediaType as MediaType, tmdbId as number, { signal });
+      invalidateStaleLibraryMedia(queryClient, detail.mediaType, detail.id, 'main', detail);
+      return detail;
+    },
     enabled: mediaType !== null && tmdbId !== null && Number.isFinite(tmdbId),
     staleTime: 15 * 60_000,
   });
 }
 
 export function useSpecialsDetail(tmdbId: number | null) {
+  const queryClient = useQueryClient();
   return useQuery({
     queryKey: ['catalog', 'detail', 'tv', tmdbId, 'specials'],
-    queryFn: ({ signal }) => getSpecialsDetail(tmdbId as number, { signal }),
+    queryFn: async ({ signal }) => {
+      const detail = await getSpecialsDetail(tmdbId as number, { signal });
+      invalidateStaleLibraryMedia(queryClient, 'tv', detail.id, 'specials', detail);
+      return detail;
+    },
     enabled: tmdbId !== null && Number.isFinite(tmdbId),
     staleTime: 15 * 60_000,
   });

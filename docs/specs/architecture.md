@@ -52,7 +52,9 @@ Google Cloud Run — Go 1.26 API (quacktrack-api, europe-west3, 512Mi / 1 CPU / 
    - `calendar.NewService(store, libraryService, cfg.SEOSiteURL)`.
    - `seoService` -> receives `Catalog`, `seoProfileProvider{service}`, `Reviews`, `Collections`.
 7. **HTTP server**: `apiServer := httpapi.NewServer(...)` (`defer apiServer.Close()` closes the Redis client on shutdown) wrapped in `&http.Server{Addr: cfg.Addr, Handler: apiServer, Protocols: h1+h2c, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 120 * time.Second}` using Go 1.26's native `http.Protocols` (`SetHTTP1(true)` + `SetUnencryptedHTTP2(true)` for Cloud Run `--use-http2`).
-8. **Background expired-ban purge**: `go runPeriodically(ctx, time.Minute, time.Hour, ...)` calls `service.PurgeExpiredBans(ctx, time.Now().UTC())` with a `2 * time.Minute` timeout. Runs 1 minute after boot (designed for Cloud Run freeze/restart lifecycles) and hourly thereafter; overlapping runs across instances are safe because `DeleteBannedUser` rechecks `account_status = 'banned' AND ban_delete_after <= now`.
+8. **Background jobs**:
+   - **Expired-ban purge**: `go runPeriodically(ctx, time.Minute, time.Hour, ...)` calls `service.PurgeExpiredBans(ctx, time.Now().UTC())` with a `2 * time.Minute` timeout. Runs 1 minute after boot (designed for Cloud Run freeze/restart lifecycles) and hourly thereafter; overlapping runs across instances are safe because `DeleteBannedUser` rechecks `account_status = 'banned' AND ban_delete_after <= now`.
+   - **Stale media metadata refresh**: when `TMDB_READ_ACCESS_TOKEN` is configured, `go runPeriodically(ctx, 2*time.Minute, 30*time.Minute, ...)` calls `catalogService.RefreshStaleMedia(ctx, store, 7*24*time.Hour, 40)` with a `2 * time.Minute` timeout so posters and display metadata in `public.media` (and user libraries) stay current even for titles nobody opens directly.
 9. **Graceful shutdown**: On `SIGINT`/`SIGTERM`, runs `server.Shutdown` with a 10-second timeout, then closes `apiServer` (Redis) and the DB pool.
 
 ---

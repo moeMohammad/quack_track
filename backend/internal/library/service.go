@@ -2308,6 +2308,7 @@ func (s *Service) resolveOrCreateMedia(ctx context.Context, mediaType string, tm
 		PosterPath:   detail.PosterPath,
 		BackdropPath: detail.BackdropPath,
 		Rating10:     detail.Rating10,
+		Genres:       detail.Genres,
 	}
 	if parent != nil {
 		media.ParentMediaID = &parent.ID
@@ -2658,6 +2659,25 @@ func (s *Service) refreshMovieMediaIfStale(ctx context.Context, media Media) Med
 		return media
 	}
 	fresh := parseDatePointer(detail.ReleaseDate)
+	if detail.PosterPath != nil {
+		media.PosterPath = detail.PosterPath
+	}
+	if detail.BackdropPath != nil {
+		media.BackdropPath = detail.BackdropPath
+	}
+	if strings.TrimSpace(detail.Title) != "" {
+		media.Title = detail.Title
+	}
+	if detail.ReleaseYear != nil {
+		media.ReleaseYear = detail.ReleaseYear
+	}
+	if syncer, ok := s.store.(interface {
+		SyncMedia(context.Context, string, int64, string, catalog.MediaDetail) error
+	}); ok {
+		_ = syncer.SyncMedia(ctx, media.MediaType, media.TMDBID, media.Variant, detail)
+		media.ReleaseDate = fresh
+		return media
+	}
 	if sameCalendarDay(fresh, media.ReleaseDate) {
 		return media
 	}

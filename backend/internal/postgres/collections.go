@@ -307,11 +307,11 @@ func (s *Store) PersistCollectionMedia(ctx context.Context, media collections.Me
 	row := s.pool.QueryRow(ctx, `
 		insert into public.media (
 			id, media_type, tmdb_id, media_variant, parent_media_id, variant_season_number,
-			title, release_year, poster_path, backdrop_path
+			title, release_year, poster_path, backdrop_path, metadata_synced_at
 		)
 		values (
 			$1::uuid, $2::public.media_type, $3, $4::public.media_variant, $5::uuid, $6,
-			$7, $8, $9, $10
+			$7, $8, $9, $10, now()
 		)
 		on conflict (media_type, tmdb_id, media_variant)
 		do update set
@@ -321,6 +321,7 @@ func (s *Store) PersistCollectionMedia(ctx context.Context, media collections.Me
 			release_year = excluded.release_year,
 			poster_path = excluded.poster_path,
 			backdrop_path = excluded.backdrop_path,
+			metadata_synced_at = now(),
 			updated_at = now()
 		returning id::text, media_type::text, tmdb_id, title, release_year,
 			poster_path, backdrop_path, media_variant::text, parent_media_id::text, variant_season_number

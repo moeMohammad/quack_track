@@ -48,6 +48,8 @@ func TestStoreImplementsRecommendationStore(t *testing.T) {
 
 func TestStoreImplementsCatalogCommunityStatsProvider(t *testing.T) {
 	var _ catalog.CommunityStatsProvider = (*Store)(nil)
+	var _ catalog.MediaCacheRefresher = (*Store)(nil)
+	var _ catalog.StaleMediaStore = (*Store)(nil)
 }
 
 func TestRecommendationSeedValueExpressionCastsTMDBIDToBigint(t *testing.T) {

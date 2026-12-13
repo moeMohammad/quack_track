@@ -35,9 +35,14 @@ import (
 // purge runs soon after startup as well as hourly. Overlapping runs from several
 // instances are harmless because each delete rechecks the ban.
 const (
-	banPurgeFirstRunDelay = time.Minute
-	banPurgeInterval      = time.Hour
-	banPurgeTimeout       = 2 * time.Minute
+	banPurgeFirstRunDelay     = time.Minute
+	banPurgeInterval          = time.Hour
+	banPurgeTimeout           = 2 * time.Minute
+	mediaRefreshFirstRunDelay = 2 * time.Minute
+	mediaRefreshInterval      = 30 * time.Minute
+	mediaRefreshTimeout       = 2 * time.Minute
+	mediaRefreshStaleAfter    = 7 * 24 * time.Hour
+	mediaRefreshBatchSize     = 40
 )
 
 func main() {
@@ -210,6 +215,11 @@ func main() {
 	go runPeriodically(ctx, banPurgeFirstRunDelay, banPurgeInterval, func(ctx context.Context) {
 		purgeExpiredBans(ctx, service)
 	})
+	if cfg.TMDBReadAccessToken != "" {
+		go runPeriodically(ctx, mediaRefreshFirstRunDelay, mediaRefreshInterval, func(ctx context.Context) {
+			refreshStaleMedia(ctx, catalogService, store)
+		})
+	}
 
 	go func() {
 		slog.Info("quacktrack go backend listening", "addr", cfg.Addr)
@@ -235,6 +245,24 @@ func purgeExpiredBans(ctx context.Context, service *app.Service) {
 	}
 	if err != nil {
 		slog.Error("purge banned accounts", "error", err)
+	}
+}
+
+func refreshStaleMedia(ctx context.Context, service *catalog.Service, store catalog.StaleMediaStore) {
+	ctx, cancel := context.WithTimeout(ctx, mediaRefreshTimeout)
+	defer cancel()
+	result, err := service.RefreshStaleMedia(ctx, store, mediaRefreshStaleAfter, mediaRefreshBatchSize)
+	if result.Checked > 0 || result.NotFound > 0 || result.Failed > 0 {
+		slog.Info(
+			"refreshed stale media metadata",
+			"checked", result.Checked,
+			"posterUpdated", result.PosterUpdated,
+			"notFound", result.NotFound,
+			"failed", result.Failed,
+		)
+	}
+	if err != nil {
+		slog.Error("refresh stale media metadata", "error", err)
 	}
 }
 

@@ -137,3 +137,24 @@ type PersonCredit struct {
 	Rating10          *float64 `json:"rating10"`
 	CommunityScore100 *int     `json:"communityScore100"`
 }
+
+type MediaArtworkSync struct {
+	MediaType    string
+	TMDBID       int64
+	PosterPath   *string
+	BackdropPath *string
+}
+
+type StaleMediaRef struct {
+	MediaType  string
+	TMDBID     int64
+	Variant    string
+	PosterPath *string
+}
+
+type RefreshMediaResult struct {
+	Checked       int
+	PosterUpdated int
+	NotFound      int
+	Failed        int
+}

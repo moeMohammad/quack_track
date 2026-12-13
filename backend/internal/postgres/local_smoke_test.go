@@ -91,15 +91,19 @@ func TestLocalPostgresSmoke(t *testing.T) {
 	relYear := 2024
 	rating := 8.5
 	votes := 1200
+	oldPoster := "/smoke-old.jpg"
+	oldBackdrop := "/smoke-bg-old.jpg"
 	tvMedia, err := store.SaveMedia(ctx, library.Media{
-		MediaType:   "tv",
-		Variant:     "main",
-		TMDBID:      990001,
-		Title:       "Smoke TV Show",
-		ReleaseYear: &relYear,
-		ReleaseDate: &relTime,
-		Rating10:    &rating,
-		Genres:      []string{"Drama", "Sci-Fi"},
+		MediaType:    "tv",
+		Variant:      "main",
+		TMDBID:       990001,
+		Title:        "Smoke TV Show",
+		ReleaseYear:  &relYear,
+		ReleaseDate:  &relTime,
+		PosterPath:   &oldPoster,
+		BackdropPath: &oldBackdrop,
+		Rating10:     &rating,
+		Genres:       []string{"Drama", "Sci-Fi"},
 	})
 	if err != nil {
 		t.Fatalf("SaveMedia tv: %v", err)
@@ -121,15 +125,86 @@ func TestLocalPostgresSmoke(t *testing.T) {
 		_, _ = store.pool.Exec(context.Background(), `delete from public.media where id in ($1::uuid, $2::uuid)`, tvMedia.ID, movieMedia.ID)
 	})
 
+	newPoster := "/smoke-new.jpg"
 	if err := store.SyncMedia(ctx, "tv", 990001, "main", catalog.MediaDetail{
-		Title:       "Smoke TV Show",
-		ReleaseYear: &relYear,
-		ReleaseDate: &relDate,
-		Rating10:    &rating,
-		VoteCount:   &votes,
-		Genres:      []string{"Drama", "Sci-Fi"},
+		Title:        "Smoke TV Show",
+		ReleaseYear:  &relYear,
+		ReleaseDate:  &relDate,
+		PosterPath:   &newPoster,
+		BackdropPath: &oldBackdrop,
+		Rating10:     &rating,
+		VoteCount:    &votes,
+		Genres:       []string{"Drama", "Sci-Fi"},
 	}); err != nil {
 		t.Fatalf("SyncMedia: %v", err)
+	}
+	syncedTV, ok, err := store.FindMedia(ctx, "tv", 990001, "main")
+	if err != nil || !ok || syncedTV.PosterPath == nil || *syncedTV.PosterPath != newPoster {
+		t.Fatalf("after SyncMedia poster = %#v (ok=%v, err=%v), want %q", syncedTV.PosterPath, ok, err, newPoster)
+	}
+
+	var updatedBefore time.Time
+	if err := store.pool.QueryRow(ctx, `select updated_at from public.media where id = $1::uuid`, tvMedia.ID).Scan(&updatedBefore); err != nil {
+		t.Fatalf("read updated_at before SyncMediaAndMarkChecked: %v", err)
+	}
+	if _, err := store.pool.Exec(ctx, `update public.media set metadata_synced_at = null where id = $1::uuid`, tvMedia.ID); err != nil {
+		t.Fatalf("clear metadata_synced_at: %v", err)
+	}
+	staleRefs, err := store.ListStaleMedia(ctx, time.Now().UTC().Add(-time.Hour), 20)
+	if err != nil {
+		t.Fatalf("ListStaleMedia: %v", err)
+	}
+	foundStale := false
+	for _, ref := range staleRefs {
+		if ref.MediaType == "tv" && ref.TMDBID == 990001 && ref.Variant == "main" {
+			foundStale = true
+			break
+		}
+	}
+	if !foundStale {
+		t.Fatalf("ListStaleMedia did not include cleared smoke tv media: %#v", staleRefs)
+	}
+	if err := store.SyncMediaAndMarkChecked(ctx, "tv", 990001, "main", catalog.MediaDetail{
+		Title:        "Smoke TV Show",
+		ReleaseYear:  &relYear,
+		ReleaseDate:  &relDate,
+		PosterPath:   &newPoster,
+		BackdropPath: &oldBackdrop,
+		Rating10:     &rating,
+		VoteCount:    &votes,
+		Genres:       []string{"Drama", "Sci-Fi"},
+	}); err != nil {
+		t.Fatalf("SyncMediaAndMarkChecked: %v", err)
+	}
+	var updatedAfter time.Time
+	var syncedAt *time.Time
+	if err := store.pool.QueryRow(ctx, `select updated_at, metadata_synced_at from public.media where id = $1::uuid`, tvMedia.ID).Scan(&updatedAfter, &syncedAt); err != nil {
+		t.Fatalf("read updated_at after SyncMediaAndMarkChecked: %v", err)
+	}
+	if !updatedAfter.Equal(updatedBefore) {
+		t.Fatalf("SyncMediaAndMarkChecked bumped updated_at on unchanged content: before=%v after=%v", updatedBefore, updatedAfter)
+	}
+	if syncedAt == nil {
+		t.Fatalf("SyncMediaAndMarkChecked left metadata_synced_at null")
+	}
+
+	batchPoster := "/smoke-batch.jpg"
+	if err := store.SyncMediaArtworkBatch(ctx, []catalog.MediaArtworkSync{{
+		MediaType:  "tv",
+		TMDBID:     990001,
+		PosterPath: &batchPoster,
+	}}); err != nil {
+		t.Fatalf("SyncMediaArtworkBatch: %v", err)
+	}
+	batchedTV, ok, err := store.FindMedia(ctx, "tv", 990001, "main")
+	if err != nil || !ok {
+		t.Fatalf("FindMedia after SyncMediaArtworkBatch: ok=%v err=%v", ok, err)
+	}
+	if batchedTV.PosterPath == nil || *batchedTV.PosterPath != batchPoster {
+		t.Fatalf("after SyncMediaArtworkBatch poster = %#v, want %q", batchedTV.PosterPath, batchPoster)
+	}
+	if batchedTV.BackdropPath == nil || *batchedTV.BackdropPath != oldBackdrop {
+		t.Fatalf("SyncMediaArtworkBatch overwrote backdrop = %#v, want %q", batchedTV.BackdropPath, oldBackdrop)
 	}
 
 	score9 := 9.0
