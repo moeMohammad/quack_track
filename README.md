@@ -26,7 +26,7 @@ This repo is a monorepo with three main parts:
 | Layer | Stack | Location |
 | --- | --- | --- |
 | Frontend | React 19, TypeScript, Vite, TanStack Query, React Router | `frontend/` |
-| Backend | Go 1.26, standard library HTTP API | `backend/` |
+| Backend | Go 1.27, standard library HTTP API | `backend/` |
 | Database | PostgreSQL via Supabase (migrations only; no client-side Supabase auth) | `supabase/` |
 
 Production deployment for [quacktrack.tv](https://quacktrack.tv):
@@ -58,8 +58,8 @@ quack_track/
 
 ## Prerequisites
 
-- Go 1.26
-- Node.js 20+ (CI uses Node 24)
+- Go 1.27
+- Node.js 22.12+ or 24+ (CI uses Node 24)
 - Docker Desktop, OrbStack, or another Docker-compatible runtime
 - Supabase CLI, or run CLI commands through `npx supabase`
 

@@ -4,7 +4,7 @@ QuackTrack (`https://quacktrack.tv`) is a movie and TV tracking application with
 
 This file is the primary orientation guide for AI coding agents working in this repository. Detailed subsystem specifications live under `docs/specs/`.
 
-> **Source-of-truth note:** `docs/superpowers/` (historical Spring Boot / early design notes) and `docs/design-reference/` (initial static JSX prototype) are **legacy reference material** and diverge from the current Go 1.26 / Cloudflare R2 / React 19 implementation. Always treat the live code and `docs/specs/` as authoritative.
+> **Source-of-truth note:** `docs/superpowers/` (historical Spring Boot / early design notes) and `docs/design-reference/` (initial static JSX prototype) are **legacy reference material** and diverge from the current Go 1.27 / Cloudflare R2 / React 19 implementation. Always treat the live code and `docs/specs/` as authoritative.
 
 ---
 
@@ -34,7 +34,7 @@ quack_track/
 ├── scripts/                    # Go backend runner scripts
 ├── cloudbuild.yaml             # Cloud Build -> Artifact Registry -> Cloud Run deploy
 ├── .github/workflows/ci.yml    # CI: frontend lint/test/build + backend test/build
-├── backend/                    # Go 1.26 stdlib HTTP API (module: quacktrack/backend)
+├── backend/                    # Go 1.27 stdlib HTTP API (module: quacktrack/backend)
 │   ├── cmd/quacktrack/         # Entrypoint, DI wiring, hourly expired-ban purge loop
 │   ├── internal/
 │   │   ├── config/             # .env + os.Environ loader (`DATABASE_URL` normalization)
