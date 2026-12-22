@@ -42,6 +42,42 @@ func TestLibraryRoutesUseAuthenticatedUserAndVariant(t *testing.T) {
 	}
 }
 
+func TestLibraryFollowingStatusesRoute(t *testing.T) {
+	app := &fakeApp{authUser: AuthUser{ID: "viewer-id", Email: "duck@example.com", Username: "duck", Role: "user"}}
+	libraryApp := &fakeLibrary{
+		followingStatuses: []library.FollowingStatusResponse{{
+			UserID:    "friend-1",
+			Username:  "gadwall",
+			AvatarURL: pointer("https://cdn.example.com/gadwall.webp"),
+			Status:    "watching",
+		}},
+	}
+	server := NewServer(ServerConfig{App: app, Library: libraryApp, SessionCookieName: "qt_session"})
+
+	unauth := httptest.NewRequest(http.MethodGet, "/api/library/tv/101/following", nil)
+	unauthRes := httptest.NewRecorder()
+	server.ServeHTTP(unauthRes, unauth)
+	if unauthRes.Code != http.StatusUnauthorized {
+		t.Fatalf("unauth status = %d, want %d", unauthRes.Code, http.StatusUnauthorized)
+	}
+
+	request := httptest.NewRequest(http.MethodGet, "/api/library/tv/101/following?variant=specials", nil)
+	request.AddCookie(&http.Cookie{Name: "qt_session", Value: "session-token"})
+	response := httptest.NewRecorder()
+	server.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d; body=%s", response.Code, http.StatusOK, response.Body.String())
+	}
+	if libraryApp.userID != "viewer-id" || libraryApp.mediaType != "tv" || libraryApp.tmdbID != 101 || libraryApp.variant != "specials" {
+		t.Fatalf("args user=%q media=%q tmdb=%d variant=%q", libraryApp.userID, libraryApp.mediaType, libraryApp.tmdbID, libraryApp.variant)
+	}
+	body := response.Body.String()
+	if !strings.Contains(body, `"username":"gadwall"`) || !strings.Contains(body, `"status":"watching"`) {
+		t.Fatalf("body = %s, want following statuses JSON", body)
+	}
+}
+
 func TestLibraryUpsertAndFavoriteRoutes(t *testing.T) {
 	app := &fakeApp{authUser: AuthUser{ID: "user-id", Email: "duck@example.com", Username: "duck", Role: "user"}}
 	libraryApp := &fakeLibrary{
@@ -364,8 +400,9 @@ func TestUserLibraryProfileRoutesResolveUserAndDelegateToLibrary(t *testing.T) {
 type fakeLibrary struct {
 	importUserID     string
 	importItems      int
-	item             library.ItemResponse
-	favorite         library.FavoriteResponse
+	item              library.ItemResponse
+	followingStatuses []library.FollowingStatusResponse
+	favorite          library.FavoriteResponse
 	rewatch          library.RewatchPassResponse
 	rewatchProgress  library.RewatchProgressResponse
 	rewatchEpisode   library.RewatchEpisodeProgressEntry
@@ -406,6 +443,14 @@ func (f *fakeLibrary) GetItem(_ context.Context, userID string, mediaType string
 	f.tmdbID = tmdbID
 	f.variant = variant
 	return f.item, nil
+}
+
+func (f *fakeLibrary) ListFollowingStatusesForMedia(_ context.Context, userID string, mediaType string, tmdbID int64, variant string) ([]library.FollowingStatusResponse, error) {
+	f.userID = userID
+	f.mediaType = mediaType
+	f.tmdbID = tmdbID
+	f.variant = variant
+	return f.followingStatuses, nil
 }
 
 func (f *fakeLibrary) UpsertItem(_ context.Context, userID string, mediaType string, tmdbID int64, variant string, request library.UpsertItemRequest) (library.ItemResponse, error) {

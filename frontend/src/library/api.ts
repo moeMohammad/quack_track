@@ -41,6 +41,13 @@ export interface FavoriteResult {
   favorite: boolean;
 }
 
+export interface FollowingStatusItem {
+  userId: string;
+  username: string;
+  avatarUrl: string | null;
+  status: LibraryStatus;
+}
+
 export interface EpisodeProgressItem {
   episodeNumber: number;
   watched: boolean;
@@ -221,6 +228,18 @@ function appendVariant(path: string, mediaVariant: MediaVariant = 'main') {
 
 export function getLibraryItem(mediaType: MediaType, tmdbId: number, init?: RequestInit, mediaVariant: MediaVariant = 'main') {
   return apiFetch<LibraryItem>(appendVariant(`/api/library/${mediaType}/${tmdbId}`, mediaVariant), init);
+}
+
+export function getFollowingStatuses(
+  mediaType: MediaType,
+  tmdbId: number,
+  init?: RequestInit,
+  mediaVariant: MediaVariant = 'main',
+) {
+  return apiFetch<FollowingStatusItem[]>(
+    appendVariant(`/api/library/${mediaType}/${tmdbId}/following`, mediaVariant),
+    init,
+  );
 }
 
 export function upsertLibraryItem(mediaType: MediaType, tmdbId: number, input: LibraryItemInput, mediaVariant: MediaVariant = 'main') {

@@ -29,6 +29,13 @@ type FavoriteResponse struct {
 	MediaVariant string `json:"mediaVariant"`
 }
 
+type FollowingStatusResponse struct {
+	UserID    string  `json:"userId"`
+	Username  string  `json:"username"`
+	AvatarURL *string `json:"avatarUrl"`
+	Status    string  `json:"status"`
+}
+
 type EpisodeProgressRequest struct {
 	Watched bool `json:"watched"`
 }

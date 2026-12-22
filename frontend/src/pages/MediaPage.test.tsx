@@ -30,11 +30,47 @@ describe('MediaPage library status release gates', () => {
     const watchCard = screen.getByText('Where to watch').closest('.media-watch-card');
     expect(watchCard).toBeInTheDocument();
     expect(watchCard).toHaveStyle({ gridColumn: '1 / -1' });
+    expect(screen.queryByText('Following')).not.toBeInTheDocument();
   });
 
-  test('lets the watch availability card span the responsive sidebar grid', () => {
+  test('shows followed users and their watch status below the watch availability card', async () => {
+    mockWatchProvidersMovieApi([
+      {
+        userId: 'friend-1',
+        username: 'gadwall',
+        avatarUrl: 'https://cdn.example.com/gadwall.webp',
+        status: 'watching',
+      },
+      {
+        userId: 'friend-2',
+        username: 'duckpal',
+        avatarUrl: null,
+        status: 'completed',
+      },
+    ]);
+
+    renderAt('/movie/101-quiet-hour');
+
+    expect(await screen.findByText('Following')).toBeInTheDocument();
+    const watchCard = screen.getByText('Where to watch').closest('.media-watch-card');
+    const followingCard = screen.getByText('Following').closest('.media-following-card');
+    expect(watchCard).toBeInTheDocument();
+    expect(followingCard).toBeInTheDocument();
+    expect(followingCard).toHaveStyle({ gridColumn: '1 / -1' });
+    expect(Boolean(watchCard!.compareDocumentPosition(followingCard!) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+
+    const friendLink = screen.getByRole('link', { name: /gadwall/i });
+    expect(friendLink).toHaveAttribute('href', '/user/gadwall');
+    expect(friendLink).toHaveTextContent('Watching');
+
+    const secondLink = screen.getByRole('link', { name: /duckpal/i });
+    expect(secondLink).toHaveAttribute('href', '/user/duckpal');
+    expect(secondLink).toHaveTextContent('Completed');
+  });
+
+  test('lets the watch availability and following cards span the responsive sidebar grid', () => {
     expect(indexCss).toMatch(
-      /@media \(max-width: 1024px\)[\s\S]*\.media-watch-card\s*\{[\s\S]*grid-column:\s*1 \/ -1;/,
+      /@media \(max-width: 1024px\)[\s\S]*\.media-watch-card,\s*\.media-following-card\s*\{[\s\S]*grid-column:\s*1 \/ -1;/,
     );
   });
 
@@ -71,7 +107,14 @@ function renderAt(route: string) {
   );
 }
 
-function mockWatchProvidersMovieApi() {
+function mockWatchProvidersMovieApi(
+  followingStatuses: Array<{
+    userId: string;
+    username: string;
+    avatarUrl: string | null;
+    status: string;
+  }> = [],
+) {
   vi.stubGlobal('fetch', fetchMock);
   fetchMock.mockImplementation(async (input) => {
     const url = new URL(String(input), 'http://localhost:3000');
@@ -124,6 +167,9 @@ function mockWatchProvidersMovieApi() {
     }
     if (url.pathname === '/api/library/movie/101') {
       return new Response('', { status: 404 });
+    }
+    if (url.pathname === '/api/library/movie/101/following') {
+      return json(followingStatuses);
     }
     if (url.pathname === '/api/media/movie/101/reviews') {
       return json({ content: [], page: 0, size: 20, totalElements: 0, totalPages: 0, last: true });
@@ -179,6 +225,9 @@ function mockFutureReleasedMovieApi() {
     }
     if (url.pathname === '/api/library/movie/101') {
       return new Response('', { status: 404 });
+    }
+    if (url.pathname === '/api/library/movie/101/following') {
+      return json([]);
     }
     if (url.pathname === '/api/media/movie/101/reviews') {
       return json({ content: [], page: 0, size: 20, totalElements: 0, totalPages: 0, last: true });

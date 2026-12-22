@@ -1,6 +1,6 @@
 # Backend HTTP API & Middleware Spec
 
-Authoritative specification for `backend/internal/httpapi/`: middleware pipeline, authentication, CSRF, Upstash Redis rate limiting, security/cache/CORS headers, gzip compression, logging, watch-region resolution, and all 108 HTTP routes.
+Authoritative specification for `backend/internal/httpapi/`: middleware pipeline, authentication, CSRF, Upstash Redis rate limiting, security/cache/CORS headers, gzip compression, logging, watch-region resolution, and all 109 HTTP routes.
 
 ---
 
@@ -26,7 +26,7 @@ Authoritative specification for `backend/internal/httpapi/`: middleware pipeline
 6. **Rate Limiting (`rate_limit.go`)**: Checked **before** CSRF so invalid-CSRF floods still consume permits. Short-circuits with `429`.
 7. **CSRF Verification (`csrf.go`)**: Checked on all non-safe `/api/*` requests. Short-circuits with `403`.
 8. **Response Compression (`gzip.go`)**: When `Accept-Encoding` permits `gzip` (skipping `HEAD`/`OPTIONS`), wraps the response in a `sync.Pool`-backed `gzipResponseWriter` that buffers up to `1024` bytes (`gzipMinBytes`), compresses only compressible media types (`application/json`, `application/xml`, `text/*`, `text/calendar`, `image/svg+xml`, `*+json`, `*+xml`) once `>= 1 KiB`, skips `< 200`/`204`/`304`, appends `Vary: Accept-Encoding`, and weakens strong `ETag` values to `W/"..."`.
-9. **Routing (`http.ServeMux`)**: Dispatches via Go 1.22+ method+pattern routing (108 routes).
+9. **Routing (`http.ServeMux`)**: Dispatches via Go 1.22+ method+pattern routing (109 routes).
 
 ---
 
@@ -96,7 +96,7 @@ Authoritative specification for `backend/internal/httpapi/`: middleware pipeline
 
 ---
 
-## 5. Complete API Route Inventory (108 Routes)
+## 5. Complete API Route Inventory (109 Routes)
 
 Auth legend: **Public** | **Public (token)** | **Optional auth** | **Auth** | **Author/Staff** | **Admin** (`admin`|`owner`) | **Owner**. Default response is `200 application/json` unless noted.
 
@@ -142,6 +142,7 @@ Auth legend: **Public** | **Public (token)** | **Optional auth** | **Auth** | **
 | `DELETE` | `/api/library/calendar-feed` | Auth | `204`; disables feed |
 | `GET` | `/api/calendar/{file}` | Public (`<token>.ics`) | `text/calendar; charset=utf-8`, `Cache-Control: private, max-age=3600`, `ETag` (`304` on `If-None-Match`) |
 | `GET` | `/api/library/{mediaType}/{tmdbID}` | Auth | `?variant=main` |
+| `GET` | `/api/library/{mediaType}/{tmdbID}/following` | Auth | Followed active public users' statuses for this title (`?variant=main`, max 50) |
 | `PUT` | `/api/library/{mediaType}/{tmdbID}` | Auth | `?variant=main` |
 | `DELETE` | `/api/library/{mediaType}/{tmdbID}` | Auth | `204`; `?variant=main` |
 | `POST` | `/api/library/{mediaType}/{tmdbID}/favorite` | Auth | `?variant=main`; creates `planning` entry if absent |

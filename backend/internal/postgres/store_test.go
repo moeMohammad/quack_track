@@ -6,6 +6,7 @@ import (
 	"quacktrack/backend/internal/admin"
 	"quacktrack/backend/internal/announcements"
 	"quacktrack/backend/internal/catalog"
+	"quacktrack/backend/internal/library"
 	"quacktrack/backend/internal/moderation"
 	"quacktrack/backend/internal/recommendations"
 )
@@ -40,6 +41,10 @@ func TestStoreImplementsModerationStore(t *testing.T) {
 
 func TestStoreImplementsAdminStore(t *testing.T) {
 	var _ admin.Store = (*Store)(nil)
+}
+
+func TestStoreImplementsLibraryStore(t *testing.T) {
+	var _ library.Store = (*Store)(nil)
 }
 
 func TestStoreImplementsRecommendationStore(t *testing.T) {

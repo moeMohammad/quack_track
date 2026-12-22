@@ -8,6 +8,15 @@ import (
 	"time"
 )
 
+type MemoryUser struct {
+	ID         string
+	Username   string
+	AvatarURL  *string
+	Active     bool
+	Status     string
+	Visibility string
+}
+
 type MemoryStore struct {
 	mu              sync.Mutex
 	media           map[string]Media
@@ -17,6 +26,8 @@ type MemoryStore struct {
 	rewatches       map[string]RewatchPass
 	rewatchEpisodes map[string]RewatchEpisodeProgress
 	activities      []LibraryActivity
+	users           map[string]MemoryUser
+	follows         map[string]map[string]bool
 }
 
 func NewMemoryStore() *MemoryStore {
@@ -28,6 +39,8 @@ func NewMemoryStore() *MemoryStore {
 		rewatches:       map[string]RewatchPass{},
 		rewatchEpisodes: map[string]RewatchEpisodeProgress{},
 		activities:      []LibraryActivity{},
+		users:           map[string]MemoryUser{},
+		follows:         map[string]map[string]bool{},
 	}
 }
 
@@ -345,6 +358,78 @@ func (s *MemoryStore) UpsertEpisodeRangeActivity(_ context.Context, activity Lib
 	}
 	s.activities = append(s.activities, activity)
 	return activity.Body, nil
+}
+
+func (s *MemoryStore) SetUser(user MemoryUser) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if user.Status == "" {
+		user.Status = "active"
+	}
+	if user.Visibility == "" {
+		user.Visibility = "public"
+	}
+	s.users[user.ID] = user
+}
+
+func (s *MemoryStore) SetFollow(followerID string, followeeID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.follows[followerID] == nil {
+		s.follows[followerID] = map[string]bool{}
+	}
+	s.follows[followerID][followeeID] = true
+}
+
+func (s *MemoryStore) ListFollowingStatuses(_ context.Context, viewerID string, mediaType string, tmdbID int64, variant string, limit int) ([]FollowingStatusResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	media, ok := s.media[mediaKey(mediaType, tmdbID, variant)]
+	if !ok {
+		return []FollowingStatusResponse{}, nil
+	}
+	followees := s.follows[viewerID]
+	if len(followees) == 0 {
+		return []FollowingStatusResponse{}, nil
+	}
+	type candidate struct {
+		entry Entry
+		user  MemoryUser
+	}
+	matches := []candidate{}
+	for followeeID, following := range followees {
+		if !following {
+			continue
+		}
+		user, ok := s.users[followeeID]
+		if !ok || !user.Active || user.Status != "active" || user.Visibility != "public" {
+			continue
+		}
+		entry, ok := s.entries[entryKey(followeeID, media.ID)]
+		if !ok {
+			continue
+		}
+		matches = append(matches, candidate{entry: entry, user: user})
+	}
+	sort.Slice(matches, func(i, j int) bool {
+		if !matches[i].entry.LastInteractedAt.Equal(matches[j].entry.LastInteractedAt) {
+			return matches[i].entry.LastInteractedAt.After(matches[j].entry.LastInteractedAt)
+		}
+		return matches[i].user.Username < matches[j].user.Username
+	})
+	if limit > 0 && len(matches) > limit {
+		matches = matches[:limit]
+	}
+	out := make([]FollowingStatusResponse, 0, len(matches))
+	for _, m := range matches {
+		out = append(out, FollowingStatusResponse{
+			UserID:    m.user.ID,
+			Username:  m.user.Username,
+			AvatarURL: m.user.AvatarURL,
+			Status:    m.entry.Status,
+		})
+	}
+	return out, nil
 }
 
 func (s *MemoryStore) LibraryActivities() []LibraryActivity {

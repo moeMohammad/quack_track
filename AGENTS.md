@@ -15,7 +15,7 @@ Read only the spec(s) relevant to your task before planning or editing:
 | Spec File | When to Read |
 |---|---|
 | [`docs/specs/architecture.md`](docs/specs/architecture.md) | System topology, `main.go` wiring, environment variables, CI/CD, Cloud Run deploy, nightly DB backups & restore ops |
-| [`docs/specs/backend-api.md`](docs/specs/backend-api.md) | HTTP routes (108 endpoints), `ServeHTTP` middleware chain, auth cookies, CSRF, Redis/in-memory rate limiting, CORS, gzip, logging, `watch_region` |
+| [`docs/specs/backend-api.md`](docs/specs/backend-api.md) | HTTP routes (109 endpoints), `ServeHTTP` middleware chain, auth cookies, CSRF, Redis/in-memory rate limiting, CORS, gzip, logging, `watch_region` |
 | [`docs/specs/backend-domains.md`](docs/specs/backend-domains.md) | Go domain services (`backend/internal/*` — 17 domain packages + `postgres`), business rules, algorithms (recommendations, TMDB search, imports, rewatches, moderation), `postgres.Store` patterns, Go testing |
 | [`docs/specs/database.md`](docs/specs/database.md) | Effective PostgreSQL 17 schema (all 31 tables, 13 enums, 2 views, 14 functions, 25 triggers, 2 `pg_cron` jobs), backend-owned security posture, migration authoring checklist |
 | [`docs/specs/frontend.md`](docs/specs/frontend.md) | React 19 app shell, client routes & guards, `apiFetch` (CSRF/429/Cloudflare challenge recovery), TanStack Query keys/optimistic batching, feature modules, CSS design system, Vitest conventions |
@@ -38,7 +38,7 @@ quack_track/
 │   ├── cmd/quacktrack/         # Entrypoint, DI wiring, hourly expired-ban purge loop
 │   ├── internal/
 │   │   ├── config/             # .env + os.Environ loader (`DATABASE_URL` normalization)
-│   │   ├── httpapi/            # HTTP server, middleware, 108 routes, gzip, Redis/mem rate limiter
+│   │   ├── httpapi/            # HTTP server, middleware, 109 routes, gzip, Redis/mem rate limiter
 │   │   ├── postgres/           # Single `*postgres.Store` (pgxpool) implementing all 16 store interfaces
 │   │   ├── auth/               # `{qt-sha256-bcrypt}` peppered password hashing
 │   │   ├── app/                # Registration, login, sessions, reset, verification, export, follows

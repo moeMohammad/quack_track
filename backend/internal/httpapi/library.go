@@ -8,6 +8,7 @@ import (
 
 type LibraryApp interface {
 	GetItem(context.Context, string, string, int64, string) (library.ItemResponse, error)
+	ListFollowingStatusesForMedia(context.Context, string, string, int64, string) ([]library.FollowingStatusResponse, error)
 	UpsertItem(context.Context, string, string, int64, string, library.UpsertItemRequest) (library.ItemResponse, error)
 	DeleteItem(context.Context, string, string, int64, string) error
 	ToggleFavorite(context.Context, string, string, int64, string) (library.FavoriteResponse, error)
@@ -124,6 +125,29 @@ func (s *Server) handleLibraryGetItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response, err := s.requireLibrary().GetItem(r.Context(), user.ID, r.PathValue("mediaType"), int64(tmdbID), queryString(r, "variant", "main"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
+func (s *Server) handleLibraryFollowingStatuses(w http.ResponseWriter, r *http.Request) {
+	user, ok := s.requireAuthenticatedUser(w, r)
+	if !ok {
+		return
+	}
+	tmdbID, ok := pathInt(w, r, "tmdbID")
+	if !ok {
+		return
+	}
+	response, err := s.requireLibrary().ListFollowingStatusesForMedia(
+		r.Context(),
+		user.ID,
+		r.PathValue("mediaType"),
+		int64(tmdbID),
+		queryString(r, "variant", "main"),
+	)
 	if err != nil {
 		writeError(w, err)
 		return

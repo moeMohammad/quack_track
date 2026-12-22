@@ -1483,6 +1483,83 @@ func TestPeekNextEpisodeFallsBackToCachedReleaseDateWhenCatalogFails(t *testing.
 	}
 }
 
+func TestListFollowingStatusesForMediaFiltersAndOrders(t *testing.T) {
+	store := NewMemoryStore()
+	service := NewService(store, &fakeCatalog{})
+
+	media, err := store.SaveMedia(context.Background(), Media{
+		MediaType: "tv",
+		TMDBID:    555,
+		Variant:   "main",
+		Title:     "Test Show",
+	})
+	if err != nil {
+		t.Fatalf("SaveMedia() error = %v", err)
+	}
+	specialsMedia, err := store.SaveMedia(context.Background(), Media{
+		MediaType: "tv",
+		TMDBID:    555,
+		Variant:   "specials",
+		Title:     "Test Show: Specials",
+	})
+	if err != nil {
+		t.Fatalf("SaveMedia(specials) error = %v", err)
+	}
+
+	avatar := "https://cdn.example.com/gadwall.webp"
+	store.SetUser(MemoryUser{ID: "u-1", Username: "gadwall", AvatarURL: &avatar, Active: true})
+	store.SetUser(MemoryUser{ID: "u-2", Username: "older", Active: true})
+	store.SetUser(MemoryUser{ID: "u-3", Username: "private_user", Active: true, Visibility: "private"})
+	store.SetUser(MemoryUser{ID: "u-4", Username: "banned_user", Active: true, Status: "banned"})
+	store.SetUser(MemoryUser{ID: "u-5", Username: "unfollowed", Active: true})
+
+	store.SetFollow("viewer", "u-1")
+	store.SetFollow("viewer", "u-2")
+	store.SetFollow("viewer", "u-3")
+	store.SetFollow("viewer", "u-4")
+
+	t1 := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	t2 := t1.Add(-time.Hour)
+	for _, entry := range []Entry{
+		{UserID: "u-1", MediaID: media.ID, Status: "watching", LastInteractedAt: t1},
+		{UserID: "u-2", MediaID: media.ID, Status: "completed", LastInteractedAt: t2},
+		{UserID: "u-3", MediaID: media.ID, Status: "planning", LastInteractedAt: t1.Add(time.Minute)},
+		{UserID: "u-4", MediaID: media.ID, Status: "watching", LastInteractedAt: t1.Add(time.Minute)},
+		{UserID: "u-5", MediaID: media.ID, Status: "watching", LastInteractedAt: t1.Add(time.Minute)},
+		{UserID: "u-2", MediaID: specialsMedia.ID, Status: "paused", LastInteractedAt: t1},
+	} {
+		if _, err := store.SaveEntry(context.Background(), entry); err != nil {
+			t.Fatalf("SaveEntry() error = %v", err)
+		}
+	}
+
+	items, err := service.ListFollowingStatusesForMedia(context.Background(), "viewer", "tv", 555, "main")
+	if err != nil {
+		t.Fatalf("ListFollowingStatusesForMedia() error = %v", err)
+	}
+	if len(items) != 2 {
+		t.Fatalf("len(items) = %d, want 2: %+v", len(items), items)
+	}
+	if items[0].Username != "gadwall" || items[0].Status != "watching" || items[0].AvatarURL == nil || *items[0].AvatarURL != avatar {
+		t.Fatalf("items[0] = %+v, want gadwall watching with avatar", items[0])
+	}
+	if items[1].Username != "older" || items[1].Status != "completed" {
+		t.Fatalf("items[1] = %+v, want older completed", items[1])
+	}
+
+	specialsItems, err := service.ListFollowingStatusesForMedia(context.Background(), "viewer", "tv", 555, "specials")
+	if err != nil {
+		t.Fatalf("ListFollowingStatusesForMedia(specials) error = %v", err)
+	}
+	if len(specialsItems) != 1 || specialsItems[0].Username != "older" || specialsItems[0].Status != "paused" {
+		t.Fatalf("specialsItems = %+v, want older paused", specialsItems)
+	}
+
+	if _, err := service.ListFollowingStatusesForMedia(context.Background(), "viewer", "book", 555, "main"); err == nil {
+		t.Fatalf("expected error for invalid mediaType")
+	}
+}
+
 type fakeCatalog struct {
 	details          map[string]catalog.MediaDetail
 	specials         map[int]catalog.MediaDetail

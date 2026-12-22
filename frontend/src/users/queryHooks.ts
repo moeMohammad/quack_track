@@ -75,6 +75,7 @@ export function useFollowUser(username: string) {
     },
     onSuccess: (data) => {
       qc.setQueryData(key, data);
+      qc.invalidateQueries({ queryKey: ['library-following'] });
     },
   });
 }
@@ -103,6 +104,7 @@ export function useUnfollowUser(username: string) {
     },
     onSuccess: (data) => {
       qc.setQueryData(key, data);
+      qc.invalidateQueries({ queryKey: ['library-following'] });
     },
   });
 }

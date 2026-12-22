@@ -291,6 +291,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("DELETE /api/library/calendar-feed", s.handleCalendarFeedDisable)
 	s.mux.HandleFunc("GET /api/calendar/{file}", s.handleCalendarFeed)
 	s.mux.HandleFunc("GET /api/library/{mediaType}/{tmdbID}", s.handleLibraryGetItem)
+	s.mux.HandleFunc("GET /api/library/{mediaType}/{tmdbID}/following", s.handleLibraryFollowingStatuses)
 	s.mux.HandleFunc("PUT /api/library/{mediaType}/{tmdbID}", s.handleLibraryUpsertItem)
 	s.mux.HandleFunc("DELETE /api/library/{mediaType}/{tmdbID}", s.handleLibraryDeleteItem)
 	s.mux.HandleFunc("POST /api/library/{mediaType}/{tmdbID}/favorite", s.handleLibraryToggleFavorite)

@@ -7,6 +7,7 @@ import type {
   EpisodeProgress,
   EpisodeProgressBatchResult,
   EpisodeProgressItem,
+  FollowingStatusItem,
   LibraryEntryDetail,
   LibraryStatusCounts,
   LibraryItem,
@@ -22,6 +23,7 @@ import type {
 export const EMPTY_LIBRARY_ENTRIES: LibraryEntryDetail[] = [];
 import {
   getEpisodeProgress,
+  getFollowingStatuses,
   getLibraryItem,
   getUserLibraryCounts,
   getSeasonRewatch,
@@ -46,6 +48,10 @@ const USER_LIBRARY_PAGE_SIZE = 50;
 
 function libraryKey(mediaType: MediaType, tmdbId: number, mediaVariant: MediaVariant = 'main') {
   return ['library', mediaType, tmdbId, mediaVariant] as const;
+}
+
+function followingStatusesKey(mediaType: MediaType, tmdbId: number, mediaVariant: MediaVariant = 'main') {
+  return ['library-following', mediaType, tmdbId, mediaVariant] as const;
 }
 
 function episodeProgressKey(mediaType: MediaType, tmdbId: number, season: number, mediaVariant: MediaVariant = 'main') {
@@ -250,6 +256,23 @@ export function useLibraryItem(mediaType: MediaType | null, tmdbId: number | nul
   return useQuery<LibraryItem>({
     queryKey: ['library', mediaType, tmdbId, mediaVariant],
     queryFn: ({ signal }) => getLibraryItem(mediaType as MediaType, tmdbId as number, { signal }, mediaVariant),
+    enabled: Boolean(me.data) && mediaType !== null && tmdbId !== null && Number.isFinite(tmdbId),
+    staleTime: 30_000,
+  });
+}
+
+export function useFollowingStatuses(
+  mediaType: MediaType | null,
+  tmdbId: number | null,
+  mediaVariant: MediaVariant = 'main',
+) {
+  const me = useMe();
+  return useQuery<FollowingStatusItem[]>({
+    queryKey:
+      mediaType !== null && tmdbId !== null && Number.isFinite(tmdbId)
+        ? followingStatusesKey(mediaType, tmdbId, mediaVariant)
+        : ['library-following', mediaType, tmdbId, mediaVariant],
+    queryFn: ({ signal }) => getFollowingStatuses(mediaType as MediaType, tmdbId as number, { signal }, mediaVariant),
     enabled: Boolean(me.data) && mediaType !== null && tmdbId !== null && Number.isFinite(tmdbId),
     staleTime: 30_000,
   });

@@ -16,6 +16,7 @@ import (
 const (
 	maxCalendarEpisodesPerShow = 30
 	maxConcurrentShowLookups   = 8
+	maxFollowingStatuses       = 50
 )
 
 type Store interface {
@@ -50,6 +51,7 @@ type Store interface {
 	// numbers and returns the updated body, metadata, and first episode number.
 	// Returns the body of the resulting post.
 	UpsertEpisodeRangeActivity(ctx context.Context, activity LibraryActivity, since time.Time, merge func(existingEpisodes []int) (body string, metadata string, firstEpisode int)) (string, error)
+	ListFollowingStatuses(ctx context.Context, viewerID string, mediaType string, tmdbID int64, variant string, limit int) ([]FollowingStatusResponse, error)
 }
 
 type Catalog interface {
@@ -89,6 +91,21 @@ func (s *Service) GetItem(ctx context.Context, userID string, mediaType string, 
 		return emptyItem(mediaType, tmdbID, variant), nil
 	}
 	return itemResponse(mediaType, tmdbID, variant, entry), nil
+}
+
+func (s *Service) ListFollowingStatusesForMedia(ctx context.Context, viewerID string, mediaType string, tmdbID int64, variant string) ([]FollowingStatusResponse, error) {
+	mediaType, variant, err := normalizeMedia(mediaType, variant)
+	if err != nil {
+		return nil, err
+	}
+	items, err := s.store.ListFollowingStatuses(ctx, viewerID, mediaType, tmdbID, variant, maxFollowingStatuses)
+	if err != nil {
+		return nil, err
+	}
+	if items == nil {
+		return []FollowingStatusResponse{}, nil
+	}
+	return items, nil
 }
 
 func (s *Service) UpsertItem(ctx context.Context, userID string, mediaType string, tmdbID int64, variant string, request UpsertItemRequest) (ItemResponse, error) {

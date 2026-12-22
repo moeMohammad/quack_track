@@ -17,6 +17,7 @@ import { posterHatch } from '../utils';
 import { useMe } from '../auth/queryHooks';
 import {
   useEpisodeProgress,
+  useFollowingStatuses,
   useLibraryItem,
   useLogMovieRewatch,
   useNextAiredEpisode,
@@ -39,7 +40,7 @@ import { CollectionPickerDialog } from '../collections/CollectionPickerDialog';
 import { ConfirmDialog } from '../moderation/ConfirmDialog';
 import { ShareCopyToast, type ShareCopyToastNotice } from '../moderation/ShareCopyToast';
 import { shareOrCopyUrl } from '../moderation/share';
-import { buildMediaHref, buildMediaHrefFromTmdb, buildSpecialsHref, buildTvEpisodeHref, parseIdSlug } from '../routing/seoUrls';
+import { buildMediaHref, buildMediaHrefFromTmdb, buildSpecialsHref, buildTvEpisodeHref, buildUserHref, parseIdSlug } from '../routing/seoUrls';
 import { JsonLd } from '../seo/JsonLdScript';
 import { buildBreadcrumbJsonLd, buildMediaJsonLd, buildReviewJsonLd } from '../seo/jsonLd';
 import { isPublicVisibility, reviewedMediaRobots } from '../seo/robots';
@@ -54,6 +55,14 @@ const STATUS_OPTIONS: Array<{ value: LibraryStatus; label: string }> = [
   { value: 'paused', label: 'Paused' },
   { value: 'dropped', label: 'Dropped' },
 ];
+
+const STATUS_LABEL_MAP: Record<LibraryStatus, string> = {
+  watching: 'Watching',
+  completed: 'Completed',
+  planning: 'Planning',
+  paused: 'Paused',
+  dropped: 'Dropped',
+};
 
 type SeasonSelection = {
   key: string;
@@ -145,6 +154,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
   );
   const seasonOneNumber = isSpecialsPage ? null : detail?.seasons?.find((season) => season.seasonNumber === 1)?.seasonNumber ?? null;
   const libraryQuery = useLibraryItem(mediaType, tmdbId, mediaVariant);
+  const followingStatusesQuery = useFollowingStatuses(mediaType, tmdbId, mediaVariant);
   const libraryItem = libraryQuery.data;
   const showStatus = libraryItem?.status ?? '';
 
@@ -844,6 +854,28 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
                 )}
               </div>
             </div>
+
+            {loggedIn && (followingStatusesQuery.data?.length ?? 0) > 0 && (
+              <div className="card media-following-card" style={{ padding: 18, marginTop: 16, gridColumn: '1 / -1' }}>
+                <div style={{ color: 'var(--text-mute)', fontSize: 12, marginBottom: 10 }}>Following</div>
+                <div className="media-following-list">
+                  {followingStatusesQuery.data!.map((person) => (
+                    <Link
+                      key={person.userId}
+                      to={buildUserHref(person.username)}
+                      className="media-following-row"
+                    >
+                      <Avatar name={person.username} imageUrl={person.avatarUrl} size={28} />
+                      <span className="media-following-name">{person.username}</span>
+                      <span className="media-following-status">
+                        <span className={`media-following-status-dot status-${person.status}`} aria-hidden="true" />
+                        <span>{STATUS_LABEL_MAP[person.status] ?? person.status}</span>
+                      </span>
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            )}
           </aside>
 
           <div style={{ minWidth: 0 }}>

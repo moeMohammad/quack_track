@@ -104,6 +104,42 @@ func (s *Store) DeleteEntry(ctx context.Context, userID string, mediaID string) 
 	return err
 }
 
+func (s *Store) ListFollowingStatuses(ctx context.Context, viewerID string, mediaType string, tmdbID int64, variant string, limit int) ([]library.FollowingStatusResponse, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	rows, err := s.pool.Query(ctx, `
+		select u.id::text, u.username, u.avatar_url, le.status::text
+		from public.follows f
+		join public.users u on u.id = f.followee_id
+		join public.library_entries le on le.user_id = f.followee_id
+		join public.media m on m.id = le.media_id
+		where f.follower_id = $1::uuid
+			and u.is_active = true
+			and u.account_status = 'active'::public.account_status
+			and u.profile_visibility = 'public'::public.content_visibility
+			and m.media_type = $2::public.media_type
+			and m.tmdb_id = $3
+			and m.media_variant = $4::public.media_variant
+		order by le.last_interacted_at desc, lower(u.username) asc
+		limit $5
+	`, viewerID, mediaType, tmdbID, variant, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	items := []library.FollowingStatusResponse{}
+	for rows.Next() {
+		var item library.FollowingStatusResponse
+		if err := rows.Scan(&item.UserID, &item.Username, &item.AvatarURL, &item.Status); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
 func (s *Store) FindEpisodeProgress(ctx context.Context, libraryEntryID string, seasonNumber int) ([]library.EpisodeProgress, error) {
 	rows, err := s.pool.Query(ctx, `
 		select id::text, library_entry_id::text, season_number, episode_number,
