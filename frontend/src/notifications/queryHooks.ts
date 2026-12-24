@@ -13,8 +13,8 @@ export function useUnreadNotificationCount({ enabled }: { enabled: boolean }) {
     queryKey: ['notifications', 'unread-count'],
     queryFn: ({ signal }) => getUnreadNotificationCount({ signal }),
     enabled,
-    refetchInterval: enabled ? 30_000 : false,
-    staleTime: 25_000,
+    refetchInterval: enabled ? 60_000 : false,
+    staleTime: 55_000,
     refetchOnWindowFocus: true,
   });
 }
