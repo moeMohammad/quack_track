@@ -136,6 +136,7 @@ Authoritative specification for `frontend/`: React 19 / TypeScript 6 / Vite 8 SP
 - **Strict TS (`tsconfig.app.json`)**: `target: "es2023"`, `verbatimModuleSyntax: true` (always use `import type` for types), `erasableSyntaxOnly: true` (no `enum`, `namespace`, or parameter properties), `noUnusedLocals: true`, `noUnusedParameters: true`.
 - **ESLint (`eslint.config.js`)**: Flat config with `typescript-eslint`, `eslint-plugin-react-hooks` v7 (`flat.recommended`), and `react-refresh`.
 - **Vitest (`setupTests.ts` & `*.test.ts(x)`)**:
+  - Two Vitest projects (`vite.config.ts`): `shared` reuses workers across files (`isolate: false`, over 40% less CPU), and `isolated` automatically picks up any file calling `vi.mock`/`vi.doMock`. In `shared`, module state, `localStorage` and globals survive into the next file, so set up what a test needs in `beforeEach` rather than relying on a clean worker.
   - Runs under `jsdom`, stubs `window.scrollTo`, cleans up RTL after each test.
   - Mocks `globalThis.fetch` directly via `vi.stubGlobal('fetch', ...)` (no MSW).
   - CSRF is skipped in test mode unless `vi.stubEnv('VITE_TEST_ENABLE_CSRF', 'true')` (call `clearCsrfTokenForTests()` in `beforeEach`).
