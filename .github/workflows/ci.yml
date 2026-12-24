@@ -127,10 +127,25 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Setup Go
+        id: go
         uses: actions/setup-go@v7
         with:
           go-version-file: backend/go.mod
-          cache-dependency-path: backend/go.sum
+          # setup-go keys its cache on go.sum only and never re-saves it on a
+          # hit, so compiled packages go stale until the next dependency bump.
+          cache: false
+
+      - name: Restore Go caches
+        id: go-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('backend/go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('backend/go.sum') }}-
+            go-${{ runner.os }}-${{ steps.go.outputs.go-version }}-
 
       - name: Test
         run: go test -race ./...
@@ -139,6 +154,17 @@ jobs:
         run: |
           mkdir -p dist
           CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o dist/quacktrack ./cmd/quacktrack
+
+      # Only main saves: PR runs can read its cache, and PR-scoped copies would
+      # just use up the repository's cache quota.
+      - name: Save Go caches
+        if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
 
       - name: Upload backend binary
         if: github.event_name == 'workflow_dispatch'
