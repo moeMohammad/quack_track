@@ -87,7 +87,7 @@ Authoritative specification for `frontend/`: React 19 / TypeScript 6 / Vite 8 SP
 - **Collections**: `['collections', 'user'|'detail'|'mine', ...]` (`30s` / `15s`). Mutations also invalidate `['user-library']` and user profile because adding an item can auto-create a `planning` entry.
 - **Feed & Posts**: `['feed', scope, typesCsv]` & infinite variant (`15s`); `['post', id]` (`15s`); `['post-comments', id, size, sort]` (`10s`). `useLikePost`/`useUnlikePost` optimistically update both `['post', id]` and all paged/infinite `['feed']` caches with rollback; `useDeletePost` handles both paged and `InfiniteData` feed caches.
 - **Users**: `['user-profile', usernameLower]`, `['users', 'search', q]`, `['users', usernameLower, 'following'|'followers']` (`30s`). Follow/unfollow are optimistic with rollback.
-- **Notifications**: `['notifications', 'unread-count']` (polls every `30s` when enabled, overrides `refetchOnWindowFocus: true`), `['notifications', 'list', page, size]` (`10s`).
+- **Notifications**: `['notifications', 'unread-count']` (polls every `60s` when enabled, overrides `refetchOnWindowFocus: true`), `['notifications', 'list', page, size]` (`10s`).
 - **Recommendations**: `['recommendations', 'browse']` (`5m`, authed only); `recordRecommendationEventsBatch` batches visible rail impressions into a single `POST /api/recommendations/events/batch` request (single clicks use `recordRecommendationEvent`).
 - **Announcements / Admin / Settings**: `['announcements', 'active', placement]` (`60s`), `['admin', ...]` (`15s`–`30s`), `['calendar-feed']` (`30s`).
 
