@@ -104,6 +104,14 @@ cd frontend && npm test
 cd frontend && npm run build
 ```
 
+### Keeping Verification Cheap
+The gates above are required **once per finished change**. While iterating, run only what the edit can affect:
+
+- **Scope test runs**: `npx vitest run src/<dir>/<file>.test.tsx` or `npx vitest related --run <changed files>` in `frontend/`, and `go test ./internal/<pkg>/...` in `backend/`. A full frontend run costs roughly 55 CPU-seconds; a scoped one costs a few.
+- **Gate only the layers you touched**: a frontend-only change does not need the Go gates, and the reverse. Docs-only changes need neither.
+- **Do not repeat a gate on an unchanged tree**: if nothing was edited since a full run passed, cite that run.
+- **Start Docker/Supabase only for SQL or migration work** (see the caveat below), start it once, and reuse it for the rest of the session. A cold Docker Desktop start takes about two minutes.
+
 > **Important testing caveat:** Most `backend/internal/postgres/*_test.go` tests only cover pool config, interface satisfaction, and row-scanner error mapping — **they do not execute SQL against Postgres**. Whenever you change SQL in `backend/internal/postgres/` or add a migration in `supabase/migrations/`, verify the migration cleanly applies (`npx supabase db reset`) and run the live local Postgres smoke suite (`QUACKTRACK_LOCAL_PG_URL="postgresql://postgres:postgres@127.0.0.1:54322/postgres" go test -v -run TestLocalPostgresSmoke ./internal/postgres`) plus any affected query paths when Docker is available.
 
 ---
