@@ -134,7 +134,7 @@ Authoritative specification for `frontend/`: React 19 / TypeScript 6 / Vite 8 SP
 ## 6. TypeScript, Lint & Testing Conventions
 
 - **Strict TS (`tsconfig.app.json`)**: `target: "es2023"`, `verbatimModuleSyntax: true` (always use `import type` for types), `erasableSyntaxOnly: true` (no `enum`, `namespace`, or parameter properties), `noUnusedLocals: true`, `noUnusedParameters: true`.
-- **ESLint (`eslint.config.js`)**: Flat config with `typescript-eslint`, `eslint-plugin-react-hooks` v7 (`flat.recommended`), and `react-refresh`.
+- **ESLint (`eslint.config.js`)**: Flat config with `typescript-eslint`, `eslint-plugin-react-hooks` v7 (`flat.recommended`), and `react-refresh`. `npm run lint` keeps a content-hashed cache in the git-ignored `frontend/.eslintcache`, so local re-runs only lint changed files; CI starts without it and lints everything.
 - **Vitest (`setupTests.ts` & `*.test.ts(x)`)**:
   - Two Vitest projects (`vite.config.ts`): `shared` reuses workers across files (`isolate: false`, over 40% less CPU), and `isolated` automatically picks up any file calling `vi.mock`/`vi.doMock`. In `shared`, module state, `localStorage` and globals survive into the next file, so set up what a test needs in `beforeEach` rather than relying on a clean worker.
   - Runs under `jsdom`, stubs `window.scrollTo`, cleans up RTL after each test.
