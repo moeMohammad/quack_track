@@ -590,7 +590,7 @@ describe('catalog routes', () => {
     await waitFor(() => {
       expect(writeText).toHaveBeenCalledWith('http://localhost:3000/movie/101-the-quiet-hour');
     });
-    expect(screen.getByRole('status')).toHaveTextContent('Link copied');
+    expect(await screen.findByRole('status')).toHaveTextContent('Link copied');
     expect(screen.queryByRole('dialog', { name: 'Share The Quiet Hour' })).not.toBeInTheDocument();
   });
 
