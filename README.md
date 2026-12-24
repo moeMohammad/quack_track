@@ -190,7 +190,7 @@ go test -race ./...
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o dist/quacktrack ./cmd/quacktrack
 ```
 
-GitHub Actions runs both suites on pull requests and pushes to `main` (see `.github/workflows/ci.yml`).
+GitHub Actions runs the suites whose files changed on pull requests and pushes to `main` (see `.github/workflows/ci.yml`).
 
 ## Production Deployment
 

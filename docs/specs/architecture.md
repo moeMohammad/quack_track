@@ -133,8 +133,8 @@ Google Cloud Run — Go 1.27 API (quacktrack-api, europe-west3, 512Mi / 1 CPU / 
 
 ## 4. CI/CD & Container Builds
 
-- **GitHub Actions (`.github/workflows/ci.yml`)**: Runs on PRs, pushes to `main`, and `workflow_dispatch` with `cancel-in-progress: true`:
-  - `changes` job: Pure-git path filter on PRs (`frontend/` or `.github/workflows/ci.yml` -> `frontend`; `backend/` or `.github/workflows/ci.yml` -> `backend`); always runs both stacks on pushes to `main` and `workflow_dispatch`.
+- **GitHub Actions (`.github/workflows/ci.yml`)**: Runs on PRs, pushes to `main`, and `workflow_dispatch`. New commits cancel older runs of the same PR; pushes to `main` never cancel each other, because each run only covers its own push:
+  - `changes` job: Pure-git path filter on PRs (diff against the base branch) and pushes to `main` (diff against the previous tip) (`frontend/` or `.github/workflows/ci.yml` -> `frontend`; `backend/` or `.github/workflows/ci.yml` -> `backend`). Runs both stacks on `workflow_dispatch` and when the previous tip is unknown (e.g. after a force push).
   - `frontend` job (Node 24): `npm ci --prefer-offline --no-audit --no-fund` -> `npm run lint` -> `npm test` -> `npm run build` -> uploads `frontend/dist/` (7-day retention on `workflow_dispatch` only).
   - `backend` job (Go version from `backend/go.mod`, i.e., 1.27): `go mod download` -> `go test -race ./...` -> `CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o dist/quacktrack ./cmd/quacktrack` -> uploads binary (7-day retention on `workflow_dispatch` only).
 - **Backend Docker (`backend/Dockerfile` & `backend/.dockerignore`)**: Multi-stage build from `golang:1.27-alpine` (`CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH}`) into `gcr.io/distroless/static-debian13:nonroot`, exposing port `8080`. `.dockerignore` excludes local `.env*`, `dist/`, tests, and IDE/OS junk from the build context.
