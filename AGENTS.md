@@ -66,6 +66,7 @@ quack_track/
 ├── supabase/
 │   ├── config.toml             # Local Supabase CLI config (PostgreSQL 17, port 54322)
 │   └── migrations/             # 42 sequential SQL migrations (source of truth for DB schema)
+├── ops/cloud-build/            # Path filter for the production Cloud Build trigger
 ├── ops/db-backup/              # Nightly Cloud Run Job `pg_dump` to GCS, atomic restore, alert script
 └── docs/
     ├── specs/                  # Authoritative current-state technical specifications
