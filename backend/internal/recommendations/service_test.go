@@ -3,6 +3,8 @@ package recommendations
 import (
 	"context"
 	"net/http"
+	"quacktrack/backend/internal/testutil"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -35,12 +37,11 @@ func TestFreshCacheIsReturnedAndRejectedItemsAreFiltered(t *testing.T) {
 		Reason:     "Still relevant",
 	})
 	store.SaveCachedItem("user-id", "followed_watched", RecommendationItem{
-		ID:          202,
-		MediaType:   "tv",
-		Title:       "Friend Mystery",
-		GenreNames:  []string{"Mystery"},
-		Reason:      "Watched by Goose Fan",
-		SourceCount: 1,
+		ID:         202,
+		MediaType:  "tv",
+		Title:      "Friend Mystery",
+		GenreNames: []string{"Mystery"},
+		Reason:     "Watched by Goose Fan",
 	})
 	store.SaveRecentEvent(RecommendationEventSignal{
 		EventType: "not_interested",
@@ -50,10 +51,7 @@ func TestFreshCacheIsReturnedAndRejectedItemsAreFiltered(t *testing.T) {
 	})
 	service := NewService(store)
 
-	response, err := service.Browse(context.Background(), "user-id")
-	if err != nil {
-		t.Fatalf("Browse returned error: %v", err)
-	}
+	response := browse(t, service, "user-id")
 
 	if response.GeneratedAt != "2026-05-02T11:00:00Z" {
 		t.Fatalf("generatedAt = %q, want cache timestamp", response.GeneratedAt)
@@ -82,10 +80,7 @@ func TestStaleCacheWithNoTasteAndNoCandidatesReturnsEmptySections(t *testing.T) 
 	})
 	service := NewService(store)
 
-	response, err := service.Browse(context.Background(), "user-id")
-	if err != nil {
-		t.Fatalf("Browse returned error: %v", err)
-	}
+	response := browse(t, service, "user-id")
 
 	if response.GeneratedAt != "2026-05-02T12:00:00Z" || len(response.RecommendedForYou) != 0 || len(response.PeopleYouFollowWatched) != 0 {
 		t.Fatalf("response = %#v, want empty generated fallback for stale cache", response)
@@ -105,10 +100,7 @@ func TestColdStartGeneratesPopularRecommendations(t *testing.T) {
 	store.SaveCatalogCandidate(CandidateItem{MediaType: "tv", TMDBID: 502, Title: "Big Show", GenreNames: []string{"Drama"}, Rating10: &rating, VoteCount: &votes})
 	service := NewService(store)
 
-	response, err := service.Browse(context.Background(), "user-id")
-	if err != nil {
-		t.Fatalf("Browse returned error: %v", err)
-	}
+	response := browse(t, service, "user-id")
 
 	if len(response.RecommendedForYou) != 2 {
 		t.Fatalf("personal = %#v, want popular fallback for cold-start user", response.RecommendedForYou)
@@ -137,20 +129,17 @@ func TestColdStartUsesProviderPopularDiscoveryWhenLocalPoolIsSmall(t *testing.T)
 	}
 	service := NewService(store, provider)
 
-	response, err := service.Browse(context.Background(), "user-id")
-	if err != nil {
-		t.Fatalf("Browse returned error: %v", err)
-	}
+	response := browse(t, service, "user-id")
 
 	titles := recommendationTitles(response.RecommendedForYou)
-	if !contains(titles, "Trending Movie") || !contains(titles, "Trending Show") {
+	if !slices.Contains(titles, "Trending Movie") || !slices.Contains(titles, "Trending Show") {
 		t.Fatalf("personal = %#v, want provider popular items", titles)
 	}
 	first := response.RecommendedForYou[0]
-	if first.Reason != "Popular right now" || first.ReasonCode == nil || *first.ReasonCode != "because_popular" || !contains(first.SourceTypes, "tmdb") {
+	if first.Reason != "Popular right now" || first.ReasonCode == nil || *first.ReasonCode != "because_popular" || !slices.Contains(store.writtenItems[0].Metadata["sourceTypes"].([]string), "tmdb") {
 		t.Fatalf("first = %#v, want tmdb popular metadata", first)
 	}
-	if !contains(provider.calls, "movie:popular") || !contains(provider.calls, "tv:popular") {
+	if !slices.Contains(provider.calls, "movie:popular") || !slices.Contains(provider.calls, "tv:popular") {
 		t.Fatalf("provider calls = %#v, want popular discovery for both media types", provider.calls)
 	}
 }
@@ -165,16 +154,13 @@ func TestColdStartStillGeneratesFollowedWatchedRecommendations(t *testing.T) {
 	lastInteracted := now.AddDate(0, 0, -3)
 	store.SaveSocialCandidate(SocialCandidate{
 		Item:             CandidateItem{MediaType: "tv", TMDBID: 202, Title: "Friend Mystery", GenreNames: []string{"Mystery"}, Rating10: &rating, VoteCount: &votes},
-		Sources:          []SocialSource{{UserID: "friend-id", Username: "Goose Fan"}},
+		Sources:          []SocialSource{{Username: "Goose Fan"}},
 		AverageScore:     &average,
 		LastInteractedAt: &lastInteracted,
 	})
 	service := NewService(store)
 
-	response, err := service.Browse(context.Background(), "user-id")
-	if err != nil {
-		t.Fatalf("Browse returned error: %v", err)
-	}
+	response := browse(t, service, "user-id")
 
 	if len(response.PeopleYouFollowWatched) != 1 || response.PeopleYouFollowWatched[0].Title != "Friend Mystery" || response.PeopleYouFollowWatched[0].Reason != "Watched by Goose Fan" {
 		t.Fatalf("social = %#v, want followed watched section despite empty library", response.PeopleYouFollowWatched)
@@ -201,10 +187,7 @@ func TestStaleCacheGeneratesPersonalRecommendationsFromTaste(t *testing.T) {
 	store.SaveCatalogCandidate(CandidateItem{MediaType: "movie", TMDBID: 102, Title: "New Drama", GenreNames: []string{"Drama"}, Rating10: &rating, VoteCount: &votes})
 	service := NewService(store)
 
-	response, err := service.Browse(context.Background(), "user-id")
-	if err != nil {
-		t.Fatalf("Browse returned error: %v", err)
-	}
+	response := browse(t, service, "user-id")
 
 	if len(response.RecommendedForYou) != 1 || response.RecommendedForYou[0].Title != "New Drama" || response.RecommendedForYou[0].Reason != "Because you like Drama" {
 		t.Fatalf("personal = %#v, want New Drama because Drama", response.RecommendedForYou)
@@ -226,19 +209,16 @@ func TestStaleCacheGeneratesFollowedWatchedRecommendations(t *testing.T) {
 	lastInteracted := now.AddDate(0, 0, -3)
 	store.SaveTasteItem(TasteItem{Genres: []string{"Mystery"}, Status: "completed", Score: &score})
 	store.SaveSocialCandidate(SocialCandidate{
-		Item:             CandidateItem{MediaType: "tv", TMDBID: 202, Title: "Friend Mystery", ReleaseYear: intPointer(2025), PosterPath: stringPointer("/m.jpg"), BackdropPath: stringPointer("/m-bg.jpg"), GenreNames: []string{"Mystery"}, Rating10: &rating, VoteCount: &votes},
-		Sources:          []SocialSource{{UserID: "friend-id", Username: "Goose Fan"}},
+		Item:             CandidateItem{MediaType: "tv", TMDBID: 202, Title: "Friend Mystery", ReleaseYear: new(2025), PosterPath: new("/m.jpg"), BackdropPath: new("/m-bg.jpg"), GenreNames: []string{"Mystery"}, Rating10: &rating, VoteCount: &votes},
+		Sources:          []SocialSource{{Username: "Goose Fan"}},
 		AverageScore:     &average,
 		LastInteractedAt: &lastInteracted,
 	})
 	service := NewService(store)
 
-	response, err := service.Browse(context.Background(), "user-id")
-	if err != nil {
-		t.Fatalf("Browse returned error: %v", err)
-	}
+	response := browse(t, service, "user-id")
 
-	if len(response.PeopleYouFollowWatched) != 1 || response.PeopleYouFollowWatched[0].Title != "Friend Mystery" || response.PeopleYouFollowWatched[0].Reason != "Watched by Goose Fan" || response.PeopleYouFollowWatched[0].SourceCount != 1 {
+	if len(response.PeopleYouFollowWatched) != 1 || response.PeopleYouFollowWatched[0].Title != "Friend Mystery" || response.PeopleYouFollowWatched[0].Reason != "Watched by Goose Fan" || store.writtenItems[0].SourceCount != 1 {
 		t.Fatalf("social = %#v, want followed watched recommendation", response.PeopleYouFollowWatched)
 	}
 }
@@ -260,16 +240,13 @@ func TestHybridGenerationUsesCollaborativeCandidatesAndMetadata(t *testing.T) {
 	})
 	service := NewService(store)
 
-	response, err := service.Browse(context.Background(), "user-id")
-	if err != nil {
-		t.Fatalf("Browse returned error: %v", err)
-	}
+	response := browse(t, service, "user-id")
 
 	if len(response.RecommendedForYou) == 0 || response.RecommendedForYou[0].Title != "Similar Drama" {
 		t.Fatalf("personal = %#v, want collaborative candidate included", response.RecommendedForYou)
 	}
 	first := response.RecommendedForYou[0]
-	if first.ReasonCode == nil || *first.ReasonCode != "because_similar_users" || !contains(first.SourceTypes, "collaborative") {
+	if first.ReasonCode == nil || *first.ReasonCode != "because_similar_users" || !slices.Contains(store.writtenItems[0].Metadata["sourceTypes"].([]string), "collaborative") {
 		t.Fatalf("first = %#v, want collaborative reason metadata", first)
 	}
 	if len(store.writtenItems) == 0 || store.writtenItems[0].Metadata["reasonCode"] != "because_similar_users" {
@@ -294,13 +271,10 @@ func TestHybridGenerationSuppressesNegativeGenresAndRecentRejectedItems(t *testi
 	store.SaveRecentEvent(RecommendationEventSignal{EventType: "not_interested", MediaType: "movie", TMDBID: 301, CreatedAt: now.Add(-time.Hour)})
 	service := NewService(store)
 
-	response, err := service.Browse(context.Background(), "user-id")
-	if err != nil {
-		t.Fatalf("Browse returned error: %v", err)
-	}
+	response := browse(t, service, "user-id")
 
 	titles := recommendationTitles(response.RecommendedForYou)
-	if contains(titles, "Rejected Drama") || contains(titles, "Suppressed Horror") || !contains(titles, "Visible Drama") {
+	if slices.Contains(titles, "Rejected Drama") || slices.Contains(titles, "Suppressed Horror") || !slices.Contains(titles, "Visible Drama") {
 		t.Fatalf("titles = %#v, want rejected and suppressed titles removed", titles)
 	}
 }
@@ -324,10 +298,7 @@ func TestHybridDiversityKeepsTopTenFromSingleGenreDominating(t *testing.T) {
 	}
 	service := NewService(store)
 
-	response, err := service.Browse(context.Background(), "user-id")
-	if err != nil {
-		t.Fatalf("Browse returned error: %v", err)
-	}
+	response := browse(t, service, "user-id")
 
 	dramaCount := 0
 	for _, item := range response.RecommendedForYou {
@@ -338,7 +309,7 @@ func TestHybridDiversityKeepsTopTenFromSingleGenreDominating(t *testing.T) {
 	if dramaCount > 3 {
 		t.Fatalf("personal = %#v, want top-ten primary genre cap", response.RecommendedForYou)
 	}
-	if !contains(recommendationTitles(response.RecommendedForYou), "Mystery 1") {
+	if !slices.Contains(recommendationTitles(response.RecommendedForYou), "Mystery 1") {
 		t.Fatalf("personal = %#v, want other genres admitted by diversity reranker", response.RecommendedForYou)
 	}
 }
@@ -356,13 +327,10 @@ func TestContentRetrievalOnlyConsidersTopGenreCandidates(t *testing.T) {
 	store.SaveCatalogCandidate(CandidateItem{MediaType: "movie", TMDBID: 902, Title: "Niche Drama", GenreNames: []string{"Drama"}, Rating10: &rating, VoteCount: &votes})
 	service := NewService(store)
 
-	response, err := service.Browse(context.Background(), "user-id")
-	if err != nil {
-		t.Fatalf("Browse returned error: %v", err)
-	}
+	response := browse(t, service, "user-id")
 
 	titles := recommendationTitles(response.RecommendedForYou)
-	if contains(titles, "Blockbuster Action") || !contains(titles, "Niche Drama") {
+	if slices.Contains(titles, "Blockbuster Action") || !slices.Contains(titles, "Niche Drama") {
 		t.Fatalf("personal = %#v, want only candidates matching the user's top genres", titles)
 	}
 }
@@ -384,19 +352,16 @@ func TestHybridGenerationUsesProviderFallbackWhenLocalPoolIsSmall(t *testing.T) 
 	store.SaveTasteItem(TasteItem{Genres: []string{"Drama"}, Status: "completed", Score: &score, Favorite: true})
 	service := NewService(store, provider)
 
-	response, err := service.Browse(context.Background(), "user-id")
-	if err != nil {
-		t.Fatalf("Browse returned error: %v", err)
-	}
+	response := browse(t, service, "user-id")
 
 	if len(response.RecommendedForYou) != 1 || response.RecommendedForYou[0].Title != "External Drama" {
 		t.Fatalf("personal = %#v, want provider fallback item", response.RecommendedForYou)
 	}
 	first := response.RecommendedForYou[0]
-	if !contains(first.SourceTypes, "tmdb") || first.ReasonCode == nil || *first.ReasonCode != "because_explore" || !first.Exploration {
+	if !slices.Contains(store.writtenItems[0].Metadata["sourceTypes"].([]string), "tmdb") || first.ReasonCode == nil || *first.ReasonCode != "because_explore" || store.writtenItems[0].Metadata["exploration"] != true {
 		t.Fatalf("first = %#v, want tmdb exploration fallback metadata", first)
 	}
-	if !contains(provider.calls, "movie:Drama") {
+	if !slices.Contains(provider.calls, "movie:Drama") {
 		t.Fatalf("provider calls = %#v, want movie:Drama called", provider.calls)
 	}
 }
@@ -428,10 +393,7 @@ func TestRepeatedUnengagedImpressionsDemoteAnItem(t *testing.T) {
 	store := setupImpressionFatigueStore(t, 24*time.Hour)
 	service := NewService(store)
 
-	response, err := service.Browse(context.Background(), "user-id")
-	if err != nil {
-		t.Fatalf("Browse returned error: %v", err)
-	}
+	response := browse(t, service, "user-id")
 
 	titles := recommendationTitles(response.RecommendedForYou)
 	if len(titles) != 2 || titles[0] != "Fresh Drama" || titles[1] != "Fatigued Drama" {
@@ -449,10 +411,7 @@ func TestEngagedItemIsNotPenalizedForImpressions(t *testing.T) {
 	})
 	service := NewService(store)
 
-	response, err := service.Browse(context.Background(), "user-id")
-	if err != nil {
-		t.Fatalf("Browse returned error: %v", err)
-	}
+	response := browse(t, service, "user-id")
 
 	titles := recommendationTitles(response.RecommendedForYou)
 	if len(titles) == 0 || titles[0] != "Fatigued Drama" {
@@ -464,10 +423,7 @@ func TestOldImpressionsDoNotCauseFatiguePenalty(t *testing.T) {
 	store := setupImpressionFatigueStore(t, 40*24*time.Hour)
 	service := NewService(store)
 
-	response, err := service.Browse(context.Background(), "user-id")
-	if err != nil {
-		t.Fatalf("Browse returned error: %v", err)
-	}
+	response := browse(t, service, "user-id")
 
 	titles := recommendationTitles(response.RecommendedForYou)
 	if len(titles) != 2 || titles[0] != "Fatigued Drama" {
@@ -479,13 +435,13 @@ func TestRecordEventValidatesNormalizesAndIgnoresDuplicateImpressions(t *testing
 	store := NewMemoryStore()
 	service := NewService(store)
 	requestID := "11111111-1111-1111-1111-111111111111"
-	store.duplicateImpressions[duplicateKey("user-id", "movie", "main", 101, 1, &requestID)] = true
+	store.duplicateImpressions[duplicateKey("user-id", "movie", "main", 101, 1, requestID)] = true
 
 	err := service.RecordEvent(context.Background(), "user-id", RecommendationEventRequest{
 		EventType: "impression",
 		MediaType: "movie",
-		TMDBID:    int64Pointer(101),
-		Rank:      intPointer(1),
+		TMDBID:    new(int64(101)),
+		Rank:      new(1),
 		RequestID: &requestID,
 	})
 	if err != nil {
@@ -498,9 +454,9 @@ func TestRecordEventValidatesNormalizesAndIgnoresDuplicateImpressions(t *testing
 	err = service.RecordEvent(context.Background(), "user-id", RecommendationEventRequest{
 		EventType: "open",
 		MediaType: "tv",
-		TMDBID:    int64Pointer(202),
-		Section:   stringPointer("personal"),
-		Rank:      intPointer(2),
+		TMDBID:    new(int64(202)),
+		Section:   new("personal"),
+		Rank:      new(2),
 	})
 	if err != nil {
 		t.Fatalf("RecordEvent returned error: %v", err)
@@ -513,43 +469,23 @@ func TestRecordEventValidatesNormalizesAndIgnoresDuplicateImpressions(t *testing
 func TestRecordEventRejectsInvalidInput(t *testing.T) {
 	service := NewService(NewMemoryStore())
 
-	err := service.RecordEvent(context.Background(), "user-id", RecommendationEventRequest{EventType: "watched", MediaType: "movie", TMDBID: int64Pointer(101)})
-	assertHTTPError(t, err, http.StatusBadRequest, "Unsupported recommendation event type")
+	err := service.RecordEvent(context.Background(), "user-id", RecommendationEventRequest{EventType: "watched", MediaType: "movie", TMDBID: new(int64(101))})
+	testutil.AssertHTTPError(t, err, http.StatusBadRequest, "Unsupported recommendation event type")
 
-	err = service.RecordEvent(context.Background(), "user-id", RecommendationEventRequest{EventType: "open", MediaType: "person", TMDBID: int64Pointer(101)})
-	assertHTTPError(t, err, http.StatusBadRequest, "Unsupported media type")
+	err = service.RecordEvent(context.Background(), "user-id", RecommendationEventRequest{EventType: "open", MediaType: "person", TMDBID: new(int64(101))})
+	testutil.AssertHTTPError(t, err, http.StatusBadRequest, "Unsupported media type")
 
-	err = service.RecordEvent(context.Background(), "user-id", RecommendationEventRequest{EventType: "open", MediaType: "movie", TMDBID: int64Pointer(0)})
-	assertHTTPError(t, err, http.StatusBadRequest, "tmdbId must be positive")
+	err = service.RecordEvent(context.Background(), "user-id", RecommendationEventRequest{EventType: "open", MediaType: "movie", TMDBID: new(int64(0))})
+	testutil.AssertHTTPError(t, err, http.StatusBadRequest, "tmdbId must be positive")
 }
 
-func assertHTTPError(t *testing.T, err error, status int, message string) {
+func browse(t *testing.T, service *Service, userID string) BrowseResponse {
 	t.Helper()
-	if err == nil {
-		t.Fatalf("expected error")
+	response, err := service.Browse(context.Background(), userID)
+	if err != nil {
+		t.Fatalf("Browse returned error: %v", err)
 	}
-	httpErr, ok := err.(interface {
-		HTTPStatus() int
-		HTTPMessage() string
-	})
-	if !ok {
-		t.Fatalf("error %T does not expose HTTP status", err)
-	}
-	if httpErr.HTTPStatus() != status || httpErr.HTTPMessage() != message {
-		t.Fatalf("error = (%d, %q), want (%d, %q)", httpErr.HTTPStatus(), httpErr.HTTPMessage(), status, message)
-	}
-}
-
-func int64Pointer(value int64) *int64 {
-	return &value
-}
-
-func intPointer(value int) *int {
-	return &value
-}
-
-func stringPointer(value string) *string {
-	return &value
+	return response
 }
 
 func recommendationTitles(items []RecommendationItem) []string {
@@ -558,15 +494,6 @@ func recommendationTitles(items []RecommendationItem) []string {
 		titles = append(titles, item.Title)
 	}
 	return titles
-}
-
-func contains[T comparable](items []T, target T) bool {
-	for _, item := range items {
-		if item == target {
-			return true
-		}
-	}
-	return false
 }
 
 type fakeCandidateProvider struct {

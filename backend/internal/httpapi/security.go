@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -29,7 +30,9 @@ func (s *Server) applyCacheHeaders(w http.ResponseWriter, r *http.Request) {
 	if !strings.HasPrefix(r.URL.Path, "/api/") {
 		return
 	}
-	if isWatchProvidersRequest(r) {
+	path := r.URL.Path
+	readOnly := r.Method == http.MethodGet || r.Method == http.MethodHead
+	if readOnly && strings.HasPrefix(path, "/api/media/") && strings.HasSuffix(path, "/watch-providers") {
 		if strings.TrimSpace(r.URL.Query().Get("region")) != "" {
 			w.Header().Set("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600")
 			w.Header().Set("Vary", "Accept-Encoding")
@@ -42,12 +45,12 @@ func (s *Server) applyCacheHeaders(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Vary", "Accept-Encoding")
 		return
 	}
-	if isPublicAnnouncementsRequest(r) {
+	if readOnly && path == "/api/announcements/active" {
 		w.Header().Set("Cache-Control", "public, max-age=60, s-maxage=120, stale-while-revalidate=300")
 		w.Header().Set("Vary", "Accept-Encoding")
 		return
 	}
-	if isPublicCatalogRequest(r) {
+	if readOnly && isPublicCatalogPath(path) {
 		w.Header().Set("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600")
 		w.Header().Set("Vary", "Accept-Encoding")
 		w.Header().Set("Expires", time.Now().Add(time.Minute).UTC().Format(http.TimeFormat))
@@ -58,25 +61,7 @@ func (s *Server) applyCacheHeaders(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Expires", "0")
 }
 
-func isWatchProvidersRequest(r *http.Request) bool {
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		return false
-	}
-	return strings.HasPrefix(r.URL.Path, "/api/media/") && strings.HasSuffix(r.URL.Path, "/watch-providers")
-}
-
-func isPublicAnnouncementsRequest(r *http.Request) bool {
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		return false
-	}
-	return r.URL.Path == "/api/announcements/active"
-}
-
-func isPublicCatalogRequest(r *http.Request) bool {
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		return false
-	}
-	path := r.URL.Path
+func isPublicCatalogPath(path string) bool {
 	if strings.HasPrefix(path, "/api/search/") || strings.HasPrefix(path, "/api/people/") || path == "/api/seo/render" {
 		return true
 	}
@@ -88,7 +73,7 @@ func (s *Server) handleCORS(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	origin := r.Header.Get("Origin")
-	if origin == "" || !s.isAllowedCORSOrigin(origin) {
+	if origin == "" || !slices.Contains(s.config.CORSAllowedOrigins, origin) {
 		return false
 	}
 
@@ -104,15 +89,6 @@ func (s *Server) handleCORS(w http.ResponseWriter, r *http.Request) bool {
 		return true
 	}
 
-	return false
-}
-
-func (s *Server) isAllowedCORSOrigin(origin string) bool {
-	for _, allowedOrigin := range s.config.CORSAllowedOrigins {
-		if origin == allowedOrigin {
-			return true
-		}
-	}
 	return false
 }
 

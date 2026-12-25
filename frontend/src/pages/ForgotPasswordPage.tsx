@@ -1,5 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
+import { Field } from '../auth/Field';
+import { errorStyle, inputStyle, successStyle } from '../auth/formStyles';
 import { useRequestPasswordReset } from '../auth/queryHooks';
 import { Seo } from '../seo/Seo';
 import { NOINDEX_NOFOLLOW_ROBOTS } from '../seo/robots';
@@ -13,7 +15,6 @@ export function ForgotPasswordPage() {
   const requestReset = useRequestPasswordReset();
   const [email, setEmail] = useState('');
   const [clientError, setClientError] = useState<string | null>(null);
-  const [sent, setSent] = useState(false);
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -25,14 +26,7 @@ export function ForgotPasswordPage() {
     }
 
     setClientError(null);
-    setSent(false);
-    requestReset.mutate(
-      { email: trimmedEmail },
-      {
-        onSuccess: () => setSent(true),
-        onError: () => setSent(false),
-      },
-    );
+    requestReset.mutate({ email: trimmedEmail });
   };
 
   const errorMessage = clientError ?? (requestReset.isError ? requestReset.error.message : null);
@@ -64,7 +58,7 @@ export function ForgotPasswordPage() {
           />
         </Field>
 
-        {sent && <div style={successStyle}>Check your email for a password reset link.</div>}
+        {requestReset.isSuccess && <div style={successStyle}>Check your email for a password reset link.</div>}
 
         {errorMessage && <div style={errorStyle}>{errorMessage}</div>}
 
@@ -86,41 +80,3 @@ export function ForgotPasswordPage() {
     </div>
   );
 }
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <label style={{ display: 'grid', gap: 6 }}>
-      <span style={{ fontSize: 12, fontWeight: 500, color: 'var(--text-dim)' }}>{label}</span>
-      {children}
-    </label>
-  );
-}
-
-const inputStyle: React.CSSProperties = {
-  padding: '10px 12px',
-  background: 'var(--bg-card)',
-  border: '1px solid var(--border)',
-  borderRadius: 8,
-  color: 'var(--text)',
-  fontSize: 14,
-  fontFamily: 'inherit',
-  outline: 'none',
-};
-
-const errorStyle: React.CSSProperties = {
-  padding: '10px 12px',
-  background: 'color-mix(in oklab, var(--accent) 12%, transparent)',
-  border: '1px solid color-mix(in oklab, var(--accent) 40%, transparent)',
-  borderRadius: 8,
-  fontSize: 12,
-  color: 'var(--text)',
-};
-
-const successStyle: React.CSSProperties = {
-  padding: '10px 12px',
-  background: 'color-mix(in oklab, var(--accent) 10%, transparent)',
-  border: '1px solid color-mix(in oklab, var(--accent) 35%, transparent)',
-  borderRadius: 8,
-  fontSize: 12,
-  color: 'var(--text)',
-};

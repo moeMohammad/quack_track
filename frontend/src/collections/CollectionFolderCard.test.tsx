@@ -5,7 +5,7 @@ import { CollectionFolderCard } from './CollectionFolderCard';
 import type { CollectionSummary } from './api';
 
 describe('CollectionFolderCard', () => {
-  test('shows three front-facing preview thumbnails without a folder shell', () => {
+  test('shows three front-facing preview thumbnails', () => {
     render(
       <MemoryRouter>
         <CollectionFolderCard collection={collection()} username="duckfan" />
@@ -19,7 +19,6 @@ describe('CollectionFolderCard', () => {
     expect(posters[0]).toHaveAccessibleName('The Quiet Hour Movie Poster');
     expect(posters[1]).toHaveAccessibleName('Northwind TV Poster');
     expect(posters[2]).toHaveAccessibleName('Lantern Road Movie Poster');
-    expect(within(preview).queryByTestId('folder-shell')).not.toBeInTheDocument();
   });
 });
 

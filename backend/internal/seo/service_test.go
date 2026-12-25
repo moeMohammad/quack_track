@@ -12,6 +12,7 @@ import (
 	"quacktrack/backend/internal/catalog"
 	"quacktrack/backend/internal/collections"
 	"quacktrack/backend/internal/reviews"
+	"quacktrack/backend/internal/testutil"
 )
 
 func TestRobotsAndSitemapIndex(t *testing.T) {
@@ -76,16 +77,22 @@ func TestMediaAndUserSitemaps(t *testing.T) {
 	}
 
 	_, err = service.MediaSitemap(context.Background(), "movie", 0)
-	assertHTTPError(t, err, http.StatusNotFound, "Sitemap pages are one-based")
+	testutil.AssertHTTPError(t, err, http.StatusNotFound, "Sitemap pages are one-based")
+}
+
+func render(t *testing.T, service *Service, path string) RenderResponse {
+	t.Helper()
+	response, err := service.RenderForPath(context.Background(), path)
+	if err != nil {
+		t.Fatalf("RenderForPath(%s) returned error: %v", path, err)
+	}
+	return response
 }
 
 func TestBrowseRender(t *testing.T) {
 	service := NewService(Config{}, &fakeStore{})
 
-	response, err := service.RenderForPath(context.Background(), "/")
-	if err != nil {
-		t.Fatalf("RenderForPath returned error: %v", err)
-	}
+	response := render(t, service, "/")
 	if response.CanonicalPath != "/" || response.Robots != "index,follow" || response.Snapshot.Type != "website" {
 		t.Fatalf("response = %#v, want home SEO payload with canonical /", response)
 	}
@@ -93,16 +100,13 @@ func TestBrowseRender(t *testing.T) {
 		t.Fatalf("RedirectPath = %q, want nil: the homepage must serve a 200 with a canonical link, not a 301", *response.RedirectPath)
 	}
 
-	browseResp, err := service.RenderForPath(context.Background(), "/browse")
-	if err != nil {
-		t.Fatalf("RenderForPath(/browse) returned error: %v", err)
-	}
+	browseResp := render(t, service, "/browse")
 	if browseResp.CanonicalPath != "/browse" || browseResp.Robots != "index,follow" {
 		t.Fatalf("browseResp = %#v, want browse SEO payload with canonical /browse", browseResp)
 	}
 
-	_, err = service.RenderForPath(context.Background(), "/unknown")
-	assertHTTPError(t, err, http.StatusNotFound, "SEO payload not available for this route")
+	_, err := service.RenderForPath(context.Background(), "/unknown")
+	testutil.AssertHTTPError(t, err, http.StatusNotFound, "SEO payload not available for this route")
 }
 
 func TestMediaRenderUsesCatalogAndCanonicalSlug(t *testing.T) {
@@ -122,10 +126,7 @@ func TestMediaRenderUsesCatalogAndCanonicalSlug(t *testing.T) {
 		Genres:               []string{"Drama"},
 	}}})
 
-	response, err := service.RenderForPath(context.Background(), "/movie/101-old-title")
-	if err != nil {
-		t.Fatalf("RenderForPath returned error: %v", err)
-	}
+	response := render(t, service, "/movie/101-old-title")
 	if response.CanonicalPath != "/movie/101-duck-and-cover" || response.RedirectPath == nil || *response.RedirectPath != response.CanonicalPath {
 		t.Fatalf("response = %#v, want canonical movie redirect", response)
 	}
@@ -134,34 +135,6 @@ func TestMediaRenderUsesCatalogAndCanonicalSlug(t *testing.T) {
 	}
 	if response.StructuredData[0]["@type"] != "Movie" || response.Snapshot.Type != "media" {
 		t.Fatalf("response = %#v, want movie schema and media snapshot", response)
-	}
-}
-
-func TestMediaRenderSyncsLocalMediaRow(t *testing.T) {
-	year := 2026
-	poster := "/poster.png"
-	overview := "A precise overview."
-	store := &fakeStore{}
-	service := NewService(Config{}, store, Dependencies{Catalog: &fakeCatalog{media: catalog.MediaDetail{
-		ID:          101,
-		MediaType:   "movie",
-		Title:       "Duck & Cover",
-		Overview:    &overview,
-		ReleaseYear: &year,
-		PosterPath:  &poster,
-		Genres:      []string{"Drama"},
-	}}})
-
-	if _, err := service.RenderForPath(context.Background(), "/movie/101-duck-and-cover"); err != nil {
-		t.Fatalf("RenderForPath returned error: %v", err)
-	}
-
-	if len(store.syncedMedia) != 1 {
-		t.Fatalf("syncedMedia = %#v, want one synced media row", store.syncedMedia)
-	}
-	synced := store.syncedMedia[0]
-	if synced.mediaType != "movie" || synced.tmdbID != 101 || synced.variant != "main" || synced.title != "Duck & Cover" {
-		t.Fatalf("synced = %#v, want main movie media", synced)
 	}
 }
 
@@ -178,12 +151,12 @@ func TestPersonRender(t *testing.T) {
 		},
 	}}})
 
-	response, err := service.RenderForPath(context.Background(), "/people/19292-donald-duck")
-	if err != nil {
-		t.Fatalf("RenderForPath returned error: %v", err)
-	}
+	response := render(t, service, "/people/19292-donald-duck")
 	if response.CanonicalPath != "/people/19292-donald-duck" || response.Title != "Donald Duck - Credits & Biography | QuackTrack" {
 		t.Fatalf("response = %#v, want person SEO payload", response)
+	}
+	if response.Robots != "noindex,follow" {
+		t.Fatalf("person robots = %q, want noindex,follow", response.Robots)
 	}
 	if response.Snapshot.Type != "person" || len(response.Snapshot.Links) != 0 {
 		t.Fatalf("response.Snapshot = %#v, want person snapshot without credit links", response.Snapshot)
@@ -205,10 +178,7 @@ func TestStaticRenders(t *testing.T) {
 		{"/privacy", "Privacy Policy | QuackTrack"},
 		{"/terms", "Terms of Service | QuackTrack"},
 	} {
-		response, err := service.RenderForPath(context.Background(), tc.path)
-		if err != nil {
-			t.Fatalf("RenderForPath(%s) returned error: %v", tc.path, err)
-		}
+		response := render(t, service, tc.path)
 		if response.CanonicalPath != tc.path || response.Title != tc.title {
 			t.Fatalf("response for %s = %#v, want title %q", tc.path, response, tc.title)
 		}
@@ -225,10 +195,7 @@ func TestProfileRenderNoindexesThinProfiles(t *testing.T) {
 		Stats:          ProfileStats{TotalMovies: 2, TotalShows: 1, ReviewsWritten: 0},
 	}}})
 
-	response, err := service.RenderForPath(context.Background(), "/u/Duck%20Fan/reviews?page=6")
-	if err != nil {
-		t.Fatalf("RenderForPath returned error: %v", err)
-	}
+	response := render(t, service, "/u/Duck%20Fan/reviews?page=6")
 	if response.CanonicalPath != "/user/Duck%20Fan/reviews" || response.Robots != "noindex,follow" {
 		t.Fatalf("response = %#v, want canonical noindex profile reviews", response)
 	}
@@ -241,16 +208,13 @@ func TestProfileTabRenderCanonicalizesToProfile(t *testing.T) {
 		Stats:      ProfileStats{TotalMovies: 5, TotalShows: 2, ReviewsWritten: 3},
 	}}})
 
-	response, err := service.RenderForPath(context.Background(), "/user/duckfan/followers")
-	if err != nil {
-		t.Fatalf("RenderForPath returned error: %v", err)
-	}
+	response := render(t, service, "/user/duckfan/followers")
 	if response.CanonicalPath != "/user/duckfan" || response.RedirectPath != nil {
 		t.Fatalf("response = %#v, want tab canonicalized to profile without redirect", response)
 	}
 
-	_, err = service.RenderForPath(context.Background(), "/user/duckfan/not-a-tab")
-	assertHTTPError(t, err, http.StatusNotFound, "SEO payload not available for this route")
+	_, err := service.RenderForPath(context.Background(), "/user/duckfan/not-a-tab")
+	testutil.AssertHTTPError(t, err, http.StatusNotFound, "SEO payload not available for this route")
 }
 
 func TestCollectionAndReviewRenderVisibilityRobots(t *testing.T) {
@@ -262,7 +226,7 @@ func TestCollectionAndReviewRenderVisibilityRobots(t *testing.T) {
 			Name:        "Best Episodes",
 			Slug:        "best-episodes",
 			Description: &description,
-			ItemCount:   1,
+			ItemCount:   MinIndexableCollectionItems,
 			Visibility:  "private",
 			Items: []collections.CollectionItemResponse{{
 				MediaType: "tv", TMDBID: 22, Title: "Pond Show", PosterPath: &poster, MediaVariant: "main",
@@ -270,7 +234,7 @@ func TestCollectionAndReviewRenderVisibilityRobots(t *testing.T) {
 		}},
 		Reviews: &fakeReviews{review: reviews.ReviewResponse{
 			ID:   "123e4567-e89b-12d3-a456-426614174000",
-			Body: "A thoughtful review.",
+			Body: strings.Repeat("A thoughtful review. ", 10),
 			Author: reviews.ActorSummary{
 				Username: "Duck Fan",
 			},
@@ -279,18 +243,12 @@ func TestCollectionAndReviewRenderVisibilityRobots(t *testing.T) {
 		}},
 	})
 
-	collection, err := service.RenderForPath(context.Background(), "/user/Duck%20Fan/collection/best-episodes")
-	if err != nil {
-		t.Fatalf("collection RenderForPath returned error: %v", err)
-	}
+	collection := render(t, service, "/user/Duck%20Fan/collection/best-episodes")
 	if collection.Robots != "noindex,follow" || collection.Snapshot.Type != "collection" {
 		t.Fatalf("collection = %#v, want private collection snapshot", collection)
 	}
 
-	review, err := service.RenderForPath(context.Background(), "/reviews/123e4567-e89b-12d3-a456-426614174000")
-	if err != nil {
-		t.Fatalf("review RenderForPath returned error: %v", err)
-	}
+	review := render(t, service, "/reviews/123e4567-e89b-12d3-a456-426614174000")
 	if review.Robots != "noindex,follow" || review.Snapshot.Type != "review" {
 		t.Fatalf("review = %#v, want private review snapshot", review)
 	}
@@ -339,24 +297,6 @@ func TestMediaRenderIndexedOnlyWithPublicReviews(t *testing.T) {
 	}
 }
 
-func TestPersonRenderRobotsNoindex(t *testing.T) {
-	bio := "An actor bio."
-	service := NewService(Config{}, &fakeStore{}, Dependencies{Catalog: &fakeCatalog{
-		person: catalog.PersonDetail{
-			ID:        501,
-			Name:      "Donald Duck",
-			Biography: &bio,
-		},
-	}})
-	resp, err := service.RenderForPath(context.Background(), "/people/501-donald-duck")
-	if err != nil {
-		t.Fatalf("RenderForPath returned error: %v", err)
-	}
-	if resp.Robots != "noindex,follow" {
-		t.Fatalf("person robots = %q, want noindex,follow", resp.Robots)
-	}
-}
-
 type fakeStore struct {
 	mu              sync.Mutex
 	movieCount      int64
@@ -369,31 +309,22 @@ type fakeStore struct {
 	users           []SitemapUser
 	reviews         []SitemapReview
 	collections     []SitemapCollection
-	syncedMedia     []syncedMedia
 	// popularLimits records the limit of each ListPopularMedia call.
 	popularLimits []int
 }
 
-type syncedMedia struct {
-	mediaType string
-	tmdbID    int64
-	variant   string
-	title     string
-}
-
 type fakeCatalog struct {
-	media    catalog.MediaDetail
-	specials catalog.MediaDetail
-	episode  catalog.EpisodeDetail
-	person   catalog.PersonDetail
+	media   catalog.MediaDetail
+	episode catalog.EpisodeDetail
+	person  catalog.PersonDetail
 }
 
-func (f *fakeCatalog) MediaDetail(context.Context, string, int) (catalog.MediaDetail, error) {
+func (f *fakeCatalog) MediaDetailWithoutCollection(context.Context, string, int) (catalog.MediaDetail, error) {
 	return f.media, nil
 }
 
 func (f *fakeCatalog) SpecialsDetail(context.Context, int) (catalog.MediaDetail, error) {
-	return f.specials, nil
+	return catalog.MediaDetail{}, nil
 }
 
 func (f *fakeCatalog) SeasonEpisode(context.Context, string, int, int, int) (catalog.EpisodeDetail, error) {
@@ -459,33 +390,16 @@ func (f *fakeReviews) ListUserReviews(context.Context, *string, string, int, int
 	return reviews.PagedResponse[reviews.ReviewResponse]{Content: f.userReviews}, nil
 }
 
-func (f *fakeStore) CountSitemapMedia(mediaType string) (int64, error) {
-	if mediaType == "movie" {
-		return f.movieCount, nil
-	}
-	return f.tvCount, nil
+func (f *fakeStore) CountSitemapIndexCtx(context.Context) (int64, int64, int64, int64, int64, error) {
+	return f.movieCount, f.tvCount, f.userCount, f.reviewCount, f.collectionCount, nil
 }
 
-func (f *fakeStore) ListSitemapMedia(string, int, int) ([]SitemapMedia, error) {
+func (f *fakeStore) ListSitemapMediaCtx(context.Context, string, int, int) ([]SitemapMedia, error) {
 	return f.media, nil
 }
 
-func (f *fakeStore) CountSitemapUsers() (int64, error) {
-	return f.userCount, nil
-}
-
-func (f *fakeStore) ListSitemapUsers(int, int) ([]SitemapUser, error) {
+func (f *fakeStore) ListSitemapUsersCtx(context.Context, int, int) ([]SitemapUser, error) {
 	return f.users, nil
-}
-
-func (f *fakeStore) SyncMedia(_ context.Context, mediaType string, tmdbID int64, variant string, detail catalog.MediaDetail) error {
-	f.syncedMedia = append(f.syncedMedia, syncedMedia{
-		mediaType: mediaType,
-		tmdbID:    tmdbID,
-		variant:   variant,
-		title:     detail.Title,
-	})
-	return nil
 }
 
 func (f *fakeStore) ListPopularMedia(_ context.Context, mediaType string, limit int) ([]SitemapMedia, error) {
@@ -501,11 +415,7 @@ func (f *fakeStore) ListPopularMedia(_ context.Context, mediaType string, limit 
 	return items, nil
 }
 
-func (f *fakeStore) CountSitemapReviews() (int64, error) {
-	return f.reviewCount, nil
-}
-
-func (f *fakeStore) ListSitemapReviews(int, int) ([]SitemapReview, error) {
+func (f *fakeStore) ListSitemapReviewsCtx(context.Context, int, int) ([]SitemapReview, error) {
 	return f.reviews, nil
 }
 
@@ -513,30 +423,12 @@ func (f *fakeStore) ListRecentSitemapReviews(context.Context, int) ([]SitemapRev
 	return f.reviews, nil
 }
 
-func (f *fakeStore) CountSitemapCollections() (int64, error) {
-	return f.collectionCount, nil
-}
-
-func (f *fakeStore) ListSitemapCollections(limit int, offset int) ([]SitemapCollection, error) {
+func (f *fakeStore) ListSitemapCollectionsCtx(_ context.Context, limit int, offset int) ([]SitemapCollection, error) {
 	if offset >= len(f.collections) {
 		return []SitemapCollection{}, nil
 	}
 	end := min(offset+limit, len(f.collections))
 	return f.collections[offset:end], nil
-}
-
-func assertHTTPError(t *testing.T, err error, status int, message string) {
-	t.Helper()
-	httpErr, ok := err.(interface {
-		HTTPStatus() int
-		HTTPMessage() string
-	})
-	if !ok {
-		t.Fatalf("error %T does not expose HTTP status", err)
-	}
-	if httpErr.HTTPStatus() != status || httpErr.HTTPMessage() != message {
-		t.Fatalf("error = (%d, %q), want (%d, %q)", httpErr.HTTPStatus(), httpErr.HTTPMessage(), status, message)
-	}
 }
 
 func TestSlugify(t *testing.T) {
@@ -592,10 +484,7 @@ func TestMediaRenderShowsCommunityContentWithoutPersonLinks(t *testing.T) {
 		Reviews: reviewDeps,
 	})
 
-	response, err := service.RenderForPath(context.Background(), "/tv/101-pond-life")
-	if err != nil {
-		t.Fatalf("RenderForPath returned error: %v", err)
-	}
+	response := render(t, service, "/tv/101-pond-life")
 	if response.Robots != "index,follow" {
 		t.Fatalf("Robots = %q, want reviewed title indexed", response.Robots)
 	}
@@ -645,10 +534,7 @@ func TestMediaSchemaOmitsThirdPartyRatings(t *testing.T) {
 		VoteCount: &tmdbVotes,
 	}}})
 
-	response, err := service.RenderForPath(context.Background(), "/movie/101-duck-and-cover")
-	if err != nil {
-		t.Fatalf("RenderForPath returned error: %v", err)
-	}
+	response := render(t, service, "/movie/101-duck-and-cover")
 	if _, ok := response.StructuredData[0]["aggregateRating"]; ok {
 		t.Fatalf("schema = %#v, must not mark up TMDB ratings as aggregateRating", response.StructuredData[0])
 	}
@@ -660,10 +546,7 @@ func TestMediaRenderSurvivesReviewLookupFailure(t *testing.T) {
 		Reviews: &fakeReviews{listErr: NewHTTPError(http.StatusInternalServerError, "boom")},
 	})
 
-	response, err := service.RenderForPath(context.Background(), "/movie/101-duck-and-cover")
-	if err != nil {
-		t.Fatalf("RenderForPath returned error: %v", err)
-	}
+	response := render(t, service, "/movie/101-duck-and-cover")
 	if len(response.Snapshot.Reviews) != 0 {
 		t.Fatalf("Reviews = %#v, want none when the lookup fails", response.Snapshot.Reviews)
 	}
@@ -680,10 +563,7 @@ func TestEpisodeRenderIndexedOnlyWithEpisodeReviews(t *testing.T) {
 	}
 	withoutReviews := &fakeReviews{}
 	service := NewService(Config{}, &fakeStore{}, Dependencies{Catalog: catalogDep, Reviews: withoutReviews})
-	response, err := service.RenderForPath(context.Background(), "/tv/22-pond-show/season/1/episode/1-pilot")
-	if err != nil {
-		t.Fatalf("RenderForPath returned error: %v", err)
-	}
+	response := render(t, service, "/tv/22-pond-show/season/1/episode/1-pilot")
 	if response.Robots != "noindex,follow" {
 		t.Fatalf("Robots = %q, want unreviewed episode noindexed", response.Robots)
 	}
@@ -694,19 +574,14 @@ func TestEpisodeRenderIndexedOnlyWithEpisodeReviews(t *testing.T) {
 
 	withReviews := &fakeReviews{list: []reviews.ReviewResponse{{ID: "44444444-4444-4444-4444-444444444444", Author: reviews.ActorSummary{Username: "duckfan"}, Body: "Great pilot.", Visibility: "public"}}}
 	service = NewService(Config{}, &fakeStore{}, Dependencies{Catalog: catalogDep, Reviews: withReviews})
-	response, err = service.RenderForPath(context.Background(), "/tv/22-pond-show/season/1/episode/1-pilot")
-	if err != nil {
-		t.Fatalf("RenderForPath returned error: %v", err)
-	}
+	response = render(t, service, "/tv/22-pond-show/season/1/episode/1-pilot")
 	if response.Robots != "index,follow" || len(response.Snapshot.Reviews) != 1 {
 		t.Fatalf("response = %#v, want reviewed episode indexed with its review", response)
 	}
 
 	specials := &fakeReviews{}
 	service = NewService(Config{}, &fakeStore{}, Dependencies{Catalog: catalogDep, Reviews: specials})
-	if _, err := service.RenderForPath(context.Background(), "/tv/22-pond-show/specials/episode/2-extra"); err != nil {
-		t.Fatalf("RenderForPath returned error: %v", err)
-	}
+	render(t, service, "/tv/22-pond-show/specials/episode/2-extra")
 	if specials.queries[0].variant != "specials" || *specials.queries[0].seasonNumber != 0 {
 		t.Fatalf("review query = %#v, want specials variant season 0", specials.queries[0])
 	}
@@ -724,10 +599,7 @@ func TestReviewRenderShowsFullBodyAndGatesShortReviews(t *testing.T) {
 		}}})
 	}
 
-	response, err := newService(longBody).RenderForPath(context.Background(), "/reviews/123e4567-e89b-12d3-a456-426614174000")
-	if err != nil {
-		t.Fatalf("RenderForPath returned error: %v", err)
-	}
+	response := render(t, newService(longBody), "/reviews/123e4567-e89b-12d3-a456-426614174000")
 	if response.Robots != "index,follow" || response.Snapshot.Description != strings.TrimSpace(longBody) {
 		t.Fatalf("response = %#v, want indexed review with the full body in the snapshot", response)
 	}
@@ -735,10 +607,7 @@ func TestReviewRenderShowsFullBodyAndGatesShortReviews(t *testing.T) {
 		t.Fatalf("Description = %q, want meta description still trimmed", response.Description)
 	}
 
-	short, err := newService("Great.").RenderForPath(context.Background(), "/reviews/123e4567-e89b-12d3-a456-426614174000")
-	if err != nil {
-		t.Fatalf("RenderForPath returned error: %v", err)
-	}
+	short := render(t, newService("Great."), "/reviews/123e4567-e89b-12d3-a456-426614174000")
 	if short.Robots != "noindex,follow" {
 		t.Fatalf("Robots = %q, want one-line review noindexed", short.Robots)
 	}
@@ -753,10 +622,7 @@ func TestCollectionRenderNoindexesTinyCollections(t *testing.T) {
 		Visibility: "public",
 	}}})
 
-	response, err := service.RenderForPath(context.Background(), "/user/duckfan/collection/two-picks")
-	if err != nil {
-		t.Fatalf("RenderForPath returned error: %v", err)
-	}
+	response := render(t, service, "/user/duckfan/collection/two-picks")
 	if response.Robots != "noindex,follow" {
 		t.Fatalf("Robots = %q, want collections under three titles noindexed", response.Robots)
 	}
@@ -773,14 +639,8 @@ func TestHomeAndBrowseRendersAreDistinctAndLinkCommunityContent(t *testing.T) {
 	}
 	service := NewService(Config{}, store)
 
-	home, err := service.RenderForPath(context.Background(), "/")
-	if err != nil {
-		t.Fatalf("RenderForPath(/) returned error: %v", err)
-	}
-	browse, err := service.RenderForPath(context.Background(), "/browse")
-	if err != nil {
-		t.Fatalf("RenderForPath(/browse) returned error: %v", err)
-	}
+	home := render(t, service, "/")
+	browse := render(t, service, "/browse")
 	if home.Title == browse.Title || home.Description == browse.Description {
 		t.Fatalf("home and browse share title/description; they would be near-duplicates")
 	}
@@ -826,15 +686,12 @@ func TestSitemapIndexAndReviewSitemap(t *testing.T) {
 	}
 
 	_, err = service.ReviewSitemap(context.Background(), 0)
-	assertHTTPError(t, err, http.StatusNotFound, "Sitemap pages are one-based")
+	testutil.AssertHTTPError(t, err, http.StatusNotFound, "Sitemap pages are one-based")
 }
 
 func TestBreadcrumbsStartAtHomepage(t *testing.T) {
 	service := NewService(Config{}, &fakeStore{})
-	response, err := service.RenderForPath(context.Background(), "/about")
-	if err != nil {
-		t.Fatalf("RenderForPath returned error: %v", err)
-	}
+	response := render(t, service, "/about")
 	items := response.StructuredData[1]["itemListElement"].([]map[string]any)
 	if home := items[0]["item"].(map[string]any)["@id"]; home != "/" {
 		t.Fatalf("breadcrumb home = %v, want /", home)
@@ -893,7 +750,7 @@ func TestCollectionSitemapAndOutOfRangePage404(t *testing.T) {
 	}
 
 	_, err = service.CollectionSitemap(context.Background(), 2)
-	assertHTTPError(t, err, http.StatusNotFound, "Sitemap page not found")
+	testutil.AssertHTTPError(t, err, http.StatusNotFound, "Sitemap page not found")
 }
 
 func TestTrailingSlashAndSocialTabAndLegacyTabRedirects(t *testing.T) {
@@ -920,18 +777,12 @@ func TestTrailingSlashAndSocialTabAndLegacyTabRedirects(t *testing.T) {
 		}},
 	})
 
-	browseSlash, err := service.RenderForPath(context.Background(), "/browse/")
-	if err != nil {
-		t.Fatalf("RenderForPath(/browse/) error: %v", err)
-	}
+	browseSlash := render(t, service, "/browse/")
 	if browseSlash.RedirectPath == nil || *browseSlash.RedirectPath != "/browse" {
 		t.Fatalf("browseSlash.RedirectPath = %v, want /browse", browseSlash.RedirectPath)
 	}
 
-	socialTab, err := service.RenderForPath(context.Background(), "/user/duckfan/social")
-	if err != nil {
-		t.Fatalf("RenderForPath(/user/duckfan/social) error: %v", err)
-	}
+	socialTab := render(t, service, "/user/duckfan/social")
 	if socialTab.CanonicalPath != "/user/duckfan" || socialTab.RedirectPath != nil {
 		t.Fatalf("socialTab = %#v, want canonical /user/duckfan without redirect", socialTab)
 	}
@@ -948,18 +799,12 @@ func TestTrailingSlashAndSocialTabAndLegacyTabRedirects(t *testing.T) {
 		}
 	}
 
-	legacyTab, err := service.RenderForPath(context.Background(), "/u/duckfan/movies")
-	if err != nil {
-		t.Fatalf("RenderForPath(/u/duckfan/movies) error: %v", err)
-	}
+	legacyTab := render(t, service, "/u/duckfan/movies")
 	if legacyTab.RedirectPath == nil || *legacyTab.RedirectPath != "/user/duckfan" {
 		t.Fatalf("legacyTab.RedirectPath = %v, want redirect to /user/duckfan", legacyTab.RedirectPath)
 	}
 
-	profileReviews, err := service.RenderForPath(context.Background(), "/user/duckfan/reviews")
-	if err != nil {
-		t.Fatalf("RenderForPath(/user/duckfan/reviews) error: %v", err)
-	}
+	profileReviews := render(t, service, "/user/duckfan/reviews")
 	if len(profileReviews.Snapshot.Reviews) != 1 || profileReviews.Snapshot.Reviews[0].Subject != "Duck Movie" {
 		t.Fatalf("profileReviews.Snapshot.Reviews = %#v, want populated user review", profileReviews.Snapshot.Reviews)
 	}
@@ -978,10 +823,7 @@ func TestReviewRenderSchemaUsesEpisodeTypeAndMetadata(t *testing.T) {
 		Visibility: "public",
 	}}})
 
-	resp, err := service.RenderForPath(context.Background(), "/reviews/123e4567-e89b-12d3-a456-426614174000")
-	if err != nil {
-		t.Fatalf("RenderForPath error: %v", err)
-	}
+	resp := render(t, service, "/reviews/123e4567-e89b-12d3-a456-426614174000")
 	schema := resp.StructuredData[0]
 	itemReviewed := schema["itemReviewed"].(map[string]any)
 	if itemReviewed["@type"] != "TVEpisode" || itemReviewed["url"] != "/tv/22-pond-show" {

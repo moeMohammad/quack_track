@@ -1,9 +1,8 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import App from '../App';
+import { renderApp } from '../renderApp';
+import { emptyResponse, jsonResponse, requestUrl } from '../testUtils';
 
 const fetchMock = vi.fn<typeof fetch>();
 
@@ -19,7 +18,7 @@ describe('password reset flow', () => {
   test('login page links to the forgot password page', async () => {
     mockAuthApi();
 
-    renderAt('/login');
+    renderApp('/login');
 
     const link = await screen.findByRole('link', { name: 'Forgot Password?' });
     expect(link).toHaveAttribute('href', '/forgot-password');
@@ -29,7 +28,7 @@ describe('password reset flow', () => {
     const user = userEvent.setup();
     mockAuthApi();
 
-    renderAt('/forgot-password');
+    renderApp('/forgot-password');
 
     await user.type(await screen.findByLabelText('Email'), 'duck@example.com');
     await user.click(screen.getByRole('button', { name: 'Send reset link' }));
@@ -49,7 +48,7 @@ describe('password reset flow', () => {
     const user = userEvent.setup();
     mockAuthApi();
 
-    renderAt('/forgot-password');
+    renderApp('/forgot-password');
 
     await user.type(await screen.findByLabelText('Email'), 'missing@example.com');
     await user.click(screen.getByRole('button', { name: 'Send reset link' }));
@@ -61,7 +60,7 @@ describe('password reset flow', () => {
     const user = userEvent.setup();
     mockAuthApi();
 
-    renderAt('/reset-password?token=abc123');
+    renderApp('/reset-password?token=abc123');
 
     await user.type(await screen.findByLabelText('New Password'), 'NewPassword123!');
     await user.type(screen.getByLabelText('Confirm Password'), 'OtherPassword123!');
@@ -75,7 +74,7 @@ describe('password reset flow', () => {
     const user = userEvent.setup();
     mockAuthApi();
 
-    renderAt('/reset-password?token=abc123');
+    renderApp('/reset-password?token=abc123');
 
     await user.type(await screen.findByLabelText('New Password'), 'NewPassword123!');
     await user.type(screen.getByLabelText('Confirm Password'), 'NewPassword123!');
@@ -96,27 +95,6 @@ describe('password reset flow', () => {
     });
   });
 });
-
-function renderAt(route: string) {
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: {
-        retry: false,
-      },
-      mutations: {
-        retry: false,
-      },
-    },
-  });
-
-  return render(
-    <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={[route]}>
-        <App />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  );
-}
 
 function mockAuthApi() {
   fetchMock.mockImplementation(async (input, init) => {
@@ -148,29 +126,4 @@ function mockAuthApi() {
 
     throw new Error(`Unhandled request: ${url.pathname}${url.search}`);
   });
-}
-
-function requestUrl(input: RequestInfo | URL) {
-  const requestUrl =
-    typeof input === 'string'
-      ? input
-      : input instanceof URL
-        ? input.toString()
-        : input.url;
-  return new URL(requestUrl, 'http://localhost');
-}
-
-function jsonResponse(data: unknown, status = 200) {
-  return Promise.resolve(
-    new Response(JSON.stringify(data), {
-      status,
-      headers: {
-        'Content-Type': 'application/json',
-      },
-    }),
-  );
-}
-
-function emptyResponse() {
-  return Promise.resolve(new Response(null, { status: 204 }));
 }

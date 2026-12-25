@@ -10,18 +10,10 @@ type ReportApp interface {
 	Report(context.Context, string, reports.CreateReportRequest) error
 }
 
-func (s *Server) handleReportCreate(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireAuthenticatedUser(w, r)
-	if !ok {
-		return
-	}
+func (s *Server) handleReportCreate(w http.ResponseWriter, r *http.Request, user AuthUser) {
 	var request reports.CreateReportRequest
 	if !decodeJSON(w, r, &request) {
 		return
 	}
-	if err := s.requireReports().Report(r.Context(), user.ID, request); err != nil {
-		writeError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	writeNoContent(w, s.config.Reports.Report(r.Context(), user.ID, request))
 }

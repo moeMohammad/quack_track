@@ -3,8 +3,6 @@ package httpapi
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"quacktrack/backend/internal/moderation"
@@ -15,10 +13,7 @@ func TestModerationDeleteRoutesUseAuthenticatedViewer(t *testing.T) {
 	moderationApp := &fakeModeration{}
 	server := NewServer(ServerConfig{SessionCookieName: "qt_session", App: app, Moderation: moderationApp})
 
-	deletePost := httptest.NewRequest(http.MethodDelete, "/api/posts/post-id", strings.NewReader(`{"reason":"Harassment","warnUser":true}`))
-	deletePost.AddCookie(&http.Cookie{Name: "qt_session", Value: "raw-session-token"})
-	postResponse := httptest.NewRecorder()
-	server.ServeHTTP(postResponse, deletePost)
+	postResponse := serve(server, signedIn(http.MethodDelete, "/api/posts/post-id", `{"reason":"Harassment","warnUser":true}`))
 	if postResponse.Code != http.StatusNoContent {
 		t.Fatalf("delete post status=%d body=%s, want no content", postResponse.Code, postResponse.Body.String())
 	}
@@ -26,10 +21,7 @@ func TestModerationDeleteRoutesUseAuthenticatedViewer(t *testing.T) {
 		t.Fatalf("post args actor=%q role=%q post=%q request=%#v", moderationApp.postActorID, moderationApp.postActorRole, moderationApp.postID, moderationApp.postRequest)
 	}
 
-	deleteReview := httptest.NewRequest(http.MethodDelete, "/api/reviews/review-id", strings.NewReader(`{"reason":null,"warnUser":false}`))
-	deleteReview.AddCookie(&http.Cookie{Name: "qt_session", Value: "raw-session-token"})
-	reviewResponse := httptest.NewRecorder()
-	server.ServeHTTP(reviewResponse, deleteReview)
+	reviewResponse := serve(server, signedIn(http.MethodDelete, "/api/reviews/review-id", `{"reason":null,"warnUser":false}`))
 	if reviewResponse.Code != http.StatusNoContent {
 		t.Fatalf("delete review status=%d body=%s, want no content", reviewResponse.Code, reviewResponse.Body.String())
 	}

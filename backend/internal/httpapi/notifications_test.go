@@ -3,7 +3,6 @@ package httpapi
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -18,9 +17,9 @@ func TestNotificationRoutesUseAuthenticatedViewer(t *testing.T) {
 				ID:               "notification-id",
 				NotificationType: "comment_replied",
 				Actor:            &notifications.ActorSummary{ID: "actor-id", Username: "rev2", Role: "user"},
-				PostID:           pointer("post-id"),
-				CommentID:        pointer("comment-id"),
-				Preview:          pointer("I agree with this"),
+				PostID:           new("post-id"),
+				CommentID:        new("comment-id"),
+				Preview:          new("I agree with this"),
 				CreatedAt:        "2026-04-25T08:00:00Z",
 			}},
 			Page:          0,
@@ -33,10 +32,7 @@ func TestNotificationRoutesUseAuthenticatedViewer(t *testing.T) {
 	}
 	server := NewServer(ServerConfig{SessionCookieName: "qt_session", App: app, Notifications: notificationApp})
 
-	list := httptest.NewRequest(http.MethodGet, "/api/notifications?page=0&size=10", nil)
-	list.AddCookie(&http.Cookie{Name: "qt_session", Value: "raw-session-token"})
-	listResponse := httptest.NewRecorder()
-	server.ServeHTTP(listResponse, list)
+	listResponse := serve(server, signedIn(http.MethodGet, "/api/notifications?page=0&size=10", ""))
 	if listResponse.Code != http.StatusOK || !strings.Contains(listResponse.Body.String(), `"unreadCount":4`) || !strings.Contains(listResponse.Body.String(), `"notificationType":"comment_replied"`) {
 		t.Fatalf("list status=%d body=%s, want notification page", listResponse.Code, listResponse.Body.String())
 	}
@@ -44,10 +40,7 @@ func TestNotificationRoutesUseAuthenticatedViewer(t *testing.T) {
 		t.Fatalf("list args viewer=%q page=%d size=%d, want viewer-id 0/10", notificationApp.listViewerID, notificationApp.listPage, notificationApp.listSize)
 	}
 
-	unread := httptest.NewRequest(http.MethodGet, "/api/notifications/unread-count", nil)
-	unread.AddCookie(&http.Cookie{Name: "qt_session", Value: "raw-session-token"})
-	unreadResponse := httptest.NewRecorder()
-	server.ServeHTTP(unreadResponse, unread)
+	unreadResponse := serve(server, signedIn(http.MethodGet, "/api/notifications/unread-count", ""))
 	if unreadResponse.Code != http.StatusOK || !strings.Contains(unreadResponse.Body.String(), `"unreadCount":4`) {
 		t.Fatalf("unread-count status=%d body=%s, want unread count", unreadResponse.Code, unreadResponse.Body.String())
 	}
@@ -55,18 +48,12 @@ func TestNotificationRoutesUseAuthenticatedViewer(t *testing.T) {
 		t.Fatalf("unread-count viewer=%q, want viewer-id", notificationApp.unreadViewerID)
 	}
 
-	mark := httptest.NewRequest(http.MethodPatch, "/api/notifications/notification-id/read", nil)
-	mark.AddCookie(&http.Cookie{Name: "qt_session", Value: "raw-session-token"})
-	markResponse := httptest.NewRecorder()
-	server.ServeHTTP(markResponse, mark)
+	markResponse := serve(server, signedIn(http.MethodPatch, "/api/notifications/notification-id/read", ""))
 	if markResponse.Code != http.StatusNoContent || notificationApp.markViewerID != "viewer-id" || notificationApp.markNotificationID != "notification-id" {
 		t.Fatalf("mark status=%d viewer=%q notification=%q, want no content viewer notification", markResponse.Code, notificationApp.markViewerID, notificationApp.markNotificationID)
 	}
 
-	readAll := httptest.NewRequest(http.MethodPatch, "/api/notifications/read-all", nil)
-	readAll.AddCookie(&http.Cookie{Name: "qt_session", Value: "raw-session-token"})
-	readAllResponse := httptest.NewRecorder()
-	server.ServeHTTP(readAllResponse, readAll)
+	readAllResponse := serve(server, signedIn(http.MethodPatch, "/api/notifications/read-all", ""))
 	if readAllResponse.Code != http.StatusNoContent || notificationApp.markAllViewerID != "viewer-id" {
 		t.Fatalf("read-all status=%d viewer=%q, want no content viewer-id", readAllResponse.Code, notificationApp.markAllViewerID)
 	}

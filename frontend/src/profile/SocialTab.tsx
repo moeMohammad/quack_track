@@ -11,40 +11,13 @@ function socialListTabFromParam(value: string | null): SocialListTab {
   return value === 'followers' ? 'followers' : 'following';
 }
 
-export function SocialListSkeleton() {
-  return (
-    <div className="profile-split-layout" aria-label="Loading social list" aria-busy="true">
-      <aside>
-        <div className="profile-side-nav">
-          <Skeleton style={{ width: 48, height: 10, marginBottom: 10 }} />
-          <div className="profile-side-nav-list">
-            <Skeleton style={{ width: 90, height: 32 }} />
-            <Skeleton style={{ width: 90, height: 32 }} />
-          </div>
-        </div>
-      </aside>
-      <div className="profile-social-skeleton-grid">
-        <SocialPeopleSkeletonTiles />
-      </div>
-    </div>
-  );
-}
-
 function SocialPeopleSkeleton() {
   return (
     <div className="profile-social-skeleton-grid" aria-label="Loading social list" aria-busy="true">
-      <SocialPeopleSkeletonTiles />
-    </div>
-  );
-}
-
-function SocialPeopleSkeletonTiles() {
-  return (
-    <>
       {Array.from({ length: 6 }, (_, index) => (
         <Skeleton key={index} style={{ width: 100, height: 100 }} />
       ))}
-    </>
+    </div>
   );
 }
 

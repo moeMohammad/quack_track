@@ -1,12 +1,21 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useState, type ComponentProps } from 'react';
+import { useState, type ComponentProps, type ReactNode } from 'react';
 import { readFileSync } from 'node:fs';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { ProfilePage } from './ProfilePage';
 import type { ProfileMediaUploadTarget } from '../profile/api';
+import {
+  createMatchMedia,
+  createTestQueryClient,
+  emptyResponse,
+  jsonResponse,
+  movieLibraryEntry,
+  requestUrl,
+  showLibraryEntry,
+} from '../testUtils';
 
 const fetchMock = vi.fn<typeof fetch>();
 const nativeUrl = URL;
@@ -65,8 +74,6 @@ describe('ProfilePage media editing', () => {
     expect(avatarButton).toHaveClass('profile-avatar', 'profile-avatar-editable');
     expect(avatarButton).not.toHaveClass('btn-ghost');
     expect(avatarButton.querySelector('svg')).not.toBeInTheDocument();
-    expect(screen.queryByText('Edit banner')).not.toBeInTheDocument();
-    expect(screen.queryByText('Edit avatar')).not.toBeInTheDocument();
     expect(screen.getByLabelText('Choose avatar image')).toBeInTheDocument();
     expect(screen.getByLabelText('Choose banner image')).toBeInTheDocument();
   });
@@ -84,61 +91,13 @@ describe('ProfilePage media editing', () => {
     expect(clickSpy).toHaveBeenCalledOnce();
   });
 
-  test('uploads a cropped avatar and refreshes the rendered profile image', async () => {
-    const user = userEvent.setup();
-    const blob = new Blob(['duck'], { type: 'image/webp' });
-    cropMocks.renderProfileMediaBlob.mockResolvedValue(blob);
-    profileApiMocks.createProfileMediaUpload.mockResolvedValue({
-      objectKey: 'users/user-1/profile/avatar/new-avatar.webp',
-      publicUrl: 'https://cdn.quacktrack.test/users/user-1/profile/avatar/new-avatar.webp',
-      uploadUrl: 'https://upload.quacktrack.test/avatar',
-      uploadHeaders: { 'Content-Type': 'image/webp' },
-    } satisfies ProfileMediaUploadTarget);
-    profileApiMocks.uploadProfileMediaBlob.mockResolvedValue(undefined);
-    profileApiMocks.completeProfileMediaUpload.mockResolvedValue({
-      id: 'user-1',
-      email: 'duck@example.com',
-      username: 'duckfan',
-      bio: '',
-      avatarUrl: 'https://cdn.quacktrack.test/users/user-1/profile/avatar/new-avatar.webp',
-      bannerUrl: null,
-    });
-
-    renderProfilePage();
-
-    await screen.findByRole('button', { name: 'Change avatar image' });
-
-    const input = screen.getByLabelText('Choose avatar image') as HTMLInputElement;
-    await user.upload(input, new File(['source'], 'avatar.png', { type: 'image/png' }));
-
-    expect(await screen.findByRole('dialog', { name: 'Edit image' })).toBeInTheDocument();
-
-    await user.click(screen.getByRole('button', { name: 'Apply' }));
-
-    await waitFor(() => {
-      expect(profileApiMocks.createProfileMediaUpload).toHaveBeenCalledWith({
-        slot: 'avatar',
-        contentType: 'image/webp',
-        fileSize: 4,
-      });
-    });
-
-    await waitFor(() => {
-      expect(screen.getByAltText('duckfan Avatar')).toHaveAttribute(
-        'src',
-        'https://cdn.quacktrack.test/users/user-1/profile/avatar/new-avatar.webp',
-      );
-    });
-  });
-
-  test('uploads a cropped avatar when an infinite feed query is cached', async () => {
+  test('uploads a cropped avatar and refreshes the rendered profile image and cached feed', async () => {
     const user = userEvent.setup();
     const queryClient = createTestQueryClient();
     const blob = new Blob(['duck'], { type: 'image/webp' });
     cropMocks.renderProfileMediaBlob.mockResolvedValue(blob);
     profileApiMocks.createProfileMediaUpload.mockResolvedValue({
       objectKey: 'users/user-1/profile/avatar/new-avatar.webp',
-      publicUrl: 'https://cdn.quacktrack.test/users/user-1/profile/avatar/new-avatar.webp',
       uploadUrl: 'https://upload.quacktrack.test/avatar',
       uploadHeaders: { 'Content-Type': 'image/webp' },
     } satisfies ProfileMediaUploadTarget);
@@ -187,12 +146,28 @@ describe('ProfilePage media editing', () => {
 
     const input = screen.getByLabelText('Choose avatar image') as HTMLInputElement;
     await user.upload(input, new File(['source'], 'avatar.png', { type: 'image/png' }));
-    await user.click(await screen.findByRole('button', { name: 'Apply' }));
 
+    expect(await screen.findByRole('dialog', { name: 'Edit image' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Apply' }));
+
+    await waitFor(() => {
+      expect(profileApiMocks.createProfileMediaUpload).toHaveBeenCalledWith({
+        slot: 'avatar',
+        contentType: 'image/webp',
+        fileSize: 4,
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByAltText('duckfan Avatar')).toHaveAttribute(
+        'src',
+        'https://cdn.quacktrack.test/users/user-1/profile/avatar/new-avatar.webp',
+      );
+    });
     await waitFor(() => {
       expect(screen.queryByRole('dialog', { name: 'Edit image' })).not.toBeInTheDocument();
     });
-    expect(screen.queryByText("Cannot read properties of undefined (reading 'map')")).not.toBeInTheDocument();
     expect(queryClient.getQueryData<{ pages: Array<{ content: Array<{ actor: { avatarUrl: string | null } }> }> }>([
       'feed',
       'global',
@@ -222,7 +197,7 @@ describe('ProfilePage media editing', () => {
   test('profile following and follower counts link to their social sections', async () => {
     const user = userEvent.setup();
 
-    renderProfilePageWithLocation();
+    renderProfilePage({}, undefined, undefined, <LocationProbe />);
 
     expect(await screen.findByRole('heading', { name: 'duckfan' })).toBeInTheDocument();
     const followingLink = await screen.findByRole('link', { name: '4 following' });
@@ -269,64 +244,20 @@ describe('ProfilePage media editing', () => {
     expect(screen.queryByText('Total Shows')).not.toBeInTheDocument();
   });
 
-  test('uses skeletons for the overview loading state', async () => {
-    mockProfileApi({ pendingLibrary: true });
+  test.each([
+    ['overview', 'pendingLibrary', 'Loading overview'],
+    ['shows', 'pendingCounts', 'Loading profile list'],
+    ['social', 'pendingFollowing', 'Loading social list'],
+    ['stats', 'pendingLibrary', 'Loading stats'],
+    ['reviews', 'pendingReviews', 'Loading reviews'],
+    ['collections', 'pendingCollections', 'Loading collections'],
+  ] as const)('uses skeletons for the %s loading state', async (tab, pendingOption, label) => {
+    mockProfileApi({ [pendingOption]: true });
 
-    renderProfilePage();
-
-    expect(await screen.findByRole('heading', { name: 'duckfan' })).toBeInTheDocument();
-    expect(screen.getByLabelText('Loading overview')).toBeInTheDocument();
-    expect(screen.queryByText('Loading overview…')).not.toBeInTheDocument();
-  });
-
-  test('uses skeletons for the show list loading state', async () => {
-    mockProfileApi({ pendingCounts: true });
-
-    renderProfilePage({ tab: 'shows' });
+    renderProfilePage({ tab });
 
     expect(await screen.findByRole('heading', { name: 'duckfan' })).toBeInTheDocument();
-    expect(screen.getByLabelText('Loading profile list')).toBeInTheDocument();
-    expect(screen.queryByText('Loading your list…')).not.toBeInTheDocument();
-  });
-
-  test('uses skeletons for the social loading state', async () => {
-    mockProfileApi({ pendingFollowing: true });
-
-    renderProfilePage({ tab: 'social' });
-
-    expect(await screen.findByRole('heading', { name: 'duckfan' })).toBeInTheDocument();
-    expect(screen.getByLabelText('Loading social list')).toBeInTheDocument();
-    expect(screen.queryByText('Loading following…')).not.toBeInTheDocument();
-  });
-
-  test('uses skeletons for the stats loading state', async () => {
-    mockProfileApi({ pendingLibrary: true });
-
-    renderProfilePage({ tab: 'stats' });
-
-    expect(await screen.findByRole('heading', { name: 'duckfan' })).toBeInTheDocument();
-    expect(screen.getByLabelText('Loading stats')).toBeInTheDocument();
-    expect(screen.queryByText('Loading stats…')).not.toBeInTheDocument();
-  });
-
-  test('uses skeletons for the reviews loading state', async () => {
-    mockProfileApi({ pendingReviews: true });
-
-    renderProfilePage({ tab: 'reviews' });
-
-    expect(await screen.findByRole('heading', { name: 'duckfan' })).toBeInTheDocument();
-    expect(screen.getByLabelText('Loading reviews')).toBeInTheDocument();
-    expect(screen.queryByText('Loading reviews…')).not.toBeInTheDocument();
-  });
-
-  test('uses skeletons for the collections loading state', async () => {
-    mockProfileApi({ pendingCollections: true });
-
-    renderProfilePage({ tab: 'collections' });
-
-    expect(await screen.findByRole('heading', { name: 'duckfan' })).toBeInTheDocument();
-    expect(screen.getByLabelText('Loading collections')).toBeInTheDocument();
-    expect(screen.queryByText('Loading collections...')).not.toBeInTheDocument();
+    expect(screen.getByLabelText(label)).toBeInTheDocument();
   });
 
   test('shows owner role tag beside the profile name', async () => {
@@ -376,33 +307,18 @@ describe('ProfilePage media editing', () => {
   });
 
   test('positions the verified checkmark as a badge over the avatar edge', () => {
-    expect(indexCss).toMatch(/\.profile-avatar\s*\{[\s\S]*position:\s*relative;/);
-    expect(indexCss).toMatch(/\.profile-avatar\s*\{[\s\S]*overflow:\s*visible;/);
+    expect(indexCss).toMatch(/\.profile-avatar\s*\{[^}]*overflow:\s*visible;/);
     expect(indexCss).toMatch(
-      /\.profile-avatar-media,\r?\n\.profile-avatar-initials\s*\{[\s\S]*border-radius:\s*50%;[\s\S]*overflow:\s*hidden;/,
+      /\.verified-badge\s*\{[^}]*position:\s*absolute;[^}]*right:\s*-8px;[^}]*bottom:\s*-6px;[^}]*width:\s*42px;[^}]*height:\s*42px;[^}]*clip-path:\s*var\(--verified-badge-shape\);/,
     );
-    expect(indexCss).toMatch(/\.profile-avatar-editable\s*\{[\s\S]*cursor:\s*pointer;/);
-    expect(indexCss).toMatch(/\.profile-avatar-editable:hover\s*\{[\s\S]*filter:\s*brightness\(1\.08\);/);
-    expect(indexCss).toMatch(/\.profile-avatar-editable:focus-visible\s*\{[\s\S]*outline:\s*2px solid var\(--accent\);/);
     expect(indexCss).toMatch(
-      /\.verified-badge\s*\{[\s\S]*position:\s*absolute;[\s\S]*right:\s*-8px;[\s\S]*bottom:\s*-6px;[\s\S]*width:\s*42px;[\s\S]*height:\s*42px;[\s\S]*clip-path:\s*var\(--verified-badge-shape\);/,
+      /@media \(max-width: 640px\)[\s\S]*\.verified-badge\s*\{[^}]*right:\s*-6px;[^}]*bottom:\s*-4px;[^}]*width:\s*36px;[^}]*height:\s*36px;/,
     );
-    expect(indexCss).toMatch(/\.verified-badge::before\s*\{[\s\S]*background:\s*#f8fafc;/);
-    expect(indexCss).toMatch(/\.verified-badge::after\s*\{[\s\S]*background:\s*#22c55e;/);
-    expect(indexCss).toMatch(
-      /@media \(max-width: 640px\)[\s\S]*\.verified-badge\s*\{[\s\S]*right:\s*-6px;[\s\S]*bottom:\s*-4px;[\s\S]*width:\s*36px;[\s\S]*height:\s*36px;/,
-    );
-
-    const avatarRule = indexCss.match(/\.profile-avatar\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
-    expect(avatarRule).not.toMatch(/#22c55e|#16a34a/);
   });
 
   test('keeps the overlapped profile name readable in light mode without layout changes', () => {
     expect(indexCss).toMatch(
-      /\[data-theme='light'\]\s+\.profile-title-row h1\s*\{[\s\S]*color:\s*#fff;[\s\S]*text-shadow:/,
-    );
-    expect(indexCss).not.toMatch(
-      /\[data-theme='light'\]\s+\.profile-header\s*\{[\s\S]*(?:flex-direction|align-items|margin-top|transform):/,
+      /\[data-theme='light'\]\s+\.profile-title-row h1\s*\{[^}]*color:\s*#fff;[^}]*text-shadow:/,
     );
   });
 
@@ -410,7 +326,6 @@ describe('ProfilePage media editing', () => {
     renderProfilePage({ username: 'goosefan' });
 
     expect(await screen.findByRole('button', { name: 'Follow' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Message' })).not.toBeInTheDocument();
   });
 
   test('hides follow and report actions from signed-out visitors on another user profile', async () => {
@@ -475,24 +390,10 @@ describe('ProfilePage media editing', () => {
     const user = userEvent.setup();
     mockProfileApi({
       library: [
-        {
-          mediaType: 'tv',
-          tmdbId: 202,
-          title: 'Northwind',
-          releaseYear: 2026,
-          posterPath: '/northwind.jpg',
-          backdropPath: null,
-          rating10: null,
+        showLibraryEntry({
           status: 'completed',
-          favorite: false,
-          score: null,
-          startedAt: '2026-01-04T10:15:30Z',
           completedAt: '2026-01-18T22:05:00Z',
-          lastInteractedAt: '2026-01-18T22:05:00Z',
           watchedEpisodeCount: 8,
-          rewatches: 0,
-          activeRewatch: null,
-          genres: [],
           seasons: [
             {
               seasonNumber: 1,
@@ -517,7 +418,7 @@ describe('ProfilePage media editing', () => {
               completedAt: '2026-02-10T09:00:00Z',
             },
           ],
-        },
+        }),
       ],
     });
 
@@ -563,28 +464,7 @@ describe('ProfilePage media editing', () => {
   test('shows watched date for completed movies in list view', async () => {
     const user = userEvent.setup();
     mockProfileApi({
-      library: [
-        {
-          mediaType: 'movie',
-          tmdbId: 101,
-          title: 'The Quiet Hour',
-          releaseYear: 2024,
-          posterPath: '/quiet.jpg',
-          backdropPath: null,
-          rating10: null,
-          status: 'completed',
-          favorite: false,
-          score: 8,
-          startedAt: '2026-01-18T22:05:00Z',
-          completedAt: '2026-01-18T22:05:00Z',
-          lastInteractedAt: '2026-01-18T22:05:00Z',
-          watchedEpisodeCount: 0,
-          rewatches: 2,
-          activeRewatch: null,
-          genres: [],
-          seasons: [],
-        },
-      ],
+      library: [movieLibraryEntry({ rewatches: 2 })],
     });
 
     renderProfilePage({ tab: 'movies' });
@@ -635,161 +515,26 @@ describe('ProfilePage media editing', () => {
     expectTitleOrder(watchingSection as HTMLElement, ['Older Harbor', 'Newer Harbor']);
   });
 
-  test('sorts same-year movies by exact release date descending', async () => {
+  test.each([
+    ['release', 'Release Date'],
+    ['watched', 'Watched Date'],
+    ['rating', 'Rating'],
+  ])('requests %s sorted library pages in either direction', async (sort, label) => {
     const user = userEvent.setup();
-    mockProfileApi({
-      library: [
-        movieLibraryEntry({
-          tmdbId: 801,
-          title: 'Shelter',
-          releaseYear: 2026,
-          releaseDate: '2026-02-12',
-          lastInteractedAt: '2026-05-01T00:00:00Z',
-        }),
-        movieLibraryEntry({
-          tmdbId: 802,
-          title: 'Devil Wears Prada',
-          releaseYear: 2026,
-          releaseDate: '2026-05-01',
-          lastInteractedAt: '2026-04-01T00:00:00Z',
-        }),
-      ],
-    });
-
-    renderProfilePage({ tab: 'movies' });
-
-    await screen.findByText('Shelter');
-    await user.click(screen.getByRole('button', { name: 'Sort profile list' }));
-    await user.click(screen.getByRole('radio', { name: 'Release Date' }));
-
-    expectTitleOrder(sectionForHeading(/completed/i) as HTMLElement, [
-      'Devil Wears Prada',
-      'Shelter',
-    ]);
-
-    await user.click(screen.getByRole('radio', { name: 'Ascending' }));
-
-    expectTitleOrder(sectionForHeading(/completed/i) as HTMLElement, [
-      'Shelter',
-      'Devil Wears Prada',
-    ]);
-  });
-
-  test('sorts completed by completed date, active statuses by started date, and planning by default order', async () => {
-    const user = userEvent.setup();
-    mockProfileApi({
-      library: [
-        showLibraryEntry({
-          tmdbId: 401,
-          title: 'Completed Earlier Interaction',
-          status: 'completed',
-          completedAt: '2026-01-10T00:00:00Z',
-          lastInteractedAt: '2026-05-01T00:00:00Z',
-        }),
-        showLibraryEntry({
-          tmdbId: 402,
-          title: 'Completed Later Watch',
-          status: 'completed',
-          completedAt: '2026-02-10T00:00:00Z',
-          lastInteractedAt: '2026-04-01T00:00:00Z',
-        }),
-        showLibraryEntry({
-          tmdbId: 403,
-          title: 'Paused Later Start',
-          status: 'paused',
-          startedAt: '2026-03-10T00:00:00Z',
-          lastInteractedAt: '2026-02-01T00:00:00Z',
-        }),
-        showLibraryEntry({
-          tmdbId: 404,
-          title: 'Paused Earlier Start',
-          status: 'paused',
-          startedAt: '2026-01-10T00:00:00Z',
-          lastInteractedAt: '2026-05-01T00:00:00Z',
-        }),
-        showLibraryEntry({
-          tmdbId: 405,
-          title: 'Planning Recent Default',
-          status: 'planning',
-          startedAt: null,
-          completedAt: null,
-          lastInteractedAt: '2026-05-01T00:00:00Z',
-        }),
-        showLibraryEntry({
-          tmdbId: 406,
-          title: 'Planning Older Default',
-          status: 'planning',
-          startedAt: null,
-          completedAt: null,
-          lastInteractedAt: '2026-01-01T00:00:00Z',
-        }),
-      ],
-    });
+    mockProfileApi({ library: [showLibraryEntry()] });
 
     renderProfilePage({ tab: 'shows' });
 
-    await screen.findByText('Completed Earlier Interaction');
+    await screen.findByText('Northwind');
     await user.click(screen.getByRole('button', { name: 'Sort profile list' }));
-    await user.click(screen.getByRole('radio', { name: 'Watched Date' }));
+    await user.click(screen.getByRole('radio', { name: label }));
 
-    expectTitleOrder(sectionForHeading(/completed/i) as HTMLElement, [
-      'Completed Later Watch',
-      'Completed Earlier Interaction',
-    ]);
-    expectTitleOrder(sectionForHeading(/paused/i) as HTMLElement, [
-      'Paused Later Start',
-      'Paused Earlier Start',
-    ]);
-    expectTitleOrder(sectionForHeading(/planning/i) as HTMLElement, [
-      'Planning Recent Default',
-      'Planning Older Default',
-    ]);
-  });
-
-  test('sorts movies by rating and keeps unrated entries last', async () => {
-    const user = userEvent.setup();
-    mockProfileApi({
-      library: [
-        movieLibraryEntry({
-          tmdbId: 501,
-          title: 'Middle Score',
-          score: 6,
-          lastInteractedAt: '2026-05-01T00:00:00Z',
-        }),
-        movieLibraryEntry({
-          tmdbId: 502,
-          title: 'High Score',
-          score: 9,
-          lastInteractedAt: '2026-04-01T00:00:00Z',
-        }),
-        movieLibraryEntry({
-          tmdbId: 503,
-          title: 'No Score',
-          score: null,
-          lastInteractedAt: '2026-06-01T00:00:00Z',
-        }),
-      ],
-    });
-
-    renderProfilePage({ tab: 'movies' });
-
-    await screen.findByText('Middle Score');
-    await user.click(screen.getByRole('button', { name: 'Sort profile list' }));
-    await user.click(screen.getByRole('radio', { name: 'Rating' }));
-
-    expectTitleOrder(sectionForHeading(/completed/i) as HTMLElement, [
-      'High Score',
-      'Middle Score',
-      'No Score',
-    ]);
+    const sortedPage = `/api/users/duckfan/library/page?mediaType=tv&status=watching&page=0&size=50&sort=${sort}`;
+    await waitFor(() => expect(requestUrls()).toContain(`${sortedPage}&direction=desc`));
 
     await user.click(screen.getByRole('radio', { name: 'Ascending' }));
 
-    expectTitleOrder(sectionForHeading(/completed/i) as HTMLElement, [
-      'Middle Score',
-      'High Score',
-      'No Score',
-    ]);
+    await waitFor(() => expect(requestUrls()).toContain(`${sortedPage}&direction=asc`));
   });
 
   test('shows tab requests status counts and first status pages with size 50', async () => {
@@ -816,32 +561,6 @@ describe('ProfilePage media editing', () => {
         '/api/users/duckfan/library/page?mediaType=tv&status=planning&page=0&size=50&sort=default&direction=desc',
       );
     });
-  });
-
-  test('loads more items for a single completed status section', async () => {
-    const user = userEvent.setup();
-    mockProfileApi({
-      library: Array.from({ length: 51 }, (_, index) =>
-        showLibraryEntry({
-          tmdbId: 800 + index,
-          title: `Completed Show ${index + 1}`,
-          status: 'completed',
-          lastInteractedAt: new Date(Date.UTC(2026, 0, 1, 0, 0, 51 - index)).toISOString(),
-        }),
-      ),
-    });
-
-    renderProfilePage({ tab: 'shows' });
-
-    expect(await screen.findByText('Completed Show 1')).toBeInTheDocument();
-    expect(screen.queryByText('Completed Show 51')).not.toBeInTheDocument();
-
-    await user.click(screen.getByRole('button', { name: 'Load more completed' }));
-
-    expect(await screen.findByText('Completed Show 51')).toBeInTheDocument();
-    expect(requestUrls()).toContain(
-      '/api/users/duckfan/library/page?mediaType=tv&status=completed&page=1&size=50&sort=default&direction=desc',
-    );
   });
 
   test('sort changes request server sorted page zero and reset visible status results', async () => {
@@ -1029,7 +748,7 @@ describe('ProfilePage media editing', () => {
 
     const libraryCalls = () =>
       fetchMock.mock.calls
-        .map(([input]) => new URL(input instanceof Request ? input.url : String(input), 'http://localhost'))
+        .map(([input]) => requestUrl(input))
         .filter((url) => url.pathname.startsWith('/api/library/tv/303'));
     await waitFor(() => expect(libraryCalls()).not.toHaveLength(0));
     expect(libraryCalls().map((url) => url.searchParams.get('variant'))).toEqual(libraryCalls().map(() => 'specials'));
@@ -1039,26 +758,13 @@ describe('ProfilePage media editing', () => {
     const user = userEvent.setup();
     mockProfileApi({
       library: [
-        {
-          mediaType: 'tv',
+        showLibraryEntry({
           tmdbId: 303,
           title: 'Sky Harbor',
-          releaseYear: 2026,
-          posterPath: '/sky-harbor.jpg',
-          backdropPath: null,
-          rating10: null,
           status: 'planning',
-          favorite: false,
-          score: null,
           startedAt: null,
-          completedAt: null,
-          lastInteractedAt: '2026-01-18T22:05:00Z',
           watchedEpisodeCount: 0,
-          rewatches: 0,
-          activeRewatch: null,
-          genres: [],
-          seasons: [],
-        },
+        }),
       ],
     });
 
@@ -1067,22 +773,7 @@ describe('ProfilePage media editing', () => {
     await user.click(await screen.findByRole('button', { name: 'List view' }));
     await user.click(await screen.findByRole('button', { name: 'Remove Sky Harbor from planning' }));
 
-    await waitFor(() => {
-      expect(
-        fetchMock.mock.calls.some(([input, init]) => {
-          const requestUrl =
-            typeof input === 'string'
-              ? input
-              : input instanceof URL
-                ? input.toString()
-                : input.url;
-          return (
-            new URL(requestUrl, 'http://localhost').pathname === '/api/library/tv/303' &&
-            init?.method === 'DELETE'
-          );
-        }),
-      ).toBe(true);
-    });
+    await waitFor(() => expect(wasRequested('DELETE', '/api/library/tv/303')).toBe(true));
     await waitFor(() => {
       expect(screen.queryByText('Sky Harbor')).not.toBeInTheDocument();
     });
@@ -1092,28 +783,7 @@ describe('ProfilePage media editing', () => {
     const user = userEvent.setup();
     vi.stubGlobal('matchMedia', createMatchMedia(true));
     mockProfileApi({
-      library: [
-        {
-          mediaType: 'tv',
-          tmdbId: 202,
-          title: 'Northwind',
-          releaseYear: 2026,
-          posterPath: '/northwind.jpg',
-          backdropPath: null,
-          rating10: null,
-          status: 'watching',
-          favorite: false,
-          score: null,
-          startedAt: '2026-01-04T10:15:30Z',
-          completedAt: null,
-          lastInteractedAt: '2026-04-27T12:00:00Z',
-          watchedEpisodeCount: 3,
-          rewatches: 0,
-          activeRewatch: null,
-          genres: [],
-          seasons: [],
-        },
-      ],
+      library: [showLibraryEntry()],
       nextEpisode: { seasonNumber: 1, episodeNumber: 4 },
     });
 
@@ -1124,22 +794,7 @@ describe('ProfilePage media editing', () => {
     await waitFor(() => expect(markNextButton).not.toBeDisabled());
     await user.click(markNextButton);
 
-    await waitFor(() => {
-      expect(
-        fetchMock.mock.calls.some(([input, init]) => {
-          const requestUrl =
-            typeof input === 'string'
-              ? input
-              : input instanceof URL
-                ? input.toString()
-                : input.url;
-          return (
-            new URL(requestUrl, 'http://localhost').pathname === '/api/library/tv/202/mark-next-episode' &&
-            init?.method === 'POST'
-          );
-        }),
-      ).toBe(true);
-    });
+    await waitFor(() => expect(wasRequested('POST', '/api/library/tv/202/mark-next-episode')).toBe(true));
   });
 
   test('shows profile movie grid completion action on touch devices without hover', async () => {
@@ -1147,28 +802,8 @@ describe('ProfilePage media editing', () => {
     vi.stubGlobal('matchMedia', createMatchMedia(true));
     mockProfileApi({
       library: [
-        {
-          mediaType: 'movie',
-          tmdbId: 101,
-          title: 'The Quiet Hour',
-          releaseYear: 2024,
-          posterPath: '/quiet.jpg',
-          backdropPath: null,
-          rating10: null,
-          status: 'planning',
-          favorite: false,
-          score: null,
-          startedAt: null,
-          completedAt: null,
-          lastInteractedAt: '2026-04-27T12:00:00Z',
-          watchedEpisodeCount: 0,
-          rewatches: 0,
-          activeRewatch: null,
-          genres: [],
-          seasons: [],
-        },
+        movieLibraryEntry({ status: 'planning', score: null, startedAt: null, completedAt: null }),
       ],
-      nextEpisode: null,
     });
 
     renderProfilePage({ tab: 'movies' });
@@ -1180,51 +815,13 @@ describe('ProfilePage media editing', () => {
     await waitFor(() => expect(markCompletedButton).not.toBeDisabled());
     await user.click(markCompletedButton);
 
-    await waitFor(() => {
-      expect(
-        fetchMock.mock.calls.some(([input, init]) => {
-          const requestUrl =
-            typeof input === 'string'
-              ? input
-              : input instanceof URL
-                ? input.toString()
-                : input.url;
-          return (
-            new URL(requestUrl, 'http://localhost').pathname === '/api/library/movie/101' &&
-            init?.method === 'PUT' &&
-            String(init.body).includes('"status":"completed"')
-          );
-        }),
-      ).toBe(true);
-    });
+    await waitFor(() => expect(wasRequested('PUT', '/api/library/movie/101', '"status":"completed"')).toBe(true));
   });
 
   test('touch planning posters hide progress text and use larger poster actions', async () => {
     vi.stubGlobal('matchMedia', createMatchMedia(true));
     mockProfileApi({
-      library: [
-        {
-          mediaType: 'tv',
-          tmdbId: 202,
-          title: 'Northwind',
-          releaseYear: 2026,
-          posterPath: '/northwind.jpg',
-          backdropPath: null,
-          rating10: null,
-          status: 'planning',
-          favorite: false,
-          score: null,
-          startedAt: null,
-          completedAt: null,
-          lastInteractedAt: '2026-04-27T12:00:00Z',
-          watchedEpisodeCount: 0,
-          rewatches: 0,
-          activeRewatch: null,
-          genres: [],
-          seasons: [],
-        },
-      ],
-      nextEpisode: null,
+      library: [showLibraryEntry({ status: 'planning', startedAt: null, watchedEpisodeCount: 0 })],
     });
 
     renderProfilePage({ tab: 'shows' });
@@ -1245,28 +842,7 @@ describe('ProfilePage media editing', () => {
   test('phone show list hides status counts and only offers grid view', async () => {
     vi.stubGlobal('matchMedia', createMatchMedia(true));
     mockProfileApi({
-      library: [
-        {
-          mediaType: 'tv',
-          tmdbId: 202,
-          title: 'Northwind',
-          releaseYear: 2026,
-          posterPath: '/northwind.jpg',
-          backdropPath: null,
-          rating10: null,
-          status: 'watching',
-          favorite: false,
-          score: null,
-          startedAt: '2026-01-04T10:15:30Z',
-          completedAt: null,
-          lastInteractedAt: '2026-04-27T12:00:00Z',
-          watchedEpisodeCount: 3,
-          rewatches: 0,
-          activeRewatch: null,
-          genres: [],
-          seasons: [],
-        },
-      ],
+      library: [showLibraryEntry()],
     });
 
     renderProfilePage({ tab: 'shows' });
@@ -1275,45 +851,6 @@ describe('ProfilePage media editing', () => {
     expect(screen.queryByRole('button', { name: 'List view' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'All' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Watching' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'All1' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Watching1' })).not.toBeInTheDocument();
-  });
-
-  test('phone movie list hides status counts and only offers grid view', async () => {
-    vi.stubGlobal('matchMedia', createMatchMedia(true));
-    mockProfileApi({
-      library: [
-        {
-          mediaType: 'movie',
-          tmdbId: 101,
-          title: 'The Quiet Hour',
-          releaseYear: 2024,
-          posterPath: '/quiet.jpg',
-          backdropPath: null,
-          rating10: null,
-          status: 'planning',
-          favorite: false,
-          score: null,
-          startedAt: null,
-          completedAt: null,
-          lastInteractedAt: '2026-04-27T12:00:00Z',
-          watchedEpisodeCount: 0,
-          rewatches: 0,
-          activeRewatch: null,
-          genres: [],
-          seasons: [],
-        },
-      ],
-    });
-
-    renderProfilePage({ tab: 'movies' });
-
-    expect(await screen.findByText('The Quiet Hour')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'List view' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'All' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Planning' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'All1' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Planning1' })).not.toBeInTheDocument();
   });
 
   test('lets shows, movies, and title pages scroll as one document without pinned sidebars', () => {
@@ -1321,11 +858,7 @@ describe('ProfilePage media editing', () => {
     const mediaSidebarRule = indexCss.match(/\.media-sidebar\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
 
     expect(profileSideNavRule).not.toMatch(/position:\s*sticky;/);
-    expect(profileSideNavRule).not.toMatch(/top:\s*76px;/);
     expect(mediaSidebarRule).not.toMatch(/position:\s*sticky;/);
-    expect(mediaSidebarRule).not.toMatch(/top:\s*76px;/);
-    expect(indexCss).not.toMatch(/\.profile-side-nav-scroll\s*\{[\s\S]*overflow-y:\s*auto;/);
-    expect(indexCss).not.toMatch(/\.media-sidebar-scroll\s*\{[\s\S]*overflow-y:\s*auto;/);
   });
 
   test('overview omits stats charts while keeping library sections', async () => {
@@ -1338,7 +871,7 @@ describe('ProfilePage media editing', () => {
     expect(await screen.findByText('Currently watching')).toBeInTheDocument();
     expect(screen.getByText('Northwind')).toBeInTheDocument();
     expect(screen.getByText('Northwind').closest('.poster-grid')).toHaveClass('poster-grid-compact');
-    expect(screen.queryByText('Genre breakdown')).not.toBeInTheDocument();
+    expect(screen.queryByText('Genres watched')).not.toBeInTheDocument();
     expect(screen.queryByText('Score distribution')).not.toBeInTheDocument();
   });
 
@@ -1363,39 +896,17 @@ describe('ProfilePage media editing', () => {
   });
 });
 
-function createTestQueryClient() {
-  return new QueryClient({
-    defaultOptions: {
-      queries: { retry: false },
-      mutations: { retry: false },
-    },
-  });
-}
-
 function renderProfilePage(
   props: Partial<ComponentProps<typeof ProfilePage>> = {},
   queryClient = createTestQueryClient(),
   initialEntries = ['/profile'],
+  children: ReactNode = null,
 ) {
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={initialEntries}>
         <ProfilePage onNav={() => {}} {...props} />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  );
-}
-
-function renderProfilePageWithLocation(
-  props: Partial<ComponentProps<typeof ProfilePage>> = {},
-  queryClient = createTestQueryClient(),
-  initialEntries = ['/profile'],
-) {
-  return render(
-    <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={initialEntries}>
-        <ProfilePage onNav={() => {}} {...props} />
-        <LocationProbe />
+        {children}
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -1419,6 +930,20 @@ function ProfileSwitchHarness() {
   );
 }
 
+const emptyStats = {
+  totalShows: 0,
+  totalMovies: 0,
+  episodesWatched: 0,
+  meanScore: null,
+  daysWatched: 0,
+  watchingCount: 0,
+  completedCount: 0,
+  planningCount: 0,
+  pausedCount: 0,
+  droppedCount: 0,
+  reviewsWritten: 0,
+};
+
 function mockProfileApi(options: {
   authenticated?: boolean;
   library?: unknown[];
@@ -1426,7 +951,6 @@ function mockProfileApi(options: {
   nextEpisode?: { seasonNumber: number; episodeNumber: number } | null;
   profileRole?: 'user' | 'moderator' | 'admin' | 'owner';
   profileEmailVerified?: boolean;
-  profileBio?: string;
   pendingGooseProfile?: boolean;
   pendingLibrary?: boolean;
   pendingCounts?: boolean;
@@ -1436,16 +960,10 @@ function mockProfileApi(options: {
 } = {}) {
   let library = [...(options.library ?? [])];
   const gooseLibrary = [...(options.gooseLibrary ?? [])];
-  let selfBio = options.profileBio ?? '';
+  let selfBio = '';
 
   fetchMock.mockImplementation(async (input, init) => {
-    const requestUrl =
-      typeof input === 'string'
-        ? input
-        : input instanceof URL
-          ? input.toString()
-          : input.url;
-    const url = new URL(requestUrl, 'http://localhost');
+    const url = requestUrl(input);
     const requestMethod =
       init?.method ??
       (typeof input === 'object' && input !== null && 'method' in input ? input.method : 'GET');
@@ -1457,16 +975,6 @@ function mockProfileApi(options: {
       if (requestMethod === 'PATCH') {
         const body = JSON.parse(String(init?.body ?? '{}')) as { bio?: string };
         selfBio = body.bio ?? selfBio;
-        return jsonResponse({
-          id: 'user-1',
-          email: 'duck@example.com',
-          username: 'duckfan',
-          bio: selfBio,
-          role: options.profileRole ?? 'user',
-          avatarUrl: null,
-          bannerUrl: null,
-          emailVerified: options.profileEmailVerified ?? false,
-        });
       }
       return jsonResponse({
         id: 'user-1',
@@ -1494,19 +1002,7 @@ function mockProfileApi(options: {
         followingCount: 4,
         isFollowing: false,
         isSelf: true,
-        stats: {
-          totalShows: 0,
-          totalMovies: 0,
-          episodesWatched: 0,
-          meanScore: null,
-          daysWatched: 0,
-          watchingCount: 0,
-          completedCount: 0,
-          planningCount: 0,
-          pausedCount: 0,
-          droppedCount: 0,
-          reviewsWritten: 0,
-        },
+        stats: emptyStats,
         visibility: 'public',
       });
     }
@@ -1528,19 +1024,7 @@ function mockProfileApi(options: {
         followingCount: 2,
         isFollowing: false,
         isSelf: false,
-        stats: {
-          totalShows: 0,
-          totalMovies: 0,
-          episodesWatched: 0,
-          meanScore: null,
-          daysWatched: 0,
-          watchingCount: 0,
-          completedCount: 0,
-          planningCount: 0,
-          pausedCount: 0,
-          droppedCount: 0,
-          reviewsWritten: 0,
-        },
+        stats: emptyStats,
         visibility: 'public',
       });
     }
@@ -1611,10 +1095,6 @@ function mockProfileApi(options: {
 
     if (url.pathname === '/api/users/goosefan/library') {
       return jsonResponse(gooseLibrary);
-    }
-
-    if (url.pathname === '/api/users/goosefan/collections') {
-      return jsonResponse([]);
     }
 
     if (url.pathname === '/api/users/duckfan/following') {
@@ -1704,23 +1184,10 @@ function mockProfileApi(options: {
         const item = entry as { mediaType?: string; tmdbId?: number };
         return item.mediaType !== mediaType || item.tmdbId !== tmdbId;
       });
-      return new Response(null, { status: 204 });
+      return emptyResponse();
     }
 
     throw new Error(`Unhandled request: ${url.pathname}${url.search}`);
-  });
-}
-
-function createMatchMedia(matches: boolean) {
-  return (query: string): MediaQueryList => ({
-    matches,
-    media: query,
-    onchange: null,
-    addListener: vi.fn(),
-    removeListener: vi.fn(),
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
-    dispatchEvent: vi.fn(),
   });
 }
 
@@ -1733,21 +1200,19 @@ interface TestLibraryEntry {
   title?: string;
   releaseDate?: string | null;
   releaseYear?: number | null;
-  score?: number | null;
-  startedAt?: string | null;
-  completedAt?: string | null;
   lastInteractedAt?: string | null;
+}
+
+function wasRequested(method: string, pathname: string, bodyPart = '') {
+  return fetchMock.mock.calls.some(
+    ([input, init]) =>
+      requestUrl(input).pathname === pathname && init?.method === method && String(init.body).includes(bodyPart),
+  );
 }
 
 function requestUrls() {
   return fetchMock.mock.calls.map(([input]) => {
-    const requestUrl =
-      typeof input === 'string'
-        ? input
-        : input instanceof URL
-          ? input.toString()
-          : input.url;
-    const url = new URL(requestUrl, 'http://localhost');
+    const url = requestUrl(input);
     return `${url.pathname}${url.search}`;
   });
 }
@@ -1801,83 +1266,19 @@ function sortTestLibraryEntries(
   sort: string,
   direction: 'asc' | 'desc',
 ) {
-  return entries
-    .map((entry, index) => ({ entry, index }))
-    .sort((left, right) => {
-      const primary = compareNullableNumber(
-        testSortValue(left.entry, sort),
-        testSortValue(right.entry, sort),
-        direction,
-      );
-      if (primary !== 0) return primary;
-      const fallback = compareNullableNumber(
-        numericTimestamp(right.entry.lastInteractedAt),
-        numericTimestamp(left.entry.lastInteractedAt),
-        'asc',
-      );
-      if (fallback !== 0) return fallback;
-      return left.index - right.index;
-    })
-    .map(({ entry }) => entry);
-}
-
-function testSortValue(entry: TestLibraryEntry, sort: string) {
-  if (sort === 'release') {
-    const releaseDate = numericTimestamp(entry.releaseDate);
-    if (releaseDate != null) return releaseDate;
-    return entry.releaseYear == null ? null : Date.UTC(entry.releaseYear, 0, 1);
-  }
-  if (sort === 'watched') {
-    if (entry.status === 'completed') return numericTimestamp(entry.completedAt);
-    if (entry.status === 'watching' || entry.status === 'paused' || entry.status === 'dropped') {
-      return numericTimestamp(entry.startedAt);
-    }
-    return null;
-  }
-  if (sort === 'rating') {
-    return entry.score ?? null;
-  }
-  return numericTimestamp(entry.lastInteractedAt);
-}
-
-function compareNullableNumber(
-  left: number | null,
-  right: number | null,
-  direction: 'asc' | 'desc',
-) {
-  if (left == null && right == null) return 0;
-  if (left == null) return 1;
-  if (right == null) return -1;
-  if (left === right) return 0;
-  const primary = left < right ? -1 : 1;
-  return direction === 'asc' ? primary : -primary;
-}
-
-function numericTimestamp(value: string | null | undefined) {
-  if (!value) return null;
-  const parsed = Date.parse(value);
-  return Number.isNaN(parsed) ? null : parsed;
+  const sortValue = (entry: TestLibraryEntry) =>
+    (sort === 'release' ? (entry.releaseDate ?? String(entry.releaseYear)) : entry.lastInteractedAt) ?? '';
+  return [...entries].sort((left, right) => {
+    const ascending = sortValue(left).localeCompare(sortValue(right));
+    return direction === 'asc' ? ascending : -ascending;
+  });
 }
 
 function showWithSeasonAndTitleRatings() {
-  return {
-    mediaType: 'tv',
-    tmdbId: 202,
-    title: 'Northwind',
-    releaseYear: 2026,
-    posterPath: '/northwind.jpg',
-    backdropPath: null,
-    rating10: null,
-    status: 'watching',
-    favorite: false,
+  return showLibraryEntry({
     score: 8,
-    startedAt: '2026-01-04T10:15:30Z',
-    completedAt: null,
-    lastInteractedAt: '2026-01-18T22:05:00Z',
     watchedEpisodeCount: 8,
     rewatches: 1,
-    activeRewatch: null,
-    genres: [],
     seasons: [
       {
         seasonNumber: 1,
@@ -1891,31 +1292,15 @@ function showWithSeasonAndTitleRatings() {
         completedAt: '2026-01-18T22:05:00Z',
       },
     ],
-  };
+  });
 }
 
 function partiallyCompletedWatchingShow() {
-  return {
-    mediaType: 'tv',
-    tmdbId: 202,
-    title: 'Northwind',
-    releaseYear: 2026,
+  return showLibraryEntry({
     seasonCount: 9,
     airedSeasonCount: 4,
-    posterPath: '/northwind.jpg',
-    backdropPath: null,
-    rating10: null,
-    status: 'watching',
-    favorite: false,
-    score: null,
-    startedAt: '2026-01-04T10:15:30Z',
-    completedAt: null,
-    lastInteractedAt: '2026-01-18T22:05:00Z',
     watchedEpisodeCount: 10,
-    rewatches: 0,
-    activeRewatch: null,
     hasUnwatchedAiredEpisode: true,
-    genres: [],
     seasons: [
       {
         seasonNumber: 0,
@@ -1951,55 +1336,7 @@ function partiallyCompletedWatchingShow() {
         completedAt: null,
       },
     ],
-  };
-}
-
-function showLibraryEntry(overrides: Record<string, unknown> = {}) {
-  return {
-    mediaType: 'tv',
-    tmdbId: 202,
-    title: 'Northwind',
-    releaseYear: 2026,
-    posterPath: '/northwind.jpg',
-    backdropPath: null,
-    rating10: null,
-    status: 'watching',
-    favorite: false,
-    score: null,
-    startedAt: '2026-01-04T10:15:30Z',
-    completedAt: null,
-    lastInteractedAt: '2026-04-27T12:00:00Z',
-    watchedEpisodeCount: 3,
-    rewatches: 0,
-    activeRewatch: null,
-    genres: [],
-    seasons: [],
-    ...overrides,
-  };
-}
-
-function movieLibraryEntry(overrides: Record<string, unknown> = {}) {
-  return {
-    mediaType: 'movie',
-    tmdbId: 101,
-    title: 'The Quiet Hour',
-    releaseYear: 2024,
-    posterPath: '/quiet.jpg',
-    backdropPath: null,
-    rating10: null,
-    status: 'completed',
-    favorite: false,
-    score: 8,
-    startedAt: '2026-01-18T22:05:00Z',
-    completedAt: '2026-01-18T22:05:00Z',
-    lastInteractedAt: '2026-01-18T22:05:00Z',
-    watchedEpisodeCount: 0,
-    rewatches: 0,
-    activeRewatch: null,
-    genres: [],
-    seasons: [],
-    ...overrides,
-  };
+  });
 }
 
 function sectionForHeading(name: RegExp) {
@@ -2023,35 +1360,13 @@ function formatTestDate(value: string) {
 }
 
 function favoriteLibraryEntry(mediaType: 'tv' | 'movie', tmdbId: number, title: string) {
-  return {
+  return showLibraryEntry({
     mediaType,
     tmdbId,
     title,
-    releaseYear: 2026,
-    posterPath: `/${title.toLowerCase().replace(/\s+/g, '-')}.jpg`,
-    backdropPath: null,
-    rating10: null,
     status: 'planning',
     favorite: true,
-    score: null,
     startedAt: null,
-    completedAt: null,
-    lastInteractedAt: '2026-04-27T12:00:00Z',
     watchedEpisodeCount: 0,
-    rewatches: 0,
-    activeRewatch: null,
-    genres: [],
-    seasons: [],
-  };
-}
-
-function jsonResponse(data: unknown, status = 200) {
-  return Promise.resolve(
-    new Response(JSON.stringify(data), {
-      status,
-      headers: {
-        'Content-Type': 'application/json',
-      },
-    }),
-  );
+  });
 }

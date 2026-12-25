@@ -5,24 +5,20 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
 )
 
 type fakeStaleMediaStore struct {
-	mu           sync.Mutex
-	refs         []StaleMediaRef
-	synced       map[string]MediaDetail
-	marked       []string
-	listErr      error
-	syncErrByKey map[string]error
+	mu     sync.Mutex
+	refs   []StaleMediaRef
+	synced map[string]MediaDetail
+	marked []string
 }
 
 func (f *fakeStaleMediaStore) ListStaleMedia(_ context.Context, _ time.Time, limit int) ([]StaleMediaRef, error) {
-	if f.listErr != nil {
-		return nil, f.listErr
-	}
 	if limit > 0 && len(f.refs) > limit {
 		return f.refs[:limit], nil
 	}
@@ -30,14 +26,8 @@ func (f *fakeStaleMediaStore) ListStaleMedia(_ context.Context, _ time.Time, lim
 }
 
 func (f *fakeStaleMediaStore) SyncMediaAndMarkChecked(_ context.Context, mediaType string, tmdbID int64, variant string, detail MediaDetail) error {
-	key := mediaType + ":" + variant + ":" + string(rune('0'+tmdbID%10))
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.syncErrByKey != nil {
-		if err := f.syncErrByKey[key]; err != nil {
-			return err
-		}
-	}
 	if f.synced == nil {
 		f.synced = map[string]MediaDetail{}
 	}
@@ -61,7 +51,7 @@ type refreshStubGateway struct {
 }
 
 func (g *refreshStubGateway) BasicMediaDetail(_ context.Context, mediaType string, tmdbID int) (json.RawMessage, error) {
-	key := mediaType + ":" + itoa(tmdbID)
+	key := mediaType + ":" + strconv.Itoa(tmdbID)
 	g.mu.Lock()
 	g.basicCalls++
 	err := g.errByKey[key]
@@ -74,20 +64,6 @@ func (g *refreshStubGateway) BasicMediaDetail(_ context.Context, mediaType strin
 		return nil, APIError{StatusCode: http.StatusNotFound, Message: "not found"}
 	}
 	return payload, nil
-}
-
-func itoa(v int) string {
-	if v == 0 {
-		return "0"
-	}
-	var buf [20]byte
-	i := len(buf)
-	for v > 0 {
-		i--
-		buf[i] = byte('0' + v%10)
-		v /= 10
-	}
-	return string(buf[i:])
 }
 
 func TestRefreshStaleMediaUpdatesPostersMarksMissingAndHandlesErrors(t *testing.T) {

@@ -188,18 +188,12 @@ func (a lookupFailingApp) Me(context.Context, string) (AuthUser, error) {
 	return AuthUser{}, a.err
 }
 
-func sessionCookieRequest(method string, target string) *http.Request {
-	request := httptest.NewRequest(method, target, nil)
-	request.AddCookie(&http.Cookie{Name: "qt_session", Value: "session-token"})
-	return request
-}
-
 func TestFailedSessionLookupIsLoggedAsServerError(t *testing.T) {
 	logs := captureLogs(t)
 	server := NewServer(ServerConfig{App: lookupFailingApp{fakeApp: &fakeApp{}, err: errors.New("connection refused")}})
 
 	response := httptest.NewRecorder()
-	server.ServeHTTP(response, sessionCookieRequest(http.MethodGet, "/api/auth/me"))
+	server.ServeHTTP(response, signedIn(http.MethodGet, "/api/auth/me", ""))
 
 	if response.Code != http.StatusInternalServerError {
 		t.Fatalf("status = %d, want 500", response.Code)
@@ -271,7 +265,7 @@ func TestViewerLookup(t *testing.T) {
 			logs := captureLogs(t)
 			server := NewServer(ServerConfig{App: lookupFailingApp{fakeApp: &fakeApp{}, err: tc.err}})
 
-			request := sessionCookieRequest(http.MethodGet, testRoute)
+			request := signedIn(http.MethodGet, testRoute, "")
 			if viewer := server.viewerIDOrNil(request); viewer != nil {
 				t.Fatalf("viewerIDOrNil() = %v, want nil", *viewer)
 			}

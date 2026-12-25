@@ -22,7 +22,6 @@ import os
 import subprocess
 import sys
 import urllib.error
-import urllib.parse
 import urllib.request
 
 PROJECT_ID = os.environ.get("PROJECT_ID", "quacktrack-495916")

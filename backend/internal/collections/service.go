@@ -1,17 +1,18 @@
 package collections
 
 import (
+	"cmp"
 	"context"
-	"crypto/rand"
-	"fmt"
 	"net/http"
 	"strings"
 	"time"
 	"unicode"
+	"uuid"
 
 	"golang.org/x/text/unicode/norm"
 
 	"quacktrack/backend/internal/catalog"
+	"quacktrack/backend/internal/timefmt"
 )
 
 const previewLimit = 3
@@ -24,11 +25,9 @@ type Store interface {
 	ListCollectionsByUser(context.Context, string) ([]Collection, error)
 	FindCollectionByUserAndSlug(context.Context, string, string) (Collection, bool, error)
 	FindCollectionByID(context.Context, string) (Collection, bool, error)
-	CollectionSlugExists(context.Context, string, string) (bool, error)
 	PersistCollection(context.Context, Collection) (Collection, error)
 	DeleteCollection(context.Context, string) error
 	ListCollectionItemsByCollectionIDs(context.Context, []string) ([]CollectionItem, error)
-	ListCollectionItems(context.Context, string) ([]CollectionItem, error)
 	FindCollectionItemByCollectionAndMedia(context.Context, string, string) (CollectionItem, bool, error)
 	FindCollectionItemByIDAndCollection(context.Context, string, string) (CollectionItem, bool, error)
 	NextCollectionItemPosition(context.Context, string) (int, error)
@@ -44,7 +43,7 @@ type Store interface {
 }
 
 type Catalog interface {
-	MediaDetail(context.Context, string, int) (catalog.MediaDetail, error)
+	MediaMetadata(context.Context, string, int) (catalog.MediaDetail, error)
 	SpecialsDetail(context.Context, int) (catalog.MediaDetail, error)
 }
 
@@ -53,12 +52,8 @@ type Service struct {
 	catalog Catalog
 }
 
-func NewService(store Store, catalogService ...Catalog) *Service {
-	var catalogApp Catalog
-	if len(catalogService) > 0 {
-		catalogApp = catalogService[0]
-	}
-	return &Service{store: store, catalog: catalogApp}
+func NewService(store Store, catalog Catalog) *Service {
+	return &Service{store: store, catalog: catalog}
 }
 
 func (s *Service) ListUserCollections(ctx context.Context, username string, viewerID *string) ([]CollectionSummaryResponse, error) {
@@ -66,39 +61,7 @@ func (s *Service) ListUserCollections(ctx context.Context, username string, view
 	if err != nil {
 		return nil, err
 	}
-	collections, err := s.store.ListCollectionsByUser(ctx, user.ID)
-	if err != nil {
-		return nil, err
-	}
-	if len(collections) == 0 {
-		return []CollectionSummaryResponse{}, nil
-	}
-	collectionIDs := make([]string, 0, len(collections))
-	for _, collection := range collections {
-		collectionIDs = append(collectionIDs, collection.ID)
-	}
-	items, err := s.store.ListCollectionItemsByCollectionIDs(ctx, collectionIDs)
-	if err != nil {
-		return nil, err
-	}
-	itemsByCollection := map[string][]CollectionItem{}
-	previewItems := make([]CollectionItem, 0, len(collections)*previewLimit)
-	for _, item := range items {
-		list := append(itemsByCollection[item.CollectionID], item)
-		itemsByCollection[item.CollectionID] = list
-		if len(list) <= previewLimit {
-			previewItems = append(previewItems, item)
-		}
-	}
-	mediaByID, err := s.mediaByID(ctx, previewItems)
-	if err != nil {
-		return nil, err
-	}
-	responses := make([]CollectionSummaryResponse, 0, len(collections))
-	for _, collection := range collections {
-		responses = append(responses, toSummary(collection, itemsByCollection[collection.ID], mediaByID, viewerID, nil))
-	}
-	return responses, nil
+	return s.summarizeCollections(ctx, user.ID, viewerID, nil)
 }
 
 func (s *Service) GetUserCollection(ctx context.Context, username string, slug string, viewerID *string) (CollectionDetailResponse, error) {
@@ -113,7 +76,7 @@ func (s *Service) GetUserCollection(ctx context.Context, username string, slug s
 	if !ok {
 		return CollectionDetailResponse{}, NewHTTPError(http.StatusNotFound, "Collection not found")
 	}
-	items, err := s.store.ListCollectionItems(ctx, collection.ID)
+	items, err := s.store.ListCollectionItemsByCollectionIDs(ctx, []string{collection.ID})
 	if err != nil {
 		return CollectionDetailResponse{}, err
 	}
@@ -139,7 +102,11 @@ func (s *Service) ListCurrentUserCollections(ctx context.Context, userID string,
 			requestedMediaID = &media.ID
 		}
 	}
-	collections, err := s.store.ListCollectionsByUser(ctx, userID)
+	return s.summarizeCollections(ctx, userID, &userID, requestedMediaID)
+}
+
+func (s *Service) summarizeCollections(ctx context.Context, ownerID string, viewerID *string, requestedMediaID *string) ([]CollectionSummaryResponse, error) {
+	collections, err := s.store.ListCollectionsByUser(ctx, ownerID)
 	if err != nil {
 		return nil, err
 	}
@@ -169,7 +136,7 @@ func (s *Service) ListCurrentUserCollections(ctx context.Context, userID string,
 	}
 	responses := make([]CollectionSummaryResponse, 0, len(collections))
 	for _, collection := range collections {
-		responses = append(responses, toSummary(collection, itemsByCollection[collection.ID], mediaByID, &userID, requestedMediaID))
+		responses = append(responses, toSummary(collection, itemsByCollection[collection.ID], mediaByID, viewerID, requestedMediaID))
 	}
 	return responses, nil
 }
@@ -187,7 +154,7 @@ func (s *Service) CreateCollection(ctx context.Context, userID string, request C
 	if err != nil {
 		return CollectionSummaryResponse{}, err
 	}
-	exists, err := s.store.CollectionSlugExists(ctx, userID, slug)
+	_, exists, err := s.store.FindCollectionByUserAndSlug(ctx, userID, slug)
 	if err != nil {
 		return CollectionSummaryResponse{}, err
 	}
@@ -196,7 +163,7 @@ func (s *Service) CreateCollection(ctx context.Context, userID string, request C
 	}
 	now := time.Now().UTC()
 	collection, err := s.store.PersistCollection(ctx, Collection{
-		ID:          newID(),
+		ID:          uuid.NewV4().String(),
 		UserID:      userID,
 		Name:        name,
 		Slug:        slug,
@@ -229,7 +196,7 @@ func (s *Service) UpdateCollection(ctx context.Context, userID string, collectio
 		return CollectionSummaryResponse{}, err
 	}
 	if slug != collection.Slug {
-		exists, err := s.store.CollectionSlugExists(ctx, userID, slug)
+		_, exists, err := s.store.FindCollectionByUserAndSlug(ctx, userID, slug)
 		if err != nil {
 			return CollectionSummaryResponse{}, err
 		}
@@ -245,15 +212,11 @@ func (s *Service) UpdateCollection(ctx context.Context, userID string, collectio
 	if err != nil {
 		return CollectionSummaryResponse{}, err
 	}
-	items, err := s.store.ListCollectionItems(ctx, collectionID)
+	items, err := s.store.ListCollectionItemsByCollectionIDs(ctx, []string{collectionID})
 	if err != nil {
 		return CollectionSummaryResponse{}, err
 	}
-	previewItems := items
-	if len(previewItems) > previewLimit {
-		previewItems = previewItems[:previewLimit]
-	}
-	mediaByID, err := s.mediaByID(ctx, previewItems)
+	mediaByID, err := s.mediaByID(ctx, items[:min(len(items), previewLimit)])
 	if err != nil {
 		return CollectionSummaryResponse{}, err
 	}
@@ -297,7 +260,7 @@ func (s *Service) AddItem(ctx context.Context, userID string, collectionID strin
 	}
 	now := time.Now().UTC()
 	item, err := s.store.PersistCollectionItem(ctx, CollectionItem{
-		ID:           newID(),
+		ID:           uuid.NewV4().String(),
 		CollectionID: collectionID,
 		MediaID:      media.ID,
 		Position:     position,
@@ -327,7 +290,7 @@ func (s *Service) ReorderItems(ctx context.Context, userID string, collectionID 
 	if err != nil {
 		return CollectionDetailResponse{}, err
 	}
-	items, err := s.store.ListCollectionItems(ctx, collectionID)
+	items, err := s.store.ListCollectionItemsByCollectionIDs(ctx, []string{collectionID})
 	if err != nil {
 		return CollectionDetailResponse{}, err
 	}
@@ -396,16 +359,10 @@ func (s *Service) resolveOrCreateMedia(ctx context.Context, mediaType string, tm
 	if media, ok, err := s.store.FindCollectionMedia(ctx, mediaType, tmdbID, variant); err != nil || ok {
 		return media, err
 	}
-	if s.catalog == nil {
-		return Media{}, NewHTTPError(http.StatusServiceUnavailable, "Catalog is unavailable")
-	}
 	var parent *Media
 	var detail catalog.MediaDetail
 	var err error
 	if variant == "specials" {
-		if mediaType != "tv" {
-			return Media{}, NewHTTPError(http.StatusBadRequest, "Specials are TV-only")
-		}
 		parentMedia, err := s.resolveOrCreateMedia(ctx, mediaType, tmdbID, "main")
 		if err != nil {
 			return Media{}, err
@@ -413,22 +370,16 @@ func (s *Service) resolveOrCreateMedia(ctx context.Context, mediaType string, tm
 		parent = &parentMedia
 		detail, err = s.catalog.SpecialsDetail(ctx, int(tmdbID))
 	} else {
-		if light, ok := s.catalog.(interface {
-			MediaMetadata(context.Context, string, int) (catalog.MediaDetail, error)
-		}); ok {
-			detail, err = light.MediaMetadata(ctx, mediaType, int(tmdbID))
-		} else {
-			detail, err = s.catalog.MediaDetail(ctx, mediaType, int(tmdbID))
-		}
+		detail, err = s.catalog.MediaMetadata(ctx, mediaType, int(tmdbID))
 	}
 	if err != nil {
 		return Media{}, err
 	}
 	media := Media{
-		ID:           newID(),
+		ID:           uuid.NewV4().String(),
 		MediaType:    mediaType,
 		TMDBID:       tmdbID,
-		Title:        defaultString(detail.Title, "Untitled"),
+		Title:        cmp.Or(detail.Title, "Untitled"),
 		ReleaseYear:  detail.ReleaseYear,
 		PosterPath:   detail.PosterPath,
 		BackdropPath: detail.BackdropPath,
@@ -459,7 +410,7 @@ func (s *Service) ensurePlanningLibraryEntry(ctx context.Context, userID string,
 		ActivityType:   "status_changed",
 		MediaID:        media.ID,
 		LibraryEntryID: entryID,
-		Body:           capitalize(libraryStatusBody(media, "planning")),
+		Body:           "Plans to watch " + media.Title,
 		Metadata:       `{"status":"planning","previousStatus":null}`,
 	})
 }
@@ -488,44 +439,6 @@ func (s *Service) mediaByID(ctx context.Context, items []CollectionItem) (map[st
 	return mediaByID, nil
 }
 
-func (s *Service) findMediaByID(ctx context.Context, mediaID string) (Media, bool, error) {
-	mediaItems, err := s.store.ListCollectionMediaByIDs(ctx, []string{mediaID})
-	if err != nil {
-		return Media{}, false, err
-	}
-	if len(mediaItems) == 0 {
-		return Media{}, false, nil
-	}
-	return mediaItems[0], true, nil
-}
-
-func libraryStatusBody(media Media, status string) string {
-	switch status {
-	case "watching":
-		return "started watching " + media.Title
-	case "completed":
-		if media.MediaType == "movie" {
-			return "watched " + media.Title
-		}
-		return "completed " + media.Title
-	case "planning":
-		return "plans to watch " + media.Title
-	case "paused":
-		return "paused " + media.Title
-	case "dropped":
-		return "dropped " + media.Title
-	default:
-		return status + " " + media.Title
-	}
-}
-
-func capitalize(value string) string {
-	if value == "" {
-		return value
-	}
-	return strings.ToUpper(value[:1]) + value[1:]
-}
-
 func toSummary(collection Collection, items []CollectionItem, mediaByID map[string]Media, viewerID *string, requestedMediaID *string) CollectionSummaryResponse {
 	previews := make([]CollectionMediaResponse, 0, min(len(items), previewLimit))
 	containsRequested := false
@@ -549,11 +462,11 @@ func toSummary(collection Collection, items []CollectionItem, mediaByID map[stri
 		Description:            collection.Description,
 		ItemCount:              len(items),
 		PreviewItems:           previews,
-		CreatedAt:              formatTime(collection.CreatedAt),
-		UpdatedAt:              formatTime(collection.UpdatedAt),
+		CreatedAt:              timefmt.RFC3339(collection.CreatedAt),
+		UpdatedAt:              timefmt.RFC3339(collection.UpdatedAt),
 		OwnedByViewer:          viewerID != nil && *viewerID == collection.UserID,
 		ContainsRequestedMedia: containsRequested,
-		Visibility:             defaultString(collection.Visibility, "public"),
+		Visibility:             cmp.Or(collection.Visibility, "public"),
 	}
 }
 
@@ -572,17 +485,17 @@ func toDetail(collection Collection, owner User, items []CollectionItem, mediaBy
 			ID:        owner.ID,
 			Username:  owner.Username,
 			AvatarURL: owner.AvatarURL,
-			Role:      defaultString(owner.Role, "user"),
+			Role:      cmp.Or(owner.Role, "user"),
 		},
 		Name:          collection.Name,
 		Slug:          collection.Slug,
 		Description:   collection.Description,
 		ItemCount:     len(items),
 		Items:         responses,
-		CreatedAt:     formatTime(collection.CreatedAt),
-		UpdatedAt:     formatTime(collection.UpdatedAt),
+		CreatedAt:     timefmt.RFC3339(collection.CreatedAt),
+		UpdatedAt:     timefmt.RFC3339(collection.UpdatedAt),
 		OwnedByViewer: viewerID != nil && *viewerID == collection.UserID,
-		Visibility:    defaultString(collection.Visibility, "public"),
+		Visibility:    cmp.Or(collection.Visibility, "public"),
 	}
 }
 
@@ -594,51 +507,18 @@ func toMediaResponse(media Media) CollectionMediaResponse {
 		ReleaseYear:  media.ReleaseYear,
 		PosterPath:   media.PosterPath,
 		BackdropPath: media.BackdropPath,
-		MediaVariant: defaultString(media.Variant, "main"),
-		ParentTitle:  parentTitle(media),
+		MediaVariant: cmp.Or(media.Variant, "main"),
+		ParentTitle:  catalog.SpecialsParentTitle(media.Variant, media.Title),
 	}
 }
 
 func toItemResponse(item CollectionItem, media Media) CollectionItemResponse {
 	return CollectionItemResponse{
-		ID:           item.ID,
-		MediaType:    media.MediaType,
-		TMDBID:       media.TMDBID,
-		Title:        media.Title,
-		ReleaseYear:  media.ReleaseYear,
-		PosterPath:   media.PosterPath,
-		BackdropPath: media.BackdropPath,
-		Position:     item.Position,
-		AddedAt:      formatTime(item.AddedAt),
-		MediaVariant: defaultString(media.Variant, "main"),
-		ParentTitle:  parentTitle(media),
+		ID:                      item.ID,
+		CollectionMediaResponse: toMediaResponse(media),
+		Position:                item.Position,
+		AddedAt:                 timefmt.RFC3339(item.AddedAt),
 	}
-}
-
-func parentTitle(media Media) *string {
-	if media.Variant != "specials" || media.Title == "" {
-		return nil
-	}
-	suffix := ": Specials"
-	if strings.HasSuffix(media.Title, suffix) {
-		parent := strings.TrimSuffix(media.Title, suffix)
-		return &parent
-	}
-	return nil
-}
-
-func formatTime(value time.Time) string {
-	if value.IsZero() {
-		return ""
-	}
-	return value.UTC().Format(time.RFC3339)
-}
-
-func defaultString(value string, fallback string) string {
-	if strings.TrimSpace(value) == "" {
-		return fallback
-	}
-	return value
 }
 
 func cleanName(raw string) (string, error) {
@@ -714,14 +594,4 @@ func normalizeMedia(mediaType string, variant string) (string, string, error) {
 		return "", "", NewHTTPError(http.StatusBadRequest, "Specials are TV-only")
 	}
 	return mediaType, variant, nil
-}
-
-func newID() string {
-	var bytes [16]byte
-	if _, err := rand.Read(bytes[:]); err != nil {
-		panic(err)
-	}
-	bytes[6] = (bytes[6] & 0x0f) | 0x40
-	bytes[8] = (bytes[8] & 0x3f) | 0x80
-	return fmt.Sprintf("%x-%x-%x-%x-%x", bytes[0:4], bytes[4:6], bytes[6:8], bytes[8:10], bytes[10:16])
 }

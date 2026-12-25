@@ -1,5 +1,5 @@
 import { tmdbImageUrl } from '../catalog/utils';
-import { buildMediaHrefFromTmdb, buildUserHref } from '../routing/seoUrls';
+import { buildEntryHref, buildUserHref } from '../routing/seoUrls';
 import type { MediaDetail, MediaReview } from '../types';
 import { DEFAULT_OG_IMAGE_PATH, DEFAULT_SEO_DESCRIPTION, absoluteSeoUrl, plainTextSummary } from './utils';
 
@@ -137,18 +137,17 @@ function reviewedItemSchemaType(review: MediaReview) {
   return 'TVSeries';
 }
 
-export function buildReviewJsonLd(review: MediaReview): JsonLdObject {
-  const itemType = reviewedItemSchemaType(review);
-  const mediaUrl = absoluteSeoUrl(
-    buildMediaHrefFromTmdb(
-      review.media.mediaType,
-      review.media.tmdbId,
-      review.media.parentTitle ?? review.media.title,
-      review.media.mediaVariant,
-    ),
-  );
+function reviewedItemJsonLd(review: MediaReview) {
   const imageUrl = tmdbImageUrl(review.media.posterPath, 'w500');
+  return {
+    '@type': reviewedItemSchemaType(review),
+    name: review.media.title,
+    url: absoluteSeoUrl(buildEntryHref(review.media)),
+    ...(imageUrl ? { image: absoluteSeoUrl(imageUrl) } : {}),
+  };
+}
 
+export function buildReviewJsonLd(review: MediaReview): JsonLdObject {
   return {
     '@context': 'https://schema.org',
     '@type': 'Review',
@@ -161,32 +160,15 @@ export function buildReviewJsonLd(review: MediaReview): JsonLdObject {
     datePublished: review.createdAt,
     dateModified: review.updatedAt,
     reviewBody: plainTextSummary(review.body, review.body),
-    itemReviewed: {
-      '@type': itemType,
-      name: review.media.title,
-      url: mediaUrl,
-      ...(imageUrl ? { image: absoluteSeoUrl(imageUrl) } : {}),
-    },
+    itemReviewed: reviewedItemJsonLd(review),
   };
 }
 
-export function buildReviewedMediaJsonLd(review: MediaReview, reviewSchema = buildReviewJsonLd(review)): JsonLdObject {
-  const imageUrl = tmdbImageUrl(review.media.posterPath, 'w500');
-
+export function buildReviewedMediaJsonLd(review: MediaReview): JsonLdObject {
   return {
     '@context': 'https://schema.org',
-    '@type': reviewedItemSchemaType(review),
-    name: review.media.title,
-    url: absoluteSeoUrl(
-      buildMediaHrefFromTmdb(
-        review.media.mediaType,
-        review.media.tmdbId,
-        review.media.parentTitle ?? review.media.title,
-        review.media.mediaVariant,
-      ),
-    ),
-    ...(imageUrl ? { image: absoluteSeoUrl(imageUrl) } : {}),
-    review: reviewSchema,
+    ...reviewedItemJsonLd(review),
+    review: buildReviewJsonLd(review),
   };
 }
 

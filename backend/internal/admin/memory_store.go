@@ -5,6 +5,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"quacktrack/backend/internal/paging"
 )
 
 type MemoryStore struct {
@@ -12,7 +14,6 @@ type MemoryStore struct {
 
 	reportGroups  []ReportGroup
 	reportTargets map[string]ReportTarget
-	targetOwners  map[string]ActorSummary
 	reportEntries map[string][]ReportEntry
 	auditLog      []AuditLogEntry
 
@@ -30,7 +31,6 @@ type MemoryStore struct {
 	clearedRestrictions  []string
 	anonymizedUsers      []string
 	roleChanges          map[string]string
-	reportedUsers        map[string]string
 	deletableTargets     map[string]bool
 	deletedTargets       []adminDeletedTarget
 	reportStatusUpdates  []adminReportStatusUpdate
@@ -43,13 +43,11 @@ type MemoryStore struct {
 func NewMemoryStore() *MemoryStore {
 	return &MemoryStore{
 		reportTargets:    map[string]ReportTarget{},
-		targetOwners:     map[string]ActorSummary{},
 		reportEntries:    map[string][]ReportEntry{},
 		statsData:        map[StatsWindow]StatsData{},
 		userDetails:      map[string]UserDetail{},
 		targetUsers:      map[string]TargetUser{},
 		roleChanges:      map[string]string{},
-		reportedUsers:    map[string]string{},
 		deletableTargets: map[string]bool{},
 	}
 }
@@ -72,12 +70,6 @@ func (s *MemoryStore) SaveTargetUser(user TargetUser) {
 	s.targetUsers[user.ID] = user
 }
 
-func (s *MemoryStore) SaveReportedUser(targetType string, targetID string, userID string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.reportedUsers[reportKey(targetType, targetID)] = userID
-}
-
 func (s *MemoryStore) SaveDeletableTarget(targetType string, targetID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -93,13 +85,7 @@ func (s *MemoryStore) SaveReportGroup(group ReportGroup) {
 func (s *MemoryStore) SaveReportTarget(target ReportTarget) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.reportTargets[targetKey(target.TargetType, target.TargetID)] = target
-}
-
-func (s *MemoryStore) SaveTargetOwner(targetType string, targetID string, owner ActorSummary) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.targetOwners[reportKey(targetType, targetID)] = owner
+	s.reportTargets[reportKey(target.TargetType, target.TargetID)] = target
 }
 
 func (s *MemoryStore) SaveReportEntry(entry ReportEntry) {
@@ -118,7 +104,7 @@ func (s *MemoryStore) AdminStats(_ context.Context, window StatsWindow) (StatsDa
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.lastStatsWindow = window
-	return copyStatsData(s.statsData[window]), nil
+	return s.statsData[window], nil
 }
 
 func (s *MemoryStore) LookupAdminUser(_ context.Context, identifier string) (*UserDetail, error) {
@@ -203,7 +189,7 @@ func (s *MemoryStore) ChangeAdminUserRole(_ context.Context, userID string, role
 	return true, nil
 }
 
-func (s *MemoryStore) RevokeAdminUserSessions(_ context.Context, userID string) error {
+func (s *MemoryStore) RevokeUserSessions(_ context.Context, userID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.revokedSessions = append(s.revokedSessions, userID)
@@ -213,10 +199,6 @@ func (s *MemoryStore) RevokeAdminUserSessions(_ context.Context, userID string) 
 func (s *MemoryStore) ResolveReportedUser(_ context.Context, targetType string, targetID string) (string, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	userID, ok := s.reportedUsers[reportKey(targetType, targetID)]
-	if ok {
-		return userID, true, nil
-	}
 	if targetType == "user" {
 		if _, ok := s.targetUsers[targetID]; ok {
 			return targetID, true, nil
@@ -271,50 +253,38 @@ func (s *MemoryStore) RecordAdminAudit(_ context.Context, event AuditEvent) erro
 	return nil
 }
 
-func (s *MemoryStore) CountReportGroups(_ context.Context, status *string, targetType *string) (int64, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return int64(len(s.filteredReportGroups(status, targetType))), nil
-}
-
-func (s *MemoryStore) ListReportGroups(_ context.Context, status *string, targetType *string, limit int, offset int) ([]ReportGroup, error) {
+func (s *MemoryStore) ListReportGroupsWithCount(_ context.Context, status *string, targetType *string, limit int, offset int) ([]ReportGroup, int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	groups := s.filteredReportGroups(status, targetType)
 	sort.SliceStable(groups, func(i, j int) bool {
 		return groups[i].LatestReportedAt.After(groups[j].LatestReportedAt)
 	})
-	return slicePage(groups, limit, offset), nil
+	return paging.Window(groups, limit, offset), int64(len(groups)), nil
 }
 
 func (s *MemoryStore) ResolveReportTarget(_ context.Context, targetType string, targetID string) (*ReportTarget, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	target, ok := s.reportTargets[targetKey(targetType, targetID)]
+	target, ok := s.reportTargets[reportKey(targetType, targetID)]
 	if !ok {
 		return nil, nil
 	}
 	return &target, nil
 }
 
-func (s *MemoryStore) ResolveTargetOwner(_ context.Context, targetType string, targetID string) (*ActorSummary, error) {
+func (s *MemoryStore) BatchListReportEntries(_ context.Context, groups []ReportGroup) ([][]ReportEntry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	owner, ok := s.targetOwners[reportKey(targetType, targetID)]
-	if !ok {
-		return nil, nil
+	entriesByGroup := make([][]ReportEntry, len(groups))
+	for index, group := range groups {
+		entries := append([]ReportEntry{}, s.reportEntries[reportKey(group.TargetType, group.TargetID)]...)
+		sort.SliceStable(entries, func(i, j int) bool {
+			return entries[i].CreatedAt.After(entries[j].CreatedAt)
+		})
+		entriesByGroup[index] = entries
 	}
-	return &owner, nil
-}
-
-func (s *MemoryStore) ListReportEntries(_ context.Context, targetType string, targetID string) ([]ReportEntry, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	entries := append([]ReportEntry{}, s.reportEntries[reportKey(targetType, targetID)]...)
-	sort.SliceStable(entries, func(i, j int) bool {
-		return entries[i].CreatedAt.After(entries[j].CreatedAt)
-	})
-	return entries, nil
+	return entriesByGroup, nil
 }
 
 func (s *MemoryStore) CountAuditLog(_ context.Context, actionType *string, targetType *string) (int64, error) {
@@ -330,7 +300,7 @@ func (s *MemoryStore) ListAuditLog(_ context.Context, actionType *string, target
 	sort.SliceStable(entries, func(i, j int) bool {
 		return entries[i].CreatedAt.After(entries[j].CreatedAt)
 	})
-	return slicePage(entries, limit, offset), nil
+	return paging.Window(entries, limit, offset), nil
 }
 
 func (s *MemoryStore) filteredReportGroups(status *string, targetType *string) []ReportGroup {
@@ -361,34 +331,8 @@ func (s *MemoryStore) filteredAuditLog(actionType *string, targetType *string) [
 	return entries
 }
 
-func targetKey(targetType string, targetID string) string {
-	return reportKey(targetType, targetID)
-}
-
 func reportKey(targetType string, targetID string) string {
 	return targetType + ":" + targetID
-}
-
-func slicePage[T any](items []T, limit int, offset int) []T {
-	if offset >= len(items) {
-		return []T{}
-	}
-	end := offset + limit
-	if end > len(items) {
-		end = len(items)
-	}
-	return append([]T{}, items[offset:end]...)
-}
-
-func copyStatsData(data StatsData) StatsData {
-	data.MostReviewedShows = append([]TopMedia{}, data.MostReviewedShows...)
-	data.MostReviewedMovies = append([]TopMedia{}, data.MostReviewedMovies...)
-	data.MostFavoritedShows = append([]TopMedia{}, data.MostFavoritedShows...)
-	data.MostFavoritedMovies = append([]TopMedia{}, data.MostFavoritedMovies...)
-	data.MostPostedMedia = append([]TopMedia{}, data.MostPostedMedia...)
-	data.MostActiveUsers = append([]TopUser{}, data.MostActiveUsers...)
-	data.HighestReportTargets = append([]TopReportTarget{}, data.HighestReportTargets...)
-	return data
 }
 
 type adminNotification struct {

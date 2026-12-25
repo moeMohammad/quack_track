@@ -18,7 +18,7 @@ export async function copyShareUrl(url: string) {
   return copyWithTemporarySelection(absoluteUrl);
 }
 
-export async function nativeShareUrl(title: string, url: string) {
+async function nativeShareUrl(title: string, url: string) {
   if (typeof navigator.share !== 'function') {
     return false;
   }
@@ -38,10 +38,6 @@ export async function shareOrCopyUrl(title: string, url: string): Promise<ShareR
   }
 
   return (await copyShareUrl(url)) ? 'copied' : 'failed';
-}
-
-export async function shareUrl(title: string, url: string) {
-  return (await shareOrCopyUrl(title, url)) !== 'failed';
 }
 
 function copyWithTemporarySelection(value: string) {

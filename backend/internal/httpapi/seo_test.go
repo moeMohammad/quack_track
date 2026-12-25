@@ -47,9 +47,7 @@ func TestSEOSitemapsETagAndRenderCaching(t *testing.T) {
 	server := NewServer(ServerConfig{SEO: stubSEOApp{}})
 
 	// /sitemap.xml serves sitemap index with ETag and supports 304 Not Modified.
-	req := httptest.NewRequest(http.MethodGet, "/sitemap.xml", nil)
-	rec := httptest.NewRecorder()
-	server.ServeHTTP(rec, req)
+	rec := serve(server, httptest.NewRequest(http.MethodGet, "/sitemap.xml", nil))
 	if rec.Code != http.StatusOK || rec.Body.String() != "<sitemapindex/>" {
 		t.Fatalf("GET /sitemap.xml = (%d, %q), want 200 sitemapindex", rec.Code, rec.Body.String())
 	}
@@ -67,17 +65,13 @@ func TestSEOSitemapsETagAndRenderCaching(t *testing.T) {
 	}
 
 	// /sitemap_collections_1.xml proxies to CollectionSitemap.
-	colReq := httptest.NewRequest(http.MethodGet, "/sitemap_collections_1.xml", nil)
-	colRec := httptest.NewRecorder()
-	server.ServeHTTP(colRec, colReq)
+	colRec := serve(server, httptest.NewRequest(http.MethodGet, "/sitemap_collections_1.xml", nil))
 	if colRec.Code != http.StatusOK || !strings.Contains(colRec.Body.String(), "/user/duck/collection/noir") {
 		t.Fatalf("GET /sitemap_collections_1.xml = (%d, %q), want collection sitemap", colRec.Code, colRec.Body.String())
 	}
 
 	// /api/seo/render returns cacheable response with ETag and 304 support.
-	renderReq := httptest.NewRequest(http.MethodGet, "/api/seo/render?path=/browse", nil)
-	renderRec := httptest.NewRecorder()
-	server.ServeHTTP(renderRec, renderReq)
+	renderRec := serve(server, httptest.NewRequest(http.MethodGet, "/api/seo/render?path=/browse", nil))
 	if renderRec.Code != http.StatusOK {
 		t.Fatalf("GET /api/seo/render = %d, want 200", renderRec.Code)
 	}

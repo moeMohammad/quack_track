@@ -6,12 +6,14 @@ import { FeedFilterMenu } from '../components/FeedFilterMenu';
 import { MarkdownContent } from '../components/MarkdownContent';
 import { MarkdownToolbar } from '../components/MarkdownToolbar';
 import { ActivityCard } from '../components/ActivityCard';
+import { OverlayIconButton } from '../components/OverlayIconButton';
+import { PosterFrame } from '../components/PosterFrame';
 import { useAutosizeTextarea } from '../components/useAutosizeTextarea';
 import { useMediaQuery } from '../components/useMediaQuery';
 import { AnnouncementBanner } from '../announcements/AnnouncementBanner';
 import { useMe } from '../auth/queryHooks';
-import { ALL_FEED_TYPES, type FeedType } from '../feed/api';
-import { isAllFeedTypesSelected } from '../feed/filters';
+import type { FeedScope, FeedType } from '../feed/api';
+import { useFeedFilters } from '../feed/filters';
 import { useCreatePost, useInfiniteFeed } from '../feed/queryHooks';
 import {
   useAiringSoon,
@@ -30,18 +32,14 @@ import {
   writeStoredAiringHorizon,
   type AiringHorizon,
 } from '../library/airDates';
-import { mediaImageAlt, tmdbImageDimensions, tmdbImageUrl } from '../catalog/utils';
-import { buildMediaHrefFromTmdb } from '../routing/seoUrls';
+import { buildEntryHref } from '../routing/seoUrls';
 import { JsonLd } from '../seo/JsonLdScript';
 import { buildOrganizationJsonLd, buildWebsiteJsonLd } from '../seo/jsonLd';
 import { Seo } from '../seo/Seo';
-import { posterHatch } from '../utils';
 
 interface Props {
   onNav: NavFn;
 }
-
-type FeedTab = 'following' | 'global';
 
 const MAX_LEN = 280;
 
@@ -57,22 +55,8 @@ export function HomePage({ onNav }: Props) {
   const me = useMe();
   const username = me.data?.username ?? '';
   const avatarUrl = me.data?.avatarUrl ?? null;
-  const [feedTab, setFeedTab] = useState<FeedTab>('following');
-  const [feedFilters, setFeedFilters] = useState<FeedType[]>([...ALL_FEED_TYPES]);
-  const filtersActive = !isAllFeedTypesSelected(feedFilters);
-
-  const toggleFeedFilter = (type: FeedType) => {
-    setFeedFilters((current) => {
-      const next = current.includes(type)
-        ? current.filter((selected) => selected !== type)
-        : ALL_FEED_TYPES.filter((candidate) => candidate === type || current.includes(candidate));
-      return next;
-    });
-  };
-
-  const resetFeedFilters = () => {
-    setFeedFilters([...ALL_FEED_TYPES]);
-  };
+  const [feedTab, setFeedTab] = useState<FeedScope>('following');
+  const feedFilters = useFeedFilters();
 
   return (
     <main className="container page-shell">
@@ -98,9 +82,9 @@ export function HomePage({ onNav }: Props) {
             </h1>
             <div className="home-feed-controls">
               <FeedFilterMenu
-                selectedTypes={feedFilters}
-                active={filtersActive}
-                onToggle={toggleFeedFilter}
+                selectedTypes={feedFilters.types}
+                active={feedFilters.active}
+                onToggle={feedFilters.toggle}
               />
               <div
                 style={{
@@ -111,7 +95,7 @@ export function HomePage({ onNav }: Props) {
                   border: '1px solid var(--border-soft)',
                 }}
               >
-                {(['following', 'global'] as FeedTab[]).map((t) => (
+                {(['following', 'global'] as FeedScope[]).map((t) => (
                   <button
                     key={t}
                     type="button"
@@ -142,9 +126,9 @@ export function HomePage({ onNav }: Props) {
 
           <FeedList
             tab={feedTab}
-            filters={feedFilters}
-            filtersActive={filtersActive}
-            onResetFilters={resetFeedFilters}
+            filters={feedFilters.types}
+            filtersActive={feedFilters.active}
+            onResetFilters={feedFilters.reset}
             onNav={onNav}
           />
         </div>
@@ -166,7 +150,7 @@ function FeedList({
   onResetFilters,
   onNav,
 }: {
-  tab: FeedTab;
+  tab: FeedScope;
   filters: readonly FeedType[];
   filtersActive: boolean;
   onResetFilters: () => void;
@@ -184,32 +168,15 @@ function FeedList({
   }
 
   if (items.length === 0) {
-    if (filtersActive) {
-      return (
-        <div className="card" style={{ padding: 40, textAlign: 'center' }}>
-          <h2 style={{ margin: 0, fontSize: 18, fontWeight: 600, letterSpacing: '-0.02em' }}>
-            No activity matches these filters
-          </h2>
-          <p
-            style={{
-              margin: '10px auto 20px',
-              color: 'var(--text-dim)',
-              lineHeight: 1.6,
-              fontSize: 13.5,
-              maxWidth: 420,
-            }}
-          >
-            Enable more activity types to bring more of the feed back.
-          </p>
-          <button className="btn" type="button" onClick={onResetFilters}>
-            Show everything
-          </button>
-        </div>
-      );
-    }
-    const title = tab === 'following' ? 'No activity from people you follow' : 'No activity yet';
-    const body =
-      tab === 'following'
+    const following = tab === 'following';
+    const title = filtersActive
+      ? 'No activity matches these filters'
+      : following
+        ? 'No activity from people you follow'
+        : 'No activity yet';
+    const body = filtersActive
+      ? 'Enable more activity types to bring more of the feed back.'
+      : following
         ? 'Follow people to see their progress and reviews here, or add shows to start your own activity.'
         : 'Add shows and movies to your list to start tracking progress. Activity from you and others will show up here.';
     return (
@@ -228,9 +195,15 @@ function FeedList({
         >
           {body}
         </p>
-        <button className="btn btn-primary" onClick={() => onNav('browse')}>
-          Browse catalog
-        </button>
+        {filtersActive ? (
+          <button className="btn" type="button" onClick={onResetFilters}>
+            Show everything
+          </button>
+        ) : (
+          <button className="btn btn-primary" onClick={() => onNav('browse')}>
+            Browse catalog
+          </button>
+        )}
       </div>
     );
   }
@@ -376,19 +349,7 @@ function AiringSoonSection({ username }: { username: string }) {
           <option value="all">All</option>
         </select>
       </div>
-      {query.isLoading && items.length === 0 ? (
-        <div
-          className="card"
-          style={{
-            padding: 20,
-            textAlign: 'center',
-            color: 'var(--text-dim)',
-            fontSize: 12.5,
-          }}
-        >
-          Checking TMDB for upcoming episodes…
-        </div>
-      ) : items.length === 0 ? (
+      {items.length === 0 ? (
         <div
           className="card"
           style={{
@@ -399,10 +360,10 @@ function AiringSoonSection({ username }: { username: string }) {
             lineHeight: 1.5,
           }}
         >
-          Track shows to see upcoming episodes here.
+          {query.isLoading ? 'Checking TMDB for upcoming episodes…' : 'Track shows to see upcoming episodes here.'}
         </div>
       ) : (
-        <div className="card side-card-grid airing-card-grid">
+        <div className="card side-card-grid">
           {items.map((item) => (
             <AiringCard key={`${item.mediaType}-${item.tmdbId}-${item.seasonNumber}-${item.episodeNumber}`} item={item} />
           ))}
@@ -413,36 +374,13 @@ function AiringSoonSection({ username }: { username: string }) {
 }
 
 function AiringCard({ item }: { item: AiringSoonItem }) {
-  const posterUrl = tmdbImageUrl(item.posterPath, 'w185');
-  const posterDimensions = tmdbImageDimensions('w185', 'poster');
-  const hue = 210;
   return (
     <Link
-      to={buildMediaHrefFromTmdb(item.mediaType, item.tmdbId, item.parentTitle ?? item.title, item.mediaVariant)}
+      to={buildEntryHref(item)}
       style={{ textDecoration: 'none', color: 'inherit', display: 'block' }}
       title={item.title}
     >
-      <div
-        style={{
-          aspectRatio: '2 / 3',
-          borderRadius: 6,
-          overflow: 'hidden',
-          position: 'relative',
-          background: 'var(--bg-hover)',
-          ...(posterUrl ? {} : posterHatch(hue)),
-        }}
-      >
-        {posterUrl && (
-          <img
-            src={posterUrl}
-            alt={mediaImageAlt(item.title, item.mediaType)}
-            width={posterDimensions.width}
-            height={posterDimensions.height}
-            loading="lazy"
-            decoding="async"
-            style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-          />
-        )}
+      <PosterFrame path={item.posterPath} size="w185" title={item.title} mediaType={item.mediaType}>
         <div
           style={{
             position: 'absolute',
@@ -461,7 +399,7 @@ function AiringCard({ item }: { item: AiringSoonItem }) {
             {timeUntilAir(item.airDate)}
           </div>
         </div>
-      </div>
+      </PosterFrame>
     </Link>
   );
 }
@@ -637,9 +575,6 @@ function InProgressCard({
   onDismissContinuation: () => void;
 }) {
   const [hovered, setHovered] = useState(false);
-  const posterUrl = tmdbImageUrl(entry.posterPath, 'w185');
-  const posterDimensions = tmdbImageDimensions('w185', 'poster');
-  const hue = entry.mediaType === 'movie' ? 24 : 210;
   const activeRewatch = mode === 'rewatch' ? entry.activeRewatch : null;
   const markNext = useMarkNextEpisode(entry.mediaType, entry.tmdbId, entry.mediaVariant);
   const markRewatchNext = useSetRewatchEpisodeWatched(
@@ -665,22 +600,17 @@ function InProgressCard({
     ? `S${lastWatched.seasonNumber}E${lastWatched.episodeNumber}`
     : null;
   const rewatchLabel = activeRewatch
-    ? activeRewatch.nextEpisodeNumber
-      ? `Rewatch S${activeRewatch.seasonNumber}E${activeRewatch.nextEpisodeNumber}`
-      : `Rewatch S${activeRewatch.seasonNumber}`
+    ? `Rewatch S${activeRewatch.seasonNumber}E${activeRewatch.nextEpisodeNumber}`
     : null;
   const canAdvance = nextEpisode.data?.canAdvance === true;
   const checking = nextEpisode.isLoading;
   const nextRewatchEpisodeNumber = activeRewatch?.nextEpisodeNumber ?? null;
-  const hasNextRewatchEpisode = nextRewatchEpisodeNumber != null;
   const buttonDisabled =
     activeRewatch
-      ? markRewatchNext.isPending || !hasNextRewatchEpisode
+      ? markRewatchNext.isPending
       : markNext.isPending || checking || (lastWatched != null && !canAdvance);
   const markButtonTitle = activeRewatch
-    ? hasNextRewatchEpisode
-      ? 'Mark next rewatch episode'
-      : 'No rewatch episodes left'
+    ? 'Mark next rewatch episode'
     : !canAdvance && !checking && lastWatched != null
       ? 'No new episodes aired yet'
       : 'Mark next episode';
@@ -734,33 +664,13 @@ function InProgressCard({
 
   return (
     <Link
-      to={buildMediaHrefFromTmdb(entry.mediaType, entry.tmdbId, entry.parentTitle ?? entry.title, entry.mediaVariant)}
+      to={buildEntryHref(entry)}
       style={{ textDecoration: 'none', color: 'inherit', display: 'block' }}
       title={entry.title}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
     >
-      <div
-        style={{
-          aspectRatio: '2 / 3',
-          borderRadius: 6,
-          overflow: 'hidden',
-          position: 'relative',
-          background: 'var(--bg-hover)',
-          ...(posterUrl ? {} : posterHatch(hue)),
-        }}
-      >
-        {posterUrl && (
-          <img
-            src={posterUrl}
-            alt={mediaImageAlt(entry.title, entry.mediaType)}
-            width={posterDimensions.width}
-            height={posterDimensions.height}
-            loading="lazy"
-            decoding="async"
-            style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-          />
-        )}
+      <PosterFrame path={entry.posterPath} size="w185" title={entry.title} mediaType={entry.mediaType}>
         {activeRewatch && (
           <div
             style={{
@@ -813,121 +723,47 @@ function InProgressCard({
               </div>
               {showContinuationPrompt ? (
                 <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                  <button
-                    type="button"
-                    onClick={onStartNextRewatch}
-                    disabled={startNextRewatch.isPending}
+                  <OverlayIconButton
+                    icon="check"
+                    theme="card"
+                    size={22}
+                    iconSize={11}
                     title={`Start S${continuationSeasonNumber} rewatch`}
-                    aria-label="Start next season rewatch"
-                    style={{
-                      width: 22,
-                      height: 22,
-                      borderRadius: 5,
-                      border: '1px solid rgba(255,255,255,0.35)',
-                      background: 'rgba(0,0,0,0.55)',
-                      color: '#fff',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      cursor: startNextRewatch.isPending ? 'wait' : 'pointer',
-                      opacity: startNextRewatch.isPending ? 0.5 : 1,
-                      padding: 0,
-                    }}
-                    onMouseEnter={(e) => {
-                      if (startNextRewatch.isPending) return;
-                      e.currentTarget.style.background = 'var(--accent)';
-                      e.currentTarget.style.color = '#1a1409';
-                      e.currentTarget.style.borderColor = 'var(--accent)';
-                    }}
-                    onMouseLeave={(e) => {
-                      e.currentTarget.style.background = 'rgba(0,0,0,0.55)';
-                      e.currentTarget.style.color = '#fff';
-                      e.currentTarget.style.borderColor = 'rgba(255,255,255,0.35)';
-                    }}
-                  >
-                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
-                      <path d="m5 12 5 5L20 7" />
-                    </svg>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onDismissNextRewatch}
+                    label="Start next season rewatch"
                     disabled={startNextRewatch.isPending}
+                    onClick={onStartNextRewatch}
+                  />
+                  <OverlayIconButton
+                    icon="close"
+                    theme="card"
+                    size={22}
+                    iconSize={11}
                     title="Not now"
-                    aria-label="Dismiss next season rewatch"
-                    style={{
-                      width: 22,
-                      height: 22,
-                      borderRadius: 5,
-                      border: '1px solid rgba(255,255,255,0.35)',
-                      background: 'rgba(0,0,0,0.55)',
-                      color: '#fff',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      cursor: startNextRewatch.isPending ? 'wait' : 'pointer',
-                      opacity: startNextRewatch.isPending ? 0.5 : 1,
-                      padding: 0,
-                    }}
-                    onMouseEnter={(e) => {
-                      if (startNextRewatch.isPending) return;
-                      e.currentTarget.style.background = 'rgba(255,255,255,0.18)';
-                    }}
-                    onMouseLeave={(e) => {
-                      e.currentTarget.style.background = 'rgba(0,0,0,0.55)';
-                    }}
-                  >
-                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
-                      <path d="M18 6 6 18M6 6l12 12" />
-                    </svg>
-                  </button>
+                    label="Dismiss next season rewatch"
+                    disabled={startNextRewatch.isPending}
+                    accentHover={false}
+                    onClick={onDismissNextRewatch}
+                  />
                 </div>
               ) : (
-                <button
-                  type="button"
-                  onClick={onMark}
-                  disabled={buttonDisabled}
+                <OverlayIconButton
+                  icon="plus"
+                  theme="card"
+                  size={24}
+                  iconSize={11}
                   title={markButtonTitle}
-                  aria-label={markButtonAriaLabel}
-                  style={{
-                    width: 24,
-                    height: 24,
-                    borderRadius: 5,
-                    border: '1px solid rgba(255,255,255,0.35)',
-                    background: 'rgba(0,0,0,0.55)',
-                    color: '#fff',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    cursor: buttonDisabled
-                      ? activeRewatch || (!canAdvance && !checking && lastWatched != null)
-                        ? 'not-allowed'
-                        : 'wait'
-                      : 'pointer',
-                    opacity: buttonDisabled ? 0.5 : 1,
-                    padding: 0,
-                  }}
-                  onMouseEnter={(e) => {
-                    if (buttonDisabled) return;
-                    e.currentTarget.style.background = 'var(--accent)';
-                    e.currentTarget.style.color = '#1a1409';
-                    e.currentTarget.style.borderColor = 'var(--accent)';
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.background = 'rgba(0,0,0,0.55)';
-                    e.currentTarget.style.color = '#fff';
-                    e.currentTarget.style.borderColor = 'rgba(255,255,255,0.35)';
-                  }}
-                >
-                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
-                    <path d="M12 5v14M5 12h14" />
-                  </svg>
-                </button>
+                  label={markButtonAriaLabel}
+                  disabled={buttonDisabled}
+                  disabledCursor={
+                    activeRewatch || (!canAdvance && !checking && lastWatched != null) ? 'not-allowed' : 'wait'
+                  }
+                  onClick={onMark}
+                />
               )}
             </div>
           </div>
         )}
-      </div>
+      </PosterFrame>
     </Link>
   );
 }

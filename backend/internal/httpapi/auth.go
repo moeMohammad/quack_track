@@ -33,7 +33,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &request) {
 		return
 	}
-	result, err := s.requireApp().Register(r.Context(), request, requestInfo(r))
+	result, err := s.config.App.Register(r.Context(), request, requestInfo(r))
 	if err != nil {
 		writeError(w, err)
 		return
@@ -47,7 +47,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &request) {
 		return
 	}
-	result, err := s.requireApp().Login(r.Context(), request, requestInfo(r))
+	result, err := s.config.App.Login(r.Context(), request, requestInfo(r))
 	if err != nil {
 		writeError(w, err)
 		return
@@ -58,7 +58,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	token := s.readSessionCookie(r)
-	if err := s.requireApp().Logout(r.Context(), token); err != nil {
+	if err := s.config.App.Logout(r.Context(), token); err != nil {
 		writeError(w, err)
 		return
 	}
@@ -71,11 +71,7 @@ func (s *Server) handleForgotPassword(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &request) {
 		return
 	}
-	if err := s.requireApp().RequestPasswordReset(r.Context(), request.Email); err != nil {
-		writeError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	writeNoContent(w, s.config.App.RequestPasswordReset(r.Context(), request.Email))
 }
 
 func (s *Server) handleResetPassword(w http.ResponseWriter, r *http.Request) {
@@ -83,28 +79,16 @@ func (s *Server) handleResetPassword(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &request) {
 		return
 	}
-	if err := s.requireApp().ResetPassword(r.Context(), request); err != nil {
-		writeError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	writeNoContent(w, s.config.App.ResetPassword(r.Context(), request))
 }
 
-func (s *Server) handleResendVerificationEmail(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireAuthenticatedUser(w, r)
-	if !ok {
-		return
-	}
-	if err := s.requireApp().ResendVerificationEmail(r.Context(), user.ID); err != nil {
-		writeError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+func (s *Server) handleResendVerificationEmail(w http.ResponseWriter, r *http.Request, user AuthUser) {
+	writeNoContent(w, s.config.App.ResendVerificationEmail(r.Context(), user.ID))
 }
 
 func (s *Server) handleVerifyEmail(w http.ResponseWriter, r *http.Request) {
 	status := "success"
-	if err := s.requireApp().VerifyEmail(r.Context(), r.URL.Query().Get("token")); err != nil {
+	if err := s.config.App.VerifyEmail(r.Context(), r.URL.Query().Get("token")); err != nil {
 		status = "failed"
 		// This route redirects instead of calling writeError, so a server
 		// failure is logged here and kept apart from a bad link. The token is
@@ -119,16 +103,9 @@ func (s *Server) handleVerifyEmail(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, baseURL+"/?emailVerification="+status, http.StatusFound)
 }
 
-func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
-	token := s.readSessionCookie(r)
-	user, err := s.requireApp().Me(r.Context(), token)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	// The SPA calls this on every page load; sliding the cookie here keeps
-	// read-only visitors signed in too.
-	s.setSessionCookie(w, token)
+func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, user AuthUser) {
+	// The SPA calls this on every page load; the cookie slide in
+	// requireAuthenticatedUser keeps read-only visitors signed in too.
 	writeJSON(w, http.StatusOK, user)
 }
 
@@ -137,12 +114,8 @@ func (s *Server) handleUpdateMe(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &request) {
 		return
 	}
-	user, err := s.requireApp().UpdateMe(r.Context(), s.readSessionCookie(r), request)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, user)
+	user, err := s.config.App.UpdateMe(r.Context(), s.readSessionCookie(r), request)
+	writeResult(w, http.StatusOK, user, err)
 }
 
 func (s *Server) handleDeleteMe(w http.ResponseWriter, r *http.Request) {
@@ -150,7 +123,7 @@ func (s *Server) handleDeleteMe(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &request) {
 		return
 	}
-	if err := s.requireApp().DeleteMe(r.Context(), s.readSessionCookie(r), request.Password); err != nil {
+	if err := s.config.App.DeleteMe(r.Context(), s.readSessionCookie(r), request.Password); err != nil {
 		writeError(w, err)
 		return
 	}

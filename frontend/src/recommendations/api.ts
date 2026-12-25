@@ -3,10 +3,7 @@ import type { MediaSummary } from '../types';
 
 export interface RecommendationItem extends MediaSummary {
   reason: string;
-  sourceCount: number;
   reasonCode?: string | null;
-  sourceTypes?: string[];
-  exploration?: boolean;
 }
 
 export interface BrowseRecommendations {
@@ -37,9 +34,6 @@ export function recordRecommendationEvent(request: RecommendationEventRequest) {
 }
 
 export function recordRecommendationEventsBatch(events: RecommendationEventRequest[]) {
-  if (events.length === 0) {
-    return Promise.resolve();
-  }
   return apiFetch<void>('/api/recommendations/events/batch', {
     method: 'POST',
     body: JSON.stringify({ events }),

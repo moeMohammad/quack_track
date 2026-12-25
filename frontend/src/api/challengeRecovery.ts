@@ -18,7 +18,7 @@ export async function recoverFromExpiredClearance(
   }
   // Reloading would discard a draft; the caller surfaces an error asking the
   // visitor to reload instead.
-  if (!hasUnsavedInput() && markReload()) {
+  if (!hasUnsavedInput() && markReload(RELOAD_STAMP_KEY)) {
     reload();
   }
   return true;
@@ -46,14 +46,14 @@ function hasUnsavedInput(): boolean {
 }
 
 // The sessionStorage stamp prevents a reload loop when reloading does not
-// restore clearance.
-function markReload(): boolean {
+// fix the failure.
+export function markReload(stampKey: string): boolean {
   try {
-    const reloadedAt = Number(sessionStorage.getItem(RELOAD_STAMP_KEY) || 0);
+    const reloadedAt = Number(sessionStorage.getItem(stampKey) || 0);
     if (Date.now() - reloadedAt < RELOAD_COOLDOWN_MS) {
       return false;
     }
-    sessionStorage.setItem(RELOAD_STAMP_KEY, String(Date.now()));
+    sessionStorage.setItem(stampKey, String(Date.now()));
   } catch {
     // sessionStorage unavailable; fall through and reload.
   }

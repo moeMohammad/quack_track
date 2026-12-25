@@ -1,24 +1,8 @@
 import type { NavFn } from '../types';
 import { EmptyState } from '../components/EmptyState';
 import { EMPTY_LIBRARY_ENTRIES, useUserLibrary } from '../library/queryHooks';
-import { PosterGrid, PosterSkeletonGrid, SectionTitleSkeleton } from '../library/PosterGrid';
-
-export function OverviewSkeleton() {
-  return (
-    <div className="profile-overview-layout profile-tab-skeleton" aria-label="Loading overview" aria-busy="true">
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 32 }}>
-        <section>
-          <SectionTitleSkeleton width={160} />
-          <PosterSkeletonGrid count={8} compact />
-        </section>
-        <section>
-          <SectionTitleSkeleton width={190} />
-          <PosterSkeletonGrid count={8} compact />
-        </section>
-      </div>
-    </div>
-  );
-}
+import { PosterGrid } from '../library/PosterGrid';
+import { OverviewTabSkeleton } from './tabSkeletons';
 
 export function OverviewTab({
   onNav,
@@ -40,7 +24,7 @@ export function OverviewTab({
     .slice(0, 6);
 
   if (query.isLoading) {
-    return <OverviewSkeleton />;
+    return <OverviewTabSkeleton />;
   }
 
   if (entries.length === 0) {

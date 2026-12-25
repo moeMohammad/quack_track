@@ -11,7 +11,6 @@ export function posterButtonKind(
     if (entry.status === 'watching' || entry.status === 'planning') return 'tv-next';
     return 'none';
   }
-  // movie
   if (entry.status === 'planning') return 'movie-complete';
   return 'none';
 }

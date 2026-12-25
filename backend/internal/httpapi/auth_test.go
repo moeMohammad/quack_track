@@ -75,16 +75,13 @@ func TestLogoutRevokesSessionAndClearsCookie(t *testing.T) {
 	app := &fakeApp{}
 	server := NewServer(ServerConfig{SessionCookieName: "qt_session", SessionSameSite: "Lax", App: app})
 
-	request := httptest.NewRequest(http.MethodPost, "/api/auth/logout", nil)
-	request.AddCookie(&http.Cookie{Name: "qt_session", Value: "raw-session-token"})
-	response := httptest.NewRecorder()
-	server.ServeHTTP(response, request)
+	response := serve(server, signedIn(http.MethodPost, "/api/auth/logout", ""))
 
 	if response.Code != http.StatusNoContent {
 		t.Fatalf("status = %d, want %d", response.Code, http.StatusNoContent)
 	}
-	if app.revokedToken != "raw-session-token" {
-		t.Fatalf("revokedToken = %q, want raw-session-token", app.revokedToken)
+	if app.revokedToken != "session-token" {
+		t.Fatalf("revokedToken = %q, want session-token", app.revokedToken)
 	}
 	cookie := response.Header().Get("Set-Cookie")
 	if !strings.Contains(cookie, "qt_session=") || !strings.Contains(cookie, "Max-Age=0") {
@@ -96,18 +93,12 @@ func TestPasswordResetRoutesDecodeRequests(t *testing.T) {
 	app := &fakeApp{}
 	server := NewServer(ServerConfig{SessionCookieName: "qt_session", App: app})
 
-	forgot := httptest.NewRequest(http.MethodPost, "/api/auth/forgot-password", strings.NewReader(`{"email":"duck@example.com"}`))
-	forgot.Header.Set("Content-Type", "application/json")
-	forgotResponse := httptest.NewRecorder()
-	server.ServeHTTP(forgotResponse, forgot)
+	forgotResponse := serve(server, httptest.NewRequest(http.MethodPost, "/api/auth/forgot-password", strings.NewReader(`{"email":"duck@example.com"}`)))
 	if forgotResponse.Code != http.StatusNoContent || app.forgotEmail != "duck@example.com" {
 		t.Fatalf("forgot status=%d body=%s email=%q", forgotResponse.Code, forgotResponse.Body.String(), app.forgotEmail)
 	}
 
-	reset := httptest.NewRequest(http.MethodPost, "/api/auth/reset-password", strings.NewReader(`{"token":"raw-token","newPassword":"Strong2!","confirmPassword":"Strong2!"}`))
-	reset.Header.Set("Content-Type", "application/json")
-	resetResponse := httptest.NewRecorder()
-	server.ServeHTTP(resetResponse, reset)
+	resetResponse := serve(server, httptest.NewRequest(http.MethodPost, "/api/auth/reset-password", strings.NewReader(`{"token":"raw-token","newPassword":"Strong2!","confirmPassword":"Strong2!"}`)))
 	if resetResponse.Code != http.StatusNoContent || app.resetRequest.Token != "raw-token" || app.resetRequest.NewPassword != "Strong2!" {
 		t.Fatalf("reset status=%d body=%s request=%#v", resetResponse.Code, resetResponse.Body.String(), app.resetRequest)
 	}
@@ -117,17 +108,12 @@ func TestVerificationRoutesUseSessionAndRedirect(t *testing.T) {
 	app := &fakeApp{authUser: AuthUser{ID: "user-id", Email: "duck@example.com", Username: "duck", Role: "user"}}
 	server := NewServer(ServerConfig{SessionCookieName: "qt_session", App: app})
 
-	resend := httptest.NewRequest(http.MethodPost, "/api/auth/resend-verification-email", nil)
-	resend.AddCookie(&http.Cookie{Name: "qt_session", Value: "raw-session-token"})
-	resendResponse := httptest.NewRecorder()
-	server.ServeHTTP(resendResponse, resend)
+	resendResponse := serve(server, signedIn(http.MethodPost, "/api/auth/resend-verification-email", ""))
 	if resendResponse.Code != http.StatusNoContent || app.resendUserID != "user-id" {
 		t.Fatalf("resend status=%d body=%s userID=%q", resendResponse.Code, resendResponse.Body.String(), app.resendUserID)
 	}
 
-	verify := httptest.NewRequest(http.MethodGet, "/api/auth/verify-email?token=raw-token", nil)
-	verifyResponse := httptest.NewRecorder()
-	server.ServeHTTP(verifyResponse, verify)
+	verifyResponse := serve(server, httptest.NewRequest(http.MethodGet, "/api/auth/verify-email?token=raw-token", nil))
 	if verifyResponse.Code != http.StatusFound || app.verifyToken != "raw-token" || verifyResponse.Header().Get("Location") != "http://localhost:5173/?emailVerification=success" {
 		t.Fatalf("verify status=%d location=%q token=%q", verifyResponse.Code, verifyResponse.Header().Get("Location"), app.verifyToken)
 	}
@@ -146,15 +132,12 @@ func TestUpdateMeUsesSessionCookieAndReturnsUpdatedUser(t *testing.T) {
 	}
 	server := NewServer(ServerConfig{SessionCookieName: "qt_session", App: app})
 
-	request := httptest.NewRequest(http.MethodPatch, "/api/auth/me", strings.NewReader(`{"bio":"pond critic"}`))
-	request.AddCookie(&http.Cookie{Name: "qt_session", Value: "raw-session-token"})
-	response := httptest.NewRecorder()
-	server.ServeHTTP(response, request)
+	response := serve(server, signedIn(http.MethodPatch, "/api/auth/me", `{"bio":"pond critic"}`))
 
 	if response.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d; body=%s", response.Code, http.StatusOK, response.Body.String())
 	}
-	if app.updatedToken != "raw-session-token" || app.updatedBio == nil || *app.updatedBio != "pond critic" {
+	if app.updatedToken != "session-token" || app.updatedBio == nil || *app.updatedBio != "pond critic" {
 		t.Fatalf("update args token=%q bio=%#v, want session token and bio", app.updatedToken, app.updatedBio)
 	}
 	if !strings.Contains(response.Body.String(), `"bio":"pond critic"`) {
@@ -166,15 +149,12 @@ func TestDeleteMePassesPasswordAndClearsSessionCookie(t *testing.T) {
 	app := &fakeApp{}
 	server := NewServer(ServerConfig{SessionCookieName: "qt_session", SessionSameSite: "Lax", App: app})
 
-	request := httptest.NewRequest(http.MethodDelete, "/api/auth/me", strings.NewReader(`{"password":"Strong1!"}`))
-	request.AddCookie(&http.Cookie{Name: "qt_session", Value: "raw-session-token"})
-	response := httptest.NewRecorder()
-	server.ServeHTTP(response, request)
+	response := serve(server, signedIn(http.MethodDelete, "/api/auth/me", `{"password":"Strong1!"}`))
 
 	if response.Code != http.StatusNoContent {
 		t.Fatalf("status = %d, want %d; body=%s", response.Code, http.StatusNoContent, response.Body.String())
 	}
-	if app.deletedToken != "raw-session-token" || app.deletedPassword != "Strong1!" {
+	if app.deletedToken != "session-token" || app.deletedPassword != "Strong1!" {
 		t.Fatalf("delete args token=%q password=%q, want session token/password", app.deletedToken, app.deletedPassword)
 	}
 	cookie := response.Header().Get("Set-Cookie")
@@ -184,33 +164,31 @@ func TestDeleteMePassesPasswordAndClearsSessionCookie(t *testing.T) {
 }
 
 type fakeApp struct {
-	authUser          AuthUser
-	sessionToken      string
-	registerEmail     string
-	registerUsername  string
-	revokedToken      string
-	forgotEmail       string
-	resetRequest      ResetPasswordRequest
-	resendUserID      string
-	verifyToken       string
-	updatedToken      string
-	updatedBio        *string
-	deletedToken      string
-	deletedPassword   string
-	publicUsername    string
-	searchQuery       string
-	searchResults     []UserSummaryResponse
-	profileUsername   string
-	profileViewerID   *string
-	profile           UserProfileResponse
-	followingUsername string
-	followersUsername string
-	following         []UserSummaryResponse
-	followers         []UserSummaryResponse
-	followUsername    string
-	followViewerID    string
-	unfollowUsername  string
-	unfollowViewerID  string
+	authUser         AuthUser
+	sessionToken     string
+	registerEmail    string
+	registerUsername string
+	revokedToken     string
+	forgotEmail      string
+	resetRequest     ResetPasswordRequest
+	resendUserID     string
+	verifyToken      string
+	updatedToken     string
+	updatedBio       *string
+	deletedToken     string
+	deletedPassword  string
+	publicUsername   string
+	searchQuery      string
+	searchResults    []UserSummaryResponse
+	profileUsername  string
+	profileViewerID  *string
+	profile          UserProfileResponse
+	following        []UserSummaryResponse
+	followers        []UserSummaryResponse
+	followUsername   string
+	followViewerID   string
+	unfollowUsername string
+	unfollowViewerID string
 }
 
 func (f *fakeApp) Register(_ context.Context, request RegisterRequest, _ RequestInfo) (SessionAuthResult, error) {
@@ -296,13 +274,11 @@ func (f *fakeApp) GetProfile(_ context.Context, username string, viewerID *strin
 	return f.profile, nil
 }
 
-func (f *fakeApp) ListFollowing(_ context.Context, username string) ([]UserSummaryResponse, error) {
-	f.followingUsername = username
+func (f *fakeApp) ListFollowing(context.Context, string) ([]UserSummaryResponse, error) {
 	return f.following, nil
 }
 
-func (f *fakeApp) ListFollowers(_ context.Context, username string) ([]UserSummaryResponse, error) {
-	f.followersUsername = username
+func (f *fakeApp) ListFollowers(context.Context, string) ([]UserSummaryResponse, error) {
 	return f.followers, nil
 }
 

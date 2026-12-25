@@ -47,7 +47,6 @@ quack_track/
 ├── backend/              Go API (cmd/quacktrack, internal services, Dockerfile)
 ├── frontend/             React SPA (Vite, Vitest, Cloudflare Pages middleware)
 ├── supabase/             Local Supabase config and SQL migrations
-├── scripts/              Dev helpers (npm run backend)
 ├── docs/                 Current subsystem specs (`docs/specs/`) and historical notes
 ├── ops/db-backup/        Nightly Cloud Run Job Postgres backup, restore, and alert scripts
 ├── cloudbuild.yaml       Cloud Run deploy pipeline
@@ -80,6 +79,8 @@ cp backend/.env.development.example backend/.env
 cp frontend/.env.development.example frontend/.env
 ```
 
+The copied files work as they are for local development. In `backend/.env`, set `TMDB_READ_ACCESS_TOKEN` for the catalog routes and preferably your own `APP_AUTH_PASSWORD_PEPPER`.
+
 Production templates (placeholders only; do not put real secrets in git):
 
 - `backend/.env.production.example`
@@ -93,12 +94,6 @@ Schema migrations live in `supabase/migrations/`. Start Docker first, then from 
 
 ```bash
 npx supabase start
-```
-
-Local Postgres URL used by the backend:
-
-```properties
-DATABASE_URL=postgres://postgres:postgres@localhost:54322/postgres?sslmode=disable
 ```
 
 Useful commands:
@@ -117,17 +112,7 @@ From the repo root:
 npm run backend
 ```
 
-`npm run go` is an alias for the same runner. The server listens on port `8080` by default.
-
-Minimum local backend config in `backend/.env`:
-
-```properties
-DATABASE_URL=postgres://postgres:postgres@localhost:54322/postgres?sslmode=disable
-SERVER_PORT=8080
-APP_AUTH_PASSWORD_PEPPER=replace_with_a_long_random_local_dev_secret
-TMDB_READ_ACCESS_TOKEN=your_tmdb_read_access_token_here
-APP_CORS_ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
-```
+The server listens on port `8080` by default.
 
 See `backend/.env.development.example` for auth, CSRF, rate limiting, email, object storage, recommendations, moderation, and SEO settings.
 
@@ -137,13 +122,6 @@ See `backend/.env.development.example` for auth, CSRF, rate limiting, email, obj
 cd frontend
 npm install
 npm run dev
-```
-
-Minimum local frontend config in `frontend/.env`:
-
-```properties
-VITE_API_BASE_URL=http://localhost:8080
-VITE_PUBLIC_SITE_URL=http://localhost:5173
 ```
 
 The Vite dev server runs on `http://localhost:5173` by default. The backend allows common local Vite origins out of the box; override `APP_CORS_ALLOWED_ORIGINS` if you use a different port.

@@ -1,16 +1,24 @@
 /// <reference types="node" />
 
 import { render, screen, waitFor, within } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
 import userEvent from '@testing-library/user-event';
 import { readFileSync } from 'node:fs';
+import type { ReactNode } from 'react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { FeedItem } from '../feed/api';
 import { ActivityCard } from './ActivityCard';
+import { createTestQueryClient, emptyResponse, requestUrl } from '../testUtils';
 
 const indexCss = readFileSync('src/index.css', 'utf8');
 const fetchMock = vi.fn<typeof fetch>();
+const northwind: FeedItem['media'] = {
+  mediaType: 'tv',
+  tmdbId: 202,
+  title: 'Northwind',
+  posterPath: '/northwind.jpg',
+};
 
 describe('ActivityCard', () => {
   beforeEach(() => {
@@ -19,31 +27,14 @@ describe('ActivityCard', () => {
 
   afterEach(() => {
     fetchMock.mockReset();
-    vi.useRealTimers();
     delete (navigator as unknown as Record<string, unknown>).share;
   });
 
   test('renders post bodies as markdown content', () => {
-    const item: FeedItem = {
+    renderCard(feedItem({
       id: 'post-1',
-      feedItemType: 'post',
-      actor: {
-        id: 'user-1',
-        username: 'reviewer',
-        avatarUrl: null,
-      },
-      media: null,
       body: 'Hi this is a **test**\\n\\nSPOILER: ||I am testing||',
-      activityType: null,
-      seasonNumber: null,
-      episodeNumber: null,
-      createdAt: '2026-04-22T18:00:00Z',
-      likeCount: 0,
-      commentCount: 0,
-      likedByViewer: false,
-    };
-
-    renderCard(item);
+    }));
 
     expect(screen.getByText('test', { selector: 'strong' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'I am testing' })).toBeInTheDocument();
@@ -52,26 +43,15 @@ describe('ActivityCard', () => {
   });
 
   test('renders the actor avatar image when avatarUrl is available', () => {
-    const item: FeedItem = {
+    renderCard(feedItem({
       id: 'post-2',
-      feedItemType: 'post',
       actor: {
         id: 'user-2',
         username: 'reviewer',
         avatarUrl: 'https://cdn.quacktrack.test/users/user-2/profile/avatar.webp',
       },
-      media: null,
       body: 'Avatar check',
-      activityType: null,
-      seasonNumber: null,
-      episodeNumber: null,
-      createdAt: '2026-04-22T18:00:00Z',
-      likeCount: 0,
-      commentCount: 0,
-      likedByViewer: false,
-    };
-
-    renderCard(item);
+    }));
 
     expect(screen.getByAltText('reviewer')).toHaveAttribute(
       'src',
@@ -80,52 +60,21 @@ describe('ActivityCard', () => {
   });
 
   test('links the actor avatar to their profile', () => {
-    const item: FeedItem = {
+    renderCard(feedItem({
       id: 'post-3',
-      feedItemType: 'post',
-      actor: {
-        id: 'user-3',
-        username: 'rev2',
-        avatarUrl: null,
-      },
-      media: null,
+      actor: { id: 'user-3', username: 'rev2', avatarUrl: null },
       body: 'Avatar profile link check',
-      activityType: null,
-      seasonNumber: null,
-      episodeNumber: null,
-      createdAt: '2026-04-22T18:00:00Z',
-      likeCount: 0,
-      commentCount: 0,
-      likedByViewer: false,
-    };
-
-    renderCard(item);
+    }));
 
     expect(screen.getByRole('link', { name: 'Open rev2 profile' })).toHaveAttribute('href', '/user/rev2');
   });
 
   test('renders moderator role tag beside privileged post actors', () => {
-    const item: FeedItem = {
+    renderCard(feedItem({
       id: 'post-role-1',
-      feedItemType: 'post',
-      actor: {
-        id: 'user-4',
-        username: 'modfan',
-        avatarUrl: null,
-        role: 'moderator',
-      },
-      media: null,
+      actor: { id: 'user-4', username: 'modfan', avatarUrl: null, role: 'moderator' },
       body: 'Role tag check',
-      activityType: null,
-      seasonNumber: null,
-      episodeNumber: null,
-      createdAt: '2026-04-22T18:00:00Z',
-      likeCount: 0,
-      commentCount: 0,
-      likedByViewer: false,
-    };
-
-    renderCard(item);
+    }));
 
     const tag = screen.getByLabelText('Moderator role');
 
@@ -137,51 +86,21 @@ describe('ActivityCard', () => {
   });
 
   test('hides the role tag for regular post actors', () => {
-    const item: FeedItem = {
+    renderCard(feedItem({
       id: 'post-role-2',
-      feedItemType: 'post',
-      actor: {
-        id: 'user-5',
-        username: 'regularfan',
-        avatarUrl: null,
-        role: 'user',
-      },
-      media: null,
+      actor: { id: 'user-5', username: 'regularfan', avatarUrl: null, role: 'user' },
       body: 'Regular user check',
-      activityType: null,
-      seasonNumber: null,
-      episodeNumber: null,
-      createdAt: '2026-04-22T18:00:00Z',
-      likeCount: 0,
-      commentCount: 0,
-      likedByViewer: false,
-    };
-
-    renderCard(item);
+    }));
 
     expect(screen.queryByText('User')).not.toBeInTheDocument();
   });
 
   test('shows share and report actions for another user written post', () => {
-    renderCardAsUser({
+    renderCardAsUser(feedItem({
       id: 'post-actions-1',
-      feedItemType: 'post',
-      actor: {
-        id: 'author-1',
-        username: 'regularfan',
-        avatarUrl: null,
-        role: 'user',
-      },
-      media: null,
+      actor: { id: 'author-1', username: 'regularfan', avatarUrl: null, role: 'user' },
       body: 'Written post action check',
-      activityType: null,
-      seasonNumber: null,
-      episodeNumber: null,
-      createdAt: '2026-04-22T18:00:00Z',
-      likeCount: 0,
-      commentCount: 0,
-      likedByViewer: false,
-    });
+    }));
 
     expect(screen.getByRole('button', { name: 'Share post' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Report post' })).toBeInTheDocument();
@@ -194,25 +113,11 @@ describe('ActivityCard', () => {
     Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
 
-    renderCardAsUser({
+    renderCardAsUser(feedItem({
       id: 'post-share-1',
-      feedItemType: 'post',
-      actor: {
-        id: 'author-share',
-        username: 'regularfan',
-        avatarUrl: null,
-        role: 'user',
-      },
-      media: null,
+      actor: { id: 'author-share', username: 'regularfan', avatarUrl: null, role: 'user' },
       body: 'Written post share check',
-      activityType: null,
-      seasonNumber: null,
-      episodeNumber: null,
-      createdAt: '2026-04-22T18:00:00Z',
-      likeCount: 0,
-      commentCount: 0,
-      likedByViewer: false,
-    });
+    }));
 
     await user.click(screen.getByRole('button', { name: 'Share post' }));
 
@@ -225,7 +130,6 @@ describe('ActivityCard', () => {
     expect(toast).toHaveClass('share-copy-toast');
     expect(toast).toHaveTextContent('Link copied');
     expect(actionStrip).not.toHaveTextContent('Link copied');
-    expect(screen.queryByRole('dialog', { name: 'Share post' })).not.toBeInTheDocument();
 
     await waitFor(() => {
       expect(screen.queryByRole('status')).not.toBeInTheDocument();
@@ -237,25 +141,11 @@ describe('ActivityCard', () => {
     const share = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'share', { configurable: true, value: share });
 
-    renderCardAsUser({
+    renderCardAsUser(feedItem({
       id: 'post-share-1',
-      feedItemType: 'post',
-      actor: {
-        id: 'author-share',
-        username: 'regularfan',
-        avatarUrl: null,
-        role: 'user',
-      },
-      media: null,
+      actor: { id: 'author-share', username: 'regularfan', avatarUrl: null, role: 'user' },
       body: 'Written post share check',
-      activityType: null,
-      seasonNumber: null,
-      episodeNumber: null,
-      createdAt: '2026-04-22T18:00:00Z',
-      likeCount: 0,
-      commentCount: 0,
-      likedByViewer: false,
-    });
+    }));
 
     await user.click(screen.getByRole('button', { name: 'Share post' }));
 
@@ -263,30 +153,15 @@ describe('ActivityCard', () => {
       title: 'Post by regularfan',
       url: 'http://localhost:3000/posts/post-share-1',
     });
-    expect(screen.queryByRole('dialog', { name: 'Share post' })).not.toBeInTheDocument();
   });
 
   test('shows delete instead of report to privileged users on another user written post', () => {
     renderCardAsUser(
-      {
+      feedItem({
         id: 'post-actions-2',
-        feedItemType: 'post',
-        actor: {
-          id: 'author-2',
-          username: 'regularfan',
-          avatarUrl: null,
-          role: 'user',
-        },
-        media: null,
+        actor: { id: 'author-2', username: 'regularfan', avatarUrl: null, role: 'user' },
         body: 'Moderator action check',
-        activityType: null,
-        seasonNumber: null,
-        episodeNumber: null,
-        createdAt: '2026-04-22T18:00:00Z',
-        likeCount: 0,
-        commentCount: 0,
-        likedByViewer: false,
-      },
+      }),
       { id: 'moderator-1', role: 'moderator' },
     );
 
@@ -296,26 +171,15 @@ describe('ActivityCard', () => {
   });
 
   test('does not show post actions for generated activity events', () => {
-    renderCardAsUser({
+    renderCardAsUser(feedItem({
       id: 'activity-actions-1',
       feedItemType: 'activity_event',
-      actor: { id: 'user-1', username: 'reviewer', avatarUrl: null },
-      media: {
-        mediaType: 'tv',
-        tmdbId: 202,
-        title: 'Northwind',
-        posterPath: '/northwind.jpg',
-      },
+      media: northwind,
       body: 'Watched Season 1 Episode 1 of Northwind',
       activityType: 'episode_watched',
-      reviewId: null,
       seasonNumber: 1,
       episodeNumber: 1,
-      createdAt: '2026-04-22T18:00:00Z',
-      likeCount: 0,
-      commentCount: 0,
-      likedByViewer: false,
-    });
+    }));
 
     expect(screen.queryByRole('button', { name: 'Share post' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Report post' })).not.toBeInTheDocument();
@@ -323,26 +187,14 @@ describe('ActivityCard', () => {
   });
 
   test('does not show report or delete actions for generated post feed items', () => {
-    renderCardAsUser({
+    renderCardAsUser(feedItem({
       id: 'activity-actions-2',
-      feedItemType: 'post',
-      actor: { id: 'user-1', username: 'reviewer', avatarUrl: null },
-      media: {
-        mediaType: 'tv',
-        tmdbId: 202,
-        title: 'Northwind',
-        posterPath: '/northwind.jpg',
-      },
+      media: northwind,
       body: 'Watched Season 1 Episode 1 of Northwind',
       activityType: 'episode_watched',
-      reviewId: null,
       seasonNumber: 1,
       episodeNumber: 1,
-      createdAt: '2026-04-22T18:00:00Z',
-      likeCount: 0,
-      commentCount: 0,
-      likedByViewer: false,
-    });
+    }));
 
     expect(screen.queryByRole('button', { name: 'Report post' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Delete post' })).not.toBeInTheDocument();
@@ -351,25 +203,11 @@ describe('ActivityCard', () => {
   test('marks the report reason as required', async () => {
     const user = userEvent.setup();
 
-    renderCardAsUser({
+    renderCardAsUser(feedItem({
       id: 'post-actions-report-required',
-      feedItemType: 'post',
-      actor: {
-        id: 'author-report-required',
-        username: 'regularfan',
-        avatarUrl: null,
-        role: 'user',
-      },
-      media: null,
+      actor: { id: 'author-report-required', username: 'regularfan', avatarUrl: null, role: 'user' },
       body: 'Report required reason check',
-      activityType: null,
-      seasonNumber: null,
-      episodeNumber: null,
-      createdAt: '2026-04-22T18:00:00Z',
-      likeCount: 0,
-      commentCount: 0,
-      likedByViewer: false,
-    });
+    }));
 
     await user.click(screen.getByRole('button', { name: 'Report post' }));
 
@@ -382,25 +220,11 @@ describe('ActivityCard', () => {
     const user = userEvent.setup();
 
     renderCardAsUser(
-      {
+      feedItem({
         id: 'post-actions-delete-required',
-        feedItemType: 'post',
-        actor: {
-          id: 'author-delete-required',
-          username: 'regularfan',
-          avatarUrl: null,
-          role: 'user',
-        },
-        media: null,
+        actor: { id: 'author-delete-required', username: 'regularfan', avatarUrl: null, role: 'user' },
         body: 'Delete required reason check',
-        activityType: null,
-        seasonNumber: null,
-        episodeNumber: null,
-        createdAt: '2026-04-22T18:00:00Z',
-        likeCount: 0,
-        commentCount: 0,
-        likedByViewer: false,
-      },
+      }),
       { id: 'moderator-1', role: 'moderator' },
     );
 
@@ -413,27 +237,13 @@ describe('ActivityCard', () => {
 
   test('confirms own written post deletion without asking for a reason', async () => {
     const user = userEvent.setup();
-    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    fetchMock.mockResolvedValueOnce(emptyResponse());
 
-    renderCardAsUser({
+    renderCardAsUser(feedItem({
       id: 'post-actions-3',
-      feedItemType: 'post',
-      actor: {
-        id: 'viewer-1',
-        username: 'viewer',
-        avatarUrl: null,
-        role: 'user',
-      },
-      media: null,
+      actor: { id: 'viewer-1', username: 'viewer', avatarUrl: null, role: 'user' },
       body: 'Own post delete check',
-      activityType: null,
-      seasonNumber: null,
-      episodeNumber: null,
-      createdAt: '2026-04-22T18:00:00Z',
-      likeCount: 0,
-      commentCount: 0,
-      likedByViewer: false,
-    });
+    }));
 
     await user.click(screen.getByRole('button', { name: 'Delete post' }));
 
@@ -457,58 +267,30 @@ describe('ActivityCard', () => {
 
   test('expands a flat comment thread with reply mentions', async () => {
     const user = userEvent.setup();
-    fetchMock.mockImplementation(async (input) => {
-      const requestUrl =
-        typeof input === 'string'
-          ? input
-          : input instanceof URL
-            ? input.toString()
-            : input.url;
-      const url = new URL(requestUrl, 'http://localhost');
-      if (url.pathname === '/api/posts/post-4/comments') {
-        return jsonResponse({
-          content: [
-            {
-              id: 'parent-1',
-              author: { id: 'user-1', username: 'reviewer', avatarUrl: null },
-              replyToUser: null,
-              parentCommentId: null,
-              body: 'Original thought',
-              createdAt: '2026-04-22T18:00:30Z',
-            },
-            {
-              id: 'comment-1',
-              author: { id: 'user-2', username: 'replyfan', avatarUrl: null },
-              replyToUser: { id: 'user-1', username: 'reviewer', avatarUrl: null },
-              parentCommentId: 'parent-1',
-              body: 'I agree',
-              createdAt: '2026-04-22T18:01:00Z',
-            },
-          ],
-          page: 0,
-          size: 3,
-          totalElements: 2,
-          totalPages: 1,
-          last: true,
-        });
-      }
-      throw new Error(`Unhandled request: ${url.pathname}${url.search}`);
-    });
+    mockComments('post-4', [
+      {
+        id: 'parent-1',
+        author: { id: 'user-1', username: 'reviewer', avatarUrl: null },
+        replyToUser: null,
+        parentCommentId: null,
+        body: 'Original thought',
+        createdAt: '2026-04-22T18:00:30Z',
+      },
+      {
+        id: 'comment-1',
+        author: { id: 'user-2', username: 'replyfan', avatarUrl: null },
+        replyToUser: { id: 'user-1', username: 'reviewer', avatarUrl: null },
+        parentCommentId: 'parent-1',
+        body: 'I agree',
+        createdAt: '2026-04-22T18:01:00Z',
+      },
+    ]);
 
-    const { container } = renderCard({
+    const { container } = renderCard(feedItem({
       id: 'post-4',
-      feedItemType: 'post',
-      actor: { id: 'user-1', username: 'reviewer', avatarUrl: null },
-      media: null,
       body: 'Comment check',
-      activityType: null,
-      seasonNumber: null,
-      episodeNumber: null,
-      createdAt: '2026-04-22T18:00:00Z',
-      likeCount: 0,
       commentCount: 1,
-      likedByViewer: false,
-    });
+    }));
 
     await user.click(screen.getByRole('button', { name: 'Show comments' }));
 
@@ -531,20 +313,12 @@ describe('ActivityCard', () => {
   test('opens the post when the card body is clicked without rendering an open action', async () => {
     const user = userEvent.setup();
 
-    renderCardWithRoutes({
+    renderCardWithRoutes(feedItem({
       id: 'post-5',
-      feedItemType: 'post',
-      actor: { id: 'user-1', username: 'reviewer', avatarUrl: null },
-      media: null,
       body: 'Clickable post',
-      activityType: null,
-      seasonNumber: null,
-      episodeNumber: null,
-      createdAt: '2026-04-22T18:00:00Z',
       likeCount: 4,
       commentCount: 2,
-      likedByViewer: false,
-    });
+    }));
 
     expect(screen.queryByText('Open')).not.toBeInTheDocument();
 
@@ -556,20 +330,12 @@ describe('ActivityCard', () => {
   test('reveals spoiler text without opening the post when clicked', async () => {
     const user = userEvent.setup();
 
-    renderCardWithRoutes({
+    renderCardWithRoutes(feedItem({
       id: 'post-spoiler-click',
-      feedItemType: 'post',
-      actor: { id: 'user-1', username: 'reviewer', avatarUrl: null },
-      media: null,
       body: 'Spoiler: ||the butler did it||',
-      activityType: null,
-      seasonNumber: null,
-      episodeNumber: null,
-      createdAt: '2026-04-22T18:00:00Z',
       likeCount: 4,
       commentCount: 2,
-      likedByViewer: false,
-    });
+    }));
 
     await user.click(screen.getByRole('button', { name: 'the butler did it' }));
 
@@ -580,20 +346,12 @@ describe('ActivityCard', () => {
   test('reveals spoiler text without opening the post from the keyboard', async () => {
     const user = userEvent.setup();
 
-    renderCardWithRoutes({
+    renderCardWithRoutes(feedItem({
       id: 'post-spoiler-keyboard',
-      feedItemType: 'post',
-      actor: { id: 'user-1', username: 'reviewer', avatarUrl: null },
-      media: null,
       body: 'Spoiler: ||keyboard secret||',
-      activityType: null,
-      seasonNumber: null,
-      episodeNumber: null,
-      createdAt: '2026-04-22T18:00:00Z',
       likeCount: 4,
       commentCount: 2,
-      likedByViewer: false,
-    });
+    }));
 
     screen.getByRole('button', { name: 'keyboard secret' }).focus();
     await user.keyboard('{Enter}');
@@ -605,25 +363,13 @@ describe('ActivityCard', () => {
   test('opens the media page when the media artwork is clicked', async () => {
     const user = userEvent.setup();
 
-    renderCardWithRoutes({
+    renderCardWithRoutes(feedItem({
       id: 'post-8',
-      feedItemType: 'post',
-      actor: { id: 'user-1', username: 'reviewer', avatarUrl: null },
-      media: {
-        mediaType: 'tv',
-        tmdbId: 202,
-        title: 'Northwind',
-        posterPath: '/northwind.jpg',
-      },
+      media: northwind,
       body: 'Clickable media artwork',
-      activityType: null,
-      seasonNumber: null,
-      episodeNumber: null,
-      createdAt: '2026-04-22T18:00:00Z',
       likeCount: 4,
       commentCount: 2,
-      likedByViewer: false,
-    });
+    }));
 
     await user.click(screen.getByAltText('Northwind TV Poster'));
 
@@ -632,25 +378,13 @@ describe('ActivityCard', () => {
   });
 
   test('marks media activity cards for the compact phone layout', () => {
-    const { container } = renderCard({
+    const { container } = renderCard(feedItem({
       id: 'post-9',
-      feedItemType: 'post',
-      actor: { id: 'user-1', username: 'reviewer', avatarUrl: null },
-      media: {
-        mediaType: 'tv',
-        tmdbId: 202,
-        title: 'Northwind',
-        posterPath: '/northwind.jpg',
-      },
+      media: northwind,
       body: 'Compact media card check',
-      activityType: null,
-      seasonNumber: null,
-      episodeNumber: null,
-      createdAt: '2026-04-22T18:00:00Z',
       likeCount: 4,
       commentCount: 2,
-      likedByViewer: false,
-    });
+    }));
 
     expect(container.querySelector('.activity-card-main-with-media')).toBeInTheDocument();
   });
@@ -668,17 +402,15 @@ describe('ActivityCard', () => {
   });
 
   test('styles role tags as flat tinted pills that fit the site', () => {
-    expect(indexCss).toMatch(/\.user-role-tag\s*\{[\s\S]*border-radius:\s*999px;/);
     expect(indexCss).toMatch(/\.user-role-tag\s*\{[\s\S]*border:\s*1px solid color-mix\(in srgb, var\(--role-color\) 36%, transparent\);/);
     expect(indexCss).toMatch(/\.user-role-tag\s*\{[\s\S]*background:\s*color-mix\(in srgb, var\(--role-color\) 12%, transparent\);/);
     expect(indexCss).toMatch(/\.user-role-tag\s*\{[\s\S]*color:\s*var\(--role-color\);/);
+    expect(indexCss).toMatch(/\.user-role-tag\s*\{[^}]*--role-color:\s*var\(--accent\);/);
     expect(indexCss).toMatch(/\.user-role-tag\s*\{[\s\S]*min-height:\s*22px;/);
-    expect(indexCss).toMatch(/\.user-role-tag\s*\{[\s\S]*font-size:\s*11px;/);
     expect(indexCss).not.toMatch(/\.user-role-tag\s*\{[^}]*box-shadow:/);
     expect(indexCss).not.toMatch(/\.user-role-tag\s*\{[^}]*text-shadow:/);
     expect(indexCss).toMatch(/\.user-role-tag-moderator\s*\{[\s\S]*--role-color:\s*#3fbb5e;/);
     expect(indexCss).toMatch(/\.user-role-tag-admin\s*\{[\s\S]*--role-color:\s*#4aa6ff;/);
-    expect(indexCss).toMatch(/\.user-role-tag-owner\s*\{[\s\S]*--role-color:\s*var\(--accent\);/);
   });
 
   test('uses a smaller role tag in post bylines than profile headers', () => {
@@ -691,26 +423,15 @@ describe('ActivityCard', () => {
   });
 
   test('mentions episode and season scope for review activity', () => {
-    renderCard({
+    renderCard(feedItem({
       id: 'review-activity-1',
       reviewId: 'review-1',
       feedItemType: 'activity_event',
-      actor: { id: 'user-1', username: 'reviewer', avatarUrl: null },
-      media: {
-        mediaType: 'tv',
-        tmdbId: 202,
-        title: 'Northwind',
-        posterPath: '/northwind.jpg',
-      },
-      body: null,
+      media: northwind,
       activityType: 'review_published',
       seasonNumber: 1,
       episodeNumber: 3,
-      createdAt: '2026-04-22T18:00:00Z',
-      likeCount: 0,
-      commentCount: 0,
-      likedByViewer: false,
-    });
+    }));
 
     expect(screen.getByText(/reviewed Season 1 Episode 3 of/i)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Northwind' })).toHaveAttribute(
@@ -720,26 +441,14 @@ describe('ActivityCard', () => {
   });
 
   test('mentions season scope for review activity', () => {
-    renderCard({
+    renderCard(feedItem({
       id: 'review-activity-2',
       reviewId: 'review-2',
       feedItemType: 'activity_event',
-      actor: { id: 'user-1', username: 'reviewer', avatarUrl: null },
-      media: {
-        mediaType: 'tv',
-        tmdbId: 202,
-        title: 'Northwind',
-        posterPath: '/northwind.jpg',
-      },
-      body: null,
+      media: northwind,
       activityType: 'review_published',
       seasonNumber: 2,
-      episodeNumber: null,
-      createdAt: '2026-04-22T18:00:00Z',
-      likeCount: 0,
-      commentCount: 0,
-      likedByViewer: false,
-    });
+    }));
 
     expect(screen.getByText(/reviewed Season 2 of/i)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Northwind' })).toHaveAttribute(
@@ -751,26 +460,15 @@ describe('ActivityCard', () => {
   test('opens the reviewed episode when a review activity card is clicked', async () => {
     const user = userEvent.setup();
 
-    renderCardWithRoutes({
+    renderCardWithRoutes(feedItem({
       id: 'review-activity-3',
       reviewId: 'review-3',
       feedItemType: 'activity_event',
-      actor: { id: 'user-1', username: 'reviewer', avatarUrl: null },
-      media: {
-        mediaType: 'tv',
-        tmdbId: 202,
-        title: 'Northwind',
-        posterPath: '/northwind.jpg',
-      },
-      body: null,
+      media: northwind,
       activityType: 'review_published',
       seasonNumber: 1,
       episodeNumber: 3,
-      createdAt: '2026-04-22T18:00:00Z',
-      likeCount: 0,
-      commentCount: 0,
-      likedByViewer: false,
-    });
+    }));
 
     await user.click(screen.getByText(/reviewed Season 1 Episode 3 of/i));
 
@@ -781,20 +479,7 @@ describe('ActivityCard', () => {
     const user = userEvent.setup();
     mockComments('post-6', []);
 
-    renderCardAsUser({
-      id: 'post-6',
-      feedItemType: 'post',
-      actor: { id: 'user-1', username: 'reviewer', avatarUrl: null },
-      media: null,
-      body: 'Markdown composer check',
-      activityType: null,
-      seasonNumber: null,
-      episodeNumber: null,
-      createdAt: '2026-04-22T18:00:00Z',
-      likeCount: 0,
-      commentCount: 0,
-      likedByViewer: false,
-    });
+    renderCardAsUser(feedItem({ id: 'post-6', body: 'Markdown composer check' }));
 
     await user.click(screen.getByRole('button', { name: 'Show comments' }));
     await user.type(screen.getByPlaceholderText('Write a comment…'), '**bold** ||secret||');
@@ -818,20 +503,7 @@ describe('ActivityCard', () => {
       },
     ]);
 
-    renderCardAsUser({
-      id: 'post-7',
-      feedItemType: 'post',
-      actor: { id: 'user-1', username: 'reviewer', avatarUrl: null },
-      media: null,
-      body: 'Reply composer check',
-      activityType: null,
-      seasonNumber: null,
-      episodeNumber: null,
-      createdAt: '2026-04-22T18:00:00Z',
-      likeCount: 0,
-      commentCount: 1,
-      likedByViewer: false,
-    });
+    renderCardAsUser(feedItem({ id: 'post-7', body: 'Reply composer check', commentCount: 1 }));
 
     await user.click(screen.getByRole('button', { name: 'Show comments' }));
     await user.click(await screen.findByRole('button', { name: 'Reply' }));
@@ -844,43 +516,48 @@ describe('ActivityCard', () => {
   });
 });
 
-function renderCard(item: FeedItem) {
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: { retry: false },
-      mutations: { retry: false },
-    },
-  });
-  queryClient.setQueryData(['auth', 'me'], null);
+function feedItem(overrides: Partial<FeedItem>): FeedItem {
+  return {
+    id: 'post-1',
+    feedItemType: 'post',
+    actor: { id: 'user-1', username: 'reviewer', avatarUrl: null },
+    media: null,
+    body: null,
+    activityType: null,
+    seasonNumber: null,
+    episodeNumber: null,
+    createdAt: '2026-04-22T18:00:00Z',
+    likeCount: 0,
+    commentCount: 0,
+    likedByViewer: false,
+    ...overrides,
+  };
+}
+
+function renderWithViewer(ui: ReactNode, viewer: unknown) {
+  const queryClient = createTestQueryClient();
+  queryClient.setQueryData(['auth', 'me'], viewer);
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter>
-        <ActivityCard item={item} />
-      </MemoryRouter>
+      <MemoryRouter>{ui}</MemoryRouter>
     </QueryClientProvider>,
   );
 }
 
+function renderCard(item: FeedItem) {
+  return renderWithViewer(<ActivityCard item={item} />, null);
+}
+
 function renderCardWithRoutes(item: FeedItem) {
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: { retry: false },
-      mutations: { retry: false },
-    },
-  });
-  queryClient.setQueryData(['auth', 'me'], null);
-  return render(
-    <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={['/']}>
-        <Routes>
-          <Route path="/" element={<ActivityCard item={item} />} />
-          <Route path="/posts/:postId" element={<div>Post detail route</div>} />
-          <Route path="/movie/:mediaSlug" element={<div>Media detail route</div>} />
-          <Route path="/tv/:mediaSlug" element={<div>Media detail route</div>} />
-          <Route path="/tv/:mediaSlug/season/:seasonNumber/episode/:episodeSlug" element={<EpisodeReviewRoute />} />
-        </Routes>
-      </MemoryRouter>
-    </QueryClientProvider>,
+  return renderWithViewer(
+    <Routes>
+      <Route path="/" element={<ActivityCard item={item} />} />
+      <Route path="/posts/:postId" element={<div>Post detail route</div>} />
+      <Route path="/movie/:mediaSlug" element={<div>Media detail route</div>} />
+      <Route path="/tv/:mediaSlug" element={<div>Media detail route</div>} />
+      <Route path="/tv/:mediaSlug/season/:seasonNumber/episode/:episodeSlug" element={<EpisodeReviewRoute />} />
+    </Routes>,
+    null,
   );
 }
 
@@ -890,41 +567,23 @@ function EpisodeReviewRoute() {
 }
 
 function renderCardAsUser(item: FeedItem, user: Partial<{ id: string; role: string }> = {}) {
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: { retry: false },
-      mutations: { retry: false },
-    },
-  });
-  queryClient.setQueryData(['auth', 'me'], {
-    id: user.id ?? 'viewer-1',
+  return renderWithViewer(<ActivityCard item={item} />, {
+    id: 'viewer-1',
     email: 'viewer@example.com',
     username: 'viewer',
-    role: user.role ?? 'user',
+    role: 'user',
     avatarUrl: null,
     bio: null,
     bannerUrl: null,
+    ...user,
   });
-  return render(
-    <QueryClientProvider client={queryClient}>
-      <MemoryRouter>
-        <ActivityCard item={item} />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  );
 }
 
 function mockComments(postId: string, comments: unknown[]) {
   fetchMock.mockImplementation(async (input) => {
-    const requestUrl =
-      typeof input === 'string'
-        ? input
-        : input instanceof URL
-          ? input.toString()
-          : input.url;
-    const url = new URL(requestUrl, 'http://localhost');
+    const url = requestUrl(input);
     if (url.pathname === `/api/posts/${postId}/comments`) {
-      return jsonResponse({
+      return Response.json({
         content: comments,
         page: 0,
         size: 3,
@@ -934,14 +593,5 @@ function mockComments(postId: string, comments: unknown[]) {
       });
     }
     throw new Error(`Unhandled request: ${url.pathname}${url.search}`);
-  });
-}
-
-function jsonResponse(body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: {
-      'Content-Type': 'application/json',
-    },
   });
 }

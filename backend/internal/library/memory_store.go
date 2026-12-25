@@ -1,11 +1,15 @@
 package library
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"sort"
 	"strconv"
 	"sync"
 	"time"
+
+	"quacktrack/backend/internal/catalog"
 )
 
 type MemoryUser struct {
@@ -51,17 +55,6 @@ func (s *MemoryStore) FindMedia(_ context.Context, mediaType string, tmdbID int6
 	return media, ok, nil
 }
 
-func (s *MemoryStore) FindMediaByID(_ context.Context, mediaID string) (Media, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, media := range s.media {
-		if media.ID == mediaID {
-			return media, true, nil
-		}
-	}
-	return Media{}, false, nil
-}
-
 func (s *MemoryStore) SaveMedia(_ context.Context, media Media) (Media, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -72,7 +65,7 @@ func (s *MemoryStore) SaveMedia(_ context.Context, media Media) (Media, error) {
 	return media, nil
 }
 
-func (s *MemoryStore) UpdateMediaReleaseDate(_ context.Context, mediaType string, tmdbID int64, variant string, releaseDate *time.Time) error {
+func (s *MemoryStore) SyncMedia(_ context.Context, mediaType string, tmdbID int64, variant string, detail catalog.MediaDetail) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	key := mediaKey(mediaType, tmdbID, variant)
@@ -80,7 +73,13 @@ func (s *MemoryStore) UpdateMediaReleaseDate(_ context.Context, mediaType string
 	if !ok {
 		return nil
 	}
-	media.ReleaseDate = releaseDate
+	media.Title = detail.Title
+	media.ReleaseDate = parseCatalogDate(detail.ReleaseDate)
+	media.ReleaseYear = detail.ReleaseYear
+	media.PosterPath = detail.PosterPath
+	media.BackdropPath = detail.BackdropPath
+	media.Rating10 = detail.Rating10
+	media.Genres = detail.Genres
 	s.media[key] = media
 	return nil
 }
@@ -92,23 +91,172 @@ func (s *MemoryStore) FindEntry(_ context.Context, userID string, mediaID string
 	return entry, ok, nil
 }
 
-func (s *MemoryStore) ListEntries(_ context.Context, userID string, status string) ([]Entry, error) {
+func (s *MemoryStore) ListEntriesWithMedia(_ context.Context, userID string, mediaType string, status string, inProgressOnly bool) ([]EntryWithMedia, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows := []Entry{}
-	for _, entry := range s.entries {
-		if entry.UserID != userID {
-			continue
-		}
-		if status != "" && entry.Status != status {
-			continue
-		}
-		rows = append(rows, entry)
+	rows := s.entriesWithMedia(userID, mediaType, status)
+	if inProgressOnly {
+		rows = slices.DeleteFunc(rows, func(row EntryWithMedia) bool {
+			return row.Entry.Status != "watching" && !s.hasActiveSeasonRewatch(row.Entry.ID)
+		})
 	}
-	sort.Slice(rows, func(i, j int) bool {
-		return rows[i].LastInteractedAt.After(rows[j].LastInteractedAt)
-	})
 	return rows, nil
+}
+
+func (s *MemoryStore) PageEntriesWithMedia(_ context.Context, userID string, mediaType string, status string, sortField string, direction string, limit int, offset int) ([]EntryWithMedia, int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows := s.entriesWithMedia(userID, mediaType, status)
+	sortEntriesWithMedia(rows, sortField, direction)
+	total := int64(len(rows))
+	start := min(offset, len(rows))
+	end := min(start+limit, len(rows))
+	return rows[start:end], total, nil
+}
+
+func (s *MemoryStore) CountEntriesByStatus(_ context.Context, userID string, mediaType string) (LibraryStatusCountsResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	counts := LibraryStatusCountsResponse{}
+	for _, row := range s.entriesWithMedia(userID, mediaType, "") {
+		switch row.Entry.Status {
+		case "watching":
+			counts.Watching++
+		case "completed":
+			counts.Completed++
+		case "planning":
+			counts.Planning++
+		case "paused":
+			counts.Paused++
+		case "dropped":
+			counts.Dropped++
+		}
+	}
+	counts.All = counts.Watching + counts.Completed + counts.Planning + counts.Paused + counts.Dropped
+	return counts, nil
+}
+
+func (s *MemoryStore) ListWatchingTVMedia(_ context.Context, userID string) ([]Media, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	shows := []Media{}
+	for _, row := range s.entriesWithMedia(userID, "tv", "watching") {
+		shows = append(shows, row.Media)
+	}
+	return shows, nil
+}
+
+func (s *MemoryStore) BatchEnrichEntries(_ context.Context, tvEntryIDs []string, movieEntryIDs []string) (BatchEntryEnrichment, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	result := BatchEntryEnrichment{
+		SeasonsByEntry:        map[string][]SeasonProgress{},
+		WatchedCountsByEntry:  map[string]int{},
+		MovieRewatchesByEntry: map[string]int{},
+		ActiveRewatchByEntry:  map[string]RewatchPass{},
+		RewatchEpisodesByPass: map[string][]RewatchEpisodeProgress{},
+	}
+	for _, entryID := range tvEntryIDs {
+		result.SeasonsByEntry[entryID] = s.seasonsForEntry(entryID)
+	}
+	for _, row := range s.episodes {
+		if row.Watched && slices.Contains(tvEntryIDs, row.LibraryEntryID) {
+			result.WatchedCountsByEntry[row.LibraryEntryID]++
+		}
+	}
+	for _, pass := range s.rewatches {
+		switch {
+		case pass.Scope == "movie" && pass.Status == "completed" && slices.Contains(movieEntryIDs, pass.LibraryEntryID):
+			result.MovieRewatchesByEntry[pass.LibraryEntryID]++
+		case pass.Scope == "season" && pass.Status == "active" && slices.Contains(tvEntryIDs, pass.LibraryEntryID):
+			latest, ok := result.ActiveRewatchByEntry[pass.LibraryEntryID]
+			if !ok || pass.StartedAt.After(latest.StartedAt) {
+				result.ActiveRewatchByEntry[pass.LibraryEntryID] = pass
+			}
+		}
+	}
+	for _, pass := range result.ActiveRewatchByEntry {
+		for _, row := range s.rewatchEpisodes {
+			if row.RewatchPassID == pass.ID {
+				result.RewatchEpisodesByPass[pass.ID] = append(result.RewatchEpisodesByPass[pass.ID], row)
+			}
+		}
+	}
+	return result, nil
+}
+
+// entriesWithMedia returns the matching entries, most recent first. The caller
+// must hold s.mu.
+func (s *MemoryStore) entriesWithMedia(userID string, mediaType string, status string) []EntryWithMedia {
+	mediaByID := map[string]Media{}
+	for _, media := range s.media {
+		mediaByID[media.ID] = media
+	}
+	rows := []EntryWithMedia{}
+	for _, entry := range s.entries {
+		media, ok := mediaByID[entry.MediaID]
+		if !ok || entry.UserID != userID ||
+			(mediaType != "" && media.MediaType != mediaType) ||
+			(status != "" && entry.Status != status) {
+			continue
+		}
+		rows = append(rows, EntryWithMedia{Entry: entry, Media: media})
+	}
+	sortEntriesWithMedia(rows, "default", "desc")
+	return rows
+}
+
+func (s *MemoryStore) hasActiveSeasonRewatch(libraryEntryID string) bool {
+	for _, pass := range s.rewatches {
+		if pass.LibraryEntryID == libraryEntryID && pass.Scope == "season" && pass.Status == "active" {
+			return true
+		}
+	}
+	return false
+}
+
+// sortEntriesWithMedia mirrors the ORDER BY of the Postgres PageEntriesWithMedia.
+func sortEntriesWithMedia(rows []EntryWithMedia, sortField string, direction string) {
+	slices.SortFunc(rows, func(left EntryWithMedia, right EntryWithMedia) int {
+		var order int
+		switch sortField {
+		case "release":
+			order = compareNullsLast(left.Media.ReleaseDate, right.Media.ReleaseDate, direction, time.Time.Compare)
+		case "watched":
+			order = compareNullsLast(watchedSortDate(left.Entry), watchedSortDate(right.Entry), direction, time.Time.Compare)
+		case "rating":
+			order = compareNullsLast(left.Entry.Score, right.Entry.Score, direction, cmp.Compare[float64])
+		default:
+			order = compareNullsLast(&left.Entry.LastInteractedAt, &right.Entry.LastInteractedAt, direction, time.Time.Compare)
+		}
+		return cmp.Or(
+			order,
+			right.Entry.LastInteractedAt.Compare(left.Entry.LastInteractedAt),
+			cmp.Compare(right.Media.TMDBID, left.Media.TMDBID),
+		)
+	})
+}
+
+func watchedSortDate(entry Entry) *time.Time {
+	if entry.Status == "completed" {
+		return entry.CompletedAt
+	}
+	return entry.StartedAt
+}
+
+func compareNullsLast[T any](left *T, right *T, direction string, compare func(T, T) int) int {
+	switch {
+	case left == nil && right == nil:
+		return 0
+	case left == nil:
+		return 1
+	case right == nil:
+		return -1
+	case direction == "asc":
+		return compare(*left, *right)
+	default:
+		return compare(*right, *left)
+	}
 }
 
 func (s *MemoryStore) SaveEntry(_ context.Context, entry Entry) (Entry, error) {
@@ -167,18 +315,6 @@ func (s *MemoryStore) FindLastWatchedEpisode(_ context.Context, libraryEntryID s
 	return last, found, nil
 }
 
-func (s *MemoryStore) CountWatchedEpisodes(_ context.Context, libraryEntryID string) (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	count := 0
-	for _, row := range s.episodes {
-		if row.LibraryEntryID == libraryEntryID && row.Watched {
-			count++
-		}
-	}
-	return count, nil
-}
-
 func (s *MemoryStore) SaveEpisodeProgress(_ context.Context, progress EpisodeProgress) (EpisodeProgress, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -189,9 +325,45 @@ func (s *MemoryStore) SaveEpisodeProgress(_ context.Context, progress EpisodePro
 	return progress, nil
 }
 
+func (s *MemoryStore) SaveEpisodeProgressBatch(_ context.Context, libraryEntryID string, items []EpisodeBatchUpsertItem, now time.Time) ([]int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var newlyWatched []int
+	for _, item := range items {
+		key := episodeKey(libraryEntryID, item.SeasonNumber, item.EpisodeNumber)
+		progress, ok := s.episodes[key]
+		if !ok {
+			progress = EpisodeProgress{
+				ID:             newID(),
+				LibraryEntryID: libraryEntryID,
+				SeasonNumber:   item.SeasonNumber,
+				EpisodeNumber:  item.EpisodeNumber,
+			}
+		}
+		if item.Watched {
+			if !progress.Watched {
+				progress.WatchCount++
+				newlyWatched = append(newlyWatched, item.EpisodeNumber)
+			}
+			if progress.FirstWatchedAt == nil {
+				progress.FirstWatchedAt = &now
+			}
+			progress.LastWatchedAt = &now
+		}
+		progress.Watched = item.Watched
+		s.episodes[key] = progress
+	}
+	return newlyWatched, nil
+}
+
 func (s *MemoryStore) FindSeasonProgressForEntry(_ context.Context, libraryEntryID string) ([]SeasonProgress, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.seasonsForEntry(libraryEntryID), nil
+}
+
+// seasonsForEntry requires the caller to hold s.mu.
+func (s *MemoryStore) seasonsForEntry(libraryEntryID string) []SeasonProgress {
 	rows := []SeasonProgress{}
 	for _, row := range s.seasons {
 		if row.LibraryEntryID == libraryEntryID {
@@ -201,7 +373,7 @@ func (s *MemoryStore) FindSeasonProgressForEntry(_ context.Context, libraryEntry
 	sort.Slice(rows, func(i, j int) bool {
 		return rows[i].SeasonNumber < rows[j].SeasonNumber
 	})
-	return rows, nil
+	return rows
 }
 
 func (s *MemoryStore) FindSeasonProgress(_ context.Context, libraryEntryID string, seasonNumber int) (SeasonProgress, bool, error) {
@@ -266,16 +438,16 @@ func (s *MemoryStore) CountSeasonRewatches(_ context.Context, libraryEntryID str
 	return count, nil
 }
 
-func (s *MemoryStore) CountShowRewatches(_ context.Context, libraryEntryID string) (int, error) {
+func (s *MemoryStore) CountCompletedSeasonRewatchesByEntry(_ context.Context, libraryEntryID string) (map[int]int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	count := 0
+	counts := map[int]int{}
 	for _, pass := range s.rewatches {
-		if pass.LibraryEntryID == libraryEntryID && pass.Scope == "season" && pass.Status == "completed" {
-			count++
+		if pass.LibraryEntryID == libraryEntryID && pass.Scope == "season" && pass.Status == "completed" && pass.SeasonNumber != nil {
+			counts[*pass.SeasonNumber]++
 		}
 	}
-	return count, nil
+	return counts, nil
 }
 
 func (s *MemoryStore) FindRewatchEpisodeProgress(_ context.Context, rewatchPassID string, seasonNumber int) ([]RewatchEpisodeProgress, error) {
@@ -310,15 +482,37 @@ func (s *MemoryStore) SaveRewatchEpisodeProgress(_ context.Context, progress Rew
 	return progress, nil
 }
 
+func (s *MemoryStore) SaveRewatchEpisodeProgressBatch(_ context.Context, rewatchPassID string, seasonNumber int, items []RewatchEpisodeBatchUpsertItem, now time.Time) ([]int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var newlyWatched []int
+	for _, item := range items {
+		key := rewatchEpisodeKey(rewatchPassID, seasonNumber, item.EpisodeNumber)
+		progress, ok := s.rewatchEpisodes[key]
+		if !ok {
+			progress = RewatchEpisodeProgress{
+				ID:            newID(),
+				RewatchPassID: rewatchPassID,
+				SeasonNumber:  seasonNumber,
+				EpisodeNumber: item.EpisodeNumber,
+			}
+		}
+		progress.WatchedAt = nil
+		if item.Watched {
+			progress.WatchedAt = &now
+			if !progress.Watched {
+				newlyWatched = append(newlyWatched, item.EpisodeNumber)
+			}
+		}
+		progress.Watched = item.Watched
+		s.rewatchEpisodes[key] = progress
+	}
+	return newlyWatched, nil
+}
+
 func (s *MemoryStore) CreateLibraryActivity(_ context.Context, activity LibraryActivity) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if activity.ID == "" {
-		activity.ID = newID()
-	}
-	if activity.PostID == "" {
-		activity.PostID = newID()
-	}
 	if activity.CreatedAt.IsZero() {
 		activity.CreatedAt = time.Now().UTC()
 	}
@@ -326,7 +520,7 @@ func (s *MemoryStore) CreateLibraryActivity(_ context.Context, activity LibraryA
 	return nil
 }
 
-func (s *MemoryStore) UpsertEpisodeRangeActivity(_ context.Context, activity LibraryActivity, since time.Time, merge func(existingEpisodes []int) (body string, metadata string, firstEpisode int)) (string, error) {
+func (s *MemoryStore) UpsertEpisodeRangeActivity(_ context.Context, activity LibraryActivity, since time.Time, merge func(existingEpisodes []int) (body string, metadata string, firstEpisode int)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i := len(s.activities) - 1; i >= 0; i-- {
@@ -341,23 +535,17 @@ func (s *MemoryStore) UpsertEpisodeRangeActivity(_ context.Context, activity Lib
 			existing.CreatedAt.Before(since) {
 			continue
 		}
-		body, metadata, firstEpisode := merge(episodeNumbersFromMetadata(existing.Metadata, existing.EpisodeNumber))
+		body, metadata, firstEpisode := merge(EpisodeNumbersFromMetadata(existing.Metadata, existing.EpisodeNumber))
 		s.activities[i].Body = body
 		s.activities[i].Metadata = metadata
 		s.activities[i].EpisodeNumber = &firstEpisode
-		return body, nil
-	}
-	if activity.ID == "" {
-		activity.ID = newID()
-	}
-	if activity.PostID == "" {
-		activity.PostID = newID()
+		return nil
 	}
 	if activity.CreatedAt.IsZero() {
 		activity.CreatedAt = time.Now().UTC()
 	}
 	s.activities = append(s.activities, activity)
-	return activity.Body, nil
+	return nil
 }
 
 func (s *MemoryStore) SetUser(user MemoryUser) {
@@ -389,18 +577,12 @@ func (s *MemoryStore) ListFollowingStatuses(_ context.Context, viewerID string, 
 		return []FollowingStatusResponse{}, nil
 	}
 	followees := s.follows[viewerID]
-	if len(followees) == 0 {
-		return []FollowingStatusResponse{}, nil
-	}
 	type candidate struct {
 		entry Entry
 		user  MemoryUser
 	}
 	matches := []candidate{}
-	for followeeID, following := range followees {
-		if !following {
-			continue
-		}
+	for followeeID := range followees {
 		user, ok := s.users[followeeID]
 		if !ok || !user.Active || user.Status != "active" || user.Visibility != "public" {
 			continue
@@ -435,9 +617,7 @@ func (s *MemoryStore) ListFollowingStatuses(_ context.Context, viewerID string, 
 func (s *MemoryStore) LibraryActivities() []LibraryActivity {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := make([]LibraryActivity, len(s.activities))
-	copy(out, s.activities)
-	return out
+	return slices.Clone(s.activities)
 }
 
 func mediaKey(mediaType string, tmdbID int64, variant string) string {

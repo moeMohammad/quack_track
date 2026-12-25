@@ -51,48 +51,19 @@ export function useUserFollowers(username: string | null | undefined) {
   });
 }
 
-export function useFollowUser(username: string) {
+export function useSetFollowing(username: string) {
   const qc = useQueryClient();
   const key = profileKey(username);
   return useMutation({
-    mutationFn: () => followUser(username),
-    onMutate: async () => {
+    mutationFn: (follow: boolean) => (follow ? followUser(username) : unfollowUser(username)),
+    onMutate: async (follow) => {
       await qc.cancelQueries({ queryKey: key });
       const previous = qc.getQueryData<UserProfile>(key);
-      if (previous && !previous.isFollowing) {
+      if (previous && previous.isFollowing !== follow) {
         qc.setQueryData<UserProfile>(key, {
           ...previous,
-          isFollowing: true,
-          followersCount: previous.followersCount + 1,
-        });
-      }
-      return { previous };
-    },
-    onError: (_err, _vars, ctx) => {
-      if (ctx?.previous) {
-        qc.setQueryData(key, ctx.previous);
-      }
-    },
-    onSuccess: (data) => {
-      qc.setQueryData(key, data);
-      qc.invalidateQueries({ queryKey: ['library-following'] });
-    },
-  });
-}
-
-export function useUnfollowUser(username: string) {
-  const qc = useQueryClient();
-  const key = profileKey(username);
-  return useMutation({
-    mutationFn: () => unfollowUser(username),
-    onMutate: async () => {
-      await qc.cancelQueries({ queryKey: key });
-      const previous = qc.getQueryData<UserProfile>(key);
-      if (previous && previous.isFollowing) {
-        qc.setQueryData<UserProfile>(key, {
-          ...previous,
-          isFollowing: false,
-          followersCount: Math.max(0, previous.followersCount - 1),
+          isFollowing: follow,
+          followersCount: Math.max(0, previous.followersCount + (follow ? 1 : -1)),
         });
       }
       return { previous };

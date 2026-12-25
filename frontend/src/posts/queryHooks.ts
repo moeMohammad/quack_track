@@ -1,6 +1,7 @@
-import { useMutation, useQuery, useQueryClient, type InfiniteData, type QueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import type { PagedResponse } from '../types';
 import type { FeedItem } from '../feed/api';
+import { mapFeedItems, type FeedCache } from '../feed/queryHooks';
 import {
   createPostComment,
   deletePost,
@@ -20,17 +21,10 @@ export function usePost(postId: string | null) {
   });
 }
 
-export function usePostComments(
-  postId: string | null,
-  options: { enabled?: boolean; size?: number; sort?: 'oldest' | 'recent' } = {},
-) {
-  const enabled = options.enabled ?? true;
-  const size = options.size ?? 20;
-  const sort = options.sort ?? 'oldest';
+export function usePostComments(postId: string, size: number, sort: 'oldest' | 'recent') {
   return useQuery<PagedResponse<PostComment>>({
     queryKey: ['post-comments', postId, size, sort],
-    queryFn: ({ signal }) => listPostComments(postId!, 0, size, sort, { signal }),
-    enabled: Boolean(postId) && enabled,
+    queryFn: ({ signal }) => listPostComments(postId, size, sort, { signal }),
     staleTime: 10_000,
   });
 }
@@ -76,13 +70,11 @@ export function useDeletePost() {
     onSuccess: (_result, variables) => {
       qc.removeQueries({ queryKey: ['post', variables.postId] });
       qc.setQueriesData<FeedCache>({ queryKey: ['feed'] }, (data) =>
-        removeFeedCachePost(data, variables.postId),
+        mapFeedItems(data, (items) => items.filter((item) => item.id !== variables.postId)),
       );
     },
   });
 }
-
-type FeedCache = PagedResponse<FeedItem> | InfiniteData<PagedResponse<FeedItem>>;
 
 interface PostLikeContext {
   postId: string;
@@ -106,7 +98,9 @@ async function optimisticallySetPostLike(
     current ? setPostLikedState(current, likedByViewer) : current,
   );
   qc.setQueriesData<FeedCache>({ queryKey: ['feed'] }, (current) =>
-    updateFeedCachePost(current, postId, (item) => setPostLikedState(item, likedByViewer)),
+    mapFeedItems(current, (items) =>
+      items.map((item) => (item.id === postId ? setPostLikedState(item, likedByViewer) : item)),
+    ),
   );
 
   return { postId, previousPost, previousFeeds };
@@ -116,8 +110,6 @@ function rollbackPostLike(qc: QueryClient, ctx: PostLikeContext | undefined) {
   if (!ctx) return;
   if (ctx.previousPost) {
     qc.setQueryData(['post', ctx.postId], ctx.previousPost);
-  } else {
-    qc.removeQueries({ queryKey: ['post', ctx.postId], exact: true });
   }
   ctx.previousFeeds.forEach(([queryKey, data]) => {
     qc.setQueryData(queryKey, data);
@@ -127,51 +119,8 @@ function rollbackPostLike(qc: QueryClient, ctx: PostLikeContext | undefined) {
 function updatePostCaches(qc: QueryClient, post: FeedItem) {
   qc.setQueryData(['post', post.id], post);
   qc.setQueriesData<FeedCache>({ queryKey: ['feed'] }, (data) =>
-    updateFeedCachePost(data, post.id, (item) => ({ ...item, ...post })),
+    mapFeedItems(data, (items) => items.map((item) => (item.id === post.id ? { ...item, ...post } : item))),
   );
-}
-
-function removeFeedCachePost(data: FeedCache | undefined, postId: string): FeedCache | undefined {
-  if (!data) return data;
-  if ('pages' in data) {
-    return {
-      ...data,
-      pages: data.pages.map((page) => ({
-        ...page,
-        content: page.content.filter((item) => item.id !== postId),
-      })),
-    };
-  }
-  return {
-    ...data,
-    content: data.content.filter((item) => item.id !== postId),
-  };
-}
-
-function updateFeedCachePost(
-  data: FeedCache | undefined,
-  postId: string,
-  update: (item: FeedItem) => FeedItem,
-): FeedCache | undefined {
-  if (!data) return data;
-  if ('pages' in data) {
-    return {
-      ...data,
-      pages: data.pages.map((page) => updateFeedPagePost(page, postId, update)),
-    };
-  }
-  return updateFeedPagePost(data, postId, update);
-}
-
-function updateFeedPagePost(
-  page: PagedResponse<FeedItem>,
-  postId: string,
-  update: (item: FeedItem) => FeedItem,
-): PagedResponse<FeedItem> {
-  return {
-    ...page,
-    content: page.content.map((item) => (item.id === postId ? update(item) : item)),
-  };
 }
 
 function setPostLikedState(post: FeedItem, likedByViewer: boolean): FeedItem {

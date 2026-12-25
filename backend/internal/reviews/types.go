@@ -1,6 +1,10 @@
 package reviews
 
-import "time"
+import (
+	"time"
+
+	"quacktrack/backend/internal/paging"
+)
 
 type CreateReviewRequest struct {
 	Body      string  `json:"body"`
@@ -11,14 +15,7 @@ type ReviewVoteRequest struct {
 	Vote string `json:"vote"`
 }
 
-type PagedResponse[T any] struct {
-	Content       []T   `json:"content"`
-	Page          int   `json:"page"`
-	Size          int   `json:"size"`
-	TotalElements int64 `json:"totalElements"`
-	TotalPages    int   `json:"totalPages"`
-	Last          bool  `json:"last"`
-}
+type PagedResponse[T any] = paging.Page[T]
 
 type ActorSummary struct {
 	ID        string  `json:"id"`

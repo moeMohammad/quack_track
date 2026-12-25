@@ -2,9 +2,11 @@ import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useDeleteMe } from '../auth/queryHooks';
 import { PasswordInput } from '../components/PasswordInput';
+import { eyebrowStyle } from '../legal/styles';
 import { CalendarSection } from '../settings/CalendarSection';
 import { ExportSection } from '../settings/ExportSection';
 import { ImportSection } from '../settings/ImportSection';
+import { errorStyle, textStyle } from '../settings/styles';
 import { Seo } from '../seo/Seo';
 import { NOINDEX_NOFOLLOW_ROBOTS } from '../seo/robots';
 
@@ -51,7 +53,7 @@ export function AccountSettingsPage() {
       <section className="card" style={dangerStyle}>
         <div>
           <h2 style={{ margin: 0, fontSize: 18 }}>Delete account</h2>
-          <p style={paragraphStyle}>
+          <p style={textStyle}>
             Deletion starts immediately and does not have a waiting period or recovery window. This permanently
             deletes your QuackTrack account and user-owned data. This action cannot be undone.
           </p>
@@ -83,16 +85,6 @@ const pageStyle: React.CSSProperties = {
   maxWidth: 620,
 };
 
-const eyebrowStyle: React.CSSProperties = {
-  margin: 0,
-  marginBottom: 8,
-  color: 'var(--accent)',
-  fontSize: 12,
-  fontWeight: 700,
-  textTransform: 'uppercase',
-  letterSpacing: 0,
-};
-
 const titleStyle: React.CSSProperties = {
   margin: 0,
   fontSize: 30,
@@ -112,24 +104,8 @@ const dangerStyle: React.CSSProperties = {
   borderColor: 'color-mix(in oklab, #d44848 55%, var(--border))',
 };
 
-const paragraphStyle: React.CSSProperties = {
-  margin: '8px 0 0',
-  color: 'var(--text-dim)',
-  fontSize: 13,
-  lineHeight: 1.6,
-};
-
 const labelStyle: React.CSSProperties = {
   fontSize: 12,
   fontWeight: 500,
   color: 'var(--text-dim)',
-};
-
-const errorStyle: React.CSSProperties = {
-  padding: '10px 12px',
-  background: 'color-mix(in oklab, #d44848 12%, transparent)',
-  border: '1px solid color-mix(in oklab, #d44848 48%, transparent)',
-  borderRadius: 8,
-  fontSize: 12,
-  color: 'var(--text)',
 };

@@ -7,33 +7,21 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
 func (s *Store) SearchActiveUsers(ctx context.Context, query string, limit int) ([]app.User, error) {
-	if limit <= 0 {
-		limit = 12
-	}
 	rows, err := s.pool.Query(ctx, `
-		select id::text, email, username, role::text, bio, avatar_url, banner_url,
-			email_verified_at, is_active, account_status::text, created_at, profile_visibility::text
+		select `+userColumns+`
 		from public.users
 		where is_active = true
 			and lower(username) like lower($1)
 		order by lower(username) asc
 		limit $2
 	`, "%"+strings.TrimSpace(query)+"%", limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanUsers(rows)
+	return scanUsers(rows, err)
 }
 
 func (s *Store) ListFollowingUsers(ctx context.Context, userID string, limit int) ([]app.User, error) {
-	if limit <= 0 {
-		limit = 12
-	}
 	rows, err := s.pool.Query(ctx, `
 		select u.id::text, u.email, u.username, u.role::text, u.bio, u.avatar_url, u.banner_url,
 			u.email_verified_at, u.is_active, u.account_status::text, u.created_at, u.profile_visibility::text
@@ -44,17 +32,10 @@ func (s *Store) ListFollowingUsers(ctx context.Context, userID string, limit int
 		order by f.created_at desc
 		limit $2
 	`, userID, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanUsers(rows)
+	return scanUsers(rows, err)
 }
 
 func (s *Store) ListFollowerUsers(ctx context.Context, userID string, limit int) ([]app.User, error) {
-	if limit <= 0 {
-		limit = 12
-	}
 	rows, err := s.pool.Query(ctx, `
 		select u.id::text, u.email, u.username, u.role::text, u.bio, u.avatar_url, u.banner_url,
 			u.email_verified_at, u.is_active, u.account_status::text, u.created_at, u.profile_visibility::text
@@ -65,11 +46,7 @@ func (s *Store) ListFollowerUsers(ctx context.Context, userID string, limit int)
 		order by f.created_at desc
 		limit $2
 	`, userID, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanUsers(rows)
+	return scanUsers(rows, err)
 }
 
 func (s *Store) CountFollowers(ctx context.Context, userID string) (int64, error) {
@@ -165,7 +142,6 @@ func (s *Store) ProfileStats(ctx context.Context, userID string) (httpapi.Profil
 	defer results.Close()
 
 	var stats httpapi.ProfileStatsResponse
-	var mean pgtype.Float8
 	var movieMinutes int64
 	if err := results.QueryRow().Scan(
 		&stats.TotalShows,
@@ -175,13 +151,10 @@ func (s *Store) ProfileStats(ctx context.Context, userID string) (httpapi.Profil
 		&stats.PlanningCount,
 		&stats.PausedCount,
 		&stats.DroppedCount,
-		&mean,
+		&stats.MeanScore,
 		&movieMinutes,
 	); err != nil {
 		return httpapi.ProfileStatsResponse{}, err
-	}
-	if mean.Valid {
-		stats.MeanScore = &mean.Float64
 	}
 	var tvMinutes int64
 	if err := results.QueryRow().Scan(&stats.EpisodesWatched, &tvMinutes); err != nil {

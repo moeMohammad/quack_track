@@ -46,7 +46,7 @@ func TestSearchQueryVariants(t *testing.T) {
 		t.Fatalf("variants = %v, want only the literal single-token query", variants)
 	}
 
-	if variants := searchQueryVariants("dr mind hunter versus saint"); len(variants) > maxSearchVariants {
+	if variants := searchQueryVariants("dr. mind hunter versus saint"); len(variants) > maxSearchVariants {
 		t.Fatalf("variants = %v, want at most %d", variants, maxSearchVariants)
 	}
 }

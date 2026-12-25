@@ -47,6 +47,12 @@ func signedIn(method string, target string, body string) *http.Request {
 	return request
 }
 
+func serve(server *Server, request *http.Request) *httptest.ResponseRecorder {
+	response := httptest.NewRecorder()
+	server.ServeHTTP(response, request)
+	return response
+}
+
 func accountServer(calendarApp CalendarApp, libraryApp LibraryApp) *Server {
 	return NewServer(ServerConfig{
 		App:      &fakeApp{authUser: AuthUser{ID: "user-1", Username: "duck"}},
@@ -76,14 +82,21 @@ func TestExportDownloadsAnAttachment(t *testing.T) {
 	}
 }
 
-func TestExportRequiresASession(t *testing.T) {
+func TestAccountDataRoutesRequireASession(t *testing.T) {
 	server := accountServer(&fakeCalendar{}, &fakeLibrary{})
 
-	response := httptest.NewRecorder()
-	server.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/auth/me/export", nil))
+	for _, route := range []struct{ method, path, body string }{
+		{http.MethodGet, "/api/auth/me/export", ""},
+		{http.MethodPost, "/api/library/import", `{"items":[]}`},
+		{http.MethodGet, "/api/library/calendar-feed", ""},
+		{http.MethodPost, "/api/library/calendar-feed", ""},
+		{http.MethodDelete, "/api/library/calendar-feed", ""},
+	} {
+		response := serve(server, httptest.NewRequest(route.method, route.path, strings.NewReader(route.body)))
 
-	if response.Code != http.StatusUnauthorized {
-		t.Fatalf("status = %d, want 401", response.Code)
+		if response.Code != http.StatusUnauthorized {
+			t.Fatalf("%s %s status = %d, want 401", route.method, route.path, response.Code)
+		}
 	}
 }
 
@@ -116,17 +129,6 @@ func TestImportPassesTheBatchToTheSignedInUser(t *testing.T) {
 	}
 }
 
-func TestImportRequiresASession(t *testing.T) {
-	server := accountServer(&fakeCalendar{}, &fakeLibrary{})
-
-	response := httptest.NewRecorder()
-	server.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/library/import", strings.NewReader(`{"items":[]}`)))
-
-	if response.Code != http.StatusUnauthorized {
-		t.Fatalf("status = %d, want 401", response.Code)
-	}
-}
-
 func TestCalendarFeedSettingsUseTheSignedInUser(t *testing.T) {
 	calendarApp := &fakeCalendar{}
 	server := accountServer(calendarApp, &fakeLibrary{})
@@ -146,17 +148,6 @@ func TestCalendarFeedSettingsUseTheSignedInUser(t *testing.T) {
 	}
 	if calendarApp.createdFor != "user-1" || calendarApp.statusUser != "user-1" || calendarApp.disabledFor != "user-1" {
 		t.Fatalf("calendar calls = %+v, want user-1 throughout", calendarApp)
-	}
-}
-
-func TestCalendarFeedSettingsRequireASession(t *testing.T) {
-	server := accountServer(&fakeCalendar{}, &fakeLibrary{})
-
-	response := httptest.NewRecorder()
-	server.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/library/calendar-feed", nil))
-
-	if response.Code != http.StatusUnauthorized {
-		t.Fatalf("status = %d, want 401", response.Code)
 	}
 }
 

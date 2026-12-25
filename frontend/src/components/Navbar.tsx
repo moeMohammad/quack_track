@@ -4,9 +4,8 @@ import type { MediaSearchResult, PageId, Theme } from '../types';
 import { useCatalogSearch } from '../catalog/queryHooks';
 import {
   formatRating10,
+  isMediaSearchResult,
   mediaImageAlt,
-  searchResultHref,
-  searchResultLabel,
   searchResultMeta,
   searchResultPosterStyle,
   tmdbImageDimensions,
@@ -28,6 +27,7 @@ import { notificationHref } from '../notifications/utils';
 import { VerificationEmailDialog } from '../notifications/VerificationEmailDialog';
 import { HomeScreenBackButton } from '../pwa/HomeScreenBackButton';
 import { pathForPage } from '../routes';
+import { buildMediaHref } from '../routing/seoUrls';
 import { DuckMark } from './DuckMark';
 import { Avatar } from './Avatar';
 import { useDebouncedValue } from './useDebouncedValue';
@@ -37,7 +37,7 @@ const NotificationDropdown = lazy(() =>
 );
 
 interface Props {
-  current: PageId;
+  current: PageId | null;
   theme: Theme;
   onToggleTheme: () => void;
 }
@@ -45,20 +45,15 @@ interface Props {
 export function Navbar({ current, theme, onToggleTheme }: Props) {
   const location = useLocation();
   const pathname = location.pathname;
-  const [searchFocusPath, setSearchFocusPath] = useState<string | null>(null);
   const [searchState, setSearchState] = useState<{ pathname: string; value: string }>({ pathname, value: '' });
-  const searchFocus = searchFocusPath === pathname;
   const searchQ = searchState.pathname === pathname ? searchState.value : '';
-  const setSearchFocus = (focused: boolean) => setSearchFocusPath(focused ? pathname : null);
   const setSearchQ = (value: string) => setSearchState({ pathname, value });
 
   const trimmedSearchQ = searchQ.trim();
-  const debouncedSearchQ = useDebouncedValue(trimmedSearchQ, 220);
+  const debouncedSearchQ = useDebouncedValue(trimmedSearchQ);
   const navigate = useNavigate();
   const searchQuery = useCatalogSearch(debouncedSearchQ);
-  const results = (searchQuery.data?.content ?? []).filter(
-    (result): result is MediaSearchResult => result.resultType === 'media',
-  );
+  const results = (searchQuery.data?.content ?? []).filter(isMediaSearchResult);
 
   const meQuery = useMe();
   const logoutMutation = useLogout();
@@ -72,16 +67,8 @@ export function Navbar({ current, theme, onToggleTheme }: Props) {
   const verificationDialogOpen = verificationDialogOpenPath === pathname;
   const mobileNavOpen = mobileNavOpenPath === pathname;
 
-  const setMenuOpen = (open: boolean | ((prev: boolean) => boolean)) =>
-    setMenuOpenPath((prev) => {
-      const next = typeof open === 'function' ? open(prev === pathname) : open;
-      return next ? pathname : null;
-    });
-  const setNotificationOpen = (open: boolean | ((prev: boolean) => boolean)) =>
-    setNotificationOpenPath((prev) => {
-      const next = typeof open === 'function' ? open(prev === pathname) : open;
-      return next ? pathname : null;
-    });
+  const setMenuOpen = (open: boolean) => setMenuOpenPath(open ? pathname : null);
+  const setNotificationOpen = (open: boolean) => setNotificationOpenPath(open ? pathname : null);
   const setVerificationDialogOpen = (open: boolean) => setVerificationDialogOpenPath(open ? pathname : null);
   const setMobileNavOpen = (open: boolean) => setMobileNavOpenPath(open ? pathname : null);
 
@@ -100,27 +87,8 @@ export function Navbar({ current, theme, onToggleTheme }: Props) {
     ? [emailVerificationNotification, ...(notifications.data?.content ?? [])]
     : (notifications.data?.content ?? []);
 
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onMouseDown = (event: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
-        setMenuOpenPath(null);
-      }
-    };
-    document.addEventListener('mousedown', onMouseDown);
-    return () => document.removeEventListener('mousedown', onMouseDown);
-  }, [menuOpen]);
-
-  useEffect(() => {
-    if (!notificationOpen) return;
-    const onMouseDown = (event: MouseEvent) => {
-      if (notificationRef.current && !notificationRef.current.contains(event.target as Node)) {
-        setNotificationOpenPath(null);
-      }
-    };
-    document.addEventListener('mousedown', onMouseDown);
-    return () => document.removeEventListener('mousedown', onMouseDown);
-  }, [notificationOpen]);
+  useOutsideClick(menuRef, menuOpen, setMenuOpenPath);
+  useOutsideClick(notificationRef, notificationOpen, setNotificationOpenPath);
 
   useEffect(() => {
     if (!mobileNavOpen) return;
@@ -149,15 +117,13 @@ export function Navbar({ current, theme, onToggleTheme }: Props) {
       ];
 
   const handleSearchResultOpen = (result: MediaSearchResult) => {
-    navigate(searchResultHref(result));
+    navigate(buildMediaHref(result));
     setSearchQ('');
     setMobileNavOpen(false);
   };
 
   const handleShowAllResults = () => {
-    const query = trimmedSearchQ;
-    if (!query) return;
-    navigate(`/search?q=${encodeURIComponent(query)}`);
+    navigate(`/search?q=${encodeURIComponent(trimmedSearchQ)}`);
     setSearchQ('');
     setMobileNavOpen(false);
   };
@@ -200,12 +166,10 @@ export function Navbar({ current, theme, onToggleTheme }: Props) {
 
         <NavbarSearch
           className="navbar-search navbar-search-header"
-          searchFocus={searchFocus}
           searchQ={searchQ}
           trimmedSearchQ={trimmedSearchQ}
           searchQuery={searchQuery}
           results={results}
-          onFocusChange={setSearchFocus}
           onSearchChange={setSearchQ}
           onOpenResult={handleSearchResultOpen}
           onShowAll={handleShowAllResults}
@@ -241,7 +205,7 @@ export function Navbar({ current, theme, onToggleTheme }: Props) {
                 title="Notifications"
                 onClick={() => {
                   setMenuOpen(false);
-                  setNotificationOpen((open) => !open);
+                  setNotificationOpen(!notificationOpen);
                 }}
               >
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -313,7 +277,7 @@ export function Navbar({ current, theme, onToggleTheme }: Props) {
           ) : (
             <div ref={menuRef} style={{ position: 'relative' }}>
               <button
-                onClick={() => setMenuOpen((o) => !o)}
+                onClick={() => setMenuOpen(!menuOpen)}
                 style={{ display: 'inline-flex', borderRadius: '50%' }}
                 aria-haspopup="menu"
                 aria-expanded={menuOpen}
@@ -429,12 +393,10 @@ export function Navbar({ current, theme, onToggleTheme }: Props) {
 
             <NavbarSearch
               className="navbar-search navbar-drawer-search"
-              searchFocus={searchFocus}
               searchQ={searchQ}
               trimmedSearchQ={trimmedSearchQ}
               searchQuery={searchQuery}
               results={results}
-              onFocusChange={setSearchFocus}
               onSearchChange={setSearchQ}
               onOpenResult={handleSearchResultOpen}
               onShowAll={handleShowAllResults}
@@ -476,27 +438,36 @@ export function Navbar({ current, theme, onToggleTheme }: Props) {
   );
 }
 
+function useOutsideClick(ref: React.RefObject<HTMLElement | null>, open: boolean, setOpenPath: (path: null) => void) {
+  useEffect(() => {
+    if (!open) return;
+    const onMouseDown = (event: MouseEvent) => {
+      if (ref.current && !ref.current.contains(event.target as Node)) {
+        setOpenPath(null);
+      }
+    };
+    document.addEventListener('mousedown', onMouseDown);
+    return () => document.removeEventListener('mousedown', onMouseDown);
+  }, [ref, open, setOpenPath]);
+}
+
 const MAX_DROPDOWN_RESULTS = 6;
 
 function NavbarSearch({
   className,
-  searchFocus,
   searchQ,
   trimmedSearchQ,
   searchQuery,
   results,
-  onFocusChange,
   onSearchChange,
   onOpenResult,
   onShowAll,
 }: {
   className: string;
-  searchFocus: boolean;
   searchQ: string;
   trimmedSearchQ: string;
   searchQuery: ReturnType<typeof useCatalogSearch>;
   results: MediaSearchResult[];
-  onFocusChange: (focused: boolean) => void;
   onSearchChange: (value: string) => void;
   onOpenResult: (result: MediaSearchResult) => void;
   onShowAll: () => void;
@@ -504,7 +475,7 @@ function NavbarSearch({
   const visibleResults = results.slice(0, MAX_DROPDOWN_RESULTS);
   return (
     <div className={className}>
-      <div className={`navbar-search-box${searchFocus ? ' navbar-search-box-focused' : ''}`}>
+      <div className="navbar-search-box">
         <svg
           width="14"
           height="14"
@@ -522,8 +493,6 @@ function NavbarSearch({
           placeholder="Search shows and movies…"
           value={searchQ}
           onChange={(e) => onSearchChange(e.target.value)}
-          onFocus={() => onFocusChange(true)}
-          onBlur={() => onFocusChange(false)}
         />
       </div>
 
@@ -588,7 +557,7 @@ function NavbarSearch({
                   {imageUrl ? (
                     <img
                       src={imageUrl}
-                      alt={mediaImageAlt(searchResultLabel(result), result.mediaType)}
+                      alt={mediaImageAlt(result.title, result.mediaType)}
                       width={imageDimensions.width}
                       height={imageDimensions.height}
                       loading="lazy"
@@ -607,7 +576,7 @@ function NavbarSearch({
                       textOverflow: 'ellipsis',
                     }}
                   >
-                    {searchResultLabel(result)}
+                    {result.title}
                   </div>
                   <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>{searchResultMeta(result)}</div>
                 </div>

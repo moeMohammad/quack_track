@@ -31,10 +31,6 @@ func CheckPassword(password string, storedHash string, pepper string) bool {
 	return bcrypt.CompareHashAndPassword([]byte(storedHash), []byte(password+pepper)) == nil
 }
 
-func HasCurrentPrefix(storedHash string) bool {
-	return strings.HasPrefix(storedHash, currentPasswordPrefix)
-}
-
 func prehashPassword(password string, pepper string) string {
 	digest := sha256.New()
 	digest.Write([]byte(pepper))

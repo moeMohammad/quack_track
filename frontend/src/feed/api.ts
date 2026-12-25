@@ -1,18 +1,13 @@
 import { apiFetch } from '../api/client';
 import type { MediaType, MediaVariant, PagedResponse } from '../types';
-import type { UserRole } from '../users/roles';
+import type { UserSummary } from '../users/api';
 
 export type FeedScope = 'following' | 'global';
 export type FeedType = 'status' | 'review' | 'post';
 
 export const ALL_FEED_TYPES: readonly FeedType[] = ['status', 'review', 'post'];
 
-export interface FeedActor {
-  id: string;
-  username: string;
-  role?: UserRole;
-  avatarUrl: string | null;
-}
+export type FeedActor = UserSummary;
 
 export interface FeedMedia {
   mediaType: MediaType;
@@ -60,13 +55,10 @@ export function listFeed(
 export function createPost(body: string) {
   return apiFetch<FeedItem>('/api/feed', {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
     body: JSON.stringify({ body }),
   });
 }
 
-function isDefaultFeedTypes(types: readonly FeedType[]) {
+export function isDefaultFeedTypes(types: readonly FeedType[]) {
   return ALL_FEED_TYPES.every((type) => types.includes(type)) && types.length === ALL_FEED_TYPES.length;
 }

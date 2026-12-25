@@ -53,7 +53,6 @@ type CompleteUploadRequest struct {
 
 type UploadResponse struct {
 	ObjectKey     string            `json:"objectKey"`
-	PublicURL     string            `json:"publicUrl"`
 	UploadURL     string            `json:"uploadUrl"`
 	UploadHeaders map[string]string `json:"uploadHeaders"`
 }

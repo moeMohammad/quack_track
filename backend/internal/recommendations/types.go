@@ -20,10 +20,7 @@ type RecommendationItem struct {
 	CommunityScore100 *int     `json:"communityScore100"`
 	VoteCount         *int     `json:"voteCount"`
 	Reason            string   `json:"reason"`
-	SourceCount       int      `json:"sourceCount"`
 	ReasonCode        *string  `json:"reasonCode"`
-	SourceTypes       []string `json:"sourceTypes"`
-	Exploration       bool     `json:"exploration"`
 }
 
 type CachedRun struct {
@@ -34,11 +31,12 @@ type CachedRun struct {
 }
 
 type CacheItem struct {
-	Section  string
-	Rank     int
-	Response RecommendationItem
-	Score    float64
-	Metadata map[string]any
+	Section     string
+	Rank        int
+	Response    RecommendationItem
+	Score       float64
+	SourceCount int
+	Metadata    map[string]any
 }
 
 type RecommendationEventRequest struct {
@@ -66,13 +64,10 @@ type RecommendationEvent struct {
 }
 
 type RecommendationEventSignal struct {
-	EventType  string
-	MediaType  string
-	TMDBID     int64
-	Section    *string
-	Rank       *int
-	ReasonCode *string
-	CreatedAt  time.Time
+	EventType string
+	MediaType string
+	TMDBID    int64
+	CreatedAt time.Time
 }
 
 type MediaKey struct {
@@ -107,7 +102,6 @@ type CollaborativeCandidate struct {
 }
 
 type SocialSource struct {
-	UserID   string
 	Username string
 }
 

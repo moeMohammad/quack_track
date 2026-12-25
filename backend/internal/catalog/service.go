@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
+
+	"quacktrack/backend/internal/ttlcache"
 )
 
 const (
@@ -43,16 +46,16 @@ type Service struct {
 	communityStats CommunityStatsProvider
 	mediaCache     MediaCacheRefresher
 
-	genreCache       *ttlCache[map[int]string]
-	watchCache       *ttlCache[json.RawMessage]
-	detailCache      *ttlCache[json.RawMessage]
-	basicDetailCache *ttlCache[json.RawMessage]
-	seasonCache      *ttlCache[json.RawMessage]
-	collectionCache  *ttlCache[json.RawMessage]
-	personCache      *ttlCache[json.RawMessage]
-	pageCache        *ttlCache[json.RawMessage]
-	mediaSyncCache   *ttlCache[string]
-	artworkSyncCache *ttlCache[artworkSyncEntry]
+	genreCache       *ttlcache.Cache[map[int]string]
+	watchCache       *ttlcache.Cache[json.RawMessage]
+	detailCache      *ttlcache.Cache[json.RawMessage]
+	basicDetailCache *ttlcache.Cache[json.RawMessage]
+	seasonCache      *ttlcache.Cache[json.RawMessage]
+	collectionCache  *ttlcache.Cache[json.RawMessage]
+	personCache      *ttlcache.Cache[json.RawMessage]
+	pageCache        *ttlcache.Cache[json.RawMessage]
+	mediaSyncCache   *ttlcache.Cache[string]
+	artworkSyncCache *ttlcache.Cache[artworkSyncEntry]
 }
 
 type Option func(*Service)
@@ -77,6 +80,7 @@ func WithCommunityStats(provider CommunityStatsProvider) Option {
 // currently reports, so posters, titles, release dates, and metadata stay fresh.
 type MediaCacheRefresher interface {
 	SyncMedia(ctx context.Context, mediaType string, tmdbID int64, variant string, detail MediaDetail) error
+	SyncMediaArtworkBatch(ctx context.Context, items []MediaArtworkSync) error
 }
 
 func WithMediaCacheRefresher(refresher MediaCacheRefresher) Option {
@@ -88,16 +92,16 @@ func WithMediaCacheRefresher(refresher MediaCacheRefresher) Option {
 func NewService(gateway Gateway, options ...Option) *Service {
 	service := &Service{
 		gateway:          gateway,
-		genreCache:       newTTLCache[map[int]string](8),
-		watchCache:       newTTLCache[json.RawMessage](256),
-		detailCache:      newTTLCache[json.RawMessage](384),
-		basicDetailCache: newTTLCache[json.RawMessage](384),
-		seasonCache:      newTTLCache[json.RawMessage](384),
-		collectionCache:  newTTLCache[json.RawMessage](128),
-		personCache:      newTTLCache[json.RawMessage](128),
-		pageCache:        newTTLCache[json.RawMessage](256),
-		mediaSyncCache:   newTTLCache[string](1024),
-		artworkSyncCache: newTTLCache[artworkSyncEntry](2048),
+		genreCache:       ttlcache.New[map[int]string](8),
+		watchCache:       ttlcache.New[json.RawMessage](256),
+		detailCache:      ttlcache.New[json.RawMessage](384),
+		basicDetailCache: ttlcache.New[json.RawMessage](384),
+		seasonCache:      ttlcache.New[json.RawMessage](384),
+		collectionCache:  ttlcache.New[json.RawMessage](128),
+		personCache:      ttlcache.New[json.RawMessage](128),
+		pageCache:        ttlcache.New[json.RawMessage](256),
+		mediaSyncCache:   ttlcache.New[string](1024),
+		artworkSyncCache: ttlcache.New[artworkSyncEntry](2048),
 	}
 	for _, option := range options {
 		option(service)
@@ -149,7 +153,7 @@ func (s *Service) Trending(ctx context.Context, mediaType string, window string,
 		return PagedResponse[MediaSummary]{}, err
 	}
 	cacheKey := "trending:" + mediaType + ":" + window + ":" + strconv.Itoa(page)
-	payload, err := s.pageCache.getOrLoad(ctx, cacheKey, listPageCacheTTL, func(loadCtx context.Context) (json.RawMessage, error) {
+	payload, err := s.pageCache.GetOrLoad(ctx, cacheKey, listPageCacheTTL, func(loadCtx context.Context) (json.RawMessage, error) {
 		return s.gateway.Trending(loadCtx, mediaType, window, page)
 	})
 	if err != nil {
@@ -176,7 +180,7 @@ func (s *Service) Discover(ctx context.Context, mediaType string, sort string, g
 		yearKey = strconv.Itoa(*year)
 	}
 	cacheKey := "discover:" + mediaType + ":" + sort + ":" + genreKey + ":" + yearKey + ":" + strconv.Itoa(page)
-	payload, err := s.pageCache.getOrLoad(ctx, cacheKey, listPageCacheTTL, func(loadCtx context.Context) (json.RawMessage, error) {
+	payload, err := s.pageCache.GetOrLoad(ctx, cacheKey, listPageCacheTTL, func(loadCtx context.Context) (json.RawMessage, error) {
 		return s.gateway.Discover(loadCtx, mediaType, sort, genre, year, page)
 	})
 	if err != nil {
@@ -225,12 +229,8 @@ func (s *Service) MediaMetadata(ctx context.Context, mediaType string, tmdbID in
 	if err := validateMediaType(mediaType); err != nil {
 		return MediaDetail{}, err
 	}
-	payload, err := s.rawBasicMediaDetail(ctx, mediaType, tmdbID)
+	root, err := decodeJSON[tmdbMediaDetail](s.rawBasicMediaDetail(ctx, mediaType, tmdbID))
 	if err != nil {
-		return MediaDetail{}, err
-	}
-	var root tmdbMediaDetail
-	if err := json.Unmarshal(payload, &root); err != nil {
 		return MediaDetail{}, err
 	}
 	return mapMediaDetail(root, mediaType), nil
@@ -238,10 +238,10 @@ func (s *Service) MediaMetadata(ctx context.Context, mediaType string, tmdbID in
 
 func (s *Service) rawBasicMediaDetail(ctx context.Context, mediaType string, tmdbID int) (json.RawMessage, error) {
 	cacheKey := mediaType + ":" + strconv.Itoa(tmdbID)
-	if payload, ok := s.detailCache.get(cacheKey); ok {
+	if payload, ok := s.detailCache.Get(cacheKey); ok {
 		return payload, nil
 	}
-	return s.basicDetailCache.getOrLoad(ctx, cacheKey, detailCacheTTL, func(loadCtx context.Context) (json.RawMessage, error) {
+	return s.basicDetailCache.GetOrLoad(ctx, cacheKey, detailCacheTTL, func(loadCtx context.Context) (json.RawMessage, error) {
 		if basic, supportsBasic := s.gateway.(basicMediaDetailGateway); supportsBasic {
 			return basic.BasicMediaDetail(loadCtx, mediaType, tmdbID)
 		}
@@ -253,12 +253,8 @@ func (s *Service) mediaDetail(ctx context.Context, mediaType string, tmdbID int,
 	if err := validateMediaType(mediaType); err != nil {
 		return MediaDetail{}, err
 	}
-	payload, err := s.rawMediaDetail(ctx, mediaType, tmdbID)
+	root, err := decodeJSON[tmdbMediaDetail](s.rawMediaDetail(ctx, mediaType, tmdbID))
 	if err != nil {
-		return MediaDetail{}, err
-	}
-	var root tmdbMediaDetail
-	if err := json.Unmarshal(payload, &root); err != nil {
 		return MediaDetail{}, err
 	}
 	detail := mapMediaDetail(root, mediaType)
@@ -269,26 +265,21 @@ func (s *Service) mediaDetail(ctx context.Context, mediaType string, tmdbID int,
 		wg        sync.WaitGroup
 	)
 	detailSnapshot := detail
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		s.refreshCachedMedia(ctx, mediaType, int64(tmdbID), "main", detailSnapshot)
 		if mediaType == "tv" {
 			if specialsDetail, ok := mapSpecialsDetail(root); ok {
 				s.refreshCachedMedia(ctx, "tv", int64(tmdbID), "specials", specialsDetail)
 			}
 		}
-	}()
-	go func() {
-		defer wg.Done()
+	})
+	wg.Go(func() {
 		statsErr = s.applyCommunityStats(ctx, &detail, int64(tmdbID), "main")
-	}()
+	})
 	if includeNextMovie && mediaType == "movie" && root.BelongsToCollection.ID != 0 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			nextMovie = s.nextLaterMovie(ctx, root)
-		}()
+		})
 	}
 	wg.Wait()
 	if statsErr != nil {
@@ -300,18 +291,14 @@ func (s *Service) mediaDetail(ctx context.Context, mediaType string, tmdbID int,
 
 func (s *Service) rawMediaDetail(ctx context.Context, mediaType string, tmdbID int) (json.RawMessage, error) {
 	cacheKey := mediaType + ":" + strconv.Itoa(tmdbID)
-	return s.detailCache.getOrLoad(ctx, cacheKey, detailCacheTTL, func(loadCtx context.Context) (json.RawMessage, error) {
+	return s.detailCache.GetOrLoad(ctx, cacheKey, detailCacheTTL, func(loadCtx context.Context) (json.RawMessage, error) {
 		return s.gateway.MediaDetail(loadCtx, mediaType, tmdbID)
 	})
 }
 
 func (s *Service) SpecialsDetail(ctx context.Context, tmdbID int) (MediaDetail, error) {
-	payload, err := s.rawMediaDetail(ctx, "tv", tmdbID)
+	root, err := decodeJSON[tmdbMediaDetail](s.rawMediaDetail(ctx, "tv", tmdbID))
 	if err != nil {
-		return MediaDetail{}, err
-	}
-	var root tmdbMediaDetail
-	if err := json.Unmarshal(payload, &root); err != nil {
 		return MediaDetail{}, err
 	}
 	detail, ok := mapSpecialsDetail(root)
@@ -323,20 +310,26 @@ func (s *Service) SpecialsDetail(ctx context.Context, tmdbID int) (MediaDetail, 
 		wg       sync.WaitGroup
 	)
 	detailSnapshot := detail
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		s.refreshCachedMedia(ctx, "tv", int64(tmdbID), "specials", detailSnapshot)
-	}()
-	go func() {
-		defer wg.Done()
+	})
+	wg.Go(func() {
 		statsErr = s.applyCommunityStats(ctx, &detail, int64(tmdbID), "specials")
-	}()
+	})
 	wg.Wait()
 	if statsErr != nil {
 		return MediaDetail{}, statsErr
 	}
 	return detail, nil
+}
+
+// SpecialsParentTitle undoes the suffix mapSpecialsDetail adds to a show's title.
+func SpecialsParentTitle(variant string, title string) *string {
+	parent, ok := strings.CutSuffix(title, ": Specials")
+	if variant != "specials" || !ok {
+		return nil
+	}
+	return &parent
 }
 
 func mapSpecialsDetail(root tmdbMediaDetail) (MediaDetail, bool) {
@@ -355,32 +348,31 @@ func mapSpecialsDetail(root tmdbMediaDetail) (MediaDetail, bool) {
 		rating = root.VoteAverage
 	}
 	return MediaDetail{
-		ID:                   root.ID,
-		MediaType:            "tv",
-		Title:                title,
-		OriginalTitle:        stringPointer(title),
-		Overview:             stringPointer(root.Overview),
-		Status:               stringPointer(root.Status),
-		ReleaseDate:          special.AirDate,
-		ReleaseYear:          yearFromPointerDate(special.AirDate),
-		Genres:               names(root.Genres),
-		Runtime:              intPointer(firstInt(root.EpisodeRunTime)),
-		SeasonCount:          intPointer(1),
-		EpisodeCount:         intPointer(special.EpisodeCount),
-		NetworkOrStudio:      stringPointer(firstName(root.Networks)),
-		Country:              stringPointer(firstString(root.OriginCountry)),
-		Certification:        stringPointer(tvCertification(root.ContentRatings.Results)),
-		PosterPath:           posterPath,
-		BackdropPath:         stringPointer(root.BackdropPath),
-		Rating10:             rating,
-		CommunityScore100:    communityScore100(rating),
-		VoteCount:            root.VoteCount,
-		CommunityRatingCount: 0,
-		Cast:                 mediaCast(root.Credits.Cast),
-		Tags:                 mediaTags(root.Keywords, "tv"),
-		Seasons:              []MediaSeason{*special},
-		MediaVariant:         "specials",
-		ParentTitle:          stringPointer(parentTitle),
+		ID:                root.ID,
+		MediaType:         "tv",
+		Title:             title,
+		OriginalTitle:     stringPointer(title),
+		Overview:          stringPointer(root.Overview),
+		Status:            stringPointer(root.Status),
+		ReleaseDate:       special.AirDate,
+		ReleaseYear:       yearFromPointerDate(special.AirDate),
+		Genres:            names(root.Genres),
+		Runtime:           new(firstInt(root.EpisodeRunTime)),
+		SeasonCount:       new(1),
+		EpisodeCount:      new(special.EpisodeCount),
+		NetworkOrStudio:   stringPointer(firstName(root.Networks)),
+		Country:           stringPointer(firstString(root.OriginCountry)),
+		Certification:     stringPointer(tvCertification(root.ContentRatings.Results)),
+		PosterPath:        posterPath,
+		BackdropPath:      stringPointer(root.BackdropPath),
+		Rating10:          rating,
+		CommunityScore100: communityScore100(rating),
+		VoteCount:         root.VoteCount,
+		Cast:              mediaCast(root.Credits.Cast),
+		Tags:              mediaTags(root.Keywords, "tv"),
+		Seasons:           []MediaSeason{*special},
+		MediaVariant:      "specials",
+		ParentTitle:       stringPointer(parentTitle),
 	}, true
 }
 
@@ -399,7 +391,7 @@ func (s *Service) SeasonEpisodes(ctx context.Context, mediaType string, tmdbID i
 			EpisodeNumber: item.EpisodeNumber,
 			Title:         item.Name,
 			AirDate:       stringPointer(item.AirDate),
-			Runtime:       intPointer(item.Runtime),
+			Runtime:       new(item.Runtime),
 			Rating10:      item.VoteAverage,
 			StillPath:     stringPointer(item.StillPath),
 			EpisodeType:   stringPointer(item.EpisodeType),
@@ -425,7 +417,7 @@ func (s *Service) SeasonEpisode(ctx context.Context, mediaType string, tmdbID in
 				Title:         item.Name,
 				Overview:      stringPointer(item.Overview),
 				AirDate:       stringPointer(item.AirDate),
-				Runtime:       intPointer(item.Runtime),
+				Runtime:       new(item.Runtime),
 				Rating10:      item.VoteAverage,
 				StillPath:     stringPointer(item.StillPath),
 				EpisodeType:   stringPointer(item.EpisodeType),
@@ -437,14 +429,10 @@ func (s *Service) SeasonEpisode(ctx context.Context, mediaType string, tmdbID in
 
 func (s *Service) PersonDetail(ctx context.Context, personID int) (PersonDetail, error) {
 	cacheKey := strconv.Itoa(personID)
-	payload, err := s.personCache.getOrLoad(ctx, cacheKey, personCacheTTL, func(loadCtx context.Context) (json.RawMessage, error) {
+	root, err := decodeJSON[tmdbPersonDetail](s.personCache.GetOrLoad(ctx, cacheKey, personCacheTTL, func(loadCtx context.Context) (json.RawMessage, error) {
 		return s.gateway.PersonDetail(loadCtx, personID)
-	})
+	}))
 	if err != nil {
-		return PersonDetail{}, err
-	}
-	var root tmdbPersonDetail
-	if err := json.Unmarshal(payload, &root); err != nil {
 		return PersonDetail{}, err
 	}
 	credits := make([]PersonCredit, 0, len(root.CombinedCredits.Cast))
@@ -474,17 +462,18 @@ func (s *Service) PersonDetail(ctx context.Context, personID int) (PersonDetail,
 
 func (s *Service) seasonDetail(ctx context.Context, tmdbID int, seasonNumber int) (tmdbSeasonDetail, error) {
 	cacheKey := strconv.Itoa(tmdbID) + ":" + strconv.Itoa(seasonNumber)
-	payload, err := s.seasonCache.getOrLoad(ctx, cacheKey, detailCacheTTL, func(loadCtx context.Context) (json.RawMessage, error) {
+	return decodeJSON[tmdbSeasonDetail](s.seasonCache.GetOrLoad(ctx, cacheKey, detailCacheTTL, func(loadCtx context.Context) (json.RawMessage, error) {
 		return s.gateway.SeasonDetail(loadCtx, tmdbID, seasonNumber)
-	})
+	}))
+}
+
+func decodeJSON[T any](payload json.RawMessage, err error) (T, error) {
+	var value T
 	if err != nil {
-		return tmdbSeasonDetail{}, err
+		return value, err
 	}
-	var root tmdbSeasonDetail
-	if err := json.Unmarshal(payload, &root); err != nil {
-		return tmdbSeasonDetail{}, err
-	}
-	return root, nil
+	err = json.Unmarshal(payload, &value)
+	return value, err
 }
 
 func (s *Service) mapMediaPage(ctx context.Context, payload json.RawMessage, defaultMediaType string) (PagedResponse[MediaSummary], error) {
@@ -508,7 +497,7 @@ func (s *Service) mapMediaPage(ctx context.Context, payload json.RawMessage, def
 }
 
 func (s *Service) genreMap(ctx context.Context, mediaType string) (map[int]string, error) {
-	return s.genreCache.getOrLoad(ctx, mediaType, genreCacheTTL, func(loadCtx context.Context) (map[int]string, error) {
+	return s.genreCache.GetOrLoad(ctx, mediaType, genreCacheTTL, func(loadCtx context.Context) (map[int]string, error) {
 		payload, err := s.gateway.Genres(loadCtx, mediaType)
 		if err != nil {
 			return nil, err
@@ -518,9 +507,6 @@ func (s *Service) genreMap(ctx context.Context, mediaType string) (map[int]strin
 				ID   int    `json:"id"`
 				Name string `json:"name"`
 			} `json:"genres"`
-		}
-		if len(payload) == 0 {
-			return map[int]string{}, nil
 		}
 		if err := json.Unmarshal(payload, &root); err != nil {
 			return nil, err
@@ -543,16 +529,8 @@ type tmdbPage[T any] struct {
 }
 
 type tmdbSearchItem struct {
-	ID                 int      `json:"id"`
-	MediaType          string   `json:"media_type"`
-	Title              string   `json:"title"`
-	Name               string   `json:"name"`
-	ReleaseDate        string   `json:"release_date"`
-	FirstAirDate       string   `json:"first_air_date"`
-	PosterPath         string   `json:"poster_path"`
+	tmdbMediaItem
 	ProfilePath        string   `json:"profile_path"`
-	VoteAverage        *float64 `json:"vote_average"`
-	VoteCount          *int     `json:"vote_count"`
 	Popularity         *float64 `json:"popularity"`
 	KnownForDepartment string   `json:"known_for_department"`
 }
@@ -621,7 +599,6 @@ type tmdbNextEpisode struct {
 }
 
 type tmdbName struct {
-	ID   int    `json:"id"`
 	Name string `json:"name"`
 }
 
@@ -654,9 +631,7 @@ type tmdbTVCertification struct {
 }
 
 type tmdbSeasonDetail struct {
-	ID           int           `json:"id"`
-	SeasonNumber int           `json:"season_number"`
-	Episodes     []tmdbEpisode `json:"episodes"`
+	Episodes []tmdbEpisode `json:"episodes"`
 }
 
 type tmdbEpisode struct {
@@ -683,8 +658,6 @@ type tmdbPersonDetail struct {
 }
 
 type tmdbCollectionDetail struct {
-	ID    int             `json:"id"`
-	Name  string          `json:"name"`
 	Parts []tmdbMediaItem `json:"parts"`
 }
 
@@ -697,13 +670,6 @@ func pageOf[T any](page int, totalElements int64, totalPages int, content []T) P
 		TotalPages:    totalPages,
 		Last:          page >= totalPages,
 	}
-}
-
-func mediaTitle(item tmdbSearchItem) string {
-	if item.MediaType == "movie" {
-		return item.Title
-	}
-	return item.Name
 }
 
 func mediaSummary(item tmdbMediaItem, mediaType string, genres map[int]string) MediaSummary {
@@ -742,33 +708,32 @@ func mapMediaDetail(root tmdbMediaDetail, mediaType string) MediaDetail {
 		certification = tvCertification(root.ContentRatings.Results)
 	}
 	return MediaDetail{
-		ID:                   root.ID,
-		MediaType:            mediaType,
-		Title:                mediaDetailTitle(root, mediaType),
-		OriginalTitle:        stringPointer(originalTitle),
-		Overview:             stringPointer(root.Overview),
-		Status:               stringPointer(root.Status),
-		ReleaseDate:          stringPointer(releaseDate),
-		ReleaseYear:          yearFromDate(releaseDate),
-		Genres:               names(root.Genres),
-		Runtime:              intPointer(runtime),
-		SeasonCount:          intPointer(seasonCount),
-		EpisodeCount:         intPointer(episodeCount),
-		NetworkOrStudio:      stringPointer(networkOrStudio),
-		Country:              stringPointer(country),
-		Certification:        stringPointer(certification),
-		PosterPath:           stringPointer(root.PosterPath),
-		BackdropPath:         stringPointer(root.BackdropPath),
-		Rating10:             root.VoteAverage,
-		CommunityScore100:    communityScore100(root.VoteAverage),
-		VoteCount:            root.VoteCount,
-		CommunityRatingCount: 0,
-		Cast:                 mediaCast(root.Credits.Cast),
-		Tags:                 mediaTags(root.Keywords, mediaType),
-		Seasons:              mediaSeasons(root.Seasons, false),
-		MediaVariant:         "main",
-		Specials:             specialSeason(root.Seasons),
-		NextEpisodeToAir:     nextEpisodeToAir(root.NextEpisodeToAir),
+		ID:                root.ID,
+		MediaType:         mediaType,
+		Title:             mediaDetailTitle(root, mediaType),
+		OriginalTitle:     stringPointer(originalTitle),
+		Overview:          stringPointer(root.Overview),
+		Status:            stringPointer(root.Status),
+		ReleaseDate:       stringPointer(releaseDate),
+		ReleaseYear:       yearFromDate(releaseDate),
+		Genres:            names(root.Genres),
+		Runtime:           new(runtime),
+		SeasonCount:       new(seasonCount),
+		EpisodeCount:      new(episodeCount),
+		NetworkOrStudio:   stringPointer(networkOrStudio),
+		Country:           stringPointer(country),
+		Certification:     stringPointer(certification),
+		PosterPath:        stringPointer(root.PosterPath),
+		BackdropPath:      stringPointer(root.BackdropPath),
+		Rating10:          root.VoteAverage,
+		CommunityScore100: communityScore100(root.VoteAverage),
+		VoteCount:         root.VoteCount,
+		Cast:              mediaCast(root.Credits.Cast),
+		Tags:              mediaTags(root.Keywords, mediaType),
+		Seasons:           mediaSeasons(root.Seasons),
+		MediaVariant:      "main",
+		Specials:          specialSeason(root.Seasons),
+		NextEpisodeToAir:  nextEpisodeToAir(root.NextEpisodeToAir),
 	}
 }
 
@@ -792,15 +757,12 @@ func (s *Service) applyCommunityStats(ctx context.Context, detail *MediaDetail, 
 		seasonErr   error
 		wg          sync.WaitGroup
 	)
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		stats, statsErr = s.communityStats.MediaCommunityStats(ctx, detail.MediaType, tmdbID, variant)
-	}()
-	go func() {
-		defer wg.Done()
+	})
+	wg.Go(func() {
 		seasonStats, seasonErr = s.communityStats.SeasonCommunityStats(ctx, detail.MediaType, tmdbID, variant)
-	}()
+	})
 	wg.Wait()
 	if statsErr != nil {
 		return statsErr
@@ -842,14 +804,10 @@ func (s *Service) nextLaterMovie(ctx context.Context, movie tmdbMediaDetail) *Me
 		return nil
 	}
 	cacheKey := strconv.Itoa(movie.BelongsToCollection.ID)
-	payload, err := s.collectionCache.getOrLoad(ctx, cacheKey, collectionCacheTTL, func(loadCtx context.Context) (json.RawMessage, error) {
+	collection, err := decodeJSON[tmdbCollectionDetail](s.collectionCache.GetOrLoad(ctx, cacheKey, collectionCacheTTL, func(loadCtx context.Context) (json.RawMessage, error) {
 		return s.gateway.CollectionDetail(loadCtx, movie.BelongsToCollection.ID)
-	})
+	}))
 	if err != nil {
-		return nil
-	}
-	var collection tmdbCollectionDetail
-	if err := json.Unmarshal(payload, &collection); err != nil {
 		return nil
 	}
 	var next *tmdbMediaItem
@@ -883,9 +841,6 @@ func mediaDetailTitle(root tmdbMediaDetail, mediaType string) string {
 }
 
 func names(items []tmdbName) []string {
-	if len(items) == 0 {
-		return []string{}
-	}
 	values := make([]string, 0, len(items))
 	for _, item := range items {
 		if item.Name != "" {
@@ -896,14 +851,8 @@ func names(items []tmdbName) []string {
 }
 
 func mediaCast(items []tmdbCast) []MediaCast {
-	if len(items) == 0 {
-		return []MediaCast{}
-	}
 	cast := make([]MediaCast, 0, min(len(items), 12))
-	for index, item := range items {
-		if index == 12 {
-			break
-		}
+	for _, item := range items[:min(len(items), 12)] {
 		cast = append(cast, MediaCast{
 			ID:          item.ID,
 			Name:        item.Name,
@@ -924,13 +873,10 @@ func mediaTags(keywords struct {
 	return names(keywords.Results)
 }
 
-func mediaSeasons(items []tmdbSeason, includeSpecials bool) []MediaSeason {
-	if len(items) == 0 {
-		return []MediaSeason{}
-	}
+func mediaSeasons(items []tmdbSeason) []MediaSeason {
 	seasons := make([]MediaSeason, 0, len(items))
 	for _, item := range items {
-		if item.SeasonNumber < 0 || (!includeSpecials && item.SeasonNumber == 0) {
+		if item.SeasonNumber <= 0 {
 			continue
 		}
 		seasons = append(seasons, mediaSeason(item))
@@ -950,13 +896,12 @@ func specialSeason(items []tmdbSeason) *MediaSeason {
 
 func mediaSeason(item tmdbSeason) MediaSeason {
 	return MediaSeason{
-		SeasonNumber:         item.SeasonNumber,
-		Name:                 item.Name,
-		EpisodeCount:         item.EpisodeCount,
-		PosterPath:           stringPointer(item.PosterPath),
-		Rating10:             seasonRating10(item.VoteAverage),
-		CommunityRatingCount: 0,
-		AirDate:              stringPointer(item.AirDate),
+		SeasonNumber: item.SeasonNumber,
+		Name:         item.Name,
+		EpisodeCount: item.EpisodeCount,
+		PosterPath:   stringPointer(item.PosterPath),
+		Rating10:     seasonRating10(item.VoteAverage),
+		AirDate:      stringPointer(item.AirDate),
 	}
 }
 
@@ -1058,14 +1003,6 @@ func parseDate(value string) *time.Time {
 	return &parsed
 }
 
-func releaseYear(item tmdbSearchItem) *int {
-	date := item.ReleaseDate
-	if item.MediaType == "tv" {
-		date = item.FirstAirDate
-	}
-	return yearFromDate(date)
-}
-
 func yearFromDate(date string) *int {
 	if len(date) < 4 {
 		return nil
@@ -1085,9 +1022,6 @@ func yearFromPointerDate(date *string) *int {
 }
 
 func genreNames(ids []int, genres map[int]string) []string {
-	if len(ids) == 0 {
-		return []string{}
-	}
 	names := make([]string, 0, len(ids))
 	for _, id := range ids {
 		if name := genres[id]; name != "" {
@@ -1117,10 +1051,6 @@ func seasonRating10(rating *float64) *float64 {
 		return nil
 	}
 	return rating
-}
-
-func intPointer(value int) *int {
-	return &value
 }
 
 func stringPointer(value string) *string {

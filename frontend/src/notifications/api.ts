@@ -1,5 +1,6 @@
 import { apiFetch } from '../api/client';
 import type { FeedActor } from '../feed/api';
+import type { PagedResponse } from '../types';
 
 export interface NotificationItem {
   id: string;
@@ -22,13 +23,7 @@ export interface NotificationItem {
   createdAt: string;
 }
 
-export interface NotificationPage {
-  content: NotificationItem[];
-  page: number;
-  size: number;
-  totalElements: number;
-  totalPages: number;
-  last: boolean;
+export interface NotificationPage extends PagedResponse<NotificationItem> {
   unreadCount: number;
 }
 

@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
-import { mediaImageAlt, tmdbImageDimensions, tmdbImageUrl } from '../catalog/utils';
+import { PosterImage } from '../components/PosterImage';
+import { tmdbImageUrl } from '../catalog/utils';
 import { buildCollectionHref } from '../routing/seoUrls';
 import { posterHatch } from '../utils';
 import type { CollectionMedia, CollectionSummary } from './api';
@@ -91,7 +92,6 @@ function ThumbnailPreview({ items }: { items: CollectionMedia[] }) {
 
 function PreviewPoster({ item, index }: { item: CollectionMedia; index: number }) {
   const imageUrl = tmdbImageUrl(item.posterPath, 'w185');
-  const imageDimensions = tmdbImageDimensions('w185', 'poster');
   const raise = index === 1 ? -8 : 8;
 
   return (
@@ -111,17 +111,7 @@ function PreviewPoster({ item, index }: { item: CollectionMedia; index: number }
         ...(imageUrl ? {} : posterHatch(item.mediaType === 'movie' ? 24 : 210)),
       }}
     >
-      {imageUrl && (
-        <img
-          src={imageUrl}
-          alt={mediaImageAlt(item.title, item.mediaType)}
-          width={imageDimensions.width}
-          height={imageDimensions.height}
-          loading="lazy"
-          decoding="async"
-          style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-        />
-      )}
+      <PosterImage path={item.posterPath} size="w185" title={item.title} mediaType={item.mediaType} />
     </div>
   );
 }

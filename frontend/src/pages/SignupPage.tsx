@@ -1,5 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { Field } from '../auth/Field';
+import { errorStyle, inputStyle } from '../auth/formStyles';
 import { useRegister } from '../auth/queryHooks';
 import { PasswordInput } from '../components/PasswordInput';
 import { Seo } from '../seo/Seo';
@@ -143,38 +145,6 @@ export function SignupPage() {
     </div>
   );
 }
-
-function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
-  return (
-    <label style={{ display: 'grid', gap: 6 }}>
-      <span style={{ fontSize: 12, fontWeight: 500, color: 'var(--text-dim)', display: 'flex', justifyContent: 'space-between' }}>
-        <span>{label}</span>
-        {hint && <span style={{ color: 'var(--text-mute)', fontWeight: 400 }}>{hint}</span>}
-      </span>
-      {children}
-    </label>
-  );
-}
-
-const inputStyle: React.CSSProperties = {
-  padding: '10px 12px',
-  background: 'var(--bg-card)',
-  border: '1px solid var(--border)',
-  borderRadius: 8,
-  color: 'var(--text)',
-  fontSize: 14,
-  fontFamily: 'inherit',
-  outline: 'none',
-};
-
-const errorStyle: React.CSSProperties = {
-  padding: '10px 12px',
-  background: 'color-mix(in oklab, var(--accent) 12%, transparent)',
-  border: '1px solid color-mix(in oklab, var(--accent) 40%, transparent)',
-  borderRadius: 8,
-  fontSize: 12,
-  color: 'var(--text)',
-};
 
 const checkboxStyle: React.CSSProperties = {
   display: 'flex',

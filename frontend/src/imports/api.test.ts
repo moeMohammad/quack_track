@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { clearCsrfTokenForTests } from '../api/client';
 import { buildImportBatches, runImport } from './api';
 import type { ImportItem } from './parsers';
 
@@ -9,10 +8,6 @@ const fetchMock = vi.fn<typeof fetch>();
 
 function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...headers } });
-}
-
-function importCalls() {
-  return fetchMock.mock.calls.filter(([input]) => String(input).includes('/api/library/import'));
 }
 
 describe('buildImportBatches', () => {
@@ -45,13 +40,6 @@ describe('buildImportBatches', () => {
 describe('runImport', () => {
   beforeEach(() => {
     vi.stubGlobal('fetch', fetchMock);
-    clearCsrfTokenForTests();
-    fetchMock.mockImplementation(async (input) => {
-      if (String(input).includes('/api/auth/csrf')) {
-        return jsonResponse({ headerName: 'X-XSRF-TOKEN', token: 'csrf' });
-      }
-      return jsonResponse({ results: [{ outcome: 'imported', title: 'A' }] });
-    });
   });
 
   afterEach(() => {
@@ -60,10 +48,7 @@ describe('runImport', () => {
   });
 
   test('adds up outcomes and reports progress', async () => {
-    fetchMock.mockImplementation(async (input) => {
-      if (String(input).includes('/api/auth/csrf')) {
-        return jsonResponse({ headerName: 'X-XSRF-TOKEN', token: 'csrf' });
-      }
+    fetchMock.mockImplementation(async () => {
       return jsonResponse({
         results: [
           { outcome: 'imported', title: 'A' },
@@ -83,10 +68,7 @@ describe('runImport', () => {
   });
 
   test('names unmatched items by IMDb ID when there is no title', async () => {
-    fetchMock.mockImplementation(async (input) => {
-      if (String(input).includes('/api/auth/csrf')) {
-        return jsonResponse({ headerName: 'X-XSRF-TOKEN', token: 'csrf' });
-      }
+    fetchMock.mockImplementation(async () => {
       return jsonResponse({ results: [{ outcome: 'unmatched', title: null }] });
     });
 
@@ -98,10 +80,7 @@ describe('runImport', () => {
   test('waits out the rate limit and retries the same batch', async () => {
     vi.useFakeTimers();
     let imports = 0;
-    fetchMock.mockImplementation(async (input) => {
-      if (String(input).includes('/api/auth/csrf')) {
-        return jsonResponse({ headerName: 'X-XSRF-TOKEN', token: 'csrf' });
-      }
+    fetchMock.mockImplementation(async () => {
       imports += 1;
       if (imports === 1) {
         return jsonResponse({ message: 'Too many requests' }, 429, { 'Retry-After': '7' });
@@ -120,10 +99,7 @@ describe('runImport', () => {
 
   test('gives up after repeated server errors', async () => {
     vi.useFakeTimers();
-    fetchMock.mockImplementation(async (input) => {
-      if (String(input).includes('/api/auth/csrf')) {
-        return jsonResponse({ headerName: 'X-XSRF-TOKEN', token: 'csrf' });
-      }
+    fetchMock.mockImplementation(async () => {
       return jsonResponse({ message: 'Unexpected server error' }, 500);
     });
 
@@ -132,7 +108,7 @@ describe('runImport', () => {
     await vi.advanceTimersByTimeAsync(5000);
 
     await failure;
-    expect(importCalls()).toHaveLength(3);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
   test('stops sending when canceled', async () => {
@@ -140,16 +116,13 @@ describe('runImport', () => {
     const onProgress = vi.fn((progress: { done: number }) => {
       if (progress.done > 0) controller.abort();
     });
-    fetchMock.mockImplementation(async (input, init) => {
-      if (String(input).includes('/api/auth/csrf')) {
-        return jsonResponse({ headerName: 'X-XSRF-TOKEN', token: 'csrf' });
-      }
+    fetchMock.mockImplementation(async (_input, init) => {
       init?.signal?.throwIfAborted();
       return jsonResponse({ results: Array.from({ length: 25 }, () => ({ outcome: 'imported', title: 'A' })) });
     });
 
     await expect(runImport(Array.from({ length: 60 }, (_, index) => movie(index)), onProgress, controller.signal)).rejects.toBeDefined();
 
-    expect(importCalls().length).toBeLessThanOrEqual(2);
+    expect(fetchMock.mock.calls.length).toBeLessThanOrEqual(2);
   });
 });

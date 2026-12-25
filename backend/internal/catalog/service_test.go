@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -136,13 +137,13 @@ func TestTrendingAndDiscoverMapGenreNamesAndScores(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Trending returned error: %v", err)
 	}
-	discover, err := service.Discover(context.Background(), "movie", "popularity.desc", nil, pointer(2024), 1)
+	discover, err := service.Discover(context.Background(), "movie", "popularity.desc", nil, new(2024), 1)
 	if err != nil {
 		t.Fatalf("Discover returned error: %v", err)
 	}
 
 	trendingItem := trending.Content[0]
-	if got, want := trendingItem.GenreNames, []string{"Drama", "Mystery"}; !sameStrings(got, want) {
+	if got, want := trendingItem.GenreNames, []string{"Drama", "Mystery"}; !slices.Equal(got, want) {
 		t.Fatalf("genre names = %#v, want %#v", got, want)
 	}
 	if trendingItem.Rating10 == nil || *trendingItem.Rating10 != 7.8 {
@@ -156,7 +157,7 @@ func TestTrendingAndDiscoverMapGenreNamesAndScores(t *testing.T) {
 	if discoverItem.Title != "Lantern Road" {
 		t.Fatalf("discover item title = %q, want Lantern Road", discoverItem.Title)
 	}
-	if got, want := discoverItem.GenreNames, []string{"Drama"}; !sameStrings(got, want) {
+	if got, want := discoverItem.GenreNames, []string{"Drama"}; !slices.Equal(got, want) {
 		t.Fatalf("discover genre names = %#v, want %#v", got, want)
 	}
 	if !discover.Last {
@@ -307,7 +308,7 @@ func TestMediaDetailMapsMovieAndTVCatalogFields(t *testing.T) {
 	if movie.Country == nil || *movie.Country != "United States of America" {
 		t.Fatalf("movie country = %#v, want United States of America", movie.Country)
 	}
-	if got, want := movie.Tags, []string{"small town"}; !sameStrings(got, want) {
+	if got, want := movie.Tags, []string{"small town"}; !slices.Equal(got, want) {
 		t.Fatalf("movie tags = %#v, want %#v", got, want)
 	}
 	if len(movie.Cast) != 1 || movie.Cast[0].Name != "Elaine Vosse" {
@@ -462,7 +463,7 @@ func TestMediaDetailRefreshesCachedMedia(t *testing.T) {
 		"movie:101:main:2024-03-01:/quiet-new.jpg",
 		"tv:202:specials:2025-06-01:/northwind-specials-new.jpg",
 	}
-	if !sameStrings(refresher.calls, want) {
+	if !slices.Equal(refresher.calls, want) {
 		t.Fatalf("refresher calls = %#v, want %#v", refresher.calls, want)
 	}
 
@@ -730,10 +731,6 @@ func (s *stubGateway) WatchProviders(_ context.Context, _ string, _ int, _ strin
 	return json.RawMessage(`{"id":1,"results":{}}`), nil
 }
 
-func pointer[T any](value T) *T {
-	return &value
-}
-
 type fakeMediaCacheRefresher struct {
 	err          error
 	calls        []string
@@ -775,16 +772,4 @@ func (f fakeCommunityStats) SeasonCommunityStats(_ context.Context, mediaType st
 
 func communityStatsKey(mediaType string, tmdbID int64, variant string) string {
 	return mediaType + ":" + strconv.FormatInt(tmdbID, 10) + ":" + variant
-}
-
-func sameStrings(left []string, right []string) bool {
-	if len(left) != len(right) {
-		return false
-	}
-	for index := range left {
-		if left[index] != right[index] {
-			return false
-		}
-	}
-	return true
 }

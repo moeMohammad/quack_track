@@ -2,7 +2,6 @@ package catalog
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"math"
 	"net/http"
@@ -13,15 +12,9 @@ import (
 )
 
 const (
-	mediaSyncCacheTTL          = 15 * time.Minute
-	maxConcurrentMediaRefresh  = 4
-	defaultMediaRefreshLimit   = 40
-	defaultMediaRefreshStaleBy = 7 * 24 * time.Hour
+	mediaSyncCacheTTL         = 15 * time.Minute
+	maxConcurrentMediaRefresh = 4
 )
-
-type mediaArtworkBatchRefresher interface {
-	SyncMediaArtworkBatch(ctx context.Context, items []MediaArtworkSync) error
-}
 
 type StaleMediaStore interface {
 	ListStaleMedia(ctx context.Context, staleBefore time.Time, limit int) ([]StaleMediaRef, error)
@@ -37,12 +30,8 @@ type artworkSyncEntry struct {
 // SpecialsMetadata returns lightweight TMDB metadata for Season 0 (Specials)
 // using BasicMediaDetail without triggering community-stats DB queries.
 func (s *Service) SpecialsMetadata(ctx context.Context, tmdbID int) (MediaDetail, error) {
-	payload, err := s.rawBasicMediaDetail(ctx, "tv", tmdbID)
+	root, err := decodeJSON[tmdbMediaDetail](s.rawBasicMediaDetail(ctx, "tv", tmdbID))
 	if err != nil {
-		return MediaDetail{}, err
-	}
-	var root tmdbMediaDetail
-	if err := json.Unmarshal(payload, &root); err != nil {
 		return MediaDetail{}, err
 	}
 	detail, ok := mapSpecialsDetail(root)
@@ -57,21 +46,9 @@ func (s *Service) SpecialsMetadata(ctx context.Context, tmdbID int) (MediaDetail
 // Existing rows are updated in place; missing TMDB titles are marked checked
 // so they do not clog subsequent batches, and HTTP 429 halts the batch early.
 func (s *Service) RefreshStaleMedia(ctx context.Context, store StaleMediaStore, staleAfter time.Duration, limit int) (RefreshMediaResult, error) {
-	if store == nil {
-		return RefreshMediaResult{}, nil
-	}
-	if staleAfter <= 0 {
-		staleAfter = defaultMediaRefreshStaleBy
-	}
-	if limit <= 0 {
-		limit = defaultMediaRefreshLimit
-	}
 	refs, err := store.ListStaleMedia(ctx, time.Now().UTC().Add(-staleAfter), limit)
 	if err != nil {
 		return RefreshMediaResult{}, err
-	}
-	if len(refs) == 0 {
-		return RefreshMediaResult{}, nil
 	}
 
 	batchCtx, cancelBatch := context.WithCancel(ctx)
@@ -88,10 +65,8 @@ func (s *Service) RefreshStaleMedia(ctx context.Context, store StaleMediaStore, 
 		if batchCtx.Err() != nil {
 			break
 		}
-		wg.Add(1)
 		sem <- struct{}{}
-		go func(ref StaleMediaRef) {
-			defer wg.Done()
+		wg.Go(func() {
 			defer func() { <-sem }()
 
 			if batchCtx.Err() != nil {
@@ -107,7 +82,7 @@ func (s *Service) RefreshStaleMedia(ctx context.Context, store StaleMediaStore, 
 				detail, err = s.MediaMetadata(batchCtx, ref.MediaType, int(ref.TMDBID))
 			}
 			if err != nil {
-				if isMediaNotFoundError(err) {
+				if IsNotFound(err) {
 					if markErr := store.MarkMediaMetadataSynced(batchCtx, ref.MediaType, ref.TMDBID, ref.Variant); markErr == nil {
 						mu.Lock()
 						result.NotFound++
@@ -133,7 +108,7 @@ func (s *Service) RefreshStaleMedia(ctx context.Context, store StaleMediaStore, 
 			}
 
 			cacheKey := ref.MediaType + ":" + strconv.FormatInt(ref.TMDBID, 10) + ":" + ref.Variant
-			s.mediaSyncCache.set(cacheKey, mediaSyncFingerprint(detail), mediaSyncCacheTTL)
+			s.mediaSyncCache.Set(cacheKey, mediaSyncFingerprint(detail), mediaSyncCacheTTL)
 			if ref.Variant == "main" {
 				s.recordArtworkSync(ref.MediaType, ref.TMDBID, detail.PosterPath, detail.BackdropPath)
 			}
@@ -144,7 +119,7 @@ func (s *Service) RefreshStaleMedia(ctx context.Context, store StaleMediaStore, 
 				result.PosterUpdated++
 			}
 			mu.Unlock()
-		}(ref)
+		})
 	}
 
 	wg.Wait()
@@ -160,11 +135,11 @@ func (s *Service) refreshCachedMedia(ctx context.Context, mediaType string, tmdb
 	}
 	cacheKey := mediaType + ":" + strconv.FormatInt(tmdbID, 10) + ":" + variant
 	fingerprint := mediaSyncFingerprint(detail)
-	if last, ok := s.mediaSyncCache.get(cacheKey); ok && last == fingerprint {
+	if last, ok := s.mediaSyncCache.Get(cacheKey); ok && last == fingerprint {
 		return
 	}
 	if err := s.mediaCache.SyncMedia(ctx, mediaType, tmdbID, variant, detail); err == nil {
-		s.mediaSyncCache.set(cacheKey, fingerprint, mediaSyncCacheTTL)
+		s.mediaSyncCache.Set(cacheKey, fingerprint, mediaSyncCacheTTL)
 		if variant == "main" {
 			s.recordArtworkSync(mediaType, tmdbID, detail.PosterPath, detail.BackdropPath)
 		}
@@ -172,15 +147,9 @@ func (s *Service) refreshCachedMedia(ctx context.Context, mediaType string, tmdb
 }
 
 func (s *Service) refreshCachedArtworkFromSummaries(ctx context.Context, items []MediaSummary) {
-	if len(items) == 0 {
-		return
-	}
 	syncItems := make([]MediaArtworkSync, 0, len(items))
 	for _, item := range items {
 		if (item.MediaType != "movie" && item.MediaType != "tv") || item.ID <= 0 {
-			continue
-		}
-		if item.PosterPath == nil && item.BackdropPath == nil {
 			continue
 		}
 		syncItems = append(syncItems, MediaArtworkSync{
@@ -194,12 +163,9 @@ func (s *Service) refreshCachedArtworkFromSummaries(ctx context.Context, items [
 }
 
 func (s *Service) refreshCachedArtworkFromSearch(ctx context.Context, items []SearchResult) {
-	if len(items) == 0 {
-		return
-	}
 	syncItems := make([]MediaArtworkSync, 0, len(items))
 	for _, item := range items {
-		if item.ResultType != "media" || item.MediaType == nil || item.ID <= 0 || item.PosterPath == nil {
+		if item.ResultType != "media" || item.MediaType == nil || item.ID <= 0 {
 			continue
 		}
 		mediaType := *item.MediaType
@@ -219,10 +185,6 @@ func (s *Service) refreshCachedArtwork(ctx context.Context, items []MediaArtwork
 	if s.mediaCache == nil || len(items) == 0 {
 		return
 	}
-	batchRefresher, ok := s.mediaCache.(mediaArtworkBatchRefresher)
-	if !ok {
-		return
-	}
 	seen := make(map[string]struct{}, len(items))
 	pending := make([]MediaArtworkSync, 0, len(items))
 	for _, item := range items {
@@ -235,7 +197,7 @@ func (s *Service) refreshCachedArtwork(ctx context.Context, items []MediaArtwork
 		if poster == "" && backdrop == "" {
 			continue
 		}
-		if cached, hit := s.artworkSyncCache.get(key); hit {
+		if cached, hit := s.artworkSyncCache.Get(key); hit {
 			posterMatch := poster == "" || cached.poster == poster
 			backdropMatch := backdrop == "" || cached.backdrop == backdrop
 			if posterMatch && backdropMatch {
@@ -253,7 +215,7 @@ func (s *Service) refreshCachedArtwork(ctx context.Context, items []MediaArtwork
 	if len(pending) == 0 {
 		return
 	}
-	if err := batchRefresher.SyncMediaArtworkBatch(ctx, pending); err == nil {
+	if err := s.mediaCache.SyncMediaArtworkBatch(ctx, pending); err == nil {
 		for _, item := range pending {
 			s.recordArtworkSync(item.MediaType, item.TMDBID, item.PosterPath, item.BackdropPath)
 		}
@@ -262,7 +224,7 @@ func (s *Service) refreshCachedArtwork(ctx context.Context, items []MediaArtwork
 
 func (s *Service) recordArtworkSync(mediaType string, tmdbID int64, posterPath *string, backdropPath *string) {
 	key := mediaType + ":" + strconv.FormatInt(tmdbID, 10)
-	entry, _ := s.artworkSyncCache.get(key)
+	entry, _ := s.artworkSyncCache.Get(key)
 	if poster := derefTrimmed(posterPath); poster != "" {
 		entry.poster = poster
 	}
@@ -270,7 +232,7 @@ func (s *Service) recordArtworkSync(mediaType string, tmdbID int64, posterPath *
 		entry.backdrop = backdrop
 	}
 	if entry.poster != "" || entry.backdrop != "" {
-		s.artworkSyncCache.set(key, entry, mediaSyncCacheTTL)
+		s.artworkSyncCache.Set(key, entry, mediaSyncCacheTTL)
 	}
 }
 
@@ -297,7 +259,7 @@ func mediaSyncFingerprint(detail MediaDetail) string {
 	return b.String()
 }
 
-func isMediaNotFoundError(err error) bool {
+func IsNotFound(err error) bool {
 	var notFound NotFoundError
 	if errors.As(err, &notFound) {
 		return true

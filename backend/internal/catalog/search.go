@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -49,17 +50,9 @@ var abbreviationContractions = invertTokenMap(abbreviationExpansions)
 
 func (s *Service) searchPage(ctx context.Context, query string, page int) (tmdbPage[tmdbSearchItem], error) {
 	cacheKey := "search:" + strings.ToLower(strings.TrimSpace(query)) + ":" + strconv.Itoa(page)
-	payload, err := s.pageCache.getOrLoad(ctx, cacheKey, searchPageCacheTTL, func(loadCtx context.Context) (json.RawMessage, error) {
+	return decodeJSON[tmdbPage[tmdbSearchItem]](s.pageCache.GetOrLoad(ctx, cacheKey, searchPageCacheTTL, func(loadCtx context.Context) (json.RawMessage, error) {
 		return s.gateway.SearchMulti(loadCtx, query, page)
-	})
-	if err != nil {
-		return tmdbPage[tmdbSearchItem]{}, err
-	}
-	var root tmdbPage[tmdbSearchItem]
-	if err := json.Unmarshal(payload, &root); err != nil {
-		return tmdbPage[tmdbSearchItem]{}, err
-	}
-	return root, nil
+	}))
 }
 
 // fetchSearchPages fetches the requested page for the primary query and, on
@@ -74,11 +67,9 @@ func (s *Service) fetchSearchPages(ctx context.Context, variants []string, page 
 	errs := make([]error, len(variants))
 	var wg sync.WaitGroup
 	for i, variant := range variants {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			pages[i], errs[i] = s.searchPage(ctx, variant, 1)
-		}()
+		})
 	}
 	wg.Wait()
 	if errs[0] != nil {
@@ -104,13 +95,9 @@ func searchQueryVariants(query string) []string {
 		return variants
 	}
 	tokens := strings.Fields(normalized)
-	joined := ""
-	if len(tokens) > 1 {
-		joined = strings.Join(tokens, "")
-	}
 	candidates := []string{
 		replaceTokens(tokens, abbreviationExpansions),
-		joined,
+		strings.Join(tokens, ""),
 		replaceTokens(tokens, abbreviationContractions),
 		normalized,
 	}
@@ -118,14 +105,7 @@ func searchQueryVariants(query string) []string {
 		if candidate == "" || len(variants) == maxSearchVariants {
 			continue
 		}
-		duplicate := false
-		for _, existing := range variants {
-			if strings.EqualFold(existing, candidate) {
-				duplicate = true
-				break
-			}
-		}
-		if !duplicate {
+		if !slices.ContainsFunc(variants, func(existing string) bool { return strings.EqualFold(existing, candidate) }) {
 			variants = append(variants, candidate)
 		}
 	}
@@ -229,7 +209,7 @@ func mergeSearchItems(primary []tmdbSearchItem, extra [][]tmdbSearchItem, queryF
 		if seen[key] {
 			return
 		}
-		if requireSimilarity && bestSimilarity(mediaTitle(item), queryForms) < minVariantSimilarity {
+		if requireSimilarity && bestSimilarity(mediaItemTitle(item.tmdbMediaItem, item.MediaType), queryForms) < minVariantSimilarity {
 			return
 		}
 		seen[key] = true
@@ -261,7 +241,7 @@ func rankSearchItems(items []tmdbSearchItem, queryForms []string) []tmdbSearchIt
 	}
 	scored := make([]scoredItem, len(items))
 	for i, item := range items {
-		score := bestSimilarity(mediaTitle(item), queryForms)
+		score := bestSimilarity(mediaItemTitle(item.tmdbMediaItem, item.MediaType), queryForms)
 		if maxPopularity > 0 && item.Popularity != nil && *item.Popularity > 0 {
 			score += popularityWeight * math.Log1p(*item.Popularity) / math.Log1p(maxPopularity)
 		}
@@ -359,8 +339,8 @@ func mapSearchItems(items []tmdbSearchItem) []SearchResult {
 				ResultType:        "media",
 				ID:                item.ID,
 				MediaType:         stringPointer(item.MediaType),
-				Title:             mediaTitle(item),
-				ReleaseYear:       releaseYear(item),
+				Title:             mediaItemTitle(item.tmdbMediaItem, item.MediaType),
+				ReleaseYear:       mediaItemReleaseYear(item.tmdbMediaItem, item.MediaType),
 				PosterPath:        stringPointer(item.PosterPath),
 				Rating10:          item.VoteAverage,
 				CommunityScore100: communityScore100(item.VoteAverage),

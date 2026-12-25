@@ -24,7 +24,7 @@ type SEOApp interface {
 }
 
 func (s *Server) handleSEORender(w http.ResponseWriter, r *http.Request) {
-	response, err := s.requireSEO().RenderForPath(r.Context(), r.URL.Query().Get("path"))
+	response, err := s.config.SEO.RenderForPath(r.Context(), r.URL.Query().Get("path"))
 	if err != nil {
 		writeError(w, err)
 		return
@@ -34,104 +34,46 @@ func (s *Server) handleSEORender(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	cacheSeconds := s.requireSEO().CacheSeconds()
-	etag := computeETag(payload)
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Cache-Control", "public, max-age=300, s-maxage="+strconv.FormatInt(cacheSeconds, 10)+", stale-while-revalidate=86400")
 	w.Header().Del("Expires")
-	w.Header().Set("ETag", etag)
-	if etagMatches(r.Header.Get("If-None-Match"), etag) {
-		w.WriteHeader(http.StatusNotModified)
-		return
-	}
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(payload)
+	s.writeCachedText(w, r, "application/json; charset=utf-8", string(payload))
 }
 
 func (s *Server) handleRobotsTxt(w http.ResponseWriter, r *http.Request) {
-	s.writeCachedText(w, r, "text/plain; charset=utf-8", s.requireSEO().RobotsTxt())
+	s.writeCachedText(w, r, "text/plain; charset=utf-8", s.config.SEO.RobotsTxt())
 }
 
 func (s *Server) handleSitemapIndex(w http.ResponseWriter, r *http.Request) {
-	body, err := s.requireSEO().SitemapIndex(r.Context())
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	s.writeCachedText(w, r, "application/xml; charset=utf-8", body)
+	body, err := s.config.SEO.SitemapIndex(r.Context())
+	s.writeSitemap(w, r, body, err)
 }
 
 func (s *Server) handleSEOFile(w http.ResponseWriter, r *http.Request) {
 	file := r.PathValue("seoFile")
+	var body string
+	var err error
 	switch {
 	case file == "sitemap.xml":
-		s.handleSitemapIndex(w, r)
+		body, err = s.config.SEO.SitemapIndex(r.Context())
 	case file == "sitemap_pages.xml":
-		body, err := s.requireSEO().PagesSitemap()
-		if err != nil {
-			writeError(w, err)
-			return
-		}
-		s.writeCachedText(w, r, "application/xml; charset=utf-8", body)
+		body, err = s.config.SEO.PagesSitemap()
 	case strings.HasPrefix(file, "sitemap_movies_") && strings.HasSuffix(file, ".xml"):
-		s.handleMediaSitemapFile(w, r, "movie", file, "sitemap_movies_")
+		body, err = s.config.SEO.MediaSitemap(r.Context(), "movie", sitemapPageFromFile(file, "sitemap_movies_"))
 	case strings.HasPrefix(file, "sitemap_tv_") && strings.HasSuffix(file, ".xml"):
-		s.handleMediaSitemapFile(w, r, "tv", file, "sitemap_tv_")
+		body, err = s.config.SEO.MediaSitemap(r.Context(), "tv", sitemapPageFromFile(file, "sitemap_tv_"))
 	case strings.HasPrefix(file, "sitemap_users_") && strings.HasSuffix(file, ".xml"):
-		page := sitemapPageFromFile(file, "sitemap_users_")
-		body, err := s.requireSEO().UserSitemap(r.Context(), page)
-		if err != nil {
-			writeError(w, err)
-			return
-		}
-		s.writeCachedText(w, r, "application/xml; charset=utf-8", body)
+		body, err = s.config.SEO.UserSitemap(r.Context(), sitemapPageFromFile(file, "sitemap_users_"))
 	case strings.HasPrefix(file, "sitemap_reviews_") && strings.HasSuffix(file, ".xml"):
-		body, err := s.requireSEO().ReviewSitemap(r.Context(), sitemapPageFromFile(file, "sitemap_reviews_"))
-		if err != nil {
-			writeError(w, err)
-			return
-		}
-		s.writeCachedText(w, r, "application/xml; charset=utf-8", body)
+		body, err = s.config.SEO.ReviewSitemap(r.Context(), sitemapPageFromFile(file, "sitemap_reviews_"))
 	case strings.HasPrefix(file, "sitemap_collections_") && strings.HasSuffix(file, ".xml"):
-		body, err := s.requireSEO().CollectionSitemap(r.Context(), sitemapPageFromFile(file, "sitemap_collections_"))
-		if err != nil {
-			writeError(w, err)
-			return
-		}
-		s.writeCachedText(w, r, "application/xml; charset=utf-8", body)
+		body, err = s.config.SEO.CollectionSitemap(r.Context(), sitemapPageFromFile(file, "sitemap_collections_"))
 	default:
 		http.NotFound(w, r)
-	}
-}
-
-func (s *Server) handleMovieSitemap(w http.ResponseWriter, r *http.Request) {
-	s.handleMediaSitemap(w, r, "movie")
-}
-
-func (s *Server) handleTVSitemap(w http.ResponseWriter, r *http.Request) {
-	s.handleMediaSitemap(w, r, "tv")
-}
-
-func (s *Server) handleMediaSitemap(w http.ResponseWriter, r *http.Request, mediaType string) {
-	body, err := s.requireSEO().MediaSitemap(r.Context(), mediaType, pathIntValue(r, "page"))
-	if err != nil {
-		writeError(w, err)
 		return
 	}
-	s.writeCachedText(w, r, "application/xml; charset=utf-8", body)
+	s.writeSitemap(w, r, body, err)
 }
 
-func (s *Server) handleMediaSitemapFile(w http.ResponseWriter, r *http.Request, mediaType string, file string, prefix string) {
-	body, err := s.requireSEO().MediaSitemap(r.Context(), mediaType, sitemapPageFromFile(file, prefix))
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	s.writeCachedText(w, r, "application/xml; charset=utf-8", body)
-}
-
-func (s *Server) handleUserSitemap(w http.ResponseWriter, r *http.Request) {
-	body, err := s.requireSEO().UserSitemap(r.Context(), pathIntValue(r, "page"))
+func (s *Server) writeSitemap(w http.ResponseWriter, r *http.Request, body string, err error) {
 	if err != nil {
 		writeError(w, err)
 		return
@@ -146,19 +88,22 @@ func sitemapPageFromFile(file string, prefix string) int {
 }
 
 func (s *Server) writeCachedText(w http.ResponseWriter, r *http.Request, contentType string, body string) {
-	raw := []byte(body)
-	etag := computeETag(raw)
-	cacheSeconds := s.requireSEO().CacheSeconds()
+	cacheSeconds := s.config.SEO.CacheSeconds()
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Cache-Control", "public, max-age=300, s-maxage="+strconv.FormatInt(cacheSeconds, 10)+", stale-while-revalidate=86400")
-	w.Header().Set("Vary", "Accept-Encoding")
+	addVaryHeader(w, "Accept-Encoding")
+	writeWithETag(w, r, []byte(body))
+}
+
+func writeWithETag(w http.ResponseWriter, r *http.Request, body []byte) {
+	etag := computeETag(body)
 	w.Header().Set("ETag", etag)
-	if r != nil && etagMatches(r.Header.Get("If-None-Match"), etag) {
+	if etagMatches(r.Header.Get("If-None-Match"), etag) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(raw)
+	_, _ = w.Write(body)
 }
 
 func computeETag(body []byte) string {

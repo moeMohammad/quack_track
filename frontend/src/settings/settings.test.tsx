@@ -3,7 +3,6 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { clearCsrfTokenForTests } from '../api/client';
 import { CalendarSection } from './CalendarSection';
 import { ExportSection } from './ExportSection';
 import { ImportSection } from './ImportSection';
@@ -21,14 +20,12 @@ function renderWithClient(element: ReactElement) {
 function mockApi(handler: (path: string, init?: RequestInit) => Response | undefined) {
   fetchMock.mockImplementation(async (input, init) => {
     const path = pathOf(input);
-    if (path === '/api/auth/csrf') return json({ headerName: 'X-XSRF-TOKEN', token: 'csrf' });
     return handler(path, init) ?? json({ message: 'Not found' }, 404);
   });
 }
 
 beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock);
-  clearCsrfTokenForTests();
 });
 
 afterEach(() => {

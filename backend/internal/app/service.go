@@ -1,10 +1,8 @@
 package app
 
 import (
+	"cmp"
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +11,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"uuid"
 
 	"quacktrack/backend/internal/auth"
 	"quacktrack/backend/internal/httpapi"
@@ -29,15 +28,14 @@ var (
 )
 
 type ServiceConfig struct {
-	PasswordPepper                   string
-	SessionDays                      int
-	PasswordResetTokenMinutes        int
-	EmailVerificationTokenMinutes    int
-	PasswordResetFrontendBaseURL     string
-	EmailVerificationFrontendBaseURL string
-	EmailVerificationBackendBaseURL  string
-	EmailSender                      EmailSender
-	ProfileMedia                     ProfileMediaDeleter
+	PasswordPepper                  string
+	SessionDays                     int
+	PasswordResetTokenMinutes       int
+	EmailVerificationTokenMinutes   int
+	PasswordResetFrontendBaseURL    string
+	EmailVerificationBackendBaseURL string
+	EmailSender                     EmailSender
+	ProfileMedia                    ProfileMediaDeleter
 }
 
 type Service struct {
@@ -96,11 +94,9 @@ type Store interface {
 	RevokeSessionsForUser(ctx context.Context, userID string, now time.Time) error
 	SavePasswordResetToken(ctx context.Context, token PasswordResetToken) error
 	FindPasswordResetToken(ctx context.Context, tokenHash string) (PasswordResetToken, error)
-	MarkPasswordResetTokenUsed(ctx context.Context, tokenHash string, usedAt time.Time) error
 	MarkUnusedPasswordResetTokensUsedForUser(ctx context.Context, userID string, usedAt time.Time) error
 	SaveEmailVerificationToken(ctx context.Context, token EmailVerificationToken) error
 	FindEmailVerificationToken(ctx context.Context, tokenHash string) (EmailVerificationToken, error)
-	MarkEmailVerificationTokenUsed(ctx context.Context, tokenHash string, usedAt time.Time) error
 	MarkUnusedEmailVerificationTokensUsedForUser(ctx context.Context, userID string, usedAt time.Time) error
 	SearchActiveUsers(ctx context.Context, query string, limit int) ([]User, error)
 	ListFollowingUsers(ctx context.Context, userID string, limit int) ([]User, error)
@@ -164,21 +160,9 @@ type EmailVerificationToken struct {
 }
 
 func NewService(config ServiceConfig, store Store) *Service {
-	if config.SessionDays == 0 {
-		config.SessionDays = 14
-	}
-	if config.PasswordResetTokenMinutes == 0 {
-		config.PasswordResetTokenMinutes = 60
-	}
-	if config.EmailVerificationTokenMinutes == 0 {
-		config.EmailVerificationTokenMinutes = 60
-	}
-	if config.PasswordResetFrontendBaseURL == "" {
-		config.PasswordResetFrontendBaseURL = "http://localhost:5173"
-	}
-	if config.EmailVerificationBackendBaseURL == "" {
-		config.EmailVerificationBackendBaseURL = "http://localhost:8080"
-	}
+	config.SessionDays = cmp.Or(config.SessionDays, 14)
+	config.PasswordResetTokenMinutes = cmp.Or(config.PasswordResetTokenMinutes, 60)
+	config.EmailVerificationTokenMinutes = cmp.Or(config.EmailVerificationTokenMinutes, 60)
 	if config.EmailSender == nil {
 		config.EmailSender = NoopEmailSender{}
 	}
@@ -228,15 +212,8 @@ func (s *Service) Register(ctx context.Context, request httpapi.RegisterRequest,
 		sessionErr    error
 		wg            sync.WaitGroup
 	)
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		_ = s.createEmailVerificationToken(ctx, user)
-	}()
-	go func() {
-		defer wg.Done()
-		sessionResult, sessionErr = s.issueSession(ctx, user, info, now)
-	}()
+	wg.Go(func() { _ = s.createEmailVerificationToken(ctx, user) })
+	wg.Go(func() { sessionResult, sessionErr = s.issueSession(ctx, user, info, now) })
 	wg.Wait()
 	return sessionResult, sessionErr
 }
@@ -270,7 +247,7 @@ func (s *Service) Logout(ctx context.Context, token string) error {
 	if token == "" {
 		return nil
 	}
-	return s.store.RevokeSession(ctx, hashToken(token), time.Now().UTC())
+	return s.store.RevokeSession(ctx, auth.HashToken(token), time.Now().UTC())
 }
 
 func (s *Service) Me(ctx context.Context, token string) (httpapi.AuthUser, error) {
@@ -338,14 +315,8 @@ func (s *Service) Follow(ctx context.Context, username string, viewerID string) 
 	if err != nil {
 		return httpapi.UserProfileResponse{}, err
 	}
-	following, err := s.store.IsFollowing(ctx, viewerID, target.ID)
-	if err != nil {
+	if err := s.store.SaveFollow(ctx, viewerID, target.ID); err != nil {
 		return httpapi.UserProfileResponse{}, err
-	}
-	if !following {
-		if err := s.store.SaveFollow(ctx, viewerID, target.ID); err != nil {
-			return httpapi.UserProfileResponse{}, err
-		}
 	}
 	return s.toProfileResponse(ctx, target, &viewerID)
 }
@@ -426,13 +397,7 @@ func (s *Service) DeleteMe(ctx context.Context, token string, password string) e
 	if err := s.config.ProfileMedia.DeleteUserMedia(ctx, user.AvatarURL, user.BannerURL); err != nil {
 		return fmt.Errorf("delete profile media: %w", err)
 	}
-	if err := s.store.DeleteUser(ctx, user.ID); err != nil {
-		return err
-	}
-	if token != "" {
-		return s.store.RevokeSession(ctx, hashToken(token), time.Now().UTC())
-	}
-	return nil
+	return s.store.DeleteUser(ctx, user.ID)
 }
 
 // LiftExpiredSuspensions reactivates accounts whose suspension has ended.
@@ -492,12 +457,12 @@ func (s *Service) RequestPasswordReset(ctx context.Context, rawEmail string) err
 	if err != nil {
 		return fmt.Errorf("find user for password reset: %w", err)
 	}
-	rawToken := randomToken()
+	rawToken := auth.NewToken()
 	now := time.Now().UTC()
 	if err := s.store.SavePasswordResetToken(ctx, PasswordResetToken{
 		ID:        newUUID(),
 		UserID:    user.ID,
-		TokenHash: hashOpaqueToken(rawToken),
+		TokenHash: auth.HashToken(rawToken),
 		ExpiresAt: now.Add(time.Duration(s.config.PasswordResetTokenMinutes) * time.Minute),
 		CreatedAt: now,
 	}); err != nil {
@@ -513,7 +478,7 @@ func (s *Service) ResetPassword(ctx context.Context, request httpapi.ResetPasswo
 	if err := validateStrongPassword(request.NewPassword); err != nil {
 		return err
 	}
-	tokenHash := hashOpaqueToken(strings.TrimSpace(request.Token))
+	tokenHash := auth.HashToken(strings.TrimSpace(request.Token))
 	now := time.Now().UTC()
 	token, err := s.store.FindPasswordResetToken(ctx, tokenHash)
 	if errors.Is(err, ErrPasswordResetTokenNotFound) {
@@ -532,9 +497,6 @@ func (s *Service) ResetPassword(ctx context.Context, request httpapi.ResetPasswo
 	if err := s.store.UpsertCredential(ctx, Credential{UserID: token.UserID, PasswordHash: passwordHash}); err != nil {
 		return err
 	}
-	if err := s.store.MarkPasswordResetTokenUsed(ctx, tokenHash, now); err != nil {
-		return err
-	}
 	if err := s.store.MarkUnusedPasswordResetTokensUsedForUser(ctx, token.UserID, now); err != nil {
 		return err
 	}
@@ -542,7 +504,7 @@ func (s *Service) ResetPassword(ctx context.Context, request httpapi.ResetPasswo
 }
 
 func (s *Service) ResendVerificationEmail(ctx context.Context, userID string) error {
-	user, err := s.findUserByID(ctx, userID)
+	user, err := s.store.FindUserByID(ctx, userID)
 	if errors.Is(err, ErrUserNotFound) {
 		return httpapi.NewHTTPError(404, "User not found")
 	}
@@ -556,7 +518,7 @@ func (s *Service) ResendVerificationEmail(ctx context.Context, userID string) er
 }
 
 func (s *Service) VerifyEmail(ctx context.Context, rawToken string) error {
-	tokenHash := hashOpaqueToken(strings.TrimSpace(rawToken))
+	tokenHash := auth.HashToken(strings.TrimSpace(rawToken))
 	now := time.Now().UTC()
 	token, err := s.store.FindEmailVerificationToken(ctx, tokenHash)
 	if errors.Is(err, ErrEmailVerificationTokenNotFound) {
@@ -565,7 +527,7 @@ func (s *Service) VerifyEmail(ctx context.Context, rawToken string) error {
 	if err != nil {
 		return fmt.Errorf("find email verification token: %w", err)
 	}
-	user, err := s.findUserByID(ctx, token.UserID)
+	user, err := s.store.FindUserByID(ctx, token.UserID)
 	if errors.Is(err, ErrUserNotFound) {
 		return httpapi.NewHTTPError(400, "Email verification link is invalid or expired")
 	}
@@ -581,22 +543,16 @@ func (s *Service) VerifyEmail(ctx context.Context, rawToken string) error {
 	if err := s.store.MarkUserEmailVerified(ctx, user.ID, now); err != nil {
 		return err
 	}
-	if err := s.store.MarkEmailVerificationTokenUsed(ctx, tokenHash, now); err != nil {
-		return err
-	}
 	return s.store.MarkUnusedEmailVerificationTokensUsedForUser(ctx, user.ID, now)
 }
 
 func (s *Service) createEmailVerificationToken(ctx context.Context, user User) error {
-	if user.EmailVerifiedAt != nil {
-		return nil
-	}
-	rawToken := randomToken()
+	rawToken := auth.NewToken()
 	now := time.Now().UTC()
 	if err := s.store.SaveEmailVerificationToken(ctx, EmailVerificationToken{
 		ID:        newUUID(),
 		UserID:    user.ID,
-		TokenHash: hashOpaqueToken(rawToken),
+		TokenHash: auth.HashToken(rawToken),
 		ExpiresAt: now.Add(time.Duration(s.config.EmailVerificationTokenMinutes) * time.Minute),
 		CreatedAt: now,
 	}); err != nil {
@@ -613,10 +569,6 @@ func (s *Service) passwordResetURL(rawToken string) string {
 func (s *Service) emailVerificationURL(rawToken string) string {
 	baseURL := strings.TrimRight(s.config.EmailVerificationBackendBaseURL, "/")
 	return baseURL + "/api/auth/verify-email?token=" + url.QueryEscape(rawToken)
-}
-
-func (s *Service) findUserByID(ctx context.Context, userID string) (User, error) {
-	return s.store.FindUserByID(ctx, userID)
 }
 
 func (s *Service) findProfileUser(ctx context.Context, username string) (User, error) {
@@ -657,54 +609,31 @@ func (s *Service) toProfileResponse(ctx context.Context, user User, viewerID *st
 		statsErr       error
 		wg             sync.WaitGroup
 	)
-	wg.Add(3)
-	go func() {
-		defer wg.Done()
-		followers, followersErr = s.store.CountFollowers(ctx, user.ID)
-	}()
-	go func() {
-		defer wg.Done()
-		followingCount, followingErr = s.store.CountFollowing(ctx, user.ID)
-	}()
-	go func() {
-		defer wg.Done()
-		stats, statsErr = s.store.ProfileStats(ctx, user.ID)
-	}()
+	wg.Go(func() { followers, followersErr = s.store.CountFollowers(ctx, user.ID) })
+	wg.Go(func() { followingCount, followingErr = s.store.CountFollowing(ctx, user.ID) })
+	wg.Go(func() { stats, statsErr = s.store.ProfileStats(ctx, user.ID) })
 	if viewerID != nil && !isSelf {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			isFollowing, isFollowingErr = s.store.IsFollowing(ctx, *viewerID, user.ID)
-		}()
+		wg.Go(func() { isFollowing, isFollowingErr = s.store.IsFollowing(ctx, *viewerID, user.ID) })
 	}
 	wg.Wait()
-	if followersErr != nil {
-		return httpapi.UserProfileResponse{}, followersErr
-	}
-	if followingErr != nil {
-		return httpapi.UserProfileResponse{}, followingErr
-	}
-	if isFollowingErr != nil {
-		return httpapi.UserProfileResponse{}, isFollowingErr
-	}
-	if statsErr != nil {
-		return httpapi.UserProfileResponse{}, statsErr
+	if err := errors.Join(followersErr, followingErr, isFollowingErr, statsErr); err != nil {
+		return httpapi.UserProfileResponse{}, err
 	}
 	return httpapi.UserProfileResponse{
 		ID:             user.ID,
 		Username:       user.Username,
-		Role:           defaultString(user.Role, "user"),
+		Role:           user.Role,
 		Bio:            user.Bio,
 		AvatarURL:      user.AvatarURL,
 		BannerURL:      user.BannerURL,
 		EmailVerified:  user.EmailVerifiedAt != nil,
-		CreatedAt:      formatProfileTime(user.CreatedAt),
+		CreatedAt:      user.CreatedAt.UTC().Format(time.RFC3339),
 		FollowersCount: followers,
 		FollowingCount: followingCount,
 		IsFollowing:    isFollowing,
 		IsSelf:         isSelf,
 		Stats:          stats,
-		Visibility:     defaultString(user.ProfileVisibility, "public"),
+		Visibility:     user.ProfileVisibility,
 	}, nil
 }
 
@@ -713,7 +642,7 @@ func (s *Service) authenticatedUser(ctx context.Context, token string) (User, er
 		return User{}, httpapi.NewHTTPError(401, "Authentication required")
 	}
 	now := time.Now().UTC()
-	sessionHash := hashToken(token)
+	sessionHash := auth.HashToken(token)
 	user, lastSeenAt, err := s.store.FindUserBySessionHash(ctx, sessionHash, now)
 	if errors.Is(err, ErrSessionNotFound) {
 		return User{}, httpapi.NewHTTPError(401, "Authentication required")
@@ -733,11 +662,11 @@ func (s *Service) authenticatedUser(ctx context.Context, token string) (User, er
 }
 
 func (s *Service) issueSession(ctx context.Context, user User, info httpapi.RequestInfo, now time.Time) (httpapi.SessionAuthResult, error) {
-	token := randomToken()
+	token := auth.NewToken()
 	if err := s.store.CreateSession(ctx, Session{
 		ID:         newUUID(),
 		UserID:     user.ID,
-		TokenHash:  hashToken(token),
+		TokenHash:  auth.HashToken(token),
 		ExpiresAt:  now.Add(time.Duration(s.config.SessionDays) * 24 * time.Hour),
 		IPAddress:  info.IPAddress,
 		UserAgent:  info.UserAgent,
@@ -769,24 +698,10 @@ func toUserSummaries(users []User) []httpapi.UserSummaryResponse {
 			ID:        user.ID,
 			Username:  user.Username,
 			AvatarURL: user.AvatarURL,
-			Role:      defaultString(user.Role, "user"),
+			Role:      user.Role,
 		})
 	}
 	return summaries
-}
-
-func formatProfileTime(value time.Time) string {
-	if value.IsZero() {
-		return ""
-	}
-	return value.UTC().Format(time.RFC3339)
-}
-
-func defaultString(value string, fallback string) string {
-	if strings.TrimSpace(value) == "" {
-		return fallback
-	}
-	return value
 }
 
 func normalizeUsername(username string) string {
@@ -820,35 +735,6 @@ func weakPasswordError() error {
 	return httpapi.NewHTTPError(400, "Password must be 8-120 characters and include uppercase, lowercase, number, and symbol")
 }
 
-func hashToken(rawToken string) string {
-	hashed := sha256.Sum256([]byte(rawToken))
-	return base64.RawURLEncoding.EncodeToString(hashed[:])
-}
-
-func hashOpaqueToken(rawToken string) string {
-	return hashToken(rawToken)
-}
-
-func randomToken() string {
-	bytes := make([]byte, 32)
-	if _, err := rand.Read(bytes); err != nil {
-		panic(err)
-	}
-	return base64.RawURLEncoding.EncodeToString(bytes)
-}
-
 func newUUID() string {
-	var bytes [16]byte
-	if _, err := rand.Read(bytes[:]); err != nil {
-		panic(err)
-	}
-	bytes[6] = (bytes[6] & 0x0f) | 0x40
-	bytes[8] = (bytes[8] & 0x3f) | 0x80
-	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x",
-		bytes[0:4],
-		bytes[4:6],
-		bytes[6:8],
-		bytes[8:10],
-		bytes[10:16],
-	)
+	return uuid.NewV4().String()
 }

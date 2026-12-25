@@ -1,7 +1,5 @@
 # Release-Gated Reviews Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Prevent users from rating or reviewing unreleased movies, shows, and seasons.
 
 **Architecture:** Backend services enforce release eligibility before review/rating writes. Frontend components consume existing catalog metadata plus a media release date field to disable write controls before submit.

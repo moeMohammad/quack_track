@@ -1,15 +1,12 @@
 package admin
 
-import "time"
+import (
+	"time"
 
-type PagedResponse[T any] struct {
-	Content       []T   `json:"content"`
-	Page          int   `json:"page"`
-	Size          int   `json:"size"`
-	TotalElements int64 `json:"totalElements"`
-	TotalPages    int   `json:"totalPages"`
-	Last          bool  `json:"last"`
-}
+	"quacktrack/backend/internal/paging"
+)
+
+type PagedResponse[T any] = paging.Page[T]
 
 type ActorSummary struct {
 	ID        string  `json:"id"`
@@ -72,7 +69,6 @@ type ReportGroupResponse struct {
 	LatestReportedAt string                `json:"latestReportedAt"`
 	TargetPreview    *string               `json:"targetPreview"`
 	Target           *ReportTargetResponse `json:"target"`
-	TargetOwner      *ActorSummary         `json:"targetOwner"`
 	Reports          []ReportEntryResponse `json:"reports"`
 }
 
@@ -110,8 +106,6 @@ type AuditLogEntry struct {
 	TargetID      *string
 	Reason        *string
 	Metadata      map[string]any
-	IPAddress     *string
-	UserAgent     *string
 	CreatedAt     time.Time
 }
 
@@ -125,8 +119,6 @@ type AuditLogResponse struct {
 	TargetID      *string        `json:"targetId"`
 	Reason        *string        `json:"reason"`
 	Metadata      map[string]any `json:"metadata"`
-	IPAddress     *string        `json:"ipAddress"`
-	UserAgent     *string        `json:"userAgent"`
 	CreatedAt     string         `json:"createdAt"`
 }
 
@@ -136,19 +128,6 @@ type StatsWindow struct {
 }
 
 type StatsData struct {
-	Counts               MetricCounts
-	MostReviewedShows    []TopMedia
-	MostReviewedMovies   []TopMedia
-	MostFavoritedShows   []TopMedia
-	MostFavoritedMovies  []TopMedia
-	MostPostedMedia      []TopMedia
-	MostActiveUsers      []TopUser
-	HighestReportTargets []TopReportTarget
-	Moderation           ModerationSummary
-}
-
-type StatsResponse struct {
-	Period               string            `json:"period"`
 	Counts               MetricCounts      `json:"counts"`
 	MostReviewedShows    []TopMedia        `json:"mostReviewedShows"`
 	MostReviewedMovies   []TopMedia        `json:"mostReviewedMovies"`
@@ -158,6 +137,11 @@ type StatsResponse struct {
 	MostActiveUsers      []TopUser         `json:"mostActiveUsers"`
 	HighestReportTargets []TopReportTarget `json:"highestReportTargets"`
 	Moderation           ModerationSummary `json:"moderation"`
+}
+
+type StatsResponse struct {
+	Period string `json:"period"`
+	StatsData
 }
 
 type MetricCounts struct {

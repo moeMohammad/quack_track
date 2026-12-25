@@ -14,8 +14,7 @@ type MarkdownButton = { title: string; mutate: MutationFn; render: ReactNode };
 const wrap = (before: string, after: string, placeholder: string) => (ta: HTMLTextAreaElement, v: string): Mutation => {
   const start = ta.selectionStart;
   const end = ta.selectionEnd;
-  const hasSelection = start !== end;
-  const inner = hasSelection ? v.slice(start, end) : placeholder;
+  const inner = v.slice(start, end) || placeholder;
   const next = v.slice(0, start) + before + inner + after + v.slice(end);
   return {
     value: next,
@@ -48,8 +47,7 @@ const prefixLines = (prefix: string | ((index: number) => string)) => (ta: HTMLT
 const insertLink = (ta: HTMLTextAreaElement, v: string): Mutation => {
   const start = ta.selectionStart;
   const end = ta.selectionEnd;
-  const hasSelection = start !== end;
-  const text = hasSelection ? v.slice(start, end) : 'link text';
+  const text = v.slice(start, end) || 'link text';
   const urlPlaceholder = 'https://example.com';
   const snippet = `[${text}](${urlPlaceholder})`;
   const next = v.slice(0, start) + snippet + v.slice(end);
@@ -64,12 +62,12 @@ const insertCode = (ta: HTMLTextAreaElement, v: string): Mutation => {
   const selected = v.slice(start, end);
   const isBlock = selected.includes('\n');
   if (isBlock) {
-    const snippet = '```\n' + (selected || 'code') + '\n```';
+    const snippet = '```\n' + selected + '\n```';
     const next = v.slice(0, start) + snippet + v.slice(end);
     return {
       value: next,
       selStart: start + 4,
-      selEnd: start + 4 + (selected || 'code').length,
+      selEnd: start + 4 + selected.length,
     };
   }
   return wrap('`', '`', 'code')(ta, v);
@@ -162,23 +160,16 @@ export function MarkdownToolbar({ textareaRef, value, onChange, maxLength }: Pro
           type="button"
           title={b.title}
           aria-label={b.title}
-          onClick={(e) => {
-            e.preventDefault();
-            run(b.mutate);
-          }}
+          onClick={() => run(b.mutate)}
           style={{
             width: 28,
             height: 28,
             display: 'inline-flex',
             alignItems: 'center',
             justifyContent: 'center',
-            background: 'transparent',
-            border: 'none',
             borderRadius: 6,
-            cursor: 'pointer',
             color: 'var(--text-dim)',
             fontSize: 13,
-            fontFamily: 'inherit',
             padding: 0,
           }}
           onMouseEnter={(e) => {

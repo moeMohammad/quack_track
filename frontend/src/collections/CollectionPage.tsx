@@ -1,17 +1,20 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useCatalogSearch } from '../catalog/queryHooks';
+import { PosterImage } from '../components/PosterImage';
 import { useDebouncedValue } from '../components/useDebouncedValue';
-import { mediaImageAlt, tmdbImageDimensions, tmdbImageUrl } from '../catalog/utils';
-import { buildCollectionHref, buildMediaHrefFromTmdb, buildUserHref } from '../routing/seoUrls';
+import { isMediaSearchResult, tmdbImageUrl } from '../catalog/utils';
+import { buildCollectionHref, buildEntryHref, buildUserHref } from '../routing/seoUrls';
 import { JsonLd } from '../seo/JsonLdScript';
 import { buildBreadcrumbJsonLd, buildCollectionJsonLd } from '../seo/jsonLd';
 import { Seo } from '../seo/Seo';
 import { collectionRobots } from '../seo/robots';
 import { plainTextSummary } from '../seo/utils';
 import { posterHatch } from '../utils';
-import type { MediaSearchResult, SearchResult } from '../types';
-import type { CollectionItem } from './api';
+import type { MediaSearchResult } from '../types';
+import type { CollectionDetail, CollectionItem } from './api';
+import { CollectionForm } from './CollectionForm';
+import { inputStyle } from './inputStyle';
 import {
   useAddCollectionItem,
   useCollectionDetail,
@@ -23,39 +26,30 @@ import {
 
 export function CollectionPage() {
   const { username, collectionSlug } = useParams<{ username: string; collectionSlug: string }>();
-  const decodedUsername = username ? decodeURIComponent(username) : null;
-  const query = useCollectionDetail(decodedUsername, collectionSlug);
+  const query = useCollectionDetail(username, collectionSlug);
 
   if (query.isLoading) {
     return <CenteredState title="Loading collection..." />;
   }
 
-  if (query.isError || !query.data || !decodedUsername || !collectionSlug) {
+  if (query.isError || !query.data || !username || !collectionSlug) {
     return <CenteredState title="Collection not found." robots="noindex,noarchive" />;
   }
 
-  return <CollectionDetailView username={decodedUsername} collectionSlug={collectionSlug} />;
+  return <CollectionDetailView username={username} collectionSlug={collectionSlug} detail={query.data} />;
 }
 
-function CollectionDetailView({ username, collectionSlug }: { username: string; collectionSlug: string }) {
+function CollectionDetailView({ username, collectionSlug, detail }: { username: string; collectionSlug: string; detail: CollectionDetail }) {
   const navigate = useNavigate();
-  const detailQuery = useCollectionDetail(username, collectionSlug);
-  const detail = detailQuery.data;
+  const update = useUpdateCollection(detail.id);
   const [editing, setEditing] = useState(false);
   const [search, setSearch] = useState('');
   const [resultsOpen, setResultsOpen] = useState(false);
-  const [addedMediaKeys, setAddedMediaKeys] = useState<Set<string>>(() => new Set());
   const searchInputRef = useRef<HTMLInputElement | null>(null);
-  const debouncedSearch = useDebouncedValue(search.trim(), 220);
+  const debouncedSearch = useDebouncedValue(search.trim());
   const searchQuery = useCatalogSearch(debouncedSearch);
-  const mediaResults = useMemo(
-    () => (searchQuery.data?.content ?? []).filter(isMediaResult),
-    [searchQuery.data],
-  );
-  const existingMediaKeys = useMemo(
-    () => new Set((detail?.items ?? []).map(collectionItemKey)),
-    [detail?.items],
-  );
+  const mediaResults = (searchQuery.data?.content ?? []).filter(isMediaSearchResult);
+  const existingMediaKeys = new Set(detail.items.map(collectionItemKey));
 
   useEffect(() => {
     if (!resultsOpen) {
@@ -73,10 +67,6 @@ function CollectionDetailView({ username, collectionSlug }: { username: string; 
     document.addEventListener('pointerdown', handlePointerDown);
     return () => document.removeEventListener('pointerdown', handlePointerDown);
   }, [resultsOpen]);
-
-  if (!detail) {
-    return <CenteredState title="Collection not found." />;
-  }
 
   const description = plainTextSummary(
     detail.description,
@@ -176,18 +166,19 @@ function CollectionDetailView({ username, collectionSlug }: { username: string; 
       </div>
 
       {detail.ownedByViewer && editing && (
-        <EditCollectionForm
-          collectionId={detail.id}
-          name={detail.name}
-          description={detail.description}
-          username={username}
-          onCancel={() => setEditing(false)}
-          onSaved={(slug) => {
+        <CollectionForm
+          initial={detail}
+          submitLabel="Save"
+          fallbackError="Could not update collection"
+          style={{ padding: 18, marginTop: 24 }}
+          onSubmit={async (input) => {
+            const { slug } = await update.mutateAsync(input);
             setEditing(false);
             if (slug !== collectionSlug) {
               navigate(buildCollectionHref(username, slug));
             }
           }}
+          onCancel={() => setEditing(false)}
         />
       )}
 
@@ -223,14 +214,7 @@ function CollectionDetailView({ username, collectionSlug }: { username: string; 
                       key={resultKey}
                       result={result}
                       collectionId={detail.id}
-                      added={existingMediaKeys.has(resultKey) || addedMediaKeys.has(resultKey)}
-                      onAdded={() => {
-                        setAddedMediaKeys((current) => {
-                          const next = new Set(current);
-                          next.add(resultKey);
-                          return next;
-                        });
-                      }}
+                      added={existingMediaKeys.has(resultKey)}
                     />
                   );
                 })}
@@ -294,97 +278,17 @@ function OwnerActions({
   );
 }
 
-function EditCollectionForm({
-  collectionId,
-  name: initialName,
-  description: initialDescription,
-  username,
-  onCancel,
-  onSaved,
-}: {
-  collectionId: string;
-  name: string;
-  description: string | null;
-  username: string;
-  onCancel: () => void;
-  onSaved: (slug: string) => void;
-}) {
-  const update = useUpdateCollection(collectionId);
-  const [name, setName] = useState(initialName);
-  const [description, setDescription] = useState(initialDescription ?? '');
-  const [error, setError] = useState<string | null>(null);
-
-  const submit = async (event: React.FormEvent) => {
-    event.preventDefault();
-    setError(null);
-    try {
-      const updated = await update.mutateAsync({
-        name,
-        description: description.trim() ? description : null,
-      });
-      onSaved(updated.slug);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not update collection');
-    }
-  };
-
-  return (
-    <form
-      className="card form-grid"
-      onSubmit={submit}
-      style={{
-        padding: 18,
-        marginTop: 24,
-      }}
-    >
-      <label style={{ display: 'grid', gap: 6, fontSize: 12, color: 'var(--text-dim)' }}>
-        Collection name
-        <input
-          aria-label="Collection name"
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          maxLength={80}
-          style={inputStyle}
-        />
-      </label>
-      <label style={{ display: 'grid', gap: 6, fontSize: 12, color: 'var(--text-dim)' }}>
-        Description (Optional)
-        <input
-          aria-label="Description (Optional)"
-          value={description}
-          onChange={(event) => setDescription(event.target.value)}
-          maxLength={500}
-          style={inputStyle}
-        />
-      </label>
-      <div className="form-actions">
-        <button className="btn btn-ghost" type="button" onClick={onCancel}>
-          Cancel
-        </button>
-        <button className="btn btn-primary" type="submit" disabled={update.isPending || !name.trim()}>
-          Save
-        </button>
-      </div>
-      <input type="hidden" value={username} readOnly />
-      {error && <div style={{ gridColumn: '1 / -1', color: 'salmon', fontSize: 12 }}>{error}</div>}
-    </form>
-  );
-}
-
 function SearchResultRow({
   result,
   collectionId,
   added,
-  onAdded,
 }: {
   result: MediaSearchResult;
   collectionId: string;
   added: boolean;
-  onAdded: () => void;
 }) {
   const add = useAddCollectionItem();
   const imageUrl = tmdbImageUrl(result.posterPath, 'w92');
-  const imageDimensions = tmdbImageDimensions('w92', 'poster');
   const disabled = added || add.isPending;
 
   return (
@@ -407,17 +311,7 @@ function SearchResultRow({
           ...(imageUrl ? {} : posterHatch(result.mediaType === 'movie' ? 24 : 210)),
         }}
       >
-        {imageUrl && (
-          <img
-            src={imageUrl}
-            alt={mediaImageAlt(result.title, result.mediaType)}
-            width={imageDimensions.width}
-            height={imageDimensions.height}
-            loading="lazy"
-            decoding="async"
-            style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-          />
-        )}
+        <PosterImage path={result.posterPath} size="w92" title={result.title} mediaType={result.mediaType} />
       </div>
       <div style={{ minWidth: 0 }}>
         <div style={{ fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis' }}>
@@ -437,7 +331,7 @@ function SearchResultRow({
           add.mutate({
             collectionId,
             item: { mediaType: result.mediaType, tmdbId: result.id },
-          }, { onSuccess: onAdded })
+          })
         }
         onMouseDown={(event) => event.preventDefault()}
         style={added ? addedButtonStyle : addButtonStyle}
@@ -463,7 +357,6 @@ function CollectionPosterCard({
   canEdit: boolean;
 }) {
   const imageUrl = tmdbImageUrl(item.posterPath, 'w342');
-  const imageDimensions = tmdbImageDimensions('w342', 'poster');
   const remove = useRemoveCollectionItem(collectionId);
   const reorder = useReorderCollectionItems(collectionId);
   const leftDisabled = index === 0 || reorder.isPending;
@@ -473,9 +366,6 @@ function CollectionPosterCard({
   const move = (direction: -1 | 1) => {
     const next = [...allItems];
     const target = index + direction;
-    if (target < 0 || target >= next.length) {
-      return;
-    }
     [next[index], next[target]] = [next[target], next[index]];
     reorder.mutate(next.map((entry) => entry.id));
   };
@@ -483,7 +373,7 @@ function CollectionPosterCard({
   return (
     <article style={{ minWidth: 0 }}>
       <Link
-        to={buildMediaHrefFromTmdb(item.mediaType, item.tmdbId, item.parentTitle ?? item.title, item.mediaVariant)}
+        to={buildEntryHref(item)}
         style={{ display: 'block', color: 'inherit', textDecoration: 'none' }}
       >
         <div
@@ -496,17 +386,7 @@ function CollectionPosterCard({
             ...(imageUrl ? {} : posterHatch(item.mediaType === 'movie' ? 24 : 210)),
           }}
         >
-          {imageUrl && (
-            <img
-              src={imageUrl}
-              alt={mediaImageAlt(item.title, item.mediaType)}
-              width={imageDimensions.width}
-              height={imageDimensions.height}
-              loading="lazy"
-              decoding="async"
-              style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-            />
-          )}
+          <PosterImage path={item.posterPath} size="w342" title={item.title} mediaType={item.mediaType} />
         </div>
         <div
           style={{
@@ -528,7 +408,7 @@ function CollectionPosterCard({
       {canEdit && (
         <div style={{ display: 'flex', gap: 6, marginTop: 9, flexWrap: 'wrap' }}>
           <button
-            className={`btn collection-item-control collection-item-control-move${leftDisabled ? ' collection-item-control-disabled' : ''}`}
+            className="btn collection-item-control collection-item-control-move"
             type="button"
             aria-label={`Move ${item.title} left`}
             title="Move left"
@@ -539,7 +419,7 @@ function CollectionPosterCard({
             <ArrowLeftIcon />
           </button>
           <button
-            className={`btn collection-item-control collection-item-control-move${rightDisabled ? ' collection-item-control-disabled' : ''}`}
+            className="btn collection-item-control collection-item-control-move"
             type="button"
             aria-label={`Move ${item.title} right`}
             title="Move right"
@@ -550,7 +430,7 @@ function CollectionPosterCard({
             <ArrowRightIcon />
           </button>
           <button
-            className={`btn collection-item-control collection-item-control-delete${deleteDisabled ? ' collection-item-control-disabled' : ''}`}
+            className="btn collection-item-control collection-item-control-delete"
             type="button"
             aria-label={`Remove ${item.title}`}
             title="Remove"
@@ -573,10 +453,6 @@ function CenteredState({ title, robots }: { title: string; robots?: string }) {
       {title}
     </div>
   );
-}
-
-function isMediaResult(result: SearchResult): result is MediaSearchResult {
-  return result.resultType === 'media';
 }
 
 function mediaResultKey(result: Pick<MediaSearchResult, 'mediaType' | 'id'>) {
@@ -622,18 +498,6 @@ function TrashIcon() {
     </svg>
   );
 }
-
-const inputStyle: React.CSSProperties = {
-  width: '100%',
-  minWidth: 0,
-  boxSizing: 'border-box',
-  background: 'var(--bg-card)',
-  border: '1px solid var(--border)',
-  borderRadius: 8,
-  color: 'var(--text)',
-  font: 'inherit',
-  padding: '9px 11px',
-};
 
 const addButtonStyle: React.CSSProperties = {
   minWidth: 74,

@@ -13,7 +13,7 @@ type ReviewApp interface {
 	GetReview(context.Context, *string, string) (reviews.ReviewResponse, error)
 	VoteReview(context.Context, string, string, string) (reviews.ReviewResponse, error)
 	ClearVote(context.Context, string, string) error
-	ListUserReviews(context.Context, *string, string, int, int) (reviews.PagedResponse[reviews.ReviewResponse], error)
+	ListUserReviewsForAuthor(context.Context, *string, reviews.User, int, int) (reviews.PagedResponse[reviews.ReviewResponse], error)
 }
 
 func (s *Server) handleReviewList(w http.ResponseWriter, r *http.Request) {
@@ -21,7 +21,7 @@ func (s *Server) handleReviewList(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	response, err := s.requireReviews().ListReviews(
+	response, err := s.config.Reviews.ListReviews(
 		r.Context(),
 		s.viewerIDOrNil(r),
 		r.PathValue("mediaType"),
@@ -34,18 +34,10 @@ func (s *Server) handleReviewList(w http.ResponseWriter, r *http.Request) {
 		queryInt(r, "page", 0),
 		queryInt(r, "size", 20),
 	)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+	writeResult(w, http.StatusOK, response, err)
 }
 
-func (s *Server) handleReviewUpsert(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireAuthenticatedUser(w, r)
-	if !ok {
-		return
-	}
+func (s *Server) handleReviewUpsert(w http.ResponseWriter, r *http.Request, user AuthUser) {
 	tmdbID, ok := pathInt(w, r, "tmdbID")
 	if !ok {
 		return
@@ -54,7 +46,7 @@ func (s *Server) handleReviewUpsert(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &request) {
 		return
 	}
-	response, err := s.requireReviews().UpsertReview(
+	response, err := s.config.Reviews.UpsertReview(
 		r.Context(),
 		user.ID,
 		r.PathValue("mediaType"),
@@ -65,65 +57,33 @@ func (s *Server) handleReviewUpsert(w http.ResponseWriter, r *http.Request) {
 		queryOptionalInt(r, "episode"),
 		request,
 	)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+	writeResult(w, http.StatusOK, response, err)
 }
 
 func (s *Server) handleReviewGet(w http.ResponseWriter, r *http.Request) {
-	response, err := s.requireReviews().GetReview(r.Context(), s.viewerIDOrNil(r), r.PathValue("reviewID"))
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+	response, err := s.config.Reviews.GetReview(r.Context(), s.viewerIDOrNil(r), r.PathValue("reviewID"))
+	writeResult(w, http.StatusOK, response, err)
 }
 
-func (s *Server) handleReviewDelete(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireAuthenticatedUser(w, r)
-	if !ok {
-		return
-	}
+func (s *Server) handleReviewDelete(w http.ResponseWriter, r *http.Request, user AuthUser) {
 	var request moderation.ActionRequest
 	if !decodeJSON(w, r, &request) {
 		return
 	}
-	if err := s.requireModeration().DeleteReview(r.Context(), user.ID, user.Role, r.PathValue("reviewID"), request); err != nil {
-		writeError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	writeNoContent(w, s.config.Moderation.DeleteReview(r.Context(), user.ID, user.Role, r.PathValue("reviewID"), request))
 }
 
-func (s *Server) handleReviewVote(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireAuthenticatedUser(w, r)
-	if !ok {
-		return
-	}
+func (s *Server) handleReviewVote(w http.ResponseWriter, r *http.Request, user AuthUser) {
 	var request reviews.ReviewVoteRequest
 	if !decodeJSON(w, r, &request) {
 		return
 	}
-	response, err := s.requireReviews().VoteReview(r.Context(), user.ID, r.PathValue("reviewID"), request.Vote)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+	response, err := s.config.Reviews.VoteReview(r.Context(), user.ID, r.PathValue("reviewID"), request.Vote)
+	writeResult(w, http.StatusOK, response, err)
 }
 
-func (s *Server) handleReviewClearVote(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireAuthenticatedUser(w, r)
-	if !ok {
-		return
-	}
-	if err := s.requireReviews().ClearVote(r.Context(), user.ID, r.PathValue("reviewID")); err != nil {
-		writeError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+func (s *Server) handleReviewClearVote(w http.ResponseWriter, r *http.Request, user AuthUser) {
+	writeNoContent(w, s.config.Reviews.ClearVote(r.Context(), user.ID, r.PathValue("reviewID")))
 }
 
 func (s *Server) handleUserReviews(w http.ResponseWriter, r *http.Request) {
@@ -131,30 +91,12 @@ func (s *Server) handleUserReviews(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	viewerID := s.viewerIDOrNil(r)
-	page := queryInt(r, "page", 0)
-	size := queryInt(r, "size", 20)
-	reviewApp := s.requireReviews()
-	var (
-		response reviews.PagedResponse[reviews.ReviewResponse]
-		err      error
-	)
-	if byAuthor, ok := reviewApp.(interface {
-		ListUserReviewsForAuthor(context.Context, *string, reviews.User, int, int) (reviews.PagedResponse[reviews.ReviewResponse], error)
-	}); ok {
-		response, err = byAuthor.ListUserReviewsForAuthor(r.Context(), viewerID, reviews.User{
-			ID:        user.ID,
-			Username:  user.Username,
-			AvatarURL: user.AvatarURL,
-			Role:      user.Role,
-			IsActive:  true,
-		}, page, size)
-	} else {
-		response, err = reviewApp.ListUserReviews(r.Context(), viewerID, user.Username, page, size)
-	}
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+	response, err := s.config.Reviews.ListUserReviewsForAuthor(r.Context(), s.viewerIDOrNil(r), reviews.User{
+		ID:        user.ID,
+		Username:  user.Username,
+		AvatarURL: user.AvatarURL,
+		Role:      user.Role,
+		IsActive:  true,
+	}, queryInt(r, "page", 0), queryInt(r, "size", 20))
+	writeResult(w, http.StatusOK, response, err)
 }

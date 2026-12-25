@@ -1,7 +1,7 @@
-import { useDeferredValue, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
+import { useDeferredValue, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { CLIENT_BUILD_MARKER } from '../buildInfo';
-import { buildMediaHrefFromTmdb, buildTvEpisodeHref, buildUserHref } from '../routing/seoUrls';
+import { buildReviewTargetHref, buildUserHref } from '../routing/seoUrls';
 import type {
   MediaReview,
   MediaType,
@@ -12,16 +12,17 @@ import type {
 } from '../types';
 import { useMe } from '../auth/queryHooks';
 import { Avatar } from '../components/Avatar';
+import { FlagIcon, ShareIcon, TrashIcon } from '../components/CardActionIcons';
 import { MarkdownContent } from '../components/MarkdownContent';
 import { MarkdownToolbar } from '../components/MarkdownToolbar';
 import { UserRoleTag } from '../components/UserRoleTag';
 import { useAutosizeTextarea } from '../components/useAutosizeTextarea';
 import { ConfirmDialog } from '../moderation/ConfirmDialog';
-import { ReasonDialog } from '../moderation/ReasonDialog';
+import { ModerationDialog, type ModerationAction } from '../moderation/ModerationDialog';
 import { ShareCopyToast, type ShareCopyToastNotice } from '../moderation/ShareCopyToast';
 import { shareOrCopyUrl } from '../moderation/share';
-import { useCreateReport } from '../moderation/queryHooks';
 import { isPrivilegedUserRole } from '../users/roles';
+import { formatShortDate } from '../utils';
 import {
   useClearReviewVote,
   useDeleteReview,
@@ -63,10 +64,7 @@ export function ReviewSection({
   reviewDisabledReason = null,
 }: Props) {
   const [sort, setSort] = useState<'top' | 'recent'>('top');
-  const target = useMemo<ReviewTargetParams>(
-    () => ({ mediaType, mediaVariant, tmdbId, targetType, seasonNumber, episodeNumber }),
-    [mediaType, mediaVariant, tmdbId, targetType, seasonNumber, episodeNumber],
-  );
+  const target: ReviewTargetParams = { mediaType, mediaVariant, tmdbId, targetType, seasonNumber, episodeNumber };
   const reviewsQuery = useReviews(target, sort);
   const reviews = reviewsQuery.data?.content ?? [];
   const me = useMe();
@@ -82,7 +80,7 @@ export function ReviewSection({
   ].join(':');
 
   useEffect(() => {
-    if (!reviewsQuery.isSuccess || typeof window === 'undefined') return;
+    if (!reviewsQuery.isSuccess) return;
     const anchor = window.location.hash.replace(/^#/, '');
     if (!anchor.startsWith('review-')) return;
     window.requestAnimationFrame(() => {
@@ -351,7 +349,7 @@ function SentimentPicker({
 export function ReviewCard({
   review,
   showMedia = false,
-  linkCardToTarget = showMedia,
+  linkCardToTarget: navigatesToReview = showMedia,
 }: {
   review: MediaReview;
   showMedia?: boolean;
@@ -362,19 +360,14 @@ export function ReviewCard({
   const voteReview = useVoteReview();
   const clearVote = useClearReviewVote();
   const deleteReview = useDeleteReview();
-  const createReport = useCreateReport();
-  const [reasonDialog, setReasonDialog] = useState<null | 'report' | 'delete'>(null);
-  const [confirmOwnDelete, setConfirmOwnDelete] = useState(false);
+  const [moderationAction, setModerationAction] = useState<ModerationAction | null>(null);
   const [shareNotice, setShareNotice] = useState<ShareCopyToastNotice | null>(null);
-  const [warnUser, setWarnUser] = useState(false);
-  const detailHref = reviewDetailHref(review);
+  const detailHref = `${buildReviewTargetHref(review.media, review.seasonNumber, review.episodeNumber)}#${reviewAnchorId(review.id)}`;
   const shareHref = `/reviews/${review.id}`;
-  const navigatesToReview = linkCardToTarget;
   const viewer = me.data;
   const viewerIsStaff = isPrivilegedUserRole(viewer?.role);
   const canDeleteReview = Boolean(viewer && (review.ownedByViewer || viewerIsStaff));
   const canReportReview = Boolean(viewer && !review.ownedByViewer && !viewerIsStaff);
-  const canWarnOnDelete = canDeleteReview && Boolean(viewer && viewerIsStaff && !review.ownedByViewer);
 
   const handleShare = async () => {
     const result = await shareOrCopyUrl(`Review by ${review.author.username}`, shareHref);
@@ -386,13 +379,11 @@ export function ReviewCard({
   };
 
   const openReview = () => {
-    if (navigatesToReview) {
-      navigate(detailHref);
-    }
+    navigate(detailHref);
   };
 
   const handleCardKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (!navigatesToReview || (event.key !== 'Enter' && event.key !== ' ')) return;
+    if (event.key !== 'Enter' && event.key !== ' ') return;
     event.preventDefault();
     openReview();
   };
@@ -405,60 +396,13 @@ export function ReviewCard({
     voteReview.mutate({ reviewId: review.id, vote });
   };
 
-  const openReportDialog = () => {
-    if (!viewer) {
-      navigate('/login');
-      return;
-    }
-    createReport.reset();
-    setReasonDialog('report');
-  };
-
   const openDeleteDialog = () => {
-    if (!viewer) {
-      navigate('/login');
-      return;
-    }
     deleteReview.reset();
-    setWarnUser(false);
-    if (review.ownedByViewer) {
-      setConfirmOwnDelete(true);
-      return;
-    }
-    setReasonDialog('delete');
+    setModerationAction('delete');
   };
 
-  const closeReasonDialog = () => {
-    setReasonDialog(null);
-    setWarnUser(false);
-  };
+  const closeModerationDialog = () => setModerationAction(null);
 
-  const closeOwnDeleteDialog = () => {
-    setConfirmOwnDelete(false);
-  };
-
-  const confirmOwnReviewDelete = () => {
-    deleteReview.mutate(
-      { reviewId: review.id, reason: null, warnUser: false },
-      { onSuccess: closeOwnDeleteDialog },
-    );
-  };
-
-  const submitReason = (reason: string) => {
-    if (reasonDialog === 'report') {
-      createReport.mutate(
-        { targetType: 'review', targetId: review.id, reason },
-        { onSuccess: closeReasonDialog },
-      );
-      return;
-    }
-    if (reasonDialog === 'delete') {
-      deleteReview.mutate(
-        { reviewId: review.id, reason, warnUser: canWarnOnDelete && warnUser },
-        { onSuccess: closeReasonDialog },
-      );
-    }
-  };
 
   return (
     <>
@@ -499,7 +443,7 @@ export function ReviewCard({
               <UserRoleTag role={review.author.role} />
             </div>
             <div style={{ fontSize: 11, color: 'var(--text-mute)', marginTop: 2 }}>
-              {formatReviewDate(review.updatedAt)}
+              {formatShortDate(review.updatedAt)}
             </div>
           </div>
           <div
@@ -532,7 +476,7 @@ export function ReviewCard({
                 <button
                   type="button"
                   className="activity-card-icon-action"
-                  onClick={openReportDialog}
+                  onClick={() => setModerationAction('report')}
                   aria-label="Report review"
                   title="Report"
                 >
@@ -586,35 +530,18 @@ export function ReviewCard({
         </div>
       </article>
       {/* Outside the card: its content-visibility clips fixed-position children. */}
-      {reasonDialog && (
-        <ReasonDialog
-          title={reasonDialog === 'report' ? 'Report review' : 'Delete review'}
-          submitLabel={reasonDialog === 'report' ? 'Submit report' : 'Delete review'}
-          pending={reasonDialog === 'report' ? createReport.isPending : deleteReview.isPending}
-          error={
-            reasonDialog === 'report'
-              ? createReport.error?.message ?? null
-              : deleteReview.error?.message ?? null
-          }
-          warnOption={reasonDialog === 'delete' && canWarnOnDelete}
-          warnValue={warnUser}
-          onWarnChange={setWarnUser}
-          onCancel={closeReasonDialog}
-          onSubmit={submitReason}
+      {moderationAction && (
+        <ModerationDialog
+          action={moderationAction}
+          targetType="review"
+          targetId={review.id}
+          isOwn={review.ownedByViewer}
+          deletion={deleteReview}
+          onDelete={(input) => deleteReview.mutate({ reviewId: review.id, ...input }, { onSuccess: closeModerationDialog })}
+          onClose={closeModerationDialog}
         />
       )}
       <ShareCopyToast notice={shareNotice} onDismiss={() => setShareNotice(null)} />
-      {confirmOwnDelete && (
-        <ConfirmDialog
-          title="Delete review"
-          message="Are you sure want to delete this review"
-          confirmLabel="Delete review"
-          pending={deleteReview.isPending}
-          error={deleteReview.error?.message ?? null}
-          onCancel={closeOwnDeleteDialog}
-          onConfirm={confirmOwnReviewDelete}
-        />
-      )}
     </>
   );
 }
@@ -710,39 +637,6 @@ function SentimentFaceIcon({ sentiment }: { sentiment: ReviewSentiment }) {
   );
 }
 
-function ShareIcon() {
-  return (
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-      <circle cx="18" cy="5" r="3" />
-      <circle cx="6" cy="12" r="3" />
-      <circle cx="18" cy="19" r="3" />
-      <path d="m8.6 10.7 6.8-4.4" />
-      <path d="m8.6 13.3 6.8 4.4" />
-    </svg>
-  );
-}
-
-function FlagIcon() {
-  return (
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-      <path d="M5 21V4" />
-      <path d="M5 4h11l-1.5 4L16 12H5" />
-    </svg>
-  );
-}
-
-function TrashIcon() {
-  return (
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-      <path d="M3 6h18" />
-      <path d="M8 6V4h8v2" />
-      <path d="M19 6 18 20H6L5 6" />
-      <path d="M10 11v5" />
-      <path d="M14 11v5" />
-    </svg>
-  );
-}
-
 function reviewTargetLabel(review: Pick<MediaReview, 'targetType' | 'seasonNumber' | 'episodeNumber'>) {
   if (review.targetType === 'episode') {
     return `Season ${review.seasonNumber}, Episode ${review.episodeNumber}`;
@@ -753,49 +647,6 @@ function reviewTargetLabel(review: Pick<MediaReview, 'targetType' | 'seasonNumbe
   return 'Review';
 }
 
-function reviewHref(review: Pick<MediaReview, 'media' | 'targetType' | 'seasonNumber' | 'episodeNumber'>) {
-  if (review.targetType === 'episode') {
-    if (review.seasonNumber != null && review.episodeNumber != null) {
-      return buildTvEpisodeHref(
-        review.media.tmdbId,
-        review.media.parentTitle ?? review.media.title,
-        review.seasonNumber,
-        review.episodeNumber,
-      );
-    }
-  }
-  if (review.targetType === 'season' && review.seasonNumber != null) {
-    return `${buildMediaHrefFromTmdb(
-      review.media.mediaType,
-      review.media.tmdbId,
-      review.media.parentTitle ?? review.media.title,
-      review.media.mediaVariant,
-    )}?season=${review.seasonNumber}`;
-  }
-  return buildMediaHrefFromTmdb(
-    review.media.mediaType,
-    review.media.tmdbId,
-    review.media.parentTitle ?? review.media.title,
-    review.media.mediaVariant,
-  );
-}
-
-function reviewDetailHref(
-  review: Pick<MediaReview, 'id' | 'media' | 'targetType' | 'seasonNumber' | 'episodeNumber'>,
-) {
-  return `${reviewHref(review)}#${reviewAnchorId(review.id)}`;
-}
-
 function reviewAnchorId(reviewId: string) {
   return `review-${reviewId}`;
-}
-
-function formatReviewDate(value: string) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleDateString(undefined, {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-  });
 }

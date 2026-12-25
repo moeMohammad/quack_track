@@ -2,11 +2,14 @@ package reviews
 
 import (
 	"context"
+	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
 	"quacktrack/backend/internal/library"
+	"quacktrack/backend/internal/paging"
 )
 
 type MemoryStore struct {
@@ -14,7 +17,7 @@ type MemoryStore struct {
 	users     map[string]User
 	media     map[string]library.Media
 	reviews   map[string]Review
-	reactions map[string]string
+	reactions map[[2]string]string // keyed by user ID, review ID
 	activity  []ReviewActivity
 }
 
@@ -23,7 +26,7 @@ func NewMemoryStore() *MemoryStore {
 		users:     map[string]User{},
 		media:     map[string]library.Media{},
 		reviews:   map[string]Review{},
-		reactions: map[string]string{},
+		reactions: map[[2]string]string{},
 		activity:  []ReviewActivity{},
 	}
 }
@@ -45,7 +48,7 @@ func (s *MemoryStore) FindReviewUserByUsername(_ context.Context, username strin
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, user := range s.users {
-		if equalFold(user.Username, username) {
+		if strings.EqualFold(user.Username, username) {
 			return user, true, nil
 		}
 	}
@@ -57,6 +60,17 @@ func (s *MemoryStore) FindMedia(_ context.Context, mediaType string, tmdbID int6
 	defer s.mu.Unlock()
 	media, ok := s.media[mediaKey(mediaType, tmdbID, variant)]
 	return media, ok, nil
+}
+
+func (s *MemoryStore) FindMediaByID(_ context.Context, mediaID string) (library.Media, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, media := range s.media {
+		if media.ID == mediaID {
+			return media, true, nil
+		}
+	}
+	return library.Media{}, false, nil
 }
 
 func (s *MemoryStore) SaveMedia(_ context.Context, media library.Media) (library.Media, error) {
@@ -95,65 +109,91 @@ func (s *MemoryStore) SaveReview(_ context.Context, review Review) (Review, erro
 		review.ID = newID()
 		review.CreatedAt = now
 	}
-	if review.CreatedAt.IsZero() {
-		review.CreatedAt = now
-	}
 	review.UpdatedAt = now
-	if review.Visibility == "" {
-		review.Visibility = "public"
-	}
 	s.reviews[review.ID] = review
 	return review, nil
 }
 
-func (s *MemoryStore) ListReviewsByTarget(_ context.Context, mediaID string, target ReviewTarget) ([]Review, error) {
+func (s *MemoryStore) ListReviewPageByTarget(_ context.Context, viewerID *string, media library.Media, target ReviewTarget, sortField string, limit int, offset int) ([]ReviewListRow, int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows := []Review{}
+	rows := []ReviewListRow{}
 	for _, review := range s.reviews {
-		if review.MediaID == mediaID && targetMatches(review, target) {
-			rows = append(rows, review)
-		}
-	}
-	return rows, nil
-}
-
-func (s *MemoryStore) ListReviewsByUser(_ context.Context, userID string) ([]Review, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	rows := []Review{}
-	for _, review := range s.reviews {
-		if review.UserID == userID {
-			rows = append(rows, review)
+		author := s.users[review.UserID]
+		if review.MediaID == media.ID && targetMatches(review, target) && author.IsActive {
+			rows = append(rows, s.reviewListRow(viewerID, review, author, media))
 		}
 	}
 	sort.Slice(rows, func(i, j int) bool {
-		return rows[i].UpdatedAt.After(rows[j].UpdatedAt)
+		if !strings.EqualFold(sortField, "recent") {
+			left := wilsonLowerBound(rows[i].UpvoteCount, rows[i].DownvoteCount)
+			right := wilsonLowerBound(rows[j].UpvoteCount, rows[j].DownvoteCount)
+			if left != right {
+				return left > right
+			}
+			if rows[i].UpvoteCount != rows[j].UpvoteCount {
+				return rows[i].UpvoteCount > rows[j].UpvoteCount
+			}
+		}
+		return rows[i].Review.UpdatedAt.After(rows[j].Review.UpdatedAt)
 	})
-	return rows, nil
+	return paging.Window(rows, limit, offset), int64(len(rows)), nil
+}
+
+func (s *MemoryStore) ListReviewPageByUser(_ context.Context, viewerID *string, author User, limit int, offset int) ([]ReviewListRow, int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows := []ReviewListRow{}
+	for _, media := range s.media {
+		for _, review := range s.reviews {
+			if review.UserID == author.ID && review.MediaID == media.ID {
+				rows = append(rows, s.reviewListRow(viewerID, review, author, media))
+			}
+		}
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		return rows[i].Review.UpdatedAt.After(rows[j].Review.UpdatedAt)
+	})
+	return paging.Window(rows, limit, offset), int64(len(rows)), nil
+}
+
+func (s *MemoryStore) reviewListRow(viewerID *string, review Review, author User, media library.Media) ReviewListRow {
+	row := ReviewListRow{Review: review, Author: author, Media: media}
+	row.UpvoteCount, row.DownvoteCount = s.voteCounts(review.ID)
+	if viewerID != nil {
+		if vote, ok := s.reactions[[2]string{*viewerID, review.ID}]; ok {
+			row.ViewerVote = &vote
+		}
+	}
+	return row
 }
 
 func (s *MemoryStore) SetReviewVote(_ context.Context, userID string, reviewID string, vote string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.reactions[reactionKey(userID, reviewID)] = vote
+	s.reactions[[2]string{userID, reviewID}] = vote
 	return nil
 }
 
 func (s *MemoryStore) ClearReviewVote(_ context.Context, userID string, reviewID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.reactions, reactionKey(userID, reviewID))
+	delete(s.reactions, [2]string{userID, reviewID})
 	return nil
 }
 
 func (s *MemoryStore) ReviewVoteCounts(_ context.Context, reviewID string) (int64, int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	upvotes, downvotes := s.voteCounts(reviewID)
+	return upvotes, downvotes, nil
+}
+
+func (s *MemoryStore) voteCounts(reviewID string) (int64, int64) {
 	var upvotes int64
 	var downvotes int64
 	for key, vote := range s.reactions {
-		if reviewIDFromReactionKey(key) != reviewID {
+		if key[1] != reviewID {
 			continue
 		}
 		if vote == "upvote" {
@@ -163,13 +203,13 @@ func (s *MemoryStore) ReviewVoteCounts(_ context.Context, reviewID string) (int6
 			downvotes++
 		}
 	}
-	return upvotes, downvotes, nil
+	return upvotes, downvotes
 }
 
 func (s *MemoryStore) ViewerVote(_ context.Context, userID string, reviewID string) (*string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	vote, ok := s.reactions[reactionKey(userID, reviewID)]
+	vote, ok := s.reactions[[2]string{userID, reviewID}]
 	if !ok {
 		return nil, nil
 	}
@@ -186,7 +226,5 @@ func (s *MemoryStore) CreateReviewActivity(_ context.Context, activity ReviewAct
 func (s *MemoryStore) ReviewActivities() []ReviewActivity {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := make([]ReviewActivity, len(s.activity))
-	copy(out, s.activity)
-	return out
+	return slices.Clone(s.activity)
 }

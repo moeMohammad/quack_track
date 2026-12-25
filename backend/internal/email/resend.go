@@ -2,6 +2,7 @@ package email
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -18,7 +19,6 @@ type Config struct {
 	APIKey     string
 	FromEmail  string
 	BaseURL    string
-	UserAgent  string
 	HTTPClient *http.Client
 }
 
@@ -28,12 +28,7 @@ type ResendSender struct {
 }
 
 func NewResendSender(config Config) *ResendSender {
-	if config.BaseURL == "" {
-		config.BaseURL = defaultResendBaseURL
-	}
-	if config.UserAgent == "" {
-		config.UserAgent = "quacktrack-go"
-	}
+	config.BaseURL = cmp.Or(config.BaseURL, defaultResendBaseURL)
 	client := config.HTTPClient
 	if client == nil {
 		transport := http.DefaultTransport.(*http.Transport).Clone()
@@ -51,9 +46,6 @@ func (s *ResendSender) Enabled() bool {
 }
 
 func (s *ResendSender) SendPasswordResetEmail(ctx context.Context, to string, resetURL string) error {
-	if !s.Enabled() {
-		return fmt.Errorf("Resend password reset email is not configured")
-	}
 	return s.send(ctx, "password reset", resendPayload{
 		From:    s.config.FromEmail,
 		To:      to,
@@ -64,9 +56,6 @@ func (s *ResendSender) SendPasswordResetEmail(ctx context.Context, to string, re
 }
 
 func (s *ResendSender) SendVerificationEmail(ctx context.Context, to string, verificationURL string) error {
-	if !s.Enabled() {
-		return fmt.Errorf("Resend email verification is not configured")
-	}
 	return s.send(ctx, "verification", resendPayload{
 		From:    s.config.FromEmail,
 		To:      to,
@@ -77,9 +66,6 @@ func (s *ResendSender) SendVerificationEmail(ctx context.Context, to string, ver
 }
 
 func (s *ResendSender) SendWarningEmail(ctx context.Context, to string, username string, reason string, warningCount int) error {
-	if !s.Enabled() {
-		return fmt.Errorf("Resend moderation email is not configured")
-	}
 	return s.send(ctx, "moderation warning", resendPayload{
 		From:    s.config.FromEmail,
 		To:      to,
@@ -90,9 +76,6 @@ func (s *ResendSender) SendWarningEmail(ctx context.Context, to string, username
 }
 
 func (s *ResendSender) SendSuspensionEmail(ctx context.Context, to string, username string, reason string, suspendedUntil time.Time, supportEmail string) error {
-	if !s.Enabled() {
-		return fmt.Errorf("Resend moderation email is not configured")
-	}
 	until := suspendedUntil.Format(time.RFC1123)
 	return s.send(ctx, "moderation suspension", resendPayload{
 		From:    s.config.FromEmail,
@@ -104,9 +87,6 @@ func (s *ResendSender) SendSuspensionEmail(ctx context.Context, to string, usern
 }
 
 func (s *ResendSender) SendBanEmail(ctx context.Context, to string, username string, reason string, deleteAfter time.Time, supportEmail string) error {
-	if !s.Enabled() {
-		return fmt.Errorf("Resend moderation email is not configured")
-	}
 	deadline := deleteAfter.Format(time.RFC1123)
 	return s.send(ctx, "moderation ban", resendPayload{
 		From:    s.config.FromEmail,
@@ -130,7 +110,7 @@ func (s *ResendSender) send(ctx context.Context, kind string, payload resendPayl
 	request.Header.Set("Authorization", "Bearer "+s.config.APIKey)
 	request.Header.Set("Accept", "application/json")
 	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("User-Agent", s.config.UserAgent)
+	request.Header.Set("User-Agent", "quacktrack-go")
 
 	response, err := s.client.Do(request)
 	if err != nil {

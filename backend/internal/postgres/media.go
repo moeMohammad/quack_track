@@ -2,56 +2,34 @@ package postgres
 
 import (
 	"context"
-	"errors"
 	"quacktrack/backend/internal/catalog"
 	"quacktrack/backend/internal/library"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
 func (s *Store) FindMedia(ctx context.Context, mediaType string, tmdbID int64, variant string) (library.Media, bool, error) {
 	row := s.pool.QueryRow(ctx, `
-		select id::text, media_type::text, tmdb_id, media_variant::text,
-			parent_media_id::text, variant_season_number, title,
-			release_date::text, release_year, poster_path, backdrop_path, rating_10::float8,
-			genres
+		select `+mediaColumns+`
 		from public.media
 		where media_type = $1::public.media_type
 			and tmdb_id = $2
 			and media_variant = $3::public.media_variant
 		limit 1
 	`, mediaType, tmdbID, variant)
-	media, err := scanLibraryMedia(row)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return library.Media{}, false, nil
-	}
-	if err != nil {
-		return library.Media{}, false, err
-	}
-	return media, true, nil
+	return found(scanLibraryMedia(row))
 }
 
 func (s *Store) FindMediaByID(ctx context.Context, mediaID string) (library.Media, bool, error) {
 	row := s.pool.QueryRow(ctx, `
-		select id::text, media_type::text, tmdb_id, media_variant::text,
-			parent_media_id::text, variant_season_number, title,
-			release_date::text, release_year, poster_path, backdrop_path, rating_10::float8,
-			genres
+		select `+mediaColumns+`
 		from public.media
 		where id = $1::uuid
 		limit 1
 	`, mediaID)
-	media, err := scanLibraryMedia(row)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return library.Media{}, false, nil
-	}
-	if err != nil {
-		return library.Media{}, false, err
-	}
-	return media, true, nil
+	return found(scanLibraryMedia(row))
 }
 
 func (s *Store) SaveMedia(ctx context.Context, media library.Media) (library.Media, error) {
@@ -79,26 +57,9 @@ func (s *Store) SaveMedia(ctx context.Context, media library.Media) (library.Med
 			genres = excluded.genres,
 			metadata_synced_at = now(),
 			updated_at = now()
-		returning id::text, media_type::text, tmdb_id, media_variant::text,
-			parent_media_id::text, variant_season_number, title,
-			release_date::text, release_year, poster_path, backdrop_path, rating_10::float8,
-			genres
+		returning `+mediaColumns+`
 	`, media.MediaType, media.TMDBID, media.Variant, media.ParentMediaID, media.VariantSeasonNumber, media.Title, releaseDate, media.ReleaseYear, media.PosterPath, media.BackdropPath, media.Rating10, nonNilStrings(media.Genres))
 	return scanLibraryMedia(row)
-}
-
-func (s *Store) UpdateMediaReleaseDate(ctx context.Context, mediaType string, tmdbID int64, variant string, releaseDate *time.Time) error {
-	// Existing rows only: catalog browsing of media nobody has saved must not
-	// create rows. `is distinct from` is null-safe and skips no-op writes.
-	_, err := s.pool.Exec(ctx, `
-		update public.media
-		set release_date = $4::date, updated_at = now()
-		where media_type = $1::public.media_type
-			and tmdb_id = $2
-			and media_variant = $3::public.media_variant
-			and release_date is distinct from $4::date
-	`, mediaType, tmdbID, variant, dateOnlyString(releaseDate))
-	return err
 }
 
 // SyncMedia refreshes stored display and release metadata for media that
@@ -107,24 +68,7 @@ func (s *Store) UpdateMediaReleaseDate(ctx context.Context, mediaType string, tm
 // grow public.media without bound. User flows (library, reviews, collections)
 // create media rows on demand themselves.
 func (s *Store) SyncMedia(ctx context.Context, mediaType string, tmdbID int64, variant string, detail catalog.MediaDetail) error {
-	expectedTitle := defaultTitle(detail.Title)
-	releaseDate := parseDateOnlyPointer(detail.ReleaseDate)
-	releaseYear := validReleaseYear(detail.ReleaseYear)
-	rating10 := validRating10(detail.Rating10)
-	genres := nonNilStrings(detail.Genres)
-	_, err := s.pool.Exec(ctx, `
-		update public.media
-		set title = $4,
-			release_date = $5::date,
-			release_year = $6,
-			poster_path = $7,
-			backdrop_path = $8,
-			rating_10 = $9::numeric(3,1),
-			genres = $10,
-			metadata_synced_at = now()
-		where media_type = $1::public.media_type
-			and tmdb_id = $2
-			and media_variant = $3::public.media_variant
+	return s.syncMedia(ctx, mediaType, tmdbID, variant, detail, `
 			and (
 				title is distinct from $4
 				or release_date is distinct from $5::date
@@ -133,9 +77,7 @@ func (s *Store) SyncMedia(ctx context.Context, mediaType string, tmdbID int64, v
 				or backdrop_path is distinct from $8
 				or rating_10 is distinct from $9::numeric(3,1)
 				or genres is distinct from $10
-			)
-	`, mediaType, tmdbID, variant, expectedTitle, releaseDate, releaseYear, detail.PosterPath, detail.BackdropPath, rating10, genres)
-	return err
+			)`)
 }
 
 // SyncMediaAndMarkChecked updates stored display metadata and advances
@@ -143,7 +85,12 @@ func (s *Store) SyncMedia(ctx context.Context, mediaType string, tmdbID int64, v
 // repeatedly re-check unchanged titles. The media_set_updated_at trigger only
 // bumps updated_at when a content column actually changes.
 func (s *Store) SyncMediaAndMarkChecked(ctx context.Context, mediaType string, tmdbID int64, variant string, detail catalog.MediaDetail) error {
-	expectedTitle := defaultTitle(detail.Title)
+	return s.syncMedia(ctx, mediaType, tmdbID, variant, detail, "")
+}
+
+// syncMedia ends the update with filter, which narrows its where clause.
+func (s *Store) syncMedia(ctx context.Context, mediaType string, tmdbID int64, variant string, detail catalog.MediaDetail, filter string) error {
+	expectedTitle := defaultString(strings.TrimSpace(detail.Title), "Untitled")
 	releaseDate := parseDateOnlyPointer(detail.ReleaseDate)
 	releaseYear := validReleaseYear(detail.ReleaseYear)
 	rating10 := validRating10(detail.Rating10)
@@ -160,8 +107,7 @@ func (s *Store) SyncMediaAndMarkChecked(ctx context.Context, mediaType string, t
 			metadata_synced_at = now()
 		where media_type = $1::public.media_type
 			and tmdb_id = $2
-			and media_variant = $3::public.media_variant
-	`, mediaType, tmdbID, variant, expectedTitle, releaseDate, releaseYear, detail.PosterPath, detail.BackdropPath, rating10, genres)
+			and media_variant = $3::public.media_variant`+filter, mediaType, tmdbID, variant, expectedTitle, releaseDate, releaseYear, detail.PosterPath, detail.BackdropPath, rating10, genres)
 	return err
 }
 
@@ -177,9 +123,6 @@ func (s *Store) MarkMediaMetadataSynced(ctx context.Context, mediaType string, t
 }
 
 func (s *Store) ListStaleMedia(ctx context.Context, staleBefore time.Time, limit int) ([]catalog.StaleMediaRef, error) {
-	if limit <= 0 {
-		return []catalog.StaleMediaRef{}, nil
-	}
 	rows, err := s.pool.Query(ctx, `
 		select media_type::text, tmdb_id, media_variant::text, poster_path
 		from public.media
@@ -187,46 +130,25 @@ func (s *Store) ListStaleMedia(ctx context.Context, staleBefore time.Time, limit
 		order by metadata_synced_at asc nulls first, updated_at asc
 		limit $2
 	`, staleBefore.UTC(), limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	refs := make([]catalog.StaleMediaRef, 0, limit)
-	for rows.Next() {
+	return collect(rows, err, func(row pgx.Row) (catalog.StaleMediaRef, error) {
 		var ref catalog.StaleMediaRef
-		if err := rows.Scan(&ref.MediaType, &ref.TMDBID, &ref.Variant, &ref.PosterPath); err != nil {
-			return nil, err
-		}
-		refs = append(refs, ref)
-	}
-	return refs, rows.Err()
+		err := row.Scan(&ref.MediaType, &ref.TMDBID, &ref.Variant, &ref.PosterPath)
+		return ref, err
+	})
 }
 
 // SyncMediaArtworkBatch opportunistically refreshes poster_path and
 // backdrop_path on existing main media rows from TMDB list/search payloads.
 func (s *Store) SyncMediaArtworkBatch(ctx context.Context, items []catalog.MediaArtworkSync) error {
-	if len(items) == 0 {
-		return nil
-	}
 	mediaTypes := make([]string, 0, len(items))
 	tmdbIDs := make([]int64, 0, len(items))
 	posterPaths := make([]*string, 0, len(items))
 	backdropPaths := make([]*string, 0, len(items))
 	for _, item := range items {
-		if (item.MediaType != "movie" && item.MediaType != "tv") || item.TMDBID <= 0 {
-			continue
-		}
-		if item.PosterPath == nil && item.BackdropPath == nil {
-			continue
-		}
 		mediaTypes = append(mediaTypes, item.MediaType)
 		tmdbIDs = append(tmdbIDs, item.TMDBID)
 		posterPaths = append(posterPaths, item.PosterPath)
 		backdropPaths = append(backdropPaths, item.BackdropPath)
-	}
-	if len(mediaTypes) == 0 {
-		return nil
 	}
 	_, err := s.pool.Exec(ctx, `
 		update public.media as m
@@ -246,8 +168,7 @@ func (s *Store) SyncMediaArtworkBatch(ctx context.Context, items []catalog.Media
 }
 
 func (s *Store) MediaCommunityStats(ctx context.Context, mediaType string, tmdbID int64, variant string) (catalog.CommunityStats, error) {
-	var rating pgtype.Float8
-	var count int64
+	var stats catalog.CommunityStats
 	if err := s.pool.QueryRow(ctx, `
 		select avg(le.score)::float8, count(le.score)::bigint
 		from public.media m
@@ -256,10 +177,10 @@ func (s *Store) MediaCommunityStats(ctx context.Context, mediaType string, tmdbI
 			and m.tmdb_id = $2
 			and m.media_variant = $3::public.media_variant
 			and le.score is not null
-	`, mediaType, tmdbID, variant).Scan(&rating, &count); err != nil {
+	`, mediaType, tmdbID, variant).Scan(&stats.Rating10, &stats.RatingCount); err != nil {
 		return catalog.CommunityStats{}, err
 	}
-	return catalog.CommunityStats{Rating10: float8Pointer(rating), RatingCount: count}, nil
+	return stats, nil
 }
 
 func (s *Store) SeasonCommunityStats(ctx context.Context, mediaType string, tmdbID int64, variant string) (map[int]catalog.CommunityStats, error) {
@@ -282,22 +203,22 @@ func (s *Store) SeasonCommunityStats(ctx context.Context, mediaType string, tmdb
 	stats := map[int]catalog.CommunityStats{}
 	for rows.Next() {
 		var seasonNumber int
-		var rating pgtype.Float8
-		var count int64
-		if err := rows.Scan(&seasonNumber, &rating, &count); err != nil {
+		var season catalog.CommunityStats
+		if err := rows.Scan(&seasonNumber, &season.Rating10, &season.RatingCount); err != nil {
 			return nil, err
 		}
-		stats[seasonNumber] = catalog.CommunityStats{
-			Rating10:    float8Pointer(rating),
-			RatingCount: count,
-		}
+		stats[seasonNumber] = season
 	}
 	return stats, rows.Err()
 }
 
-func scanLibraryMedia(row rowScanner) (library.Media, error) {
+const mediaColumns = `id::text, media_type::text, tmdb_id, media_variant::text,
+	parent_media_id::text, variant_season_number, title,
+	release_date, release_year, poster_path, backdrop_path, rating_10::float8,
+	genres`
+
+func scanLibraryMedia(row pgx.Row) (library.Media, error) {
 	var media library.Media
-	var releaseDate *string
 	err := row.Scan(
 		&media.ID,
 		&media.MediaType,
@@ -306,7 +227,7 @@ func scanLibraryMedia(row rowScanner) (library.Media, error) {
 		&media.ParentMediaID,
 		&media.VariantSeasonNumber,
 		&media.Title,
-		&releaseDate,
+		&media.ReleaseDate,
 		&media.ReleaseYear,
 		&media.PosterPath,
 		&media.BackdropPath,
@@ -315,11 +236,6 @@ func scanLibraryMedia(row rowScanner) (library.Media, error) {
 	)
 	if err != nil {
 		return library.Media{}, err
-	}
-	if releaseDate != nil && *releaseDate != "" {
-		if parsed, err := time.Parse(time.DateOnly, *releaseDate); err == nil {
-			media.ReleaseDate = &parsed
-		}
 	}
 	if media.Genres == nil {
 		media.Genres = []string{}
@@ -340,14 +256,6 @@ func nonNilStrings(values []string) []string {
 		return []string{}
 	}
 	return values
-}
-
-func defaultTitle(value string) string {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return "Untitled"
-	}
-	return value
 }
 
 func parseDateOnlyPointer(value *string) *string {

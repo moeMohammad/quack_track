@@ -3,6 +3,7 @@ package config
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"fmt"
 	"net/url"
 	"os"
@@ -82,9 +83,6 @@ type Config struct {
 func Load(paths ...string) (Config, error) {
 	values := map[string]string{}
 	for _, path := range paths {
-		if path == "" {
-			continue
-		}
 		bytes, err := os.ReadFile(filepath.Clean(path))
 		if err != nil {
 			if os.IsNotExist(err) {
@@ -115,32 +113,32 @@ func Load(paths ...string) (Config, error) {
 			return Config{}, err
 		}
 	}
-	port := valueOrDefault(values["PORT"], valueOrDefault(values["SERVER_PORT"], "8080"))
+	port := cmp.Or(values["PORT"], values["SERVER_PORT"], "8080")
 	return Config{
 		Addr:                           ":" + port,
 		DatabaseURL:                    databaseURL,
 		DatabaseMaxConns:               intValue(values["APP_DB_MAX_CONNS"], 10),
 		PasswordPepper:                 values["APP_AUTH_PASSWORD_PEPPER"],
-		SessionCookieName:              valueOrDefault(values["APP_AUTH_COOKIE_NAME"], "qt_session"),
+		SessionCookieName:              cmp.Or(values["APP_AUTH_COOKIE_NAME"], "qt_session"),
 		SessionCookieSecure:            boolValue(values["APP_AUTH_COOKIE_SECURE"], false),
-		SessionSameSite:                valueOrDefault(values["APP_AUTH_COOKIE_SAME_SITE"], "Lax"),
+		SessionSameSite:                cmp.Or(values["APP_AUTH_COOKIE_SAME_SITE"], "Lax"),
 		SessionDays:                    intValue(values["APP_AUTH_SESSION_DAYS"], 7),
-		CSRFCookieName:                 valueOrDefault(values["APP_CSRF_COOKIE_NAME"], "qt_csrf"),
+		CSRFCookieName:                 cmp.Or(values["APP_CSRF_COOKIE_NAME"], "qt_csrf"),
 		CSRFEnabled:                    boolValue(values["APP_CSRF_ENABLED"], true),
 		CSRFCookieSecure:               boolValue(values["APP_CSRF_COOKIE_SECURE"], false),
-		CSRFSameSite:                   valueOrDefault(values["APP_CSRF_COOKIE_SAME_SITE"], "Lax"),
-		CSRFHeaderName:                 valueOrDefault(values["APP_CSRF_HEADER_NAME"], "X-XSRF-TOKEN"),
-		TMDBReadAccessToken:            valueOrDefault(values["TMDB_READ_ACCESS_TOKEN"], values["TMDB_API_KEY"]),
-		TMDBBaseURL:                    valueOrDefault(values["TMDB_BASE_URL"], "https://api.themoviedb.org/3"),
-		TMDBLanguage:                   valueOrDefault(values["TMDB_LANGUAGE"], "en-US"),
-		TMDBWatchRegion:                valueOrDefault(values["TMDB_WATCH_REGION"], "US"),
+		CSRFSameSite:                   cmp.Or(values["APP_CSRF_COOKIE_SAME_SITE"], "Lax"),
+		CSRFHeaderName:                 cmp.Or(values["APP_CSRF_HEADER_NAME"], "X-XSRF-TOKEN"),
+		TMDBReadAccessToken:            cmp.Or(values["TMDB_READ_ACCESS_TOKEN"], values["TMDB_API_KEY"]),
+		TMDBBaseURL:                    cmp.Or(values["TMDB_BASE_URL"], "https://api.themoviedb.org/3"),
+		TMDBLanguage:                   cmp.Or(values["TMDB_LANGUAGE"], "en-US"),
+		TMDBWatchRegion:                cmp.Or(values["TMDB_WATCH_REGION"], "US"),
 		TMDBWatchRegionOverride:        boolValue(values["TMDB_WATCH_REGION_OVERRIDE"], false),
 		TrustForwardedHeaders:          boolValue(values["APP_TRUST_FORWARDED_HEADERS"], false),
 		HSTSEnabled:                    boolValue(values["APP_HSTS_ENABLED"], false),
-		HSTSMaxAgeSeconds:              int64Value(values["APP_HSTS_MAX_AGE_SECONDS"], 31536000),
-		ContentSecurityPolicy:          valueOrDefault(values["APP_CONTENT_SECURITY_POLICY"], "default-src 'self'; base-uri 'self'; frame-ancestors 'none'; object-src 'none'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https:; form-action 'self'"),
-		PermissionsPolicy:              valueOrDefault(values["APP_PERMISSIONS_POLICY"], "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()"),
-		CORSAllowedOrigins:             stringList(valueOrDefault(values["APP_CORS_ALLOWED_ORIGINS"], "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173")),
+		HSTSMaxAgeSeconds:              int64(intValue(values["APP_HSTS_MAX_AGE_SECONDS"], 31536000)),
+		ContentSecurityPolicy:          cmp.Or(values["APP_CONTENT_SECURITY_POLICY"], "default-src 'self'; base-uri 'self'; frame-ancestors 'none'; object-src 'none'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https:; form-action 'self'"),
+		PermissionsPolicy:              cmp.Or(values["APP_PERMISSIONS_POLICY"], "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()"),
+		CORSAllowedOrigins:             stringList(cmp.Or(values["APP_CORS_ALLOWED_ORIGINS"], "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173")),
 		RateLimitEnabled:               boolValue(values["APP_RATE_LIMIT_ENABLED"], true),
 		RateLimitLoginPermits:          intValue(values["APP_RATE_LIMIT_LOGIN_PERMITS"], 10),
 		RateLimitLoginWindowSeconds:    intValue(values["APP_RATE_LIMIT_LOGIN_WINDOW_SECONDS"], 300),
@@ -160,28 +158,28 @@ func Load(paths ...string) (Config, error) {
 		RateLimitAdminWindowSeconds:         intValue(values["APP_RATE_LIMIT_ADMIN_WINDOW_SECONDS"], 60),
 		RedisEnabled:                        boolValue(values["APP_REDIS_ENABLED"], false),
 		RedisURL:                            values["UPSTASH_REDIS_URL"],
-		PasswordResetFrontendBaseURL:        valueOrDefault(values["APP_PASSWORD_RESET_FRONTEND_BASE_URL"], "http://localhost:5173"),
+		PasswordResetFrontendBaseURL:        cmp.Or(values["APP_PASSWORD_RESET_FRONTEND_BASE_URL"], "http://localhost:5173"),
 		PasswordResetTokenMinutes:           intValue(values["APP_PASSWORD_RESET_TOKEN_MINUTES"], 30),
-		EmailVerificationFrontendBaseURL:    valueOrDefault(values["APP_EMAIL_VERIFICATION_FRONTEND_BASE_URL"], "http://localhost:5173"),
-		EmailVerificationBackendBaseURL:     valueOrDefault(values["APP_EMAIL_VERIFICATION_BACKEND_BASE_URL"], "http://localhost:8080"),
+		EmailVerificationFrontendBaseURL:    cmp.Or(values["APP_EMAIL_VERIFICATION_FRONTEND_BASE_URL"], "http://localhost:5173"),
+		EmailVerificationBackendBaseURL:     cmp.Or(values["APP_EMAIL_VERIFICATION_BACKEND_BASE_URL"], "http://localhost:8080"),
 		EmailVerificationTokenMinutes:       intValue(values["APP_EMAIL_VERIFICATION_TOKEN_MINUTES"], 60),
 		ResendAPIKey:                        values["RESEND_API_KEY"],
 		ResendFromEmail:                     values["RESEND_FROM_EMAIL"],
-		SEOSiteURL:                          valueOrDefault(values["APP_PUBLIC_SITE_URL"], "http://localhost:5173"),
+		SEOSiteURL:                          cmp.Or(values["APP_PUBLIC_SITE_URL"], "http://localhost:5173"),
 		SEOSitemapPageSize:                  intValue(values["APP_SEO_SITEMAP_PAGE_SIZE"], 5000),
-		SEOCacheSeconds:                     int64Value(values["APP_SEO_CACHE_SECONDS"], 3600),
+		SEOCacheSeconds:                     int64(intValue(values["APP_SEO_CACHE_SECONDS"], 3600)),
 		ProfileMediaPublicBaseURL:           values["PROFILE_MEDIA_PUBLIC_BASE_URL"],
 		ProfileMediaR2Endpoint:              values["PROFILE_MEDIA_R2_ENDPOINT"],
-		ProfileMediaR2Region:                valueOrDefault(values["PROFILE_MEDIA_R2_REGION"], "auto"),
+		ProfileMediaR2Region:                cmp.Or(values["PROFILE_MEDIA_R2_REGION"], "auto"),
 		ProfileMediaR2Bucket:                values["PROFILE_MEDIA_R2_BUCKET"],
 		ProfileMediaR2AccessKeyID:           values["PROFILE_MEDIA_R2_ACCESS_KEY_ID"],
 		ProfileMediaR2SecretAccessKey:       values["PROFILE_MEDIA_R2_SECRET_ACCESS_KEY"],
-		ProfileMediaUploadExpirySeconds:     int64Value(values["PROFILE_MEDIA_UPLOAD_EXPIRY_SECONDS"], 600),
-		ProfileMediaAvatarMaxBytes:          int64Value(values["PROFILE_MEDIA_AVATAR_MAX_BYTES"], 2*1024*1024),
-		ProfileMediaBannerMaxBytes:          int64Value(values["PROFILE_MEDIA_BANNER_MAX_BYTES"], 5*1024*1024),
+		ProfileMediaUploadExpirySeconds:     int64(intValue(values["PROFILE_MEDIA_UPLOAD_EXPIRY_SECONDS"], 600)),
+		ProfileMediaAvatarMaxBytes:          int64(intValue(values["PROFILE_MEDIA_AVATAR_MAX_BYTES"], 2*1024*1024)),
+		ProfileMediaBannerMaxBytes:          int64(intValue(values["PROFILE_MEDIA_BANNER_MAX_BYTES"], 5*1024*1024)),
 		ModerationSuspensionDays:            intValue(values["APP_MODERATION_SUSPENSION_DAYS"], 7),
 		ModerationBanAppealDays:             intValue(values["APP_MODERATION_BAN_APPEAL_DAYS"], 30),
-		ModerationSupportEmail:              valueOrDefault(values["APP_MODERATION_SUPPORT_EMAIL"], "support@quacktrack.tv"),
+		ModerationSupportEmail:              cmp.Or(values["APP_MODERATION_SUPPORT_EMAIL"], "support@quacktrack.tv"),
 	}, nil
 }
 
@@ -253,13 +251,6 @@ func parseProperties(contents []byte) map[string]string {
 	return values
 }
 
-func valueOrDefault(value string, fallback string) string {
-	if value == "" {
-		return fallback
-	}
-	return value
-}
-
 func stringList(value string) []string {
 	parts := strings.Split(value, ",")
 	values := make([]string, 0, len(parts))
@@ -288,17 +279,6 @@ func intValue(value string, fallback int) int {
 		return fallback
 	}
 	parsed, err := strconv.Atoi(value)
-	if err != nil {
-		return fallback
-	}
-	return parsed
-}
-
-func int64Value(value string, fallback int64) int64 {
-	if value == "" {
-		return fallback
-	}
-	parsed, err := strconv.ParseInt(value, 10, 64)
 	if err != nil {
 		return fallback
 	}

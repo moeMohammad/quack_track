@@ -16,13 +16,13 @@ Authoritative specification for `frontend/`: React 19 / TypeScript 6 / Vite 8 SP
   - **Stale-chunk reload recovery**: Listens for `vite:preloadError`, prevents default, and reloads once (60s `sessionStorage['chunk-reload-at']` cooldown) when a post-deploy dynamic import hits a deleted hashed asset.
   - **QueryClient defaults**: `retry: 1`, `refetchOnWindowFocus: false`, `staleTime: 30_000`, `gcTime: 10 * 60_000`.
   - **Build stamp**: `markClientBuild()` (`src/buildInfo.ts`) writes `data-qt-client-build="pages-asset-refresh-20260511"` on `<html>` (also stamped on `ReviewSection` and `ReviewPage`).
-  - **Provider tree**: `StrictMode` -> outer `ErrorBoundary` -> `QueryClientProvider` -> `BrowserRouter` -> `App` (`HelmetProvider` + `Navbar` + `EmailVerificationStatusBanner` + inner `ErrorBoundary resetKey={location.pathname}` + `Suspense` + `Routes` + `footer`).
+  - **Provider tree**: `StrictMode` -> outer `ErrorBoundary` -> `QueryClientProvider` -> `BrowserRouter` -> `App` (`Navbar` + `EmailVerificationStatusBanner` + inner `ErrorBoundary resetKey={location.pathname}` + `Suspense` + `Routes` + `footer`).
 - **`frontend/src/App.tsx`**:
   - All 23 routed views are `React.lazy()` code-split; `<RouteFallback />` reserves `minHeight: '70vh'` to prevent footer CLS during chunk loads, and `RootRoute` preloads both `BrowsePage` and `HomePage` chunks in parallel while `useMe()` resolves.
   - Scroll resets to `(0, 0)` on `location.pathname` change.
-  - Theme (`'dark'` default, `'light'` optional) persists in `localStorage['qt-theme']` and toggles `data-theme` on `<html>`; OKLCH `--accent`, `--accent-soft`, `--accent-deep` tokens live directly in `index.css` (no JS inline-style writes).
+  - Theme (`'dark'` default, `'light'` optional) persists in `localStorage['qt-theme']` and toggles `data-theme` on `<html>`; OKLCH `--accent` and `--accent-soft` tokens live directly in `index.css` (no JS inline-style writes).
   - Schedules an idle `warmCsrfToken()` call (`requestIdleCallback` / `setTimeout`) when signed in so the first user mutation avoids a cold CSRF round trip.
-  - Reads `?emailVerification=success|failed|error` to display a status banner and (on `success`) invalidate `['auth', 'me']` once.
+  - Reads `?emailVerification=success|failed|error` to display a status banner.
 - **`frontend/src/components/ErrorBoundary.tsx`**: Class component resetting on `resetKey` change; fallback avoids Router/Query hooks and offers `Reload page` + `<a href="/">Go home</a>`.
 
 ---
@@ -43,7 +43,7 @@ Authoritative specification for `frontend/`: React 19 / TypeScript 6 / Vite 8 SP
 - `/browse` (`?format=movie|tv&genre=`), `/search` (`?q=&page=`), `/social`, `/posts/:postId` (`#comment-<id>`), `/reviews/:reviewId`
 - `/notifications`, `/settings/account` -> `RequireAuth`
 - `/admin/*` -> `RequireAdmin` -> `AdminShell` (`/admin`, `/admin/reports`, `/admin/users`, `/admin/announcements`, `/admin/audit`, `/admin/owner-settings`)
-- Canonical catalog routes (all self-canonicalize wrong/legacy slugs via `replace: true`):
+- Canonical catalog routes (all self-canonicalize wrong/legacy slugs via `useCanonicalRedirect`, `replace: true`):
   - `/movie/:mediaSlug` -> `MediaPage` (`movie`)
   - `/tv/:mediaSlug` -> `MediaPage` (`tv`; supports `?season=` & `#review-<id>`)
   - `/tv/:mediaSlug/specials` -> `MediaPage` (`tv`, `specials`)
@@ -58,16 +58,16 @@ Authoritative specification for `frontend/`: React 19 / TypeScript 6 / Vite 8 SP
 
 ### Slug Helpers (`frontend/src/routing/seoUrls.ts`)
 - `slugify`: NFD diacritic strip, `&` -> ` and `, lowercase, non-`[a-z0-9]` -> `-`, fallback `'untitled'` (mirrors Go `seo.slugify`).
-- `parseIdSlug`, `buildIdSlug`, `buildMediaHref`, `buildMediaHrefFromTmdb`, `buildSpecialsHref`, `buildSpecialEpisodeHref`, `buildTvEpisodeHref`, `buildUserHref`, `buildUserTabHref`, `buildCollectionHref`.
+- `parseIdSlug`, `buildIdSlug`, `buildMediaHref`, `buildMediaHrefFromTmdb`, `buildSpecialsHref`, `buildSpecialEpisodeHref`, `buildTvEpisodeHref`, `buildEntryHref`, `buildReviewTargetHref`, `buildUserHref`, `buildUserTabHref`, `buildCollectionHref`.
 
 ---
 
 ## 3. API Client, Resilience & TanStack Query Conventions
 
 ### `apiFetch` (`frontend/src/api/client.ts`)
-- Prepends `VITE_API_BASE_URL` for relative paths; always passes `credentials: 'include'` and `Accept: 'application/json'`; auto-sets `Content-Type: application/json` for string bodies.
+- Prepends `VITE_API_BASE_URL`; always passes `credentials: 'include'` and `Accept: 'application/json'`; auto-sets `Content-Type: application/json` for string bodies.
 - **CSRF**: Attached on non-safe `/api/*` requests when `MODE !== 'test' || VITE_TEST_ENABLE_CSRF === 'true'`. Caches `{ headerName, token }` from `GET /api/auth/csrf` (deduplicated promise). On a `403` whose JSON `message` includes `'csrf'`, clears the cache and **retries once** (`attempt === 0`).
-- **Errors & 429**: Throws `ApiError(message, status, retryAfter?)`, parsing JSON `message`/`error` and `Retry-After` integer seconds. Supports custom `parseError` (used in `auth/api.ts` for legacy `AccountRestrictionError`).
+- **Errors & 429**: Throws `ApiError(message, status, retryAfter?)`, parsing JSON `message`/`error` and `Retry-After` integer seconds.
 - **Cloudflare clearance recovery (`frontend/src/api/challengeRecovery.ts`)**: When `fetch()` rejects with a `TypeError` (expired `cf_clearance` causes CORS-less challenge failures), sends a deduplicated same-origin `HEAD /favicon.svg` (`cache: 'no-store'`). If `cf-mitigated === 'challenge'`, reloads the page **only** when no text field on the page has content (`!hasUnsavedInput()`) and outside a 60s `sessionStorage['challenge-reload-at']` cooldown, then throws `ApiError(..., 403)`.
 
 ### `useMe` Anti-Loop Invariant (`frontend/src/auth/queryHooks.ts`)
@@ -80,12 +80,12 @@ Authoritative specification for `frontend/`: React 19 / TypeScript 6 / Vite 8 SP
 - **Catalog**: `['catalog', 'search'|'trending'|'discover'|'detail'|'watch-providers'|'episodes'|'episode'|'person', ...]` (`15m` detail / `10m` trending & discover / `30s` search staleTime; watch providers isolated in `catalog/watchProviders.ts` so `countries-and-timezones` stays out of the entry bundle). `useMediaDetail` and `useSpecialsDetail` compare loaded `posterPath`/`title` against cached `['user-library']` and `['airing-soon']` entries and invalidate those (plus `['collections']`, `['feed']`, `['reviews']`) only when a poster or title mismatch is detected.
 - **Library**:
   - Keys: `['library', mediaType, tmdbId, variant]`, `['library-following', mediaType, tmdbId, variant]` (invalidated on follow/unfollow), `['library-episodes', ...]`, `['library-season', ...]`, `['library-season-rewatch', ...]`, `['library-next-episode', ...]` (`60s`), `['airing-soon']` (`5m`), `['user-library', usernameLower, ...]` (paged infinite list size `50`, plus `inProgress: true` scoped query for `HomePage`).
-  - **Hover/touch & local release-date gating**: `LibraryCard` defers `/next-episode` queries until hover/touch interaction (and checks local `releaseDate` for `planning` movies instead of firing per-card requests on mount).
+  - **Hover/touch & local release-date gating**: `PosterGrid.tsx` defers `/next-episode` queries until hover/touch interaction (and checks local `releaseDate` for `planning` movies instead of firing per-card requests on mount).
   - **Optimistic mutations**: `useUpsertLibraryItem`, `useToggleFavorite`, `useUpsertSeasonEntry` (marks cached season episodes watched when setting season `completed`).
   - **600ms debounced episode batching**: `useSetEpisodeWatched` and `useSetRewatchEpisodeWatched` optimistically update the cache immediately, coalesce toggles in a ref per target (`{mediaType, tmdbId, season, variant}`), flush early on target switch or unmount, and roll back on error.
 - **Reviews**: `['reviews', ...]`, `['review', id]`, `['user-reviews', usernameLower]` (`15s`). Vote mutations patch review caches in place instead of triggering broad refetches.
 - **Collections**: `['collections', 'user'|'detail'|'mine', ...]` (`30s` / `15s`). Mutations also invalidate `['user-library']` and user profile because adding an item can auto-create a `planning` entry.
-- **Feed & Posts**: `['feed', scope, typesCsv]` & infinite variant (`15s`); `['post', id]` (`15s`); `['post-comments', id, size, sort]` (`10s`). `useLikePost`/`useUnlikePost` optimistically update both `['post', id]` and all paged/infinite `['feed']` caches with rollback; `useDeletePost` handles both paged and `InfiniteData` feed caches.
+- **Feed & Posts**: `['feed', scope, 'infinite', typesCsv]` (`15s`, `InfiniteData` only); `['post', id]` (`15s`); `['post-comments', id, size, sort]` (`10s`). `useLikePost`/`useUnlikePost` optimistically update both `['post', id]` and all infinite `['feed']` caches with rollback; feed cache patches go through `mapFeedItems` (`feed/queryHooks.ts`).
 - **Users**: `['user-profile', usernameLower]`, `['users', 'search', q]`, `['users', usernameLower, 'following'|'followers']` (`30s`). Follow/unfollow are optimistic with rollback.
 - **Notifications**: `['notifications', 'unread-count']` (polls every `60s` when enabled, overrides `refetchOnWindowFocus: true`), `['notifications', 'list', page, size]` (`10s`).
 - **Recommendations**: `['recommendations', 'browse']` (`5m`, authed only); `recordRecommendationEventsBatch` batches visible rail impressions into a single `POST /api/recommendations/events/batch` request (single clicks use `recordRecommendationEvent`).
@@ -114,7 +114,7 @@ Authoritative specification for `frontend/`: React 19 / TypeScript 6 / Vite 8 SP
   - `MarkdownContent.tsx`: `react-markdown` v10 + `remark-gfm` with `skipHtml` and `img: () => null` (blocks raw HTML & images), `safeLinkHref` (only `/`, `#`, `http:`, `https:`, `mailto:`; opens external links `noopener noreferrer`), and interactive `||spoiler||` spans. Live composer previews wrap content in `useDeferredValue`.
   - `MarkdownToolbar.tsx`: 10 formatting actions respecting `maxLength`; `useAutosizeTextarea` uses progressive CSS `field-sizing: content` with JS fallback.
   - `Navbar.tsx`: persists across route transitions (closing menus via pathname-keyed state instead of remounting), debounces live media search via `useDebouncedValue` (`MAX_DROPDOWN_RESULTS = 6`), and lazy-loads `NotificationDropdown` on demand.
-  - `UserRoleTag.tsx` (custom duck SVG badges for `moderator`/`admin`/`owner`), `VerifiedBadge.tsx`, `ActivityCard.tsx`, `PostCommentsPanel.tsx` (1-level visual reply grouping with cycle guard), `CatalogPosterCard.tsx`.
+  - `UserRoleTag.tsx` (custom duck SVG badges for `moderator`/`admin`/`owner`), `VerifiedBadge.tsx`, `ActivityCard.tsx`, `PostCommentsPanel.tsx` (1-level visual reply grouping with cycle guard), `CatalogPosterCard.tsx`, `PosterImage.tsx` (lazy TMDB poster `<img>`, `null` without a path), `PosterFrame.tsx` (2:3 poster box with hatch fallback; overlays go in as children), `OverlayIconButton.tsx` (themed poster/list action button), and `useDismiss` (closes a popover on outside press or Escape).
 
 ---
 
@@ -122,8 +122,8 @@ Authoritative specification for `frontend/`: React 19 / TypeScript 6 / Vite 8 SP
 
 - **No Tailwind or CSS-in-JS**: ~3,000-line `src/index.css` provides design tokens, primitives (`.container`, `.page-shell`, `.card`, `.btn`, `.btn-primary`, `.btn-ghost`, `.pill`, `.section-head`, `.skeleton`, `.md-content`, `.spoiler`, `.admin-*`), responsive grids, and hover/focus states; component-specific spacing/layout often uses inline `style={{ ... }}` referencing CSS custom properties.
 - **Themes & Tokens**:
-  - Dark (default `:root`): `--accent: oklch(75% 0.15 60)`, `--accent-soft: oklch(87% 0.12 60)`, `--accent-deep: oklch(60% 0.15 60)`, `--bg: #0f1419`, `--bg-elev: #151b23`, `--bg-card: #1a2029`, `--bg-hover: #202833`, `--border: #242c38`, `--text: #e8edf3`, `--text-dim: #8a96a8`, `--text-mute: #5a6578`.
-  - Light (`[data-theme='light']`): `--accent: oklch(62% 0.15 60)`, `--accent-soft: oklch(74% 0.12 60)`, `--accent-deep: oklch(47% 0.15 60)`, `--bg: #f6f4ef`, `--bg-elev: #fdfcf8`, `--bg-card: #ffffff`, `--border: #e6e1d6`, `--text: #1a1d22`.
+  - Dark (default `:root`): `--accent: oklch(75% 0.15 60)`, `--accent-soft: oklch(87% 0.12 60)`, `--bg: #0f1419`, `--bg-elev: #151b23`, `--bg-card: #1a2029`, `--bg-hover: #202833`, `--border: #242c38`, `--text: #e8edf3`, `--text-dim: #8a96a8`, `--text-mute: #5a6578`.
+  - Light (`[data-theme='light']`): `--accent: oklch(62% 0.15 60)`, `--accent-soft: oklch(74% 0.12 60)`, `--bg: #f6f4ef`, `--bg-elev: #fdfcf8`, `--bg-card: #ffffff`, `--border: #e6e1d6`, `--text: #1a1d22`.
   - Status dots: watching `#4ade80`, planning `#60a5fa`, completed `var(--accent)`, paused `#f59e0b`, dropped `#ef4444`.
 - **Desktop Zoom & Virtualization**:
   - `:root { zoom: 1.25; }` on viewports `> 1024px`, reset to `zoom: 1` at `@media (max-width: 1024px)`.
@@ -141,5 +141,5 @@ Authoritative specification for `frontend/`: React 19 / TypeScript 6 / Vite 8 SP
   - Runs under `jsdom`, stubs `window.scrollTo`, cleans up RTL after each test.
   - Mocks `globalThis.fetch` directly via `vi.stubGlobal('fetch', ...)` (no MSW).
   - CSRF is skipped in test mode unless `vi.stubEnv('VITE_TEST_ENABLE_CSRF', 'true')` (call `clearCsrfTokenForTests()` in `beforeEach`).
-  - Wrap tested components in a fresh `QueryClient({ defaultOptions: { queries: { retry: false } } })` + `MemoryRouter` (and `HelmetProvider` outside `App`).
+  - Wrap tested components in a fresh `QueryClient({ defaultOptions: { queries: { retry: false } } })` + `MemoryRouter`.
   - Contract tests directly validate `index.css` rules, `index.html` tags (`Seo.test.tsx`), and `functions/_middleware.js` + `public/_routes.json` (`cloudflareSeoProxy.test.ts`).

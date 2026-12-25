@@ -20,12 +20,8 @@ type CatalogApp interface {
 
 func (s *Server) handleSearchMulti(w http.ResponseWriter, r *http.Request) {
 	page := queryInt(r, "page", 1)
-	response, err := s.requireCatalog().SearchMulti(r.Context(), r.URL.Query().Get("q"), page)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+	response, err := s.config.Catalog.SearchMulti(r.Context(), r.URL.Query().Get("q"), page)
+	writeResult(w, http.StatusOK, response, err)
 }
 
 func (s *Server) handleTrending(w http.ResponseWriter, r *http.Request) {
@@ -33,16 +29,12 @@ func (s *Server) handleTrending(w http.ResponseWriter, r *http.Request) {
 	if mediaType == "all" {
 		mediaType = "movie"
 	}
-	response, err := s.requireCatalog().Trending(r.Context(), mediaType, queryString(r, "window", "week"), queryInt(r, "page", 1))
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+	response, err := s.config.Catalog.Trending(r.Context(), mediaType, queryString(r, "window", "week"), queryInt(r, "page", 1))
+	writeResult(w, http.StatusOK, response, err)
 }
 
 func (s *Server) handleDiscover(w http.ResponseWriter, r *http.Request) {
-	response, err := s.requireCatalog().Discover(
+	response, err := s.config.Catalog.Discover(
 		r.Context(),
 		r.URL.Query().Get("type"),
 		queryString(r, "sort", "popularity.desc"),
@@ -50,11 +42,7 @@ func (s *Server) handleDiscover(w http.ResponseWriter, r *http.Request) {
 		queryOptionalInt(r, "year"),
 		queryInt(r, "page", 1),
 	)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+	writeResult(w, http.StatusOK, response, err)
 }
 
 func (s *Server) handleMediaDetail(w http.ResponseWriter, r *http.Request) {
@@ -62,12 +50,8 @@ func (s *Server) handleMediaDetail(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	response, err := s.requireCatalog().MediaDetail(r.Context(), r.PathValue("mediaType"), tmdbID)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+	response, err := s.config.Catalog.MediaDetail(r.Context(), r.PathValue("mediaType"), tmdbID)
+	writeResult(w, http.StatusOK, response, err)
 }
 
 func (s *Server) handleWatchProviders(w http.ResponseWriter, r *http.Request) {
@@ -80,12 +64,8 @@ func (s *Server) handleWatchProviders(w http.ResponseWriter, r *http.Request) {
 		writeError(w, NewHTTPError(http.StatusBadRequest, "mediaType must be movie or tv"))
 		return
 	}
-	response, err := s.requireCatalog().WatchProviders(r.Context(), mediaType, tmdbID, s.watchRegion(r))
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+	response, err := s.config.Catalog.WatchProviders(r.Context(), mediaType, tmdbID, s.watchRegion(r))
+	writeResult(w, http.StatusOK, response, err)
 }
 
 func (s *Server) handleSpecialsDetail(w http.ResponseWriter, r *http.Request) {
@@ -93,12 +73,8 @@ func (s *Server) handleSpecialsDetail(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	response, err := s.requireCatalog().SpecialsDetail(r.Context(), tmdbID)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+	response, err := s.config.Catalog.SpecialsDetail(r.Context(), tmdbID)
+	writeResult(w, http.StatusOK, response, err)
 }
 
 func (s *Server) handleSeasonEpisodes(w http.ResponseWriter, r *http.Request) {
@@ -106,12 +82,8 @@ func (s *Server) handleSeasonEpisodes(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	response, err := s.requireCatalog().SeasonEpisodes(r.Context(), r.PathValue("mediaType"), tmdbID, queryInt(r, "season", 0))
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+	response, err := s.config.Catalog.SeasonEpisodes(r.Context(), r.PathValue("mediaType"), tmdbID, queryInt(r, "season", 0))
+	writeResult(w, http.StatusOK, response, err)
 }
 
 func (s *Server) handleSeasonEpisode(w http.ResponseWriter, r *http.Request) {
@@ -127,12 +99,8 @@ func (s *Server) handleSeasonEpisode(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	response, err := s.requireCatalog().SeasonEpisode(r.Context(), r.PathValue("mediaType"), tmdbID, seasonNumber, episodeNumber)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+	response, err := s.config.Catalog.SeasonEpisode(r.Context(), r.PathValue("mediaType"), tmdbID, seasonNumber, episodeNumber)
+	writeResult(w, http.StatusOK, response, err)
 }
 
 func (s *Server) handlePersonDetail(w http.ResponseWriter, r *http.Request) {
@@ -140,10 +108,6 @@ func (s *Server) handlePersonDetail(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	response, err := s.requireCatalog().PersonDetail(r.Context(), personID)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+	response, err := s.config.Catalog.PersonDetail(r.Context(), personID)
+	writeResult(w, http.StatusOK, response, err)
 }

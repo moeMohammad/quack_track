@@ -3,8 +3,10 @@ package feed
 import (
 	"context"
 	"net/http"
+	"quacktrack/backend/internal/testutil"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 )
 
@@ -14,10 +16,10 @@ func TestCreatePostTrimsValidatesAndMapsActor(t *testing.T) {
 	service := NewService(store)
 
 	_, err := service.CreatePost(context.Background(), "user-1", CreatePostRequest{Body: "   "})
-	assertHTTPError(t, err, http.StatusBadRequest, "body must not be blank")
+	testutil.AssertHTTPError(t, err, http.StatusBadRequest, "body must not be blank")
 
 	_, err = service.CreatePost(context.Background(), "user-1", CreatePostRequest{Body: strings.Repeat("x", 281)})
-	assertHTTPError(t, err, http.StatusBadRequest, "body must be 280 characters or fewer")
+	testutil.AssertHTTPError(t, err, http.StatusBadRequest, "body must be 280 characters or fewer")
 
 	response, err := service.CreatePost(context.Background(), "user-1", CreatePostRequest{Body: "  hello feed  "})
 	if err != nil {
@@ -49,9 +51,9 @@ func TestListFeedFollowingSignedOutAndTypeFilters(t *testing.T) {
 		ID:           "activity-1",
 		FeedItemType: "activity_event",
 		Actor:        Actor{ID: "user-1", Username: "Drake", Role: "user", IsActive: true},
-		Body:         stringPointer("status body"),
-		ActivityType: stringPointer("status_changed"),
-		CreatedAt:    store.Now().Add(-1),
+		Body:         new("status body"),
+		ActivityType: new("status_changed"),
+		CreatedAt:    time.Now(),
 	})
 
 	signedOut, err := service.ListFeed(context.Background(), nil, "following", 0, 20, "")
@@ -159,14 +161,14 @@ func TestCreateCommentValidatesReplyTargetAndNotifiesRecipients(t *testing.T) {
 		t.Fatalf("reply notification = %#v", last)
 	}
 	if last.Preview == nil || utf8.RuneCountInString(*last.Preview) > 160 || strings.Contains(*last.Preview, "\n") {
-		t.Fatalf("preview = %q", pointerValue(last.Preview))
+		t.Fatalf("reply notification = %#v, want one line of at most 160 characters", last)
 	}
 
 	_, err = service.CreateComment(context.Background(), "replier", post.ID, CreateCommentRequest{
 		Body:            "bad reply",
-		ParentCommentID: stringPointer("missing-comment"),
+		ParentCommentID: new("missing-comment"),
 	})
-	assertHTTPError(t, err, http.StatusBadRequest, "parent comment must belong to this post")
+	testutil.AssertHTTPError(t, err, http.StatusBadRequest, "parent comment must belong to this post")
 }
 
 func TestListCommentsPaginatesAndSorts(t *testing.T) {
@@ -192,28 +194,4 @@ func TestListCommentsPaginatesAndSorts(t *testing.T) {
 	if got := []string{page.Content[0].ID, page.Content[1].ID}; got[0] != third.ID || got[1] != second.ID {
 		t.Fatalf("recent order = %#v, first=%s second=%s third=%s", got, first.ID, second.ID, third.ID)
 	}
-}
-
-func assertHTTPError(t *testing.T, err error, status int, message string) {
-	t.Helper()
-	if err == nil {
-		t.Fatalf("expected error")
-	}
-	httpErr, ok := err.(interface {
-		HTTPStatus() int
-		HTTPMessage() string
-	})
-	if !ok {
-		t.Fatalf("error %T does not expose HTTP status", err)
-	}
-	if httpErr.HTTPStatus() != status || httpErr.HTTPMessage() != message {
-		t.Fatalf("error = (%d, %q), want (%d, %q)", httpErr.HTTPStatus(), httpErr.HTTPMessage(), status, message)
-	}
-}
-
-func pointerValue(value *string) string {
-	if value == nil {
-		return ""
-	}
-	return *value
 }

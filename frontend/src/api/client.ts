@@ -7,14 +7,6 @@ interface CsrfTokenPayload {
   token: string;
 }
 
-export interface ApiErrorParser {
-  (response: Response): Promise<ApiError | Error | string>;
-}
-
-export interface ApiFetchInit extends RequestInit {
-  parseError?: ApiErrorParser;
-}
-
 export class ApiError extends Error {
   status: number;
   retryAfter?: number;
@@ -30,17 +22,15 @@ export class ApiError extends Error {
 let csrfToken: CsrfTokenPayload | null = null;
 let csrfTokenPromise: Promise<CsrfTokenPayload> | null = null;
 
-export async function apiFetch<T>(path: string, init: ApiFetchInit = {}): Promise<T> {
-  const { parseError, ...requestInit } = init;
-  const method = (requestInit.method ?? 'GET').toUpperCase();
+export async function apiFetch<T>(path: string, init: Omit<RequestInit, 'headers'> = {}): Promise<T> {
+  const method = (init.method ?? 'GET').toUpperCase();
   const attachCsrf = shouldAttachCsrf(path, method);
 
   for (let attempt = 0; ; attempt += 1) {
     const headers: Record<string, string> = {
       Accept: 'application/json',
-      ...normalizeHeaders(requestInit.headers),
     };
-    if (requestInit.body && !hasHeader(headers, 'Content-Type') && isJsonBody(requestInit.body)) {
+    if (typeof init.body === 'string') {
       headers['Content-Type'] = 'application/json';
     }
 
@@ -50,7 +40,7 @@ export async function apiFetch<T>(path: string, init: ApiFetchInit = {}): Promis
     }
 
     const response = await fetchApi(apiUrl(path), {
-      ...requestInit,
+      ...init,
       credentials: 'include',
       headers,
     });
@@ -64,7 +54,7 @@ export async function apiFetch<T>(path: string, init: ApiFetchInit = {}): Promis
         csrfToken = null;
         continue;
       }
-      throw await buildError(response, parseError);
+      throw await parseApiError(response);
     }
 
     if (response.status === 204) {
@@ -89,9 +79,6 @@ async function isCsrfRejection(response: Response): Promise<boolean> {
 }
 
 export function apiUrl(path: string): string {
-  if (/^https?:\/\//i.test(path)) {
-    return path;
-  }
   return `${apiBaseUrl()}${path}`;
 }
 
@@ -176,43 +163,6 @@ function shouldAttachCsrf(path: string, method: string): boolean {
 
 function apiBaseUrl(): string {
   return (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
-}
-
-function normalizeHeaders(headers?: HeadersInit): Record<string, string> {
-  if (!headers) {
-    return {};
-  }
-  if (headers instanceof Headers) {
-    const normalized: Record<string, string> = {};
-    headers.forEach((value, key) => {
-      normalized[key] = value;
-    });
-    return normalized;
-  }
-  if (Array.isArray(headers)) {
-    return Object.fromEntries(headers.map(([key, value]) => [key, value]));
-  }
-  return { ...headers };
-}
-
-function hasHeader(headers: Record<string, string>, headerName: string): boolean {
-  return Object.keys(headers).some((key) => key.toLowerCase() === headerName.toLowerCase());
-}
-
-function isJsonBody(body: BodyInit): boolean {
-  return typeof body === 'string';
-}
-
-async function buildError(response: Response, parseError?: ApiErrorParser): Promise<Error> {
-  if (!parseError) {
-    return parseApiError(response);
-  }
-
-  const parsed = await parseError(response.clone());
-  if (parsed instanceof Error) {
-    return parsed;
-  }
-  return new ApiError(parsed, response.status, retryAfter(response));
 }
 
 function retryAfter(response: Response): number | undefined {

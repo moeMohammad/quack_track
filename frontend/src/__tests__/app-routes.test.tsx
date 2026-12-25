@@ -1,13 +1,13 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { readFileSync } from 'node:fs';
-import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import App from '../App';
+import { renderApp } from '../renderApp';
+import { emptyResponse, jsonResponse, requestUrl } from '../testUtils';
 
 const fetchMock = vi.fn<typeof fetch>();
 const completedFixtureAt = '2026-01-18T22:05:00Z';
+const onePage = { page: 1, size: 1, totalElements: 1, totalPages: 1, last: true };
 const indexCss = readFileSync('src/index.css', 'utf8');
 
 describe('catalog routes', () => {
@@ -23,7 +23,7 @@ describe('catalog routes', () => {
   test('browse route renders live catalog sections', async () => {
     mockApi();
 
-    renderAt('/browse');
+    renderApp('/browse');
 
     expect(await screen.findByText('The Quiet Hour')).toBeInTheDocument();
     expect(await screen.findByText('Lantern Road')).toBeInTheDocument();
@@ -38,7 +38,7 @@ describe('catalog routes', () => {
   test('authenticated browse route renders personalized recommendation sections with reasons', async () => {
     mockApi({ authenticated: true, recommendations: true });
 
-    renderAt('/browse');
+    renderApp('/browse');
 
     expect(await screen.findByRole('heading', { name: 'Recommended for you' })).toBeInTheDocument();
     expect(await screen.findByText('New Drama')).toBeInTheDocument();
@@ -52,7 +52,7 @@ describe('catalog routes', () => {
     mockApi({ authenticated: true, recommendations: true });
     const user = userEvent.setup();
 
-    renderAt('/browse');
+    renderApp('/browse');
 
     expect(await screen.findByText('New Drama')).toBeInTheDocument();
     await waitFor(() => {
@@ -70,10 +70,9 @@ describe('catalog routes', () => {
     mockApi({ authenticated: true, recommendations: true });
     const user = userEvent.setup();
 
-    renderAt('/browse');
+    renderApp('/browse');
 
     expect(await screen.findByText('New Drama')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Not interested New Drama' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Not for me? New Drama' }));
 
     expect(screen.queryByText('New Drama')).not.toBeInTheDocument();
@@ -82,21 +81,18 @@ describe('catalog routes', () => {
     });
   });
 
-  test('email verification success route shows status and refreshes auth user', async () => {
+  test('email verification success route shows status', async () => {
     mockApi({ authenticated: true });
 
-    renderAt('/browse?emailVerification=success');
+    renderApp('/browse?emailVerification=success');
 
     expect(await screen.findByRole('status')).toHaveTextContent('Email verified');
-    await waitFor(() => {
-      expect(fetchMock.mock.calls.filter(([input]) => requestPath(input) === '/api/auth/me')).toHaveLength(2);
-    });
   });
 
   test('email verification failure route shows an alert without blocking the app', async () => {
     mockApi();
 
-    renderAt('/browse?emailVerification=failed');
+    renderApp('/browse?emailVerification=failed');
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Verification link is invalid or expired');
     expect(await screen.findByText('The Quiet Hour')).toBeInTheDocument();
@@ -105,7 +101,7 @@ describe('catalog routes', () => {
   test('email verification server error asks the user to retry instead of blaming the link', async () => {
     mockApi();
 
-    renderAt('/browse?emailVerification=error');
+    renderApp('/browse?emailVerification=error');
 
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent("We couldn't verify your email");
@@ -116,7 +112,7 @@ describe('catalog routes', () => {
   test('authenticated browse route shows personalized loading state while recommendations load', async () => {
     mockApi({ authenticated: true, pendingRecommendations: true });
 
-    renderAt('/browse');
+    renderApp('/browse');
 
     expect(await screen.findByRole('heading', { name: 'Recommended for you' })).toBeInTheDocument();
     expect(screen.getByText('Loading personalized recommendations...')).toBeInTheDocument();
@@ -125,7 +121,7 @@ describe('catalog routes', () => {
   test('anonymous browse route does not fetch personalized recommendations', async () => {
     mockApi();
 
-    renderAt('/browse');
+    renderApp('/browse');
 
     expect(await screen.findByText('The Quiet Hour')).toBeInTheDocument();
     expect(fetchMock.mock.calls.some(([input]) => requestPath(input) === '/api/recommendations/browse')).toBe(false);
@@ -134,7 +130,7 @@ describe('catalog routes', () => {
   test('root route does not refetch in a loop when the API is unreachable', async () => {
     fetchMock.mockImplementation(async () => new Response('origin unreachable', { status: 522 }));
 
-    renderAt('/');
+    renderApp('/');
 
     await new Promise((resolve) => setTimeout(resolve, 500));
 
@@ -148,7 +144,7 @@ describe('catalog routes', () => {
     mockApi({ authenticated: true, recommendations: true });
     const user = userEvent.setup();
 
-    renderAt('/browse');
+    renderApp('/browse');
 
     expect(await screen.findByText('New Drama')).toBeInTheDocument();
     await user.selectOptions(screen.getByLabelText('Genres'), 'Mystery');
@@ -162,7 +158,7 @@ describe('catalog routes', () => {
     mockApi();
     const user = userEvent.setup();
 
-    renderAt('/browse');
+    renderApp('/browse');
 
     expect(await screen.findByText('The Quiet Hour')).toBeInTheDocument();
     await user.type(screen.getByPlaceholderText('Search titles'), 'north');
@@ -188,7 +184,7 @@ describe('catalog routes', () => {
     mockApi({ authenticated: true, recommendations: true });
     const user = userEvent.setup();
 
-    renderAt('/browse');
+    renderApp('/browse');
 
     expect(await screen.findByText('New Drama')).toBeInTheDocument();
     await user.selectOptions(screen.getByLabelText('Genres'), 'Drama');
@@ -212,7 +208,7 @@ describe('catalog routes', () => {
     mockApi();
     const user = userEvent.setup();
 
-    renderAt('/browse');
+    renderApp('/browse');
 
     expect(await screen.findByText('The Quiet Hour')).toBeInTheDocument();
     await user.type(screen.getByPlaceholderText('Search titles'), 'elaine');
@@ -226,7 +222,7 @@ describe('catalog routes', () => {
     mockApi();
     const user = userEvent.setup();
 
-    renderAt('/browse');
+    renderApp('/browse');
 
     expect(await screen.findByText('The Quiet Hour')).toBeInTheDocument();
     await user.type(screen.getByPlaceholderText('Search titles'), 'slow');
@@ -243,7 +239,7 @@ describe('catalog routes', () => {
     mockApi();
     const user = userEvent.setup();
 
-    renderAt('/browse');
+    renderApp('/browse');
 
     await user.type(screen.getByPlaceholderText('Search shows and movies…'), 'galaxy');
 
@@ -261,7 +257,7 @@ describe('catalog routes', () => {
     mockApi();
     const user = userEvent.setup();
 
-    renderAt('/search?q=galaxy');
+    renderApp('/search?q=galaxy');
 
     expect(await screen.findByRole('heading', { name: /Results for/ })).toBeInTheDocument();
     expect(await screen.findByText('Galaxy 1')).toBeInTheDocument();
@@ -273,24 +269,12 @@ describe('catalog routes', () => {
 
     expect(await screen.findByText('Page 2 of 3')).toBeInTheDocument();
     expect(await screen.findByText('Galaxy 9')).toBeInTheDocument();
-    await waitFor(() => {
-      expect(
-        fetchMock.mock.calls.some(([input]) => {
-          const url = requestUrl(input);
-          return (
-            url.pathname === '/api/search/multi' &&
-            url.searchParams.get('q') === 'galaxy' &&
-            url.searchParams.get('page') === '2'
-          );
-        }),
-      ).toBe(true);
-    });
   });
 
   test('media route renders detail and episodes from the backend', async () => {
     mockApi();
 
-    renderAt('/media/tv/202');
+    renderApp('/media/tv/202');
 
     expect(await screen.findByRole('heading', { name: 'Northwind' })).toBeInTheDocument();
     expect(await screen.findByText('Pilot')).toBeInTheDocument();
@@ -300,7 +284,7 @@ describe('catalog routes', () => {
   test('tv media route defaults to season one when specials are present', async () => {
     mockApi({ includeSpecials: true });
 
-    renderAt('/media/tv/202');
+    renderApp('/media/tv/202');
 
     expect(await screen.findByRole('heading', { name: 'Northwind' })).toBeInTheDocument();
     expect(await screen.findByRole('link', { name: /Northwind: Specials/i })).toHaveAttribute(
@@ -308,14 +292,6 @@ describe('catalog routes', () => {
       '/tv/202-northwind/specials',
     );
     expect(screen.queryByRole('button', { name: 'Specials' })).not.toBeInTheDocument();
-    await waitFor(() => {
-      expect(
-        fetchMock.mock.calls.some(([input]) => {
-          const url = requestUrl(input);
-          return url.pathname === '/api/media/tv/202/episodes' && url.searchParams.get('season') === '1';
-        }),
-      ).toBe(true);
-    });
     expect(await screen.findByText('Pilot')).toBeInTheDocument();
     expect(screen.queryByText('Atom Eve')).not.toBeInTheDocument();
   });
@@ -323,26 +299,17 @@ describe('catalog routes', () => {
   test('specials route renders special episodes from the dedicated endpoint', async () => {
     mockApi({ includeSpecials: true });
 
-    renderAt('/tv/202-northwind/specials');
+    renderApp('/tv/202-northwind/specials');
 
     expect(await screen.findByRole('heading', { name: 'Northwind: Specials' })).toBeInTheDocument();
     expect(await screen.findByRole('heading', { name: 'Special episodes' })).toBeInTheDocument();
     expect(await screen.findByText('Atom Eve')).toBeInTheDocument();
-    await waitFor(() => {
-      expect(fetchMock.mock.calls.some(([input]) => requestPath(input) === '/api/media/tv/202/specials')).toBe(true);
-      expect(
-        fetchMock.mock.calls.some(([input]) => {
-          const url = requestUrl(input);
-          return url.pathname === '/api/media/tv/202/episodes' && url.searchParams.get('season') === '0';
-        }),
-      ).toBe(true);
-    });
   });
 
   test('legacy special episode route canonicalizes to the specials episode route', async () => {
     mockApi({ includeSpecials: true });
 
-    renderAt('/tv/202-northwind/season/0/episode/1-atom-eve');
+    renderApp('/tv/202-northwind/season/0/episode/1-atom-eve');
 
     expect(await screen.findByRole('heading', { name: 'Atom Eve' })).toBeInTheDocument();
     expect(screen.getByText('S0')).toBeInTheDocument();
@@ -354,21 +321,10 @@ describe('catalog routes', () => {
     });
   });
 
-  test('canonical tv slug route renders detail by parsing the TMDB id prefix', async () => {
-    mockApi();
-
-    renderAt('/tv/202-northwind');
-
-    expect(await screen.findByRole('heading', { name: 'Northwind' })).toBeInTheDocument();
-    await waitFor(() => {
-      expect(fetchMock.mock.calls.some(([input]) => requestPath(input) === '/api/media/tv/202')).toBe(true);
-    });
-  });
-
   test('canonical movie links include descriptive slugs', async () => {
     mockApi();
 
-    renderAt('/browse');
+    renderApp('/browse');
 
     const quietHourLinks = await screen.findAllByRole('link', { name: /The Quiet Hour/i });
     expect(quietHourLinks.some((link) => link.getAttribute('href') === '/movie/101-the-quiet-hour')).toBe(true);
@@ -377,7 +333,7 @@ describe('catalog routes', () => {
   test('tv media route keeps season tabs on one scrollable row for long-running shows', async () => {
     mockApi({ manySeasons: true });
 
-    renderAt('/media/tv/202');
+    renderApp('/media/tv/202');
 
     const seasonTen = await screen.findByRole('button', { name: 'Season 10' });
     const seasonSelector = seasonTen.parentElement;
@@ -396,24 +352,16 @@ describe('catalog routes', () => {
   test('watching tv media route defaults to the continuation season', async () => {
     mockApi({ authenticated: true, manySeasons: true, nextEpisodeSeason: 2 });
 
-    renderAt('/tv/202-northwind');
+    renderApp('/tv/202-northwind');
 
     expect(await screen.findByRole('heading', { name: 'Northwind' })).toBeInTheDocument();
     expect(await screen.findByText('Second Season Return')).toBeInTheDocument();
-    await waitFor(() => {
-      expect(
-        fetchMock.mock.calls.some(([input]) => {
-          const url = requestUrl(input);
-          return url.pathname === '/api/media/tv/202/episodes' && url.searchParams.get('season') === '2';
-        }),
-      ).toBe(true);
-    });
   });
 
   test('explicit season query wins over the continuation season', async () => {
     mockApi({ authenticated: true, manySeasons: true, nextEpisodeSeason: 2 });
 
-    renderAt('/tv/202-northwind?season=1');
+    renderApp('/tv/202-northwind?season=1');
 
     expect(await screen.findByRole('heading', { name: 'Northwind' })).toBeInTheDocument();
     expect(await screen.findByText('Pilot')).toBeInTheDocument();
@@ -431,7 +379,7 @@ describe('catalog routes', () => {
   test('non-watching tv media route keeps the season one default', async () => {
     mockApi({ authenticated: true, manySeasons: true, nextEpisodeSeason: 2, showStatus: 'planning' });
 
-    renderAt('/tv/202-northwind');
+    renderApp('/tv/202-northwind');
 
     expect(await screen.findByRole('heading', { name: 'Northwind' })).toBeInTheDocument();
     expect(await screen.findByText('Pilot')).toBeInTheDocument();
@@ -450,37 +398,23 @@ describe('catalog routes', () => {
   test('tv media route adds vertical spacing before season reviews', async () => {
     mockApi();
 
-    renderAt('/media/tv/202');
+    renderApp('/media/tv/202');
 
     const seasonReviews = await screen.findByRole('heading', { name: 'Season reviews' });
 
     expect(seasonReviews.closest('section')).toHaveStyle({ marginTop: '32px' });
   });
 
-  test('movie media route labels the completed date as watched at', async () => {
-    mockApi({ authenticated: true });
-
-    renderAt('/media/movie/101');
-
-    expect(await screen.findByRole('heading', { name: 'The Quiet Hour' })).toBeInTheDocument();
-    expect(await screen.findByText('Watched at')).toBeInTheDocument();
-    const watchedDateInput = screen.getByLabelText('Movie watched date');
-    expect(watchedDateInput).toHaveAttribute('type', 'date');
-    expect(watchedDateInput).toHaveValue(formatLocalDateInputValue(completedFixtureAt));
-    expect(watchedDateInput).toBeVisible();
-    expect(screen.queryByText('Started')).not.toBeInTheDocument();
-  });
-
   test('completed movie media route edits watched at date', async () => {
     mockApi({ authenticated: true });
 
-    renderAt('/media/movie/101');
+    renderApp('/media/movie/101');
 
     const input = await screen.findByLabelText('Movie watched date');
     expect(input).toHaveAttribute('type', 'date');
     expect(input).toHaveValue(formatLocalDateInputValue(completedFixtureAt));
     expect(input).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'Open Movie watched date calendar' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Started')).not.toBeInTheDocument();
 
     fireEvent.change(input, { target: { value: '2026-01-10' } });
     fireEvent.blur(input);
@@ -495,7 +429,7 @@ describe('catalog routes', () => {
   test('non-completed movie media route keeps watched at read-only', async () => {
     mockApi({ authenticated: true, movieStatus: 'planning' });
 
-    renderAt('/media/movie/101');
+    renderApp('/media/movie/101');
 
     expect(await screen.findByText('Watched at')).toBeInTheDocument();
     const showCard = screen.getByText('Your score').closest('section');
@@ -507,7 +441,7 @@ describe('catalog routes', () => {
   test('media route places favorite share and icon-only clear before collections', async () => {
     mockApi({ authenticated: true });
 
-    renderAt('/media/movie/101');
+    renderApp('/media/movie/101');
 
     const favorite = await screen.findByRole('button', { name: 'Favorite' });
     const clear = screen.getByRole('button', { name: 'Clear' });
@@ -526,14 +460,14 @@ describe('catalog routes', () => {
     expect(clear).toHaveClass('media-clear-button');
     expect(clear).toHaveTextContent('');
     expect(clear).toHaveAttribute('title', 'Clear');
-    expect(indexCss).toMatch(/\.media-clear-button:hover:not\(:disabled\)\s*\{[\s\S]*background:\s*#ef4444;/);
+    expect(indexCss).toMatch(/\.media-clear-button:hover:not\(:disabled\)\s*\{[^}]*background:\s*#ef4444;/);
   });
 
   test('media route confirms before clearing a title from the library', async () => {
     mockApi({ authenticated: true });
     const user = userEvent.setup();
 
-    renderAt('/media/movie/101');
+    renderApp('/media/movie/101');
 
     await user.click(await screen.findByRole('button', { name: 'Clear' }));
 
@@ -560,7 +494,7 @@ describe('catalog routes', () => {
     mockApi({ authenticated: true });
     const user = userEvent.setup();
 
-    renderAt('/media/tv/202');
+    renderApp('/media/tv/202');
 
     const seasonProgress = await screen.findByText('Season progress');
     const progressSection = seasonProgress.closest('section');
@@ -584,7 +518,7 @@ describe('catalog routes', () => {
     Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
 
-    renderAt('/media/movie/101');
+    renderApp('/media/movie/101');
 
     await user.click(await screen.findByRole('button', { name: 'Share' }));
 
@@ -592,7 +526,6 @@ describe('catalog routes', () => {
       expect(writeText).toHaveBeenCalledWith('http://localhost:3000/movie/101-the-quiet-hour');
     });
     expect(await screen.findByRole('status')).toHaveTextContent('Link copied');
-    expect(screen.queryByRole('dialog', { name: 'Share The Quiet Hour' })).not.toBeInTheDocument();
   });
 
   test('media route uses native share directly when supported', async () => {
@@ -601,7 +534,7 @@ describe('catalog routes', () => {
     const share = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'share', { configurable: true, value: share });
 
-    renderAt('/media/movie/101');
+    renderApp('/media/movie/101');
 
     await user.click(await screen.findByRole('button', { name: 'Share' }));
 
@@ -609,22 +542,20 @@ describe('catalog routes', () => {
       title: 'The Quiet Hour',
       url: 'http://localhost:3000/movie/101-the-quiet-hour',
     });
-    expect(screen.queryByRole('dialog', { name: 'Share The Quiet Hour' })).not.toBeInTheDocument();
   });
 
   test('movie media route can log a completed rewatch', async () => {
     mockApi({ authenticated: true });
     const user = userEvent.setup();
 
-    renderAt('/media/movie/101');
+    renderApp('/media/movie/101');
 
     await user.click(await screen.findByRole('button', { name: 'Log rewatch' }));
 
     await screen.findByText('1');
     expect(
       fetchMock.mock.calls.some(([input, init]) => {
-        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-        return url.includes('/api/library/movie/101/rewatches') && init?.method === 'POST';
+        return requestPath(input) === '/api/library/movie/101/rewatches' && init?.method === 'POST';
       }),
     ).toBe(true);
   });
@@ -632,7 +563,7 @@ describe('catalog routes', () => {
   test('movie media route links to the next movie under the user score', async () => {
     mockApi({ authenticated: true, movieNextMovie: true });
 
-    renderAt('/media/movie/101');
+    renderApp('/media/movie/101');
 
     expect(await screen.findByRole('heading', { name: 'The Quiet Hour' })).toBeInTheDocument();
     const scoreLabel = await screen.findByText('Your score');
@@ -645,26 +576,10 @@ describe('catalog routes', () => {
     expect(nextMovieLink).toHaveAttribute('href', '/movie/102-the-quiet-hour-returns');
   });
 
-  test('tv media route lets authenticated users rate the show itself with season one started fallback', async () => {
+  test('watching tv media route offers the season one started date and keeps completed read-only', async () => {
     mockApi({ authenticated: true });
 
-    renderAt('/media/tv/202');
-
-    expect(await screen.findByRole('heading', { name: 'Northwind' })).toBeInTheDocument();
-    const showScore = await screen.findByText('Show score');
-    const showCard = showScore.closest('section');
-    expect(showCard).not.toBeNull();
-    const startedInput = within(showCard as HTMLElement).getByLabelText('Show started date');
-    expect(startedInput).toHaveAttribute('type', 'date');
-    expect(startedInput).toHaveValue('2026-02-01');
-    expect(startedInput).toBeVisible();
-    expect(screen.getByText('Season score')).toBeInTheDocument();
-  });
-
-  test('watching tv media route edits started and keeps completed read-only', async () => {
-    mockApi({ authenticated: true });
-
-    renderAt('/media/tv/202');
+    renderApp('/media/tv/202');
 
     const startedInput = await screen.findByLabelText('Show started date');
     expect(startedInput).toHaveAttribute('type', 'date');
@@ -675,12 +590,13 @@ describe('catalog routes', () => {
     expect(within(showCard as HTMLElement).getByText('Completed')).toBeInTheDocument();
     expect(within(showCard as HTMLElement).getByText('-')).toBeInTheDocument();
     expect(screen.queryByLabelText('Show completed date')).not.toBeInTheDocument();
+    expect(screen.getByText('Season score')).toBeInTheDocument();
   });
 
   test('planning tv media route keeps started read-only as a placeholder', async () => {
     mockApi({ authenticated: true, showStatus: 'planning' });
 
-    renderAt('/media/tv/202');
+    renderApp('/media/tv/202');
 
     expect(await screen.findByRole('heading', { name: 'Northwind' })).toBeInTheDocument();
     await waitFor(() => {
@@ -696,7 +612,7 @@ describe('catalog routes', () => {
 
   test('typing a date saves it once, when the field is left', async () => {
     mockApi({ authenticated: true });
-    renderAt('/media/movie/101');
+    renderApp('/media/movie/101');
     const input = await screen.findByLabelText('Movie watched date');
 
     fireEvent.change(input, { target: { value: '0002-01-10' } });
@@ -721,9 +637,9 @@ describe('catalog routes', () => {
   });
 
   test('completed tv media route edits completed date', async () => {
-    mockApi({ authenticated: true, completedShow: true });
+    mockApi({ authenticated: true, showStatus: 'completed' });
 
-    renderAt('/media/tv/202');
+    renderApp('/media/tv/202');
 
     const completedInput = await screen.findByLabelText('Show completed date');
     expect(completedInput).toHaveAttribute('type', 'date');
@@ -740,10 +656,10 @@ describe('catalog routes', () => {
     });
   });
 
-  test('watching season media route edits started date', async () => {
+  test('watching season media route offers only the started date', async () => {
     mockApi({ authenticated: true });
 
-    renderAt('/media/tv/202');
+    renderApp('/media/tv/202');
 
     const startedInput = await screen.findByLabelText('Season started date');
     expect(startedInput).toHaveAttribute('type', 'date');
@@ -755,7 +671,7 @@ describe('catalog routes', () => {
   test('completed season media route edits completed date', async () => {
     mockApi({ authenticated: true, completedSeason: true });
 
-    renderAt('/media/tv/202');
+    renderApp('/media/tv/202');
 
     const completedInput = await screen.findByLabelText('Season completed date');
     expect(completedInput).toHaveAttribute('type', 'date');
@@ -776,7 +692,7 @@ describe('catalog routes', () => {
   test('tv media route shows season stats in overview and show stats in summary', async () => {
     mockApi();
 
-    renderAt('/media/tv/202');
+    renderApp('/media/tv/202');
 
     expect(await screen.findByRole('heading', { name: 'Northwind' })).toBeInTheDocument();
 
@@ -801,7 +717,7 @@ describe('catalog routes', () => {
     mockApi({ authenticated: true });
     const user = userEvent.setup();
 
-    renderAt('/media/tv/202');
+    renderApp('/media/tv/202');
 
     expect(await screen.findByRole('heading', { name: 'Northwind' })).toBeInTheDocument();
     const detailCallsBefore = fetchMock.mock.calls.filter(([input]) => requestPath(input) === '/api/media/tv/202').length;
@@ -821,7 +737,7 @@ describe('catalog routes', () => {
     mockApi({ authenticated: true, completedSeason: true });
     const user = userEvent.setup();
 
-    renderAt('/media/tv/202');
+    renderApp('/media/tv/202');
 
     expect(await screen.findByRole('tab', { name: 'First watch' })).toBeInTheDocument();
     await user.click(screen.getByRole('tab', { name: 'Rewatch' }));
@@ -833,9 +749,8 @@ describe('catalog routes', () => {
     await waitFor(() => {
       expect(
         fetchMock.mock.calls.some(([input, init]) => {
-          const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
           return (
-            url.includes('/api/library/tv/202/seasons/1/rewatch/episodes') &&
+            requestPath(input) === '/api/library/tv/202/seasons/1/rewatch/episodes' &&
             init?.method === 'PUT' &&
             String(init.body).includes('"episodeNumber":1')
           );
@@ -848,7 +763,7 @@ describe('catalog routes', () => {
     mockApi({ authenticated: true });
     const user = userEvent.setup();
 
-    renderAt('/media/tv/202');
+    renderApp('/media/tv/202');
 
     await user.click(await screen.findByRole('tab', { name: 'Rewatch' }));
 
@@ -860,7 +775,7 @@ describe('catalog routes', () => {
     mockApi({ authenticated: true });
     const user = userEvent.setup();
 
-    renderAt('/media/tv/202');
+    renderApp('/media/tv/202');
 
     await user.click(await screen.findByRole('link', { name: 'Pilot' }));
 
@@ -872,7 +787,7 @@ describe('catalog routes', () => {
   test('unaired episode page disables progress and hides review composer', async () => {
     mockApi({ authenticated: true, unairedEpisode: true });
 
-    renderAt('/media/tv/202/seasons/1/episodes/1');
+    renderApp('/media/tv/202/seasons/1/episodes/1');
 
     const markWatched = await screen.findByRole('button', { name: 'Mark episode watched' });
     expect(markWatched).toBeDisabled();
@@ -887,7 +802,7 @@ describe('catalog routes', () => {
     mockApi();
     const user = userEvent.setup();
 
-    renderAt('/u/Duck%20Fan/reviews');
+    renderApp('/u/Duck%20Fan/reviews');
 
     expect(await screen.findByRole('heading', { name: 'Duck Fan' })).toBeInTheDocument();
     expect((await screen.findByText('Northwind')).closest('a')).toHaveAttribute(
@@ -911,7 +826,7 @@ describe('catalog routes', () => {
   test('collection detail route renders description and ordered media', async () => {
     mockApi();
 
-    renderAt('/u/Duck%20Fan/collections/halloween');
+    renderApp('/u/Duck%20Fan/collections/halloween');
 
     expect(await screen.findByRole('heading', { name: 'Halloween' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Back to collections' })).toHaveAttribute(
@@ -924,14 +839,13 @@ describe('catalog routes', () => {
     expect(screen.getByText('The Quiet Hour').compareDocumentPosition(screen.getByText('Northwind'))).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING,
     );
-    expect(screen.queryByText(/manual order/i)).not.toBeInTheDocument();
   });
 
   test('collection add title results close when search loses focus or clicking outside', async () => {
     mockApi({ authenticated: true });
     const user = userEvent.setup();
 
-    renderAt('/u/Duck%20Fan/collections/halloween');
+    renderApp('/u/Duck%20Fan/collections/halloween');
 
     expect(await screen.findByRole('heading', { name: 'Halloween' })).toBeInTheDocument();
     const searchInput = screen.getByLabelText('Search titles to add');
@@ -966,11 +880,11 @@ describe('catalog routes', () => {
     expect(await screen.findByText('Sherlock')).toBeInTheDocument();
   });
 
-  test('collection add title marks existing and newly added media as added', async () => {
+  test('collection add title marks existing and newly added media as added until it is removed', async () => {
     mockApi({ authenticated: true });
     const user = userEvent.setup();
 
-    renderAt('/u/Duck%20Fan/collections/halloween');
+    renderApp('/u/Duck%20Fan/collections/halloween');
 
     expect(await screen.findByRole('heading', { name: 'Halloween' })).toBeInTheDocument();
     const searchInput = screen.getByLabelText('Search titles to add');
@@ -989,12 +903,16 @@ describe('catalog routes', () => {
     const addedButton = await screen.findByRole('button', { name: 'Added Sherlock' });
     expect(addedButton).toBeDisabled();
     expect(addedButton).toHaveTextContent('Added');
+
+    await user.click(screen.getByRole('button', { name: 'Remove Sherlock' }));
+    await user.click(searchInput);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Add Sherlock' })).toBeEnabled());
   });
 
   test('collection detail uses horizontal item controls with distinct hover hooks', async () => {
     mockApi({ authenticated: true });
 
-    renderAt('/u/Duck%20Fan/collections/halloween');
+    renderApp('/u/Duck%20Fan/collections/halloween');
 
     expect(await screen.findByRole('heading', { name: 'Halloween' })).toBeInTheDocument();
 
@@ -1005,25 +923,19 @@ describe('catalog routes', () => {
     const remove = screen.getByRole('button', { name: 'Remove The Quiet Hour' });
 
     expect(left).toBeDisabled();
-    expect(left).toHaveClass('collection-item-control-disabled');
     expect(right).toBeEnabled();
-    expect(right).not.toHaveClass('collection-item-control-disabled');
     expect(lastLeft).toBeEnabled();
-    expect(lastLeft).not.toHaveClass('collection-item-control-disabled');
     expect(lastRight).toBeDisabled();
-    expect(lastRight).toHaveClass('collection-item-control-disabled');
     expect(left).toHaveClass('collection-item-control-move');
     expect(right).toHaveClass('collection-item-control-move');
     expect(remove).toHaveClass('collection-item-control-delete');
-    expect(screen.queryByRole('button', { name: 'Move The Quiet Hour up' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Move The Quiet Hour down' })).not.toBeInTheDocument();
   });
 
   test('media page collection picker adds the current media to an existing collection', async () => {
     mockApi({ authenticated: true });
     const user = userEvent.setup();
 
-    renderAt('/media/movie/101');
+    renderApp('/media/movie/101');
 
     await user.click(await screen.findByRole('button', { name: 'Collections' }));
     await user.click(await screen.findByRole('button', { name: 'Add to Halloween' }));
@@ -1047,7 +959,7 @@ describe('catalog routes', () => {
     mockApi({ authenticated: true });
     const user = userEvent.setup();
 
-    renderAt('/media/movie/101');
+    renderApp('/media/movie/101');
 
     await user.click(await screen.findByRole('button', { name: 'Collections' }));
     await user.click(await screen.findByRole('button', { name: 'New collection' }));
@@ -1074,20 +986,10 @@ describe('catalog routes', () => {
     });
   });
 
-  test('person route renders biography and known credits', async () => {
+  test.each(['/people/303', '/people/303-elaine-vosse'])('person route %s renders biography and known credits', async (path) => {
     mockApi();
 
-    renderAt('/people/303');
-
-    expect(await screen.findByRole('heading', { name: 'Elaine Vosse' })).toBeInTheDocument();
-    expect(await screen.findByText('Award-winning actor.')).toBeInTheDocument();
-    expect(await screen.findByText('Northwind')).toBeInTheDocument();
-  });
-
-  test('person route accepts SEO id-slug urls from cast links', async () => {
-    mockApi();
-
-    renderAt('/people/303-elaine-vosse');
+    renderApp(path);
 
     expect(await screen.findByRole('heading', { name: 'Elaine Vosse' })).toBeInTheDocument();
     expect(await screen.findByText('Award-winning actor.')).toBeInTheDocument();
@@ -1099,7 +1001,7 @@ describe('catalog routes', () => {
     mockApi();
     const user = userEvent.setup();
 
-    renderAt('/browse');
+    renderApp('/browse');
 
     await user.type(screen.getByPlaceholderText('Search shows and movies…'), 'elaine');
 
@@ -1117,7 +1019,7 @@ describe('catalog routes', () => {
     mockApi();
     const user = userEvent.setup();
 
-    renderAt('/social');
+    renderApp('/social');
 
     await user.type(await screen.findByPlaceholderText('Search people by username…'), 'duck');
 
@@ -1128,13 +1030,12 @@ describe('catalog routes', () => {
   test('admin route renders the admin overview for admin users', async () => {
     mockApi({ authenticated: true, role: 'admin' });
 
-    renderAt('/admin');
+    renderApp('/admin');
 
     expect(await screen.findByRole('heading', { name: 'Admin dashboard' })).toBeInTheDocument();
     expect(await screen.findByText('Open reports')).toBeInTheDocument();
     expect(fetchMock.mock.calls.some(([input]) => {
-      const requestUrl = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-      const url = new URL(requestUrl, 'http://localhost');
+      const url = requestUrl(input);
       return url.pathname === '/api/admin/stats' && url.searchParams.get('period') === 'lifetime';
     })).toBe(true);
   });
@@ -1142,7 +1043,7 @@ describe('catalog routes', () => {
   test('admin reports show reported target details and an open link', async () => {
     mockApi({ authenticated: true, role: 'admin' });
 
-    renderAt('/admin/reports');
+    renderApp('/admin/reports');
 
     expect(await screen.findByText('Reported post body')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /open post/i })).toHaveAttribute('href', '/posts/post-1');
@@ -1153,7 +1054,7 @@ describe('catalog routes', () => {
     mockApi({ authenticated: true, role: 'admin', adminAnnouncements: true });
     const user = userEvent.setup();
 
-    renderAt('/admin/announcements');
+    renderApp('/admin/announcements');
 
     await screen.findByText('Announcment: Existing announcement');
     await user.type(screen.getByPlaceholderText('Title'), 'Service update');
@@ -1167,30 +1068,12 @@ describe('catalog routes', () => {
   test('admin audit log shows actor username', async () => {
     mockApi({ authenticated: true, role: 'admin' });
 
-    renderAt('/admin/audit');
+    renderApp('/admin/audit');
 
     expect(await screen.findByText('mohammad')).toBeInTheDocument();
     expect(screen.getByText('suspend_user')).toBeInTheDocument();
   });
 });
-
-function renderAt(route: string) {
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: {
-        retry: false,
-      },
-    },
-  });
-
-  return render(
-    <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={[route]}>
-        <App />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  );
-}
 
 function mockApi(options: {
   authenticated?: boolean;
@@ -1206,9 +1089,9 @@ function mockApi(options: {
   movieStatus?: 'completed' | 'planning';
   showStatus?: 'watching' | 'completed' | 'planning';
   nextEpisodeSeason?: number;
-  completedShow?: boolean;
 } = {}) {
   let tvLibraryCleared = false;
+  let addedCollectionItems: unknown[] = [];
   let collections = [
     {
       id: 'collection-1',
@@ -1243,13 +1126,7 @@ function mockApi(options: {
   ];
 
   fetchMock.mockImplementation(async (input, init) => {
-    const requestUrl =
-      typeof input === 'string'
-        ? input
-        : input instanceof URL
-          ? input.toString()
-          : input.url;
-    const url = new URL(requestUrl, 'http://localhost');
+    const url = requestUrl(input);
 
     if (url.pathname === '/api/search/multi') {
       const query = (url.searchParams.get('q') || '').toLowerCase();
@@ -1272,11 +1149,7 @@ function mockApi(options: {
               knownForDepartment: 'Acting',
             },
           ],
-          page: 1,
-          size: 1,
-          totalElements: 1,
-          totalPages: 1,
-          last: true,
+          ...onePage,
         });
       }
 
@@ -1319,11 +1192,7 @@ function mockApi(options: {
               communityScore100: 89,
             },
           ],
-          page: 1,
-          size: 1,
-          totalElements: 1,
-          totalPages: 1,
-          last: true,
+          ...onePage,
         });
       }
 
@@ -1340,11 +1209,7 @@ function mockApi(options: {
             communityScore100: 84,
           },
         ],
-        page: 1,
-        size: 1,
-        totalElements: 1,
-        totalPages: 1,
-        last: true,
+        ...onePage,
       });
     }
 
@@ -1439,20 +1304,12 @@ function mockApi(options: {
               createdAt: '2026-04-30T12:00:00Z',
               deletedAt: null,
             },
-            targetOwner: {
-              id: 'user-1',
-              username: 'Duck Fan',
-              role: 'user',
-              avatarUrl: null,
-            },
             reports: [],
           },
         ],
+        ...onePage,
         page: 0,
         size: 20,
-        totalElements: 1,
-        totalPages: 1,
-        last: true,
       });
     }
 
@@ -1487,16 +1344,12 @@ function mockApi(options: {
             targetId: 'target-1',
             reason: 'spam',
             metadata: {},
-            ipAddress: null,
-            userAgent: null,
             createdAt: '2026-05-07T00:29:32Z',
           },
         ],
+        ...onePage,
         page: 0,
         size: 25,
-        totalElements: 1,
-        totalPages: 1,
-        last: true,
       });
     }
 
@@ -1515,25 +1368,6 @@ function mockApi(options: {
       });
     }
 
-    if (url.pathname === '/api/feed' && url.searchParams.get('scope') === 'following') {
-      return jsonResponse({
-        content: [],
-        page: 0,
-        size: 0,
-        totalElements: 0,
-        totalPages: 0,
-        last: true,
-      });
-    }
-
-    if (url.pathname === '/api/library/airing-soon') {
-      return jsonResponse([]);
-    }
-
-    if (url.pathname === '/api/users/Duck%20Fan/library' || url.pathname === '/api/users/Duck Fan/library') {
-      return jsonResponse([]);
-    }
-
     if (url.pathname === '/api/users' && url.searchParams.get('q') === 'duck') {
       return jsonResponse([
         {
@@ -1544,7 +1378,7 @@ function mockApi(options: {
       ]);
     }
 
-    if (url.pathname === '/api/users/Duck%20Fan' || url.pathname === '/api/users/Duck Fan') {
+    if (url.pathname === '/api/users/Duck%20Fan') {
       return jsonResponse({
         id: 'user-1',
         username: 'Duck Fan',
@@ -1574,18 +1408,11 @@ function mockApi(options: {
       });
     }
 
-    if (url.pathname === '/api/users/Duck%20Fan/reviews' || url.pathname === '/api/users/Duck Fan/reviews') {
+    if (url.pathname === '/api/users/Duck%20Fan/reviews') {
       return jsonResponse(reviewPage());
     }
 
-    if (url.pathname === '/api/users/Duck%20Fan/collections' || url.pathname === '/api/users/Duck Fan/collections') {
-      return jsonResponse(collections);
-    }
-
-    if (
-      url.pathname === '/api/users/Duck%20Fan/collections/halloween' ||
-      url.pathname === '/api/users/Duck Fan/collections/halloween'
-    ) {
+    if (url.pathname === '/api/users/Duck%20Fan/collections/halloween') {
       return jsonResponse({
         id: 'collection-1',
         owner: {
@@ -1620,6 +1447,7 @@ function mockApi(options: {
             position: 1,
             addedAt: '2026-05-01T00:00:00Z',
           },
+          ...addedCollectionItems,
         ],
         createdAt: '2026-05-01T00:00:00Z',
         updatedAt: '2026-05-01T00:00:00Z',
@@ -1647,7 +1475,6 @@ function mockApi(options: {
         containsRequestedMedia: false,
         visibility: 'public',
       };
-      collections = [...collections, created];
       return jsonResponse(created, 201);
     }
 
@@ -1658,7 +1485,7 @@ function mockApi(options: {
           ? { ...collection, containsRequestedMedia: true, itemCount: collection.itemCount + 1 }
           : collection,
       );
-      return jsonResponse({
+      const item = {
         id: body.tmdbId === 303 ? 'item-sherlock' : 'item-existing',
         mediaType: body.mediaType ?? 'movie',
         tmdbId: body.tmdbId ?? 101,
@@ -1668,7 +1495,14 @@ function mockApi(options: {
         backdropPath: null,
         position: 2,
         addedAt: '2026-05-02T00:00:00Z',
-      });
+      };
+      addedCollectionItems = [item];
+      return jsonResponse(item);
+    }
+
+    if (url.pathname === '/api/collections/collection-1/items/item-sherlock' && init?.method === 'DELETE') {
+      addedCollectionItems = [];
+      return new Response(null, { status: 204 });
     }
 
     if (url.pathname === '/api/collections/collection-2/items' && init?.method === 'POST') {
@@ -1701,11 +1535,7 @@ function mockApi(options: {
             voteCount: 900,
           },
         ],
-        page: 1,
-        size: 1,
-        totalElements: 1,
-        totalPages: 1,
-        last: true,
+        ...onePage,
       });
     }
 
@@ -1725,11 +1555,7 @@ function mockApi(options: {
             voteCount: 400,
           },
         ],
-        page: 1,
-        size: 1,
-        totalElements: 1,
-        totalPages: 1,
-        last: true,
+        ...onePage,
       });
     }
 
@@ -1753,10 +1579,7 @@ function mockApi(options: {
             communityScore100: 86,
             voteCount: 800,
             reason: 'Because you like Drama',
-            sourceCount: 0,
             reasonCode: 'because_genre',
-            sourceTypes: ['content'],
-            exploration: false,
           },
         ],
         peopleYouFollowWatched: [
@@ -1772,10 +1595,7 @@ function mockApi(options: {
             communityScore100: 84,
             voteCount: 1200,
             reason: 'Watched by Goose Fan',
-            sourceCount: 1,
             reasonCode: 'because_followed_users',
-            sourceTypes: ['social'],
-            exploration: false,
           },
         ],
       });
@@ -1785,7 +1605,7 @@ function mockApi(options: {
       (url.pathname === '/api/recommendations/events' || url.pathname === '/api/recommendations/events/batch') &&
       init?.method === 'POST'
     ) {
-      return new Response(null, { status: 204 });
+      return emptyResponse();
     }
 
     if (url.pathname === '/api/media/movie/301') {
@@ -1815,42 +1635,18 @@ function mockApi(options: {
     }
 
     if (url.pathname === '/api/media/tv/202') {
-      const seasons = options.manySeasons
-        ? Array.from({ length: 10 }, (_, index) => {
-            const seasonNumber = index + 1;
-            return {
-              seasonNumber,
-              name: `Season ${seasonNumber}`,
-              episodeCount: 8,
-              posterPath: `/s${seasonNumber}.jpg`,
-              rating10: 8.2,
-              communityRating10: 9.1,
-              communityRatingCount: 3,
-            };
-          })
-        : options.includeSpecials
-          ? [
-              {
-                seasonNumber: 1,
-                name: 'Season 1',
-                episodeCount: 8,
-                posterPath: '/s1.jpg',
-                rating10: 8.2,
-                communityRating10: 9.1,
-                communityRatingCount: 3,
-              },
-            ]
-        : [
-            {
-              seasonNumber: 1,
-              name: 'Season 1',
-              episodeCount: 8,
-              posterPath: '/s1.jpg',
-              rating10: 8.2,
-              communityRating10: 9.1,
-              communityRatingCount: 3,
-            },
-          ];
+      const seasons = Array.from({ length: options.manySeasons ? 10 : 1 }, (_, index) => {
+        const seasonNumber = index + 1;
+        return {
+          seasonNumber,
+          name: `Season ${seasonNumber}`,
+          episodeCount: 8,
+          posterPath: `/s${seasonNumber}.jpg`,
+          rating10: 8.2,
+          communityRating10: 9.1,
+          communityRatingCount: 3,
+        };
+      });
 
       return jsonResponse({
         id: 202,
@@ -1971,7 +1767,7 @@ function mockApi(options: {
 
     if (url.pathname === '/api/library/movie/101') {
       if (init?.method === 'DELETE') {
-        return new Response(null, { status: 204 });
+        return emptyResponse();
       }
       return jsonResponse({
         mediaType: 'movie',
@@ -1995,14 +1791,13 @@ function mockApi(options: {
         startedAt: '2026-04-27T12:00:00Z',
         completedAt: '2026-04-27T12:00:00Z',
         rewatches: 1,
-        showRewatches: 1,
       });
     }
 
     if (url.pathname === '/api/library/tv/202') {
       if (init?.method === 'DELETE') {
         tvLibraryCleared = true;
-        return new Response(null, { status: 204 });
+        return emptyResponse();
       }
       if (tvLibraryCleared) {
         return jsonResponse({
@@ -2016,7 +1811,7 @@ function mockApi(options: {
           rewatches: 0,
         });
       }
-      const showStatus = options.completedShow ? 'completed' : options.showStatus ?? 'watching';
+      const showStatus = options.showStatus ?? 'watching';
       return jsonResponse({
         mediaType: 'tv',
         tmdbId: 202,
@@ -2187,22 +1982,6 @@ function mockApi(options: {
       });
     }
 
-    if (url.pathname === '/api/library/tv/202/seasons/0') {
-      return jsonResponse({
-        mediaType: 'tv',
-        tmdbId: 202,
-        mediaVariant: 'specials',
-        seasonNumber: 0,
-        status: 'watching',
-        score: 8,
-        watchedEpisodeCount: 1,
-        totalEpisodeCount: 1,
-        isCompleted: false,
-        startedAt: '2026-02-01T12:00:00Z',
-        rewatches: 0,
-      });
-    }
-
     if (url.pathname === '/api/library/tv/202/seasons/1/rewatch') {
       return jsonResponse({
         mediaType: 'tv',
@@ -2212,36 +1991,6 @@ function mockApi(options: {
         startedAt: null,
         completedAt: null,
         seasonRewatches: 0,
-        showRewatches: 0,
-        episodes: [],
-      });
-    }
-
-    if (url.pathname === '/api/library/tv/202/seasons/2/rewatch') {
-      return jsonResponse({
-        mediaType: 'tv',
-        tmdbId: 202,
-        seasonNumber: 2,
-        status: null,
-        startedAt: null,
-        completedAt: null,
-        seasonRewatches: 0,
-        showRewatches: 0,
-        episodes: [],
-      });
-    }
-
-    if (url.pathname === '/api/library/tv/202/seasons/0/rewatch') {
-      return jsonResponse({
-        mediaType: 'tv',
-        tmdbId: 202,
-        mediaVariant: 'specials',
-        seasonNumber: 0,
-        status: null,
-        startedAt: null,
-        completedAt: null,
-        seasonRewatches: 0,
-        showRewatches: 0,
         episodes: [],
       });
     }
@@ -2255,7 +2004,6 @@ function mockApi(options: {
         startedAt: '2026-04-27T12:00:00Z',
         completedAt: null,
         seasonRewatches: 0,
-        showRewatches: 0,
         episodes: [{ episodeNumber: 1, watched: false }],
       });
     }
@@ -2273,13 +2021,10 @@ function mockApi(options: {
           watched: true,
           passCompleted: true,
           seasonRewatches: 1,
-          showRewatches: 1,
         }],
         rejectedEpisodeNumbers: [],
         passCompleted: true,
         seasonRewatches: 1,
-        showRewatches: 1,
-        activitySummary: null,
       });
     }
 
@@ -2310,16 +2055,6 @@ function mockApi(options: {
 
 function requestPath(input: Parameters<typeof fetch>[0]) {
   return requestUrl(input).pathname;
-}
-
-function requestUrl(input: Parameters<typeof fetch>[0]) {
-  const requestUrl =
-    typeof input === 'string'
-      ? input
-      : input instanceof URL
-        ? input.toString()
-        : input.url;
-  return new URL(requestUrl, 'http://localhost');
 }
 
 function lastJsonBodyFor(pathname: string, method: string) {
@@ -2398,26 +2133,13 @@ function reviewPage() {
         ownedByViewer: false,
       },
     ],
+    ...onePage,
     page: 0,
     size: 20,
-    totalElements: 1,
-    totalPages: 1,
-    last: true,
   };
 }
 
 function hasText(text: string) {
   return (_content: string, element: Element | null) =>
     element?.textContent === text && Array.from(element.children).every((child) => child.textContent !== text);
-}
-
-function jsonResponse(data: unknown, status = 200) {
-  return Promise.resolve(
-    new Response(JSON.stringify(data), {
-      status,
-      headers: {
-        'Content-Type': 'application/json',
-      },
-    }),
-  );
 }

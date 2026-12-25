@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useState } from 'react';
+import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { useMediaDetail, useSeasonEpisodes, useSpecialsDetail } from '../catalog/queryHooks';
 import { useWatchProviders } from '../catalog/watchProviders';
 import { WatchRegionSelect } from '../catalog/WatchRegionSelect';
@@ -12,8 +12,9 @@ import {
   tmdbImageUrl,
 } from '../catalog/utils';
 import { Avatar } from '../components/Avatar';
+import { PageState } from '../components/PageState';
 import { StarInput } from '../components/StarInput';
-import { posterHatch } from '../utils';
+import { alertError, formatShortDate, posterHatch } from '../utils';
 import { useMe } from '../auth/queryHooks';
 import {
   useEpisodeProgress,
@@ -33,7 +34,7 @@ import {
 } from '../library/queryHooks';
 import { isCatalogDateReleased, isEpisodeUnaired, isTvEndedStatus, seasonHasPremiered } from '../library/airDates';
 import { ReviewSection } from '../reviews/ReviewSection';
-import type { LibraryStatus } from '../library/api';
+import type { EpisodeProgressItem, LibraryStatus } from '../library/api';
 import type { MediaType, MediaVariant } from '../types';
 import { isEndOfSeasonEpisode } from '../catalog/episodeTypes';
 import { CollectionPickerDialog } from '../collections/CollectionPickerDialog';
@@ -41,6 +42,7 @@ import { ConfirmDialog } from '../moderation/ConfirmDialog';
 import { ShareCopyToast, type ShareCopyToastNotice } from '../moderation/ShareCopyToast';
 import { shareOrCopyUrl } from '../moderation/share';
 import { buildMediaHref, buildMediaHrefFromTmdb, buildSpecialsHref, buildTvEpisodeHref, buildUserHref, parseIdSlug } from '../routing/seoUrls';
+import { useCanonicalRedirect } from '../routing/useCanonicalRedirect';
 import { JsonLd } from '../seo/JsonLdScript';
 import { buildBreadcrumbJsonLd, buildMediaJsonLd, buildReviewJsonLd } from '../seo/jsonLd';
 import { isPublicVisibility, reviewedMediaRobots } from '../seo/robots';
@@ -56,29 +58,23 @@ const STATUS_OPTIONS: Array<{ value: LibraryStatus; label: string }> = [
   { value: 'dropped', label: 'Dropped' },
 ];
 
-const STATUS_LABEL_MAP: Record<LibraryStatus, string> = {
-  watching: 'Watching',
-  completed: 'Completed',
-  planning: 'Planning',
-  paused: 'Paused',
-  dropped: 'Dropped',
+const statusSelectStyle = {
+  flex: 1,
+  background: 'transparent',
+  border: 'none',
+  outline: 'none',
+  color: 'var(--text)',
+  fontFamily: 'inherit',
+  fontSize: 13,
+  fontWeight: 500,
+  padding: '6px 10px',
+  cursor: 'pointer',
 };
 
 type SeasonSelection = {
   key: string;
   seasonNumber: number;
 };
-
-function formatStartedDate(value: string | null | undefined): string {
-  if (!value) return '-';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '-';
-  return date.toLocaleDateString(undefined, {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-  });
-}
 
 function formatDateInputValue(value: string | null | undefined): string {
   if (!value) return '';
@@ -91,22 +87,12 @@ function formatDateInputValue(value: string | null | undefined): string {
 }
 
 function dateInputValueToIso(value: string): string | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
-  if (!match) return null;
-  const [, rawYear, rawMonth, rawDay] = match;
-  const year = Number(rawYear);
-  const month = Number(rawMonth);
-  const day = Number(rawDay);
-  const date = new Date(year, month - 1, day);
-  if (
-    Number.isNaN(date.getTime()) ||
-    date.getFullYear() !== year ||
-    date.getMonth() !== month - 1 ||
-    date.getDate() !== day
-  ) {
-    return null;
-  }
-  return date.toISOString();
+  const date = new Date(`${value}T00:00`);
+  return date.getFullYear() >= 1900 ? date.toISOString() : null;
+}
+
+function watchedEpisodes(progress: { episodes: EpisodeProgressItem[] } | undefined) {
+  return new Set((progress?.episodes ?? []).filter((e) => e.watched).map((e) => e.episodeNumber));
 }
 
 interface MediaPageProps {
@@ -117,7 +103,6 @@ interface MediaPageProps {
 export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: MediaPageProps = {}) {
   const params = useParams();
   const location = useLocation();
-  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const mediaType = mediaTypeOverride ?? (isMediaType(params.mediaType) ? params.mediaType : null);
   const mediaVariant: MediaVariant = mediaTypeOverride === 'tv' ? mediaVariantOverride : 'main';
@@ -176,9 +161,6 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
     return null;
   })();
   const fallbackSelectedSeason = (() => {
-    if (isSpecialsPage) {
-      return 0;
-    }
     if (!detail?.seasons?.length) {
       return null;
     }
@@ -202,9 +184,6 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
       nextEpisodeQuery.data?.nextEpisode?.seasonNumber ??
       nextEpisodeQuery.data?.lastWatched?.seasonNumber ??
       null;
-    if (candidateSeason === null) {
-      return null;
-    }
     return detail.seasons.some((season) => season.seasonNumber === candidateSeason)
       ? candidateSeason
       : null;
@@ -286,33 +265,13 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
     mediaVariant,
   );
 
-  useEffect(() => {
-    if (!detail || !mediaType || !tmdbId) {
-      return;
-    }
-    const canonicalPath = buildMediaHrefFromTmdb(mediaType, tmdbId, detail.parentTitle ?? detail.title, mediaVariant);
-    const current = `${location.pathname}${location.search}${location.hash}`;
-    const canonical = `${canonicalPath}${location.search}${location.hash}`;
-    if (current !== canonical) {
-      navigate(canonical, { replace: true });
-    }
-  }, [detail, location.hash, location.pathname, location.search, mediaType, mediaVariant, navigate, tmdbId]);
+  const canonicalPath = detail && mediaType && tmdbId
+    ? buildMediaHrefFromTmdb(mediaType, tmdbId, detail.parentTitle ?? detail.title, mediaVariant)
+    : null;
+  useCanonicalRedirect(canonicalPath);
 
-  const watchedSet = useMemo(() => {
-    const out = new Set<number>();
-    (progressQuery.data?.episodes || []).forEach((e) => {
-      if (e.watched) out.add(e.episodeNumber);
-    });
-    return out;
-  }, [progressQuery.data]);
-
-  const rewatchWatchedSet = useMemo(() => {
-    const out = new Set<number>();
-    (rewatchQuery.data?.episodes || []).forEach((e) => {
-      if (e.watched) out.add(e.episodeNumber);
-    });
-    return out;
-  }, [rewatchQuery.data]);
+  const watchedSet = watchedEpisodes(progressQuery.data);
+  const rewatchWatchedSet = watchedEpisodes(rewatchQuery.data);
 
   const backdropUrl = tmdbImageUrl(detail?.backdropPath, 'w780');
   const posterUrl = tmdbImageUrl(detail?.posterPath, 'w500');
@@ -321,16 +280,16 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
   const episodeStillDimensions = tmdbImageDimensions('w185', 'backdrop');
 
   if (!mediaType || !tmdbId) {
-    return <InvalidState title="That media page doesn't exist." />;
+    return <PageState title="That media page doesn't exist." description="Try browsing the catalog again from the navigation bar." robots="noindex,noarchive" />;
   }
 
   if (detailQuery.isLoading) {
-    return <CenteredState title="Loading title page…" description="Pulling the latest catalog details from TMDB." />;
+    return <PageState title="Loading title page…" description="Pulling the latest catalog details from TMDB." />;
   }
 
-  if (detailQuery.isError || !detail || !detail.title) {
+  if (detailQuery.isError || !detail || !detail.title || !canonicalPath) {
     return (
-      <CenteredState
+      <PageState
         title="We couldn't load that title."
         description="The TMDB detail request failed, so the page doesn't have enough data to render yet."
         robots="noindex,noarchive"
@@ -338,7 +297,6 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
     );
   }
 
-  const canonicalPath = buildMediaHrefFromTmdb(mediaType, tmdbId, detail.parentTitle ?? detail.title, mediaVariant);
   const selectedSeasonDetail =
     isTv && selectedSeason !== null
       ? detail.seasons.find((season) => season.seasonNumber === selectedSeason) ?? null
@@ -413,79 +371,51 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
   const episodeSaveError =
     (episodeMode === 'rewatch' ? setRewatchEpisodeWatched.error : setEpisodeWatched.error)?.message ?? null;
 
+
   const handleShowStatusChange = (value: string) => {
     if (!value) return;
     upsertLibrary.mutate(
       { status: value as LibraryStatus },
-      {
-        onError: (err) => {
-          const message = err instanceof Error ? err.message : 'Could not update status';
-          window.alert(message);
-        },
-      },
+      { onError: alertError('Could not update status') },
     );
   };
 
   const handleShowScoreChange = (value: number) => {
-    if (mediaRatingDisabledReason) return;
     upsertLibrary.mutate(
       { score: value },
-      {
-        onError: (err) => {
-          const message = err instanceof Error ? err.message : 'Could not save rating';
-          window.alert(message);
-        },
-      },
+      { onError: alertError('Could not save rating') },
     );
   };
 
   const handleShowStartedDateChange = (value: string) => {
-    if (!showStartedDateEditable) return;
     const startedAt = dateInputValueToIso(value);
     if (!startedAt) return;
     upsertLibrary.mutate({ startedAt });
   };
 
   const handleShowCompletedDateChange = (value: string) => {
-    if (showStatus !== 'completed') return;
     const completedAt = dateInputValueToIso(value);
     if (!completedAt) return;
     upsertLibrary.mutate({ completedAt });
   };
 
   const handleLogMovieRewatch = () => {
-    logMovieRewatch.mutate(undefined, {
-      onError: (err) => {
-        const message = err instanceof Error ? err.message : 'Could not log rewatch';
-        window.alert(message);
-      },
-    });
+    logMovieRewatch.mutate(undefined, { onError: alertError('Could not log rewatch') });
   };
 
   const handleSeasonStatusChange = (value: string) => {
     if (!value || !isTv || selectedSeason === null) return;
     upsertSeason.mutate(
       { status: value as LibraryStatus },
-      {
-        onError: (err) => {
-          const message = err instanceof Error ? err.message : 'Could not update season status';
-          window.alert(message);
-        },
-      },
+      { onError: alertError('Could not update season status') },
     );
   };
 
   const handleSeasonScoreChange = (value: number) => {
     if (!isTv || selectedSeason === null) return;
-    if (seasonRatingDisabledReason) return;
     upsertSeason.mutate(
       { score: value },
-      {
-        onError: (err) => {
-          const message = err instanceof Error ? err.message : 'Could not save season rating';
-          window.alert(message);
-        },
-      },
+      { onError: alertError('Could not save season rating') },
     );
   };
 
@@ -504,7 +434,6 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
   };
 
   const handleShare = async () => {
-    if (!detail) return;
     const result = await shareOrCopyUrl(detail.title, `${canonicalPath}${location.search}${location.hash}`);
     setShareNotice((current) => (result === 'shared' ? null : { id: (current?.id ?? 0) + 1, result }));
   };
@@ -670,18 +599,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
                     aria-label="Library status"
                     value={showStatus}
                     onChange={(e) => handleShowStatusChange(e.target.value)}
-                    style={{
-                      flex: 1,
-                      background: 'transparent',
-                      border: 'none',
-                      outline: 'none',
-                      color: 'var(--text)',
-                      fontFamily: 'inherit',
-                      fontSize: 13,
-                      fontWeight: 500,
-                      padding: '6px 10px',
-                      cursor: 'pointer',
-                    }}
+                    style={statusSelectStyle}
                   >
                     {!showStatus && <option value="">+ Add to list…</option>}
                     {STATUS_OPTIONS
@@ -869,7 +787,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
                       <span className="media-following-name">{person.username}</span>
                       <span className="media-following-status">
                         <span className={`media-following-status-dot status-${person.status}`} aria-hidden="true" />
-                        <span>{STATUS_LABEL_MAP[person.status] ?? person.status}</span>
+                        <span>{STATUS_OPTIONS.find((opt) => opt.value === person.status)?.label ?? person.status}</span>
                       </span>
                     </Link>
                   ))}
@@ -910,17 +828,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
             <section className="card" style={{ padding: 24, marginBottom: 28 }}>
               <div className="media-overview-grid">
                 <div>
-                  <div
-                    style={{
-                      fontSize: 11,
-                      textTransform: 'uppercase',
-                      letterSpacing: '0.08em',
-                      color: 'var(--text-mute)',
-                      marginBottom: 8,
-                    }}
-                  >
-                    Overview
-                  </div>
+                  <StatLabel>Overview</StatLabel>
                   <p style={{ margin: 0, fontSize: 15, lineHeight: 1.7, color: 'var(--text)', textWrap: 'pretty' }}>
                     {detail.overview || 'TMDB did not provide an overview for this title yet.'}
                   </p>
@@ -1195,18 +1103,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
                       <select
                         value={seasonStatus}
                         onChange={(e) => handleSeasonStatusChange(e.target.value)}
-                        style={{
-                          flex: 1,
-                          background: 'transparent',
-                          border: 'none',
-                          outline: 'none',
-                          color: 'var(--text)',
-                          fontFamily: 'inherit',
-                          fontSize: 13,
-                          fontWeight: 500,
-                          padding: '6px 10px',
-                          cursor: 'pointer',
-                        }}
+                        style={statusSelectStyle}
                       >
                         {!seasonStatus && <option value="">+ Add this season…</option>}
                         {STATUS_OPTIONS
@@ -1386,6 +1283,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
                       ? rewatchWatchedSet.has(episode.episodeNumber)
                       : watchedSet.has(episode.episodeNumber);
                     const unaired = isEpisodeUnaired(episode.airDate, now);
+                    const episodeHref = buildTvEpisodeHref(tmdbId, detail.title, selectedSeason as number, episode.episodeNumber, episode.title);
                     const interactive = loggedIn && !unaired && (!rewatchMode || activeSeasonRewatch);
                     return (
                       <div
@@ -1415,9 +1313,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
                                 : `Mark episode ${episode.episodeNumber} watched`
                             }
                             disabled={!interactive}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              if (!interactive) return;
+                            onClick={() => {
                               if (rewatchMode) {
                                 setRewatchEpisodeWatched.mutate({
                                   episodeNumber: episode.episodeNumber,
@@ -1462,13 +1358,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
                           {String(episode.episodeNumber).padStart(2, '0')}
                         </div>
                         <Link
-                          to={buildTvEpisodeHref(
-                            tmdbId,
-                            detail.title,
-                            selectedSeason as number,
-                            episode.episodeNumber,
-                            episode.title,
-                          )}
+                          to={episodeHref}
                           style={{
                             width: 92,
                             height: 52,
@@ -1495,13 +1385,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
                         </Link>
                         <div style={{ flex: 1, minWidth: 0 }}>
                           <Link
-                            to={buildTvEpisodeHref(
-                              tmdbId,
-                              detail.title,
-                              selectedSeason as number,
-                              episode.episodeNumber,
-                              episode.title,
-                            )}
+                            to={episodeHref}
                             style={{
                               fontSize: 14,
                               fontWeight: 600,
@@ -1723,7 +1607,7 @@ function EditableDateStat({
         />
       ) : (
         <div style={{ fontFamily: 'var(--font-mono)', fontSize: 14 }}>
-          {formatStartedDate(value)}
+          {formatShortDate(value, '-')}
         </div>
       )}
     </div>
@@ -1771,21 +1655,5 @@ function MetricCard({ label, value, accent = false }: { label: string; value: st
         {value}
       </div>
     </div>
-  );
-}
-
-function InvalidState({ title }: { title: string }) {
-  return <CenteredState title={title} description="Try browsing the catalog again from the navigation bar." robots="noindex,noarchive" />;
-}
-
-function CenteredState({ title, description, robots }: { title: string; description: string; robots?: string }) {
-  return (
-    <main className="container page-shell">
-      {robots && <Seo title={`${title} | QuackTrack`} robots={robots} />}
-      <div className="card" style={{ padding: 28, maxWidth: 640, margin: '0 auto', textAlign: 'center' }}>
-        <h1 style={{ margin: 0, fontSize: 28, letterSpacing: '-0.02em' }}>{title}</h1>
-        <p style={{ margin: '10px 0 0', color: 'var(--text-dim)', lineHeight: 1.6 }}>{description}</p>
-      </div>
-    </main>
   );
 }

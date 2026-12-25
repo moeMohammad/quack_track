@@ -2,11 +2,11 @@ import { Link } from 'react-router-dom';
 import type { MediaSummary } from '../types';
 import {
   formatReleaseYear,
-  getMediaHref,
   mediaImageAlt,
   tmdbArtworkUrl,
   tmdbImageDimensions,
 } from '../catalog/utils';
+import { buildMediaHref } from '../routing/seoUrls';
 import { posterHatch } from '../utils';
 
 interface Props {
@@ -24,7 +24,7 @@ export function CatalogPosterCard({ media, rank, reason, onOpen, priority = fals
 
   return (
     <Link
-      to={getMediaHref(media)}
+      to={buildMediaHref(media)}
       onClick={onOpen}
       style={{
         color: 'inherit',

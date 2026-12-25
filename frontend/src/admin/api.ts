@@ -7,6 +7,7 @@ import type {
   AdminReportGroupPage,
   AdminReportTargetType,
   AdminStats,
+  AdminUserAction,
   AdminUserActionInput,
   AdminUserDetail,
   Announcement,
@@ -41,26 +42,6 @@ export function lookupAdminUser(identifier: string) {
   return apiFetch<AdminUserDetail>(`/api/admin/users/lookup?identifier=${encodeURIComponent(identifier)}`);
 }
 
-export function warnUser(userId: string, input: AdminUserActionInput) {
-  return userAction(userId, 'warn', input);
-}
-
-export function suspendUser(userId: string, input: AdminUserActionInput) {
-  return userAction(userId, 'suspend', input);
-}
-
-export function banUser(userId: string, input: AdminUserActionInput) {
-  return userAction(userId, 'ban', input);
-}
-
-export function clearRestriction(userId: string, input: AdminUserActionInput) {
-  return userAction(userId, 'clear-restriction', input);
-}
-
-export function anonymizeAfterBan(userId: string, input: AdminUserActionInput) {
-  return userAction(userId, 'anonymize-after-ban', input);
-}
-
 export function changeRole(userId: string, role: 'user' | 'moderator' | 'admin', reason: string) {
   return apiFetch<void>(`/api/admin/users/${userId}/role`, {
     method: 'PATCH',
@@ -68,7 +49,7 @@ export function changeRole(userId: string, role: 'user' | 'moderator' | 'admin',
   });
 }
 
-function userAction(userId: string, action: string, input: AdminUserActionInput) {
+export function userAction(userId: string, action: AdminUserAction, input: AdminUserActionInput) {
   return apiFetch<void>(`/api/admin/users/${userId}/${action}`, {
     method: 'POST',
     body: JSON.stringify(input),
@@ -82,13 +63,6 @@ export function listAdminAnnouncements() {
 export function createAnnouncement(input: AdminAnnouncementInput) {
   return apiFetch<Announcement>('/api/admin/announcements', {
     method: 'POST',
-    body: JSON.stringify(input),
-  });
-}
-
-export function updateAnnouncement(announcementId: string, input: AdminAnnouncementInput) {
-  return apiFetch<Announcement>(`/api/admin/announcements/${announcementId}`, {
-    method: 'PATCH',
     body: JSON.stringify(input),
   });
 }

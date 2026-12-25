@@ -1,8 +1,8 @@
-import { useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { CatalogPosterCard } from '../components/CatalogPosterCard';
+import { CatalogState } from '../components/CatalogState';
 import { useCatalogSearch } from '../catalog/queryHooks';
-import type { MediaSearchResult, SearchResult } from '../types';
+import { isMediaSearchResult } from '../catalog/utils';
 import { Seo } from '../seo/Seo';
 import { NOINDEX_ROBOTS } from '../seo/robots';
 
@@ -14,10 +14,7 @@ export function SearchResultsPage() {
   const page = parsePage(searchParams.get('page'));
 
   const searchQuery = useCatalogSearch(query, page, { keepPreviousData: true });
-  const results = useMemo(
-    () => (searchQuery.data?.content ?? []).filter(isMediaSearchResult),
-    [searchQuery.data],
-  );
+  const results = (searchQuery.data?.content ?? []).filter(isMediaSearchResult);
 
   const totalPages = Math.min(searchQuery.data?.totalPages ?? 1, MAX_PAGES);
   const hasQuery = query.length >= 2;
@@ -50,13 +47,13 @@ export function SearchResultsPage() {
       </div>
 
       {!hasQuery ? (
-        <SearchState label="Type at least two characters to search shows and movies." />
+        <CatalogState label="Type at least two characters to search shows and movies." />
       ) : searchQuery.isLoading ? (
-        <SearchState label="Searching TMDB…" />
+        <CatalogState label="Searching TMDB…" />
       ) : searchQuery.isError ? (
-        <SearchState label="Search failed. Please try again." />
+        <CatalogState label="Search failed. Please try again." />
       ) : results.length === 0 ? (
-        <SearchState label={`No titles found for “${query}”.`} />
+        <CatalogState label={`No titles found for “${query}”.`} />
       ) : (
         <>
           <div className="catalog-grid">
@@ -105,22 +102,10 @@ export function SearchResultsPage() {
   );
 }
 
-function SearchState({ label }: { label: string }) {
-  return (
-    <div className="card" data-nosnippet="" style={{ padding: 20, color: 'var(--text-dim)' }}>
-      {label}
-    </div>
-  );
-}
-
 function parsePage(value: string | null) {
   const parsed = Number.parseInt(value ?? '', 10);
   if (!Number.isFinite(parsed) || parsed < 1) {
     return 1;
   }
   return Math.min(parsed, MAX_PAGES);
-}
-
-function isMediaSearchResult(result: SearchResult): result is MediaSearchResult {
-  return result.resultType === 'media';
 }

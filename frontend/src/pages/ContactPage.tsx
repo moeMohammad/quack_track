@@ -1,6 +1,7 @@
 const DISCORD_INVITE_URL = 'https://discord.gg/gtMWWYYV';
 const SUPPORT_EMAIL = 'support@quacktrack.tv';
 
+import { eyebrowStyle, titleStyle } from '../legal/styles';
 import { Seo } from '../seo/Seo';
 
 export function ContactPage() {
@@ -74,22 +75,6 @@ const pageStyle: React.CSSProperties = {
 
 const heroStyle: React.CSSProperties = {
   marginBottom: 32,
-};
-
-const eyebrowStyle: React.CSSProperties = {
-  margin: 0,
-  marginBottom: 8,
-  color: 'var(--accent)',
-  fontSize: 12,
-  fontWeight: 700,
-  textTransform: 'uppercase',
-  letterSpacing: 0,
-};
-
-const titleStyle: React.CSSProperties = {
-  margin: 0,
-  fontSize: 34,
-  lineHeight: 1.1,
 };
 
 const leadStyle: React.CSSProperties = {

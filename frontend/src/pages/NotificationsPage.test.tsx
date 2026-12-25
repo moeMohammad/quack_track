@@ -1,9 +1,10 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { NotificationsPage } from './NotificationsPage';
+import { createTestQueryClient, emptyResponse, jsonResponse, requestUrl } from '../testUtils';
 
 const fetchMock = vi.fn<typeof fetch>();
 
@@ -19,13 +20,7 @@ describe('NotificationsPage', () => {
   test('keeps the email verification notification visible until the account is verified', async () => {
     const user = userEvent.setup();
     fetchMock.mockImplementation(async (input, init) => {
-      const requestUrl =
-        typeof input === 'string'
-          ? input
-          : input instanceof URL
-            ? input.toString()
-            : input.url;
-      const url = new URL(requestUrl, 'http://localhost');
+      const url = requestUrl(input);
 
       if (url.pathname === '/api/auth/me') {
         return jsonResponse({
@@ -52,7 +47,7 @@ describe('NotificationsPage', () => {
       }
 
       if (url.pathname === '/api/auth/resend-verification-email' && init?.method === 'POST') {
-        return new Response(null, { status: 204 });
+        return emptyResponse();
       }
 
       throw new Error(`Unhandled request: ${url.pathname}${url.search}`);
@@ -74,12 +69,7 @@ describe('NotificationsPage', () => {
 });
 
 function renderPage() {
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: { retry: false },
-      mutations: { retry: false },
-    },
-  });
+  const queryClient = createTestQueryClient();
 
   return render(
     <QueryClientProvider client={queryClient}>
@@ -88,13 +78,4 @@ function renderPage() {
       </MemoryRouter>
     </QueryClientProvider>,
   );
-}
-
-function jsonResponse(body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: {
-      'Content-Type': 'application/json',
-    },
-  });
 }

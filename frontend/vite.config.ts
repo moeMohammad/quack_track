@@ -1,6 +1,5 @@
 import { globSync, readFileSync } from 'node:fs';
 import react from '@vitejs/plugin-react';
-import { loadEnv } from 'vite';
 import { defineConfig } from 'vitest/config';
 
 const testFiles = 'src/**/*.test.{ts,tsx}';
@@ -12,42 +11,29 @@ const moduleMockingTests = globSync(testFiles, { cwd: import.meta.dirname }).fil
 );
 
 // https://vite.dev/config/
-export default defineConfig(({ mode }) => {
-  const env = loadEnv(mode, process.cwd(), '');
-  const apiTarget = (env.VITE_API_BASE_URL || 'http://localhost:8080').replace(/\/$/, '');
-
-  return {
-    plugins: [react()],
-    server: {
-      proxy: {
-        '/api': {
-          target: apiTarget,
-          changeOrigin: true,
-          configure: (proxy) => {
-            proxy.on('proxyReq', (proxyReq, req) => {
-              const country = req.headers['cf-ipcountry'];
-              if (typeof country === 'string' && country) {
-                proxyReq.setHeader('CF-IPCountry', country);
-              }
-            });
-          },
-        },
+export default defineConfig({
+  plugins: [react()],
+  server: {
+    proxy: {
+      '/api': {
+        target: 'http://localhost:8080',
+        changeOrigin: true,
       },
     },
-    test: {
-      environment: 'jsdom',
-      setupFiles: './src/setupTests.ts',
-      projects: [
-        {
-          extends: true,
-          // Reusing workers across files cuts the suite's CPU time by over 40%.
-          test: { name: 'shared', include: [testFiles], exclude: moduleMockingTests, isolate: false },
-        },
-        {
-          extends: true,
-          test: { name: 'isolated', include: moduleMockingTests },
-        },
-      ],
-    },
-  };
+  },
+  test: {
+    environment: 'jsdom',
+    setupFiles: './src/setupTests.ts',
+    projects: [
+      {
+        extends: true,
+        // Reusing workers across files cuts the suite's CPU time by over 40%.
+        test: { name: 'shared', include: [testFiles], exclude: moduleMockingTests, isolate: false },
+      },
+      {
+        extends: true,
+        test: { name: 'isolated', include: moduleMockingTests },
+      },
+    ],
+  },
 });

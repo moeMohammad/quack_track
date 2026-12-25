@@ -1,8 +1,9 @@
 import { render, screen } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { CLIENT_BUILD_MARKER } from '../buildInfo';
+import { createTestQueryClient, jsonResponse } from '../testUtils';
 import { ReviewPage } from './ReviewPage';
 
 const fetchMock = vi.fn<typeof fetch>();
@@ -61,12 +62,7 @@ describe('ReviewPage', () => {
 });
 
 function renderAt(route: string) {
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: { retry: false },
-      mutations: { retry: false },
-    },
-  });
+  const queryClient = createTestQueryClient();
   queryClient.setQueryData(['auth', 'me'], null);
 
   return render(
@@ -78,13 +74,4 @@ function renderAt(route: string) {
       </MemoryRouter>
     </QueryClientProvider>,
   );
-}
-
-function jsonResponse(body: unknown) {
-  return new Response(JSON.stringify(body), {
-    status: 200,
-    headers: {
-      'Content-Type': 'application/json',
-    },
-  });
 }

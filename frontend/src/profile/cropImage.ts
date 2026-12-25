@@ -1,30 +1,24 @@
 import type { ProfileMediaSlot } from './api';
 
 export interface ProfileMediaEditorSlotConfig {
-  aspect: number;
   outputWidth: number;
   outputHeight: number;
   previewWidth: number;
   previewHeight: number;
-  label: string;
 }
 
 export const profileMediaEditorConfig: Record<ProfileMediaSlot, ProfileMediaEditorSlotConfig> = {
   avatar: {
-    aspect: 1,
     outputWidth: 512,
     outputHeight: 512,
     previewWidth: 240,
     previewHeight: 240,
-    label: 'Avatar',
   },
   banner: {
-    aspect: 3,
     outputWidth: 1500,
     outputHeight: 500,
     previewWidth: 360,
     previewHeight: 120,
-    label: 'Banner',
   },
 };
 
@@ -54,14 +48,11 @@ export interface RenderProfileMediaInput {
 }
 
 export function computeCroppedDrawSpec(input: CropDrawInput): CropDrawSpec {
-  const zoom = Math.max(1, input.zoom);
-  const positionX = clampPercent(input.positionX);
-  const positionY = clampPercent(input.positionY);
   const baseScale = Math.max(
     input.viewportWidth / input.sourceWidth,
     input.viewportHeight / input.sourceHeight,
   );
-  const scale = baseScale * zoom;
+  const scale = baseScale * input.zoom;
   const drawWidth = input.sourceWidth * scale;
   const drawHeight = input.sourceHeight * scale;
   const overflowX = Math.max(0, drawWidth - input.viewportWidth);
@@ -70,8 +61,8 @@ export function computeCroppedDrawSpec(input: CropDrawInput): CropDrawSpec {
   return {
     drawWidth,
     drawHeight,
-    offsetX: normalizeZero(-overflowX * (positionX / 100)),
-    offsetY: normalizeZero(-overflowY * (positionY / 100)),
+    offsetX: -overflowX * (input.positionX / 100),
+    offsetY: -overflowY * (input.positionY / 100),
   };
 }
 
@@ -112,17 +103,6 @@ export async function renderProfileMediaBlob(input: RenderProfileMediaInput): Pr
       0.92,
     );
   });
-}
-
-function clampPercent(value: number) {
-  if (!Number.isFinite(value)) {
-    return 50;
-  }
-  return Math.min(100, Math.max(0, value));
-}
-
-function normalizeZero(value: number) {
-  return Object.is(value, -0) ? 0 : value;
 }
 
 async function loadImage(imageUrl: string): Promise<HTMLImageElement> {

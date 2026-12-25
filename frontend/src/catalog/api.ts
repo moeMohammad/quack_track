@@ -1,3 +1,4 @@
+import { buildQuery } from '../api/buildQuery';
 import { apiFetch as backendFetch } from '../api/client';
 import type {
   EpisodeDetail,
@@ -9,33 +10,6 @@ import type {
   SearchResult,
   SeasonEpisode,
 } from '../types';
-
-interface DiscoverParams {
-  type: MediaType;
-  sort?: string;
-  genre?: number;
-  year?: number;
-  page?: number;
-}
-
-interface TrendingParams {
-  type?: MediaType | 'all';
-  window?: 'day' | 'week';
-  page?: number;
-}
-
-function buildQuery(params: Record<string, string | number | undefined>) {
-  const searchParams = new URLSearchParams();
-
-  Object.entries(params).forEach(([key, value]) => {
-    if (value !== undefined && value !== '') {
-      searchParams.set(key, String(value));
-    }
-  });
-
-  const query = searchParams.toString();
-  return query ? `?${query}` : '';
-}
 
 async function apiFetch<T>(
   path: string,
@@ -49,22 +23,12 @@ export function searchMulti(query: string, page = 1, init?: RequestInit) {
   return apiFetch<PagedResponse<SearchResult>>('/api/search/multi', { q: query, page }, init);
 }
 
-export function getTrendingMedia(params: TrendingParams = {}, init?: RequestInit) {
-  return apiFetch<PagedResponse<MediaSummary>>('/api/media/trending', {
-    type: params.type ?? 'all',
-    window: params.window ?? 'week',
-    page: params.page ?? 1,
-  }, init);
+export function getTrendingMedia(type: MediaType, init?: RequestInit) {
+  return apiFetch<PagedResponse<MediaSummary>>('/api/media/trending', { type }, init);
 }
 
-export function discoverMedia(params: DiscoverParams, init?: RequestInit) {
-  return apiFetch<PagedResponse<MediaSummary>>('/api/media/discover', {
-    type: params.type,
-    sort: params.sort ?? 'popularity.desc',
-    genre: params.genre,
-    year: params.year,
-    page: params.page ?? 1,
-  }, init);
+export function discoverMedia(type: MediaType, sort: string, init?: RequestInit) {
+  return apiFetch<PagedResponse<MediaSummary>>('/api/media/discover', { type, sort }, init);
 }
 
 export function getMediaDetail(mediaType: MediaType, tmdbId: number, init?: RequestInit) {

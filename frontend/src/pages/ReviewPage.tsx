@@ -1,11 +1,11 @@
 import { useParams } from 'react-router-dom';
 import { CLIENT_BUILD_MARKER } from '../buildInfo';
 import { tmdbImageUrl } from '../catalog/utils';
-import { buildMediaHrefFromTmdb } from '../routing/seoUrls';
+import { buildEntryHref } from '../routing/seoUrls';
 import { ReviewCard } from '../reviews/ReviewSection';
 import { useReview } from '../reviews/queryHooks';
 import { JsonLd } from '../seo/JsonLdScript';
-import { buildBreadcrumbJsonLd, buildReviewedMediaJsonLd, buildReviewJsonLd } from '../seo/jsonLd';
+import { buildBreadcrumbJsonLd, buildReviewedMediaJsonLd } from '../seo/jsonLd';
 import { reviewRobots } from '../seo/robots';
 import { Seo } from '../seo/Seo';
 import { plainTextSummary, reviewSeoTitle } from '../seo/utils';
@@ -14,19 +14,11 @@ export function ReviewPage() {
   const { reviewId } = useParams<{ reviewId: string }>();
   const review = useReview(reviewId);
   const reviewData = review.data;
-  const reviewMediaPath = reviewData
-    ? buildMediaHrefFromTmdb(
-        reviewData.media.mediaType,
-        reviewData.media.tmdbId,
-        reviewData.media.parentTitle ?? reviewData.media.title,
-        reviewData.media.mediaVariant,
-      )
-    : null;
-  const reviewSchema = reviewData ? buildReviewJsonLd(reviewData) : null;
+  const reviewMediaPath = reviewData ? buildEntryHref(reviewData.media) : null;
 
   return (
     <main className="container page-shell" data-qt-client-build={CLIENT_BUILD_MARKER} style={{ maxWidth: 820 }}>
-      {reviewData && reviewMediaPath && reviewSchema && (
+      {reviewData && reviewMediaPath && (
         <>
           <Seo
             title={reviewSeoTitle(reviewData.author.username, reviewData.media.title)}
@@ -40,7 +32,7 @@ export function ReviewPage() {
           />
           <JsonLd
             items={[
-              buildReviewedMediaJsonLd(reviewData, reviewSchema),
+              buildReviewedMediaJsonLd(reviewData),
               buildBreadcrumbJsonLd([
                 { name: 'Home', path: '/' },
                 { name: reviewData.media.title, path: reviewMediaPath },

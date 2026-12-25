@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { render, screen } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { HelmetProvider } from 'react-helmet-async';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { CollectionPage } from '../collections/CollectionPage';
@@ -12,11 +11,14 @@ import { NotFoundPage } from '../pages/NotFoundPage';
 import { PersonPage } from '../pages/PersonPage';
 import { ProfilePage } from '../pages/ProfilePage';
 import { ReviewPage } from '../pages/ReviewPage';
+import { createTestQueryClient } from '../testUtils';
 
 const fetchMock = vi.fn<typeof fetch>();
 const HOMEPAGE_TITLE = 'QuackTrack | Track Movies, TV Shows & Discover What to Watch';
 const HOMEPAGE_DESCRIPTION =
   'Track movies and TV shows on QuackTrack, discover what to watch next, follow community reviews, and keep your watchlist in one place.';
+const PRIVATE_REVIEW_BODY =
+  'A private review body that is long enough to be indexable, so only its visibility can keep it out of search results.';
 
 describe('route metadata', () => {
   afterEach(() => {
@@ -65,7 +67,6 @@ describe('route metadata', () => {
 
     const states = await screen.findAllByText('Live catalog results are temporarily unavailable.');
 
-    expect(states.length).toBeGreaterThan(0);
     for (const state of states) {
       expect(state.closest('[data-nosnippet]')).not.toBeNull();
     }
@@ -159,7 +160,7 @@ describe('route metadata', () => {
     mockApi();
     renderAt('/reviews/private-review', <Route path="/reviews/:reviewId" element={<ReviewPage />} />);
 
-    expect(await screen.findByText('Private review body')).toBeInTheDocument();
+    expect(await screen.findByText(PRIVATE_REVIEW_BODY)).toBeInTheDocument();
     expect(meta('robots')).toBe('noindex,follow');
   });
 
@@ -181,20 +182,14 @@ describe('route metadata', () => {
 });
 
 function renderAt(route: string, childRoute: React.ReactElement) {
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: { retry: false },
-    },
-  });
+  const queryClient = createTestQueryClient();
 
   return render(
-    <HelmetProvider>
-      <QueryClientProvider client={queryClient}>
-        <MemoryRouter initialEntries={[route]}>
-          <Routes>{childRoute}</Routes>
-        </MemoryRouter>
-      </QueryClientProvider>
-    </HelmetProvider>,
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={[route]}>
+        <Routes>{childRoute}</Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
@@ -277,7 +272,7 @@ function mockApi() {
     if (url.pathname === '/api/media/movie/101/reviews') {
       return json({ content: [], page: 0, size: 20, totalElements: 0, totalPages: 0, last: true });
     }
-    if (url.pathname === '/api/users/Duck%20Fan' || url.pathname === '/api/users/Duck Fan') {
+    if (url.pathname === '/api/users/Duck%20Fan') {
       return json({
         id: 'user-1',
         username: 'Duck Fan',
@@ -295,8 +290,8 @@ function mockApi() {
           totalMovies: 2,
           totalShows: 4,
           episodesWatched: 31,
-          averageRating: 8.2,
-          hoursWatched: 2.5,
+          meanScore: 8.2,
+          daysWatched: 2.5,
           rewatches: 1,
           favoriteCount: 5,
           reviewsWritten: 2,
@@ -306,7 +301,7 @@ function mockApi() {
         visibility: 'public',
       });
     }
-    if (url.pathname === '/api/users/Thin%20Fan' || url.pathname === '/api/users/Thin Fan') {
+    if (url.pathname === '/api/users/Thin%20Fan') {
       return json({
         id: 'user-2',
         username: 'Thin Fan',
@@ -337,20 +332,17 @@ function mockApi() {
         visibility: 'public',
       });
     }
-    if (url.pathname === '/api/users/Duck%20Fan/reviews' || url.pathname === '/api/users/Duck Fan/reviews') {
+    if (url.pathname === '/api/users/Duck%20Fan/reviews') {
       return json({ content: [], page: 0, size: 20, totalElements: 0, totalPages: 0, last: true });
     }
-    if (
-      url.pathname === '/api/users/Duck%20Fan/collections/private-list' ||
-      url.pathname === '/api/users/Duck Fan/collections/private-list'
-    ) {
+    if (url.pathname === '/api/users/Duck%20Fan/collections/private-list') {
       return json({
         id: 'collection-1',
         owner: { id: 'user-1', username: 'Duck Fan', avatarUrl: 'https://cdn.quacktrack.test/duck.webp', role: 'user' },
         name: 'Private List',
         slug: 'private-list',
         description: 'Friends only picks.',
-        itemCount: 1,
+        itemCount: 3,
         items: [
           {
             id: 'collection-item-1',
@@ -399,7 +391,7 @@ function mockApi() {
         seasonNumber: null,
         episodeNumber: null,
         sentiment: 'good',
-        body: 'Private review body',
+        body: PRIVATE_REVIEW_BODY,
         createdAt: '2026-02-01T00:00:00Z',
         updatedAt: '2026-02-02T00:00:00Z',
         upvoteCount: 0,

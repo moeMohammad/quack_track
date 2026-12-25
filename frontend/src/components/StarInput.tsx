@@ -16,13 +16,9 @@ export function StarInput({ value, onChange, disabled = false, title }: StarInpu
           key={n}
           type="button"
           disabled={disabled}
-          onMouseEnter={() => {
-            if (!disabled) setHover(n);
-          }}
+          onMouseEnter={() => setHover(n)}
           onMouseLeave={() => setHover(0)}
-          onClick={() => {
-            if (!disabled) onChange(n);
-          }}
+          onClick={() => onChange(n)}
           aria-label={`Rate ${n} out of 10`}
           style={{
             width: 18,

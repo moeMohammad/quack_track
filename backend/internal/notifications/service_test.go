@@ -2,6 +2,7 @@ package notifications
 
 import (
 	"context"
+	"quacktrack/backend/internal/testutil"
 	"testing"
 	"time"
 )
@@ -13,16 +14,16 @@ func TestListNotificationsPaginatesAndIncludesUnreadCount(t *testing.T) {
 		RecipientID:      "viewer-id",
 		NotificationType: "comment_replied",
 		Actor:            &ActorSummary{ID: "actor-id", Username: "rev2", Role: "user"},
-		PostID:           pointer("post-id"),
-		CommentID:        pointer("comment-id"),
-		Preview:          pointer("I agree with this"),
+		PostID:           new("post-id"),
+		CommentID:        new("comment-id"),
+		Preview:          new("I agree with this"),
 		CreatedAt:        parseTime("2026-04-25T08:00:00Z"),
 	})
 	store.SaveNotification(Notification{
 		ID:               "notification-2",
 		RecipientID:      "viewer-id",
 		NotificationType: "post_liked",
-		ReadAt:           pointer(parseTime("2026-04-25T09:00:00Z")),
+		ReadAt:           new(parseTime("2026-04-25T09:00:00Z")),
 		CreatedAt:        parseTime("2026-04-24T08:00:00Z"),
 	})
 	store.SaveNotification(Notification{
@@ -51,7 +52,7 @@ func TestListNotificationsPaginatesAndIncludesUnreadCount(t *testing.T) {
 func TestUnreadCountReturnsViewerUnreadOnly(t *testing.T) {
 	store := NewMemoryStore()
 	store.SaveNotification(Notification{ID: "notification-1", RecipientID: "viewer-id", NotificationType: "post_liked", CreatedAt: parseTime("2026-04-25T08:00:00Z")})
-	store.SaveNotification(Notification{ID: "notification-2", RecipientID: "viewer-id", NotificationType: "comment_replied", ReadAt: pointer(parseTime("2026-04-25T09:00:00Z")), CreatedAt: parseTime("2026-04-24T08:00:00Z")})
+	store.SaveNotification(Notification{ID: "notification-2", RecipientID: "viewer-id", NotificationType: "comment_replied", ReadAt: new(parseTime("2026-04-25T09:00:00Z")), CreatedAt: parseTime("2026-04-24T08:00:00Z")})
 	store.SaveNotification(Notification{ID: "other-notification", RecipientID: "other-id", NotificationType: "post_liked", CreatedAt: parseTime("2026-04-26T08:00:00Z")})
 	service := NewService(store)
 
@@ -81,7 +82,7 @@ func TestMarkReadAndMarkAllRead(t *testing.T) {
 	if err := service.MarkRead(context.Background(), "other-id", "notification-2"); err == nil {
 		t.Fatalf("MarkRead for another user returned nil error, want not found")
 	} else {
-		assertHTTPError(t, err, 404, "Notification not found")
+		testutil.AssertHTTPError(t, err, 404, "Notification not found")
 	}
 
 	if err := service.MarkAllRead(context.Background(), "viewer-id"); err != nil {
@@ -99,8 +100,4 @@ func parseTime(value string) time.Time {
 		panic(err)
 	}
 	return parsed
-}
-
-func pointer[T any](value T) *T {
-	return &value
 }

@@ -93,7 +93,7 @@ function ReportGroupCard({ group }: { group: AdminReportGroup }) {
       <div className="admin-report-head">
         <div>
           <h2>{group.targetType} report</h2>
-          <p>{group.reportCount} open reporter{group.reportCount === 1 ? '' : 's'} · newest {formatDate(group.latestReportedAt)}</p>
+          <p>{group.reportCount} open reporter{group.reportCount === 1 ? '' : 's'} · newest {new Date(group.latestReportedAt).toLocaleString()}</p>
         </div>
         <span className="admin-status-pill">{group.status}</span>
       </div>
@@ -148,12 +148,11 @@ function ReportTargetPreview({ group }: { group: AdminReportGroup }) {
     return <p className="admin-report-preview">{group.targetPreview ?? group.targetId}</p>;
   }
 
-  const targetLabel = target.targetType === 'user' ? 'user' : target.targetType;
   const meta = [
     target.author?.username ? `@${target.author.username}` : null,
     target.media?.title ?? null,
     target.status,
-    target.createdAt ? formatDate(target.createdAt) : null,
+    target.createdAt ? new Date(target.createdAt).toLocaleString() : null,
   ].filter(Boolean);
 
   return (
@@ -165,7 +164,7 @@ function ReportTargetPreview({ group }: { group: AdminReportGroup }) {
         </div>
         {target.url && (
           <Link className="btn btn-ghost admin-target-link" to={target.url}>
-            Open {targetLabel}
+            Open {target.targetType}
           </Link>
         )}
       </div>
@@ -176,9 +175,4 @@ function ReportTargetPreview({ group }: { group: AdminReportGroup }) {
       )}
     </div>
   );
-}
-
-function formatDate(value: string | null | undefined) {
-  if (!value) return 'unknown';
-  return new Date(value).toLocaleString();
 }

@@ -22,6 +22,9 @@ describe('SEO URL helpers', () => {
     expect(buildMediaHref({ mediaType: 'tv', id: 1399, title: 'Game of Thrones' })).toBe(
       '/tv/1399-game-of-thrones',
     );
+    expect(buildMediaHref({ mediaType: 'tv', mediaVariant: 'specials', id: 1399, title: 'Game of Thrones: Specials' })).toBe(
+      '/tv/1399-game-of-thrones/specials',
+    );
     expect(buildTvEpisodeHref(1399, 'Game of Thrones', 1, 9, 'Baelor')).toBe(
       '/tv/1399-game-of-thrones/season/1/episode/9-baelor',
     );

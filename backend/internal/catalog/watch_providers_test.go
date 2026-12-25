@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 )
 
@@ -59,110 +60,48 @@ func TestParseWatchProvidersEmptyForUnknownRegion(t *testing.T) {
 	}
 }
 
-func TestParseWatchProvidersSupplementsDisneyPlusForUAE(t *testing.T) {
-	payload := json.RawMessage(`{
-		"id": 84958,
-		"results": {
-			"AE": {
-				"link": "https://www.themoviedb.org/tv/84958-loki/watch?locale=AE",
-				"flatrate": [
-					{
-						"logo_path": "/netflix.png",
-						"provider_id": 8,
-						"provider_name": "Netflix",
-						"display_priority": 0
-					}
-				]
-			},
-			"US": {
-				"flatrate": [
-					{
-						"logo_path": "/disney.png",
-						"provider_id": 337,
-						"provider_name": "Disney Plus",
-						"display_priority": 1
-					}
-				]
+func TestParseWatchProvidersDisneyPlusFallback(t *testing.T) {
+	const (
+		netflixJSON = `{"logo_path": "/netflix.png", "provider_id": 8, "provider_name": "Netflix", "display_priority": 0}`
+		disneyJSON  = `{"logo_path": "/disney.png", "provider_id": 337, "provider_name": "Disney Plus", "display_priority": 1}`
+	)
+	netflix := WatchProvider{ProviderID: 8, Name: "Netflix", LogoPath: "/netflix.png"}
+	disney := WatchProvider{ProviderID: 337, Name: "Disney Plus", LogoPath: "/disney.png"}
+
+	cases := []struct {
+		name    string
+		region  string
+		results string
+		want    []WatchProvider
+	}{
+		{
+			name:    "supplements UAE",
+			region:  "AE",
+			results: `{"AE": {"flatrate": [` + netflixJSON + `]}, "US": {"flatrate": [` + disneyJSON + `]}}`,
+			want:    []WatchProvider{netflix, disney},
+		},
+		{
+			name:    "supplements when UAE region is missing",
+			region:  "AE",
+			results: `{"US": {"flatrate": [` + disneyJSON + `]}}`,
+			want:    []WatchProvider{disney},
+		},
+		{
+			name:    "does not supplement outside fallback regions",
+			region:  "DE",
+			results: `{"DE": {"flatrate": [` + netflixJSON + `]}, "US": {"flatrate": [` + disneyJSON + `]}}`,
+			want:    []WatchProvider{netflix},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := parseWatchProviders(json.RawMessage(`{"id": 84958, "results": `+tc.results+`}`), tc.region)
+			if err != nil {
+				t.Fatalf("parseWatchProviders() error = %v", err)
 			}
-		}
-	}`)
-
-	result, err := parseWatchProviders(payload, "AE")
-	if err != nil {
-		t.Fatalf("parseWatchProviders() error = %v", err)
-	}
-	if len(result.Flatrate) != 2 {
-		t.Fatalf("flatrate len = %d, want 2", len(result.Flatrate))
-	}
-	if result.Flatrate[0].Name != "Netflix" {
-		t.Fatalf("first provider = %#v, want Netflix", result.Flatrate[0])
-	}
-	if result.Flatrate[1].Name != "Disney Plus" || result.Flatrate[1].ProviderID != 337 {
-		t.Fatalf("second provider = %#v, want Disney Plus", result.Flatrate[1])
-	}
-}
-
-func TestParseWatchProvidersSupplementsDisneyPlusWhenUAERegionMissing(t *testing.T) {
-	payload := json.RawMessage(`{
-		"id": 84958,
-		"results": {
-			"US": {
-				"flatrate": [
-					{
-						"logo_path": "/disney.png",
-						"provider_id": 337,
-						"provider_name": "Disney Plus",
-						"display_priority": 1
-					}
-				]
+			if !slices.Equal(result.Flatrate, tc.want) {
+				t.Fatalf("flatrate = %#v, want %#v", result.Flatrate, tc.want)
 			}
-		}
-	}`)
-
-	result, err := parseWatchProviders(payload, "AE")
-	if err != nil {
-		t.Fatalf("parseWatchProviders() error = %v", err)
-	}
-	if len(result.Flatrate) != 1 {
-		t.Fatalf("flatrate len = %d, want 1", len(result.Flatrate))
-	}
-	if result.Flatrate[0].Name != "Disney Plus" {
-		t.Fatalf("provider = %#v, want Disney Plus", result.Flatrate[0])
-	}
-}
-
-func TestParseWatchProvidersDoesNotSupplementDisneyPlusOutsideFallbackRegions(t *testing.T) {
-	payload := json.RawMessage(`{
-		"id": 84958,
-		"results": {
-			"DE": {
-				"flatrate": [
-					{
-						"logo_path": "/netflix.png",
-						"provider_id": 8,
-						"provider_name": "Netflix",
-						"display_priority": 0
-					}
-				]
-			},
-			"US": {
-				"flatrate": [
-					{
-						"logo_path": "/disney.png",
-						"provider_id": 337,
-						"provider_name": "Disney Plus",
-						"display_priority": 1
-					}
-				]
-			}
-		}
-	}`)
-
-	result, err := parseWatchProviders(payload, "DE")
-	if err != nil {
-		t.Fatalf("parseWatchProviders() error = %v", err)
-	}
-	if len(result.Flatrate) != 1 || result.Flatrate[0].Name != "Netflix" {
-		t.Fatalf("flatrate = %#v, want only Netflix", result.Flatrate)
+		})
 	}
 }

@@ -1,9 +1,9 @@
 package httpapi
 
 import (
-	"crypto/rand"
 	"encoding/base64"
 	"net/http"
+	"quacktrack/backend/internal/auth"
 	"strings"
 	"time"
 )
@@ -17,7 +17,7 @@ func (s *Server) handleCSRF(w http.ResponseWriter, r *http.Request) {
 		token = cookie.Value
 	}
 	if token == "" {
-		token = randomToken()
+		token = auth.NewToken()
 	}
 	cookie := &http.Cookie{
 		Name:     s.config.CSRFCookieName,
@@ -57,14 +57,6 @@ func isWellFormedCSRFToken(value string) bool {
 	}
 	decoded, err := base64.RawURLEncoding.DecodeString(value)
 	return err == nil && len(decoded) == 32
-}
-
-func randomToken() string {
-	bytes := make([]byte, 32)
-	if _, err := rand.Read(bytes); err != nil {
-		panic(err)
-	}
-	return base64.RawURLEncoding.EncodeToString(bytes)
 }
 
 func sameSite(value string) http.SameSite {

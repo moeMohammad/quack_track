@@ -49,9 +49,6 @@ func poolConfig(databaseURL string, maxConns int) (*pgxpool.Config, error) {
 	if !strings.Contains(databaseURL, "connect_timeout") {
 		config.ConnConfig.ConnectTimeout = 5 * time.Second
 	}
-	if config.ConnConfig.RuntimeParams == nil {
-		config.ConnConfig.RuntimeParams = map[string]string{}
-	}
 	if _, ok := config.ConnConfig.RuntimeParams["statement_timeout"]; !ok && !strings.Contains(databaseURL, "statement_timeout") {
 		config.ConnConfig.RuntimeParams["statement_timeout"] = "15000"
 	}

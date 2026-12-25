@@ -2,7 +2,6 @@ package admin
 
 import (
 	"context"
-	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -10,6 +9,8 @@ import (
 	"time"
 
 	"quacktrack/backend/internal/moderation"
+	"quacktrack/backend/internal/paging"
+	"quacktrack/backend/internal/timefmt"
 )
 
 type Store interface {
@@ -23,50 +24,28 @@ type Store interface {
 	ClearAdminUserRestriction(context.Context, string) (bool, error)
 	AnonymizeAdminUser(context.Context, string) (bool, error)
 	ChangeAdminUserRole(context.Context, string, string) (bool, error)
-	RevokeAdminUserSessions(context.Context, string) error
+	RevokeUserSessions(context.Context, string) error
 	ResolveReportedUser(context.Context, string, string) (string, bool, error)
 	DeleteAdminTargetContent(context.Context, string, string, string, string) (bool, error)
 	UpdateReportGroupStatus(context.Context, string, string, string) error
 	RecordAdminAudit(context.Context, AuditEvent) error
-	CountReportGroups(context.Context, *string, *string) (int64, error)
-	ListReportGroups(context.Context, *string, *string, int, int) ([]ReportGroup, error)
+	ListReportGroupsWithCount(context.Context, *string, *string, int, int) ([]ReportGroup, int64, error)
 	ResolveReportTarget(context.Context, string, string) (*ReportTarget, error)
-	ResolveTargetOwner(context.Context, string, string) (*ActorSummary, error)
-	ListReportEntries(context.Context, string, string) ([]ReportEntry, error)
+	BatchListReportEntries(context.Context, []ReportGroup) ([][]ReportEntry, error)
 	CountAuditLog(context.Context, *string, *string) (int64, error)
 	ListAuditLog(context.Context, *string, *string, int, int) ([]AuditLogEntry, error)
 	RefreshRecommendationItemNeighbors(context.Context) (int, error)
 }
 
-type EmailSender interface {
-	SendWarningEmail(context.Context, string, string, string, int) error
-	SendSuspensionEmail(context.Context, string, string, string, time.Time, string) error
-	SendBanEmail(context.Context, string, string, string, time.Time, string) error
-}
-
-type NoopEmailSender struct{}
-
-func (NoopEmailSender) SendWarningEmail(context.Context, string, string, string, int) error {
-	return nil
-}
-
-func (NoopEmailSender) SendSuspensionEmail(context.Context, string, string, string, time.Time, string) error {
-	return nil
-}
-
-func (NoopEmailSender) SendBanEmail(context.Context, string, string, string, time.Time, string) error {
-	return nil
-}
-
 type Config struct {
-	EmailSender  EmailSender
+	EmailSender  moderation.EmailSender
 	SupportEmail string
 }
 
 type Service struct {
 	store        Store
 	now          func() time.Time
-	emailSender  EmailSender
+	emailSender  moderation.EmailSender
 	supportEmail string
 }
 
@@ -76,7 +55,7 @@ func NewService(store Store, configs ...Config) *Service {
 		config = configs[0]
 	}
 	if config.EmailSender == nil {
-		config.EmailSender = NoopEmailSender{}
+		config.EmailSender = moderation.NoopEmailSender{}
 	}
 	if strings.TrimSpace(config.SupportEmail) == "" {
 		config.SupportEmail = "support@quacktrack.tv"
@@ -98,18 +77,7 @@ func (s *Service) Stats(ctx context.Context, rawPeriod string) (StatsResponse, e
 	if err != nil {
 		return StatsResponse{}, err
 	}
-	return StatsResponse{
-		Period:               window.Period,
-		Counts:               data.Counts,
-		MostReviewedShows:    data.MostReviewedShows,
-		MostReviewedMovies:   data.MostReviewedMovies,
-		MostFavoritedShows:   data.MostFavoritedShows,
-		MostFavoritedMovies:  data.MostFavoritedMovies,
-		MostPostedMedia:      data.MostPostedMedia,
-		MostActiveUsers:      data.MostActiveUsers,
-		HighestReportTargets: data.HighestReportTargets,
-		Moderation:           data.Moderation,
-	}, nil
+	return StatsResponse{Period: window.Period, StatsData: data}, nil
 }
 
 func (s *Service) LookupUser(ctx context.Context, rawIdentifier string, actorRole string) (UserDetailResponse, error) {
@@ -165,16 +133,15 @@ func (s *Service) ActionReportGroup(ctx context.Context, actorID string, actorRo
 		if !found {
 			return NewHTTPError(http.StatusNotFound, "Target not found")
 		}
-		userRequest := UserActionRequest{Reason: reason, SuspendedUntil: request.SuspendedUntil}
 		if action == "warn_user" {
-			if err := s.WarnUser(ctx, actorID, actorRole, userID, userRequest.Reason); err != nil {
+			if err := s.WarnUser(ctx, actorID, actorRole, userID, reason); err != nil {
 				return err
 			}
 		} else if action == "suspend_user" {
-			if err := s.SuspendUser(ctx, actorID, actorRole, userID, userRequest.Reason, userRequest.SuspendedUntil); err != nil {
+			if err := s.SuspendUser(ctx, actorID, actorRole, userID, reason, request.SuspendedUntil); err != nil {
 				return err
 			}
-		} else if err := s.BanUser(ctx, actorID, actorRole, userID, userRequest.Reason); err != nil {
+		} else if err := s.BanUser(ctx, actorID, actorRole, userID, reason); err != nil {
 			return err
 		}
 	}
@@ -192,15 +159,8 @@ func (s *Service) ActionReportGroup(ctx context.Context, actorID string, actorRo
 }
 
 func (s *Service) WarnUser(ctx context.Context, actorID string, actorRole string, targetID string, rawReason string) error {
-	reason, err := normalizeReason(rawReason)
+	target, reason, err := s.prepareAction(ctx, actorRole, targetID, rawReason)
 	if err != nil {
-		return err
-	}
-	target, err := s.requireTargetUser(ctx, targetID)
-	if err != nil {
-		return err
-	}
-	if err := ensureCanAct(actorRole, target.Role); err != nil {
 		return err
 	}
 	if err := s.store.CreateAdminModerationWarning(ctx, ModerationWarning{
@@ -214,20 +174,13 @@ func (s *Service) WarnUser(ctx context.Context, actorID string, actorRole string
 	if err := s.store.CreateAdminAccountNotification(ctx, target.ID, "account_warning", moderation.Preview(reason)); err != nil {
 		return err
 	}
-	s.trySendWarningEmail(ctx, target, reason)
+	moderation.LogEmailError(s.emailSender.SendWarningEmail(ctx, target.Email, target.Username, reason, 1))
 	return s.recordAudit(ctx, actorID, actorRole, "warn_user", "user", target.ID, reason, map[string]string{})
 }
 
 func (s *Service) SuspendUser(ctx context.Context, actorID string, actorRole string, targetID string, rawReason string, suspendedUntil *time.Time) error {
-	reason, err := normalizeReason(rawReason)
+	target, reason, err := s.prepareAction(ctx, actorRole, targetID, rawReason)
 	if err != nil {
-		return err
-	}
-	target, err := s.requireTargetUser(ctx, targetID)
-	if err != nil {
-		return err
-	}
-	if err := ensureCanAct(actorRole, target.Role); err != nil {
 		return err
 	}
 	until := s.now().UTC().Add(7 * 24 * time.Hour)
@@ -244,26 +197,19 @@ func (s *Service) SuspendUser(ctx context.Context, actorID string, actorRole str
 	if !updated {
 		return NewHTTPError(http.StatusNotFound, "User not found")
 	}
-	if err := s.store.RevokeAdminUserSessions(ctx, target.ID); err != nil {
+	if err := s.store.RevokeUserSessions(ctx, target.ID); err != nil {
 		return err
 	}
 	if err := s.store.CreateAdminAccountNotification(ctx, target.ID, "account_suspended", moderation.Preview(reason)); err != nil {
 		return err
 	}
-	s.trySendSuspensionEmail(ctx, target, reason, until)
+	moderation.LogEmailError(s.emailSender.SendSuspensionEmail(ctx, target.Email, target.Username, reason, until, s.supportEmail))
 	return s.recordAudit(ctx, actorID, actorRole, "suspend_user", "user", target.ID, reason, map[string]string{"suspendedUntil": until.Format(time.RFC3339)})
 }
 
 func (s *Service) BanUser(ctx context.Context, actorID string, actorRole string, targetID string, rawReason string) error {
-	reason, err := normalizeReason(rawReason)
+	target, reason, err := s.prepareAction(ctx, actorRole, targetID, rawReason)
 	if err != nil {
-		return err
-	}
-	target, err := s.requireTargetUser(ctx, targetID)
-	if err != nil {
-		return err
-	}
-	if err := ensureCanAct(actorRole, target.Role); err != nil {
 		return err
 	}
 	deleteAfter := s.now().UTC().Add(30 * 24 * time.Hour)
@@ -274,26 +220,19 @@ func (s *Service) BanUser(ctx context.Context, actorID string, actorRole string,
 	if !updated {
 		return NewHTTPError(http.StatusNotFound, "User not found")
 	}
-	if err := s.store.RevokeAdminUserSessions(ctx, target.ID); err != nil {
+	if err := s.store.RevokeUserSessions(ctx, target.ID); err != nil {
 		return err
 	}
 	if err := s.store.CreateAdminAccountNotification(ctx, target.ID, "account_banned", moderation.Preview(reason)); err != nil {
 		return err
 	}
-	s.trySendBanEmail(ctx, target, reason, deleteAfter)
+	moderation.LogEmailError(s.emailSender.SendBanEmail(ctx, target.Email, target.Username, reason, deleteAfter, s.supportEmail))
 	return s.recordAudit(ctx, actorID, actorRole, "ban_user", "user", target.ID, reason, map[string]string{"banDeleteAfter": deleteAfter.Format(time.RFC3339)})
 }
 
 func (s *Service) ClearRestriction(ctx context.Context, actorID string, actorRole string, targetID string, rawReason string) error {
-	reason, err := normalizeReason(rawReason)
+	target, reason, err := s.prepareAction(ctx, actorRole, targetID, rawReason)
 	if err != nil {
-		return err
-	}
-	target, err := s.requireTargetUser(ctx, targetID)
-	if err != nil {
-		return err
-	}
-	if err := ensureCanAct(actorRole, target.Role); err != nil {
 		return err
 	}
 	updated, err := s.store.ClearAdminUserRestriction(ctx, target.ID)
@@ -310,15 +249,8 @@ func (s *Service) ClearRestriction(ctx context.Context, actorID string, actorRol
 }
 
 func (s *Service) AnonymizeAfterBan(ctx context.Context, actorID string, actorRole string, targetID string, rawReason string) error {
-	reason, err := normalizeReason(rawReason)
+	target, reason, err := s.prepareAction(ctx, actorRole, targetID, rawReason)
 	if err != nil {
-		return err
-	}
-	target, err := s.requireTargetUser(ctx, targetID)
-	if err != nil {
-		return err
-	}
-	if err := ensureCanAct(actorRole, target.Role); err != nil {
 		return err
 	}
 	if target.AccountStatus != "banned" {
@@ -331,7 +263,7 @@ func (s *Service) AnonymizeAfterBan(ctx context.Context, actorID string, actorRo
 	if !updated {
 		return NewHTTPError(http.StatusNotFound, "User not found")
 	}
-	if err := s.store.RevokeAdminUserSessions(ctx, target.ID); err != nil {
+	if err := s.store.RevokeUserSessions(ctx, target.ID); err != nil {
 		return err
 	}
 	return s.recordAudit(ctx, actorID, actorRole, "anonymize_after_ban", "user", target.ID, reason, map[string]string{})
@@ -345,15 +277,8 @@ func (s *Service) ChangeRole(ctx context.Context, actorID string, actorRole stri
 	if newRole != "user" && newRole != "moderator" && newRole != "admin" {
 		return NewHTTPError(http.StatusBadRequest, "Unsupported role")
 	}
-	reason, err := normalizeReason(rawReason)
+	target, reason, err := s.prepareAction(ctx, actorRole, targetID, rawReason)
 	if err != nil {
-		return err
-	}
-	target, err := s.requireTargetUser(ctx, targetID)
-	if err != nil {
-		return err
-	}
-	if err := ensureCanAct(actorRole, target.Role); err != nil {
 		return err
 	}
 	updated, err := s.store.ChangeAdminUserRole(ctx, target.ID, newRole)
@@ -366,11 +291,6 @@ func (s *Service) ChangeRole(ctx context.Context, actorID string, actorRole stri
 	return s.recordAudit(ctx, actorID, actorRole, "change_role", "user", target.ID, reason, map[string]string{"role": newRole})
 }
 
-type batchAdminReportStore interface {
-	ListReportGroupsWithCount(context.Context, *string, *string, int, int) ([]ReportGroup, int64, error)
-	BatchListReportEntries(context.Context, []ReportGroup) ([][]ReportEntry, error)
-}
-
 func (s *Service) ReportGroups(ctx context.Context, rawStatus string, rawTargetType string, page int, size int) (PagedResponse[ReportGroupResponse], error) {
 	status, err := normalizeOptionalStatus(rawStatus)
 	if err != nil {
@@ -380,93 +300,41 @@ func (s *Service) ReportGroups(ctx context.Context, rawStatus string, rawTargetT
 	if err != nil {
 		return PagedResponse[ReportGroupResponse]{}, err
 	}
-	safePage, safeSize, offset := pageParams(page, size, 20)
-	var (
-		total  int64
-		groups []ReportGroup
-	)
-	batchStore, hasBatch := s.store.(batchAdminReportStore)
-	if hasBatch {
-		groups, total, err = batchStore.ListReportGroupsWithCount(ctx, status, targetType, safeSize, offset)
-		if err != nil {
-			return PagedResponse[ReportGroupResponse]{}, err
-		}
-	} else {
-		total, err = s.store.CountReportGroups(ctx, status, targetType)
-		if err != nil {
-			return PagedResponse[ReportGroupResponse]{}, err
-		}
-		groups, err = s.store.ListReportGroups(ctx, status, targetType, safeSize, offset)
-		if err != nil {
-			return PagedResponse[ReportGroupResponse]{}, err
-		}
+	page, size = paging.Clamp(page, size, 20, 100)
+	groups, total, err := s.store.ListReportGroupsWithCount(ctx, status, targetType, size, page*size)
+	if err != nil {
+		return PagedResponse[ReportGroupResponse]{}, err
 	}
 	if len(groups) == 0 {
-		return pageResponse([]ReportGroupResponse{}, safePage, safeSize, total), nil
+		return paging.New([]ReportGroupResponse{}, page, size, total), nil
 	}
-	if hasBatch {
-		entriesByGroup, err := batchStore.BatchListReportEntries(ctx, groups)
-		if err != nil {
-			return PagedResponse[ReportGroupResponse]{}, err
-		}
-		responses := make([]ReportGroupResponse, len(groups))
-		errs := make([]error, len(groups))
-		sem := make(chan struct{}, 6)
-		var wg sync.WaitGroup
-		for i, group := range groups {
-			wg.Add(1)
-			go func(idx int, g ReportGroup) {
-				defer wg.Done()
-				sem <- struct{}{}
-				defer func() { <-sem }()
-				target, err := s.store.ResolveReportTarget(ctx, g.TargetType, g.TargetID)
-				if err != nil {
-					errs[idx] = err
-					return
-				}
-				var owner *ActorSummary
-				if target != nil && target.Author != nil {
-					owner = target.Author
-				} else {
-					owner, err = s.store.ResolveTargetOwner(ctx, g.TargetType, g.TargetID)
-					if err != nil {
-						errs[idx] = err
-						return
-					}
-				}
-				responses[idx] = mapReportGroup(g, target, owner, entriesByGroup[idx])
-			}(i, group)
-		}
-		wg.Wait()
-		for _, err := range errs {
+	entriesByGroup, err := s.store.BatchListReportEntries(ctx, groups)
+	if err != nil {
+		return PagedResponse[ReportGroupResponse]{}, err
+	}
+	responses := make([]ReportGroupResponse, len(groups))
+	errs := make([]error, len(groups))
+	sem := make(chan struct{}, 6)
+	var wg sync.WaitGroup
+	for i, group := range groups {
+		wg.Go(func() {
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			target, err := s.store.ResolveReportTarget(ctx, group.TargetType, group.TargetID)
 			if err != nil {
-				return PagedResponse[ReportGroupResponse]{}, err
+				errs[i] = err
+				return
 			}
-		}
-		return pageResponse(responses, safePage, safeSize, total), nil
+			responses[i] = mapReportGroup(group, target, entriesByGroup[i])
+		})
 	}
-	responses := make([]ReportGroupResponse, 0, len(groups))
-	for _, group := range groups {
-		target, err := s.store.ResolveReportTarget(ctx, group.TargetType, group.TargetID)
+	wg.Wait()
+	for _, err := range errs {
 		if err != nil {
 			return PagedResponse[ReportGroupResponse]{}, err
 		}
-		owner := (*ActorSummary)(nil)
-		if target != nil && target.Author != nil {
-			owner = target.Author
-		} else {
-			owner, err = s.store.ResolveTargetOwner(ctx, group.TargetType, group.TargetID)
-			if err != nil {
-				return PagedResponse[ReportGroupResponse]{}, err
-			}
-		}
-		entries, err := s.store.ListReportEntries(ctx, group.TargetType, group.TargetID)
-		if err != nil {
-			return PagedResponse[ReportGroupResponse]{}, err
-		}
-		responses = append(responses, mapReportGroup(group, target, owner, entries))
 	}
-	return pageResponse(responses, safePage, safeSize, total), nil
+	return paging.New(responses, page, size, total), nil
 }
 
 func (s *Service) RefreshRecommendationNeighbors(ctx context.Context, actorID string, actorRole string) (RecommendationNeighborsRefreshResponse, error) {
@@ -484,28 +352,27 @@ func (s *Service) RefreshRecommendationNeighbors(ctx context.Context, actorID st
 	}
 	return RecommendationNeighborsRefreshResponse{
 		NeighborCount: count,
-		RefreshedAt:   formatTime(s.now()),
+		RefreshedAt:   timefmt.RFC3339(s.now()),
 	}, nil
 }
 
-func (s *Service) AuditLog(ctx context.Context, actorRole string, rawActionType string, rawTargetType string, page int, size int) (PagedResponse[AuditLogResponse], error) {
+func (s *Service) AuditLog(ctx context.Context, rawActionType string, rawTargetType string, page int, size int) (PagedResponse[AuditLogResponse], error) {
 	actionType := cleanFilter(rawActionType)
 	targetType := cleanFilter(rawTargetType)
-	safePage, safeSize, offset := pageParams(page, size, 25)
+	page, size = paging.Clamp(page, size, 25, 100)
 	total, err := s.store.CountAuditLog(ctx, actionType, targetType)
 	if err != nil {
 		return PagedResponse[AuditLogResponse]{}, err
 	}
-	rows, err := s.store.ListAuditLog(ctx, actionType, targetType, safeSize, offset)
+	rows, err := s.store.ListAuditLog(ctx, actionType, targetType, size, page*size)
 	if err != nil {
 		return PagedResponse[AuditLogResponse]{}, err
 	}
-	owner := strings.EqualFold(strings.TrimSpace(actorRole), "owner")
 	responses := make([]AuditLogResponse, 0, len(rows))
 	for _, row := range rows {
-		responses = append(responses, mapAuditLog(row, owner))
+		responses = append(responses, mapAuditLog(row))
 	}
-	return pageResponse(responses, safePage, safeSize, total), nil
+	return paging.New(responses, page, size, total), nil
 }
 
 func normalizeStatsPeriod(rawPeriod string) (StatsWindow, error) {
@@ -603,6 +470,18 @@ func cleanFilter(value string) *string {
 	return &cleaned
 }
 
+func (s *Service) prepareAction(ctx context.Context, actorRole string, targetID string, rawReason string) (TargetUser, string, error) {
+	reason, err := normalizeReason(rawReason)
+	if err != nil {
+		return TargetUser{}, "", err
+	}
+	target, err := s.requireTargetUser(ctx, targetID)
+	if err != nil {
+		return TargetUser{}, "", err
+	}
+	return target, reason, ensureCanAct(actorRole, target.Role)
+}
+
 func (s *Service) requireTargetUser(ctx context.Context, targetID string) (TargetUser, error) {
 	id := strings.TrimSpace(targetID)
 	if id == "" {
@@ -640,74 +519,32 @@ func normalizeRole(role string) string {
 	return value
 }
 
-func pageParams(page int, size int, defaultSize int) (int, int, int) {
-	safePage := page
-	if safePage < 0 {
-		safePage = 0
-	}
-	safeSize := size
-	if safeSize <= 0 {
-		safeSize = defaultSize
-	}
-	if safeSize > 100 {
-		safeSize = 100
-	}
-	return safePage, safeSize, safePage * safeSize
-}
-
-func pageResponse[T any](content []T, page int, size int, total int64) PagedResponse[T] {
-	totalPages := 0
-	if size > 0 {
-		totalPages = int(math.Ceil(float64(total) / float64(size)))
-	}
-	return PagedResponse[T]{
-		Content:       content,
-		Page:          page,
-		Size:          size,
-		TotalElements: total,
-		TotalPages:    totalPages,
-		Last:          page+1 >= totalPages,
-	}
-}
-
-func (s *Service) trySendWarningEmail(ctx context.Context, target TargetUser, reason string) {
-	_ = s.emailSender.SendWarningEmail(ctx, target.Email, target.Username, reason, 1)
-}
-
-func (s *Service) trySendSuspensionEmail(ctx context.Context, target TargetUser, reason string, suspendedUntil time.Time) {
-	_ = s.emailSender.SendSuspensionEmail(ctx, target.Email, target.Username, reason, suspendedUntil, s.supportEmail)
-}
-
-func (s *Service) trySendBanEmail(ctx context.Context, target TargetUser, reason string, deleteAfter time.Time) {
-	_ = s.emailSender.SendBanEmail(ctx, target.Email, target.Username, reason, deleteAfter, s.supportEmail)
-}
-
 func mapUserDetail(user UserDetail) UserDetailResponse {
 	return UserDetailResponse{
 		ID:                 user.ID,
 		Username:           user.Username,
 		Email:              user.Email,
-		Role:               defaultString(user.Role, "user"),
-		AccountStatus:      defaultString(user.AccountStatus, "active"),
+		Role:               user.Role,
+		AccountStatus:      user.AccountStatus,
 		EmailVerified:      user.EmailVerified,
-		CreatedAt:          formatTime(user.CreatedAt),
-		SuspendedUntil:     formatTimePointer(user.SuspendedUntil),
-		BanDeleteAfter:     formatTimePointer(user.BanDeleteAfter),
+		CreatedAt:          timefmt.RFC3339(user.CreatedAt),
+		SuspendedUntil:     timefmt.RFC3339Pointer(user.SuspendedUntil),
+		BanDeleteAfter:     timefmt.RFC3339Pointer(user.BanDeleteAfter),
 		ModerationReason:   user.ModerationReason,
 		WarningCount:       user.WarningCount,
 		ActiveSessionCount: user.ActiveSessionCount,
 	}
 }
 
-func mapReportGroup(group ReportGroup, target *ReportTarget, owner *ActorSummary, entries []ReportEntry) ReportGroupResponse {
+func mapReportGroup(group ReportGroup, target *ReportTarget, entries []ReportEntry) ReportGroupResponse {
 	reportResponses := make([]ReportEntryResponse, 0, len(entries))
 	for _, entry := range entries {
 		reportResponses = append(reportResponses, ReportEntryResponse{
 			ID:        entry.ID,
-			Reporter:  withDefaultRole(entry.Reporter),
+			Reporter:  entry.Reporter,
 			Reason:    entry.Reason,
 			Status:    entry.Status,
-			CreatedAt: formatTime(entry.CreatedAt),
+			CreatedAt: timefmt.RFC3339(entry.CreatedAt),
 		})
 	}
 	return ReportGroupResponse{
@@ -715,19 +552,15 @@ func mapReportGroup(group ReportGroup, target *ReportTarget, owner *ActorSummary
 		TargetID:         group.TargetID,
 		Status:           group.Status,
 		ReportCount:      group.ReportCount,
-		FirstReportedAt:  formatTime(group.FirstReportedAt),
-		LatestReportedAt: formatTime(group.LatestReportedAt),
+		FirstReportedAt:  timefmt.RFC3339(group.FirstReportedAt),
+		LatestReportedAt: timefmt.RFC3339(group.LatestReportedAt),
 		TargetPreview:    group.TargetPreview,
 		Target:           mapReportTarget(target),
-		TargetOwner:      mapActorPointer(owner),
 		Reports:          reportResponses,
 	}
 }
 
 func (s *Service) recordAudit(ctx context.Context, actorID string, actorRole string, actionType string, targetType string, targetID string, reason string, metadata map[string]string) error {
-	if metadata == nil {
-		metadata = map[string]string{}
-	}
 	return s.store.RecordAdminAudit(ctx, AuditEvent{
 		ActorID:    actorID,
 		ActorRole:  normalizeRole(actorRole),
@@ -750,82 +583,31 @@ func mapReportTarget(target *ReportTarget) *ReportTargetResponse {
 		Body:             target.Body,
 		Status:           target.Status,
 		URL:              target.URL,
-		Author:           mapActorPointer(target.Author),
-		Media:            mapMediaPointer(target.Media),
+		Author:           target.Author,
+		Media:            target.Media,
 		ReviewTargetType: target.ReviewTargetType,
 		SeasonNumber:     target.SeasonNumber,
 		EpisodeNumber:    target.EpisodeNumber,
-		CreatedAt:        formatTime(target.CreatedAt),
-		DeletedAt:        formatTimePointer(target.DeletedAt),
+		CreatedAt:        timefmt.RFC3339(target.CreatedAt),
+		DeletedAt:        timefmt.RFC3339Pointer(target.DeletedAt),
 	}
 }
 
-func mapAuditLog(entry AuditLogEntry, owner bool) AuditLogResponse {
+func mapAuditLog(entry AuditLogEntry) AuditLogResponse {
 	metadata := entry.Metadata
 	if metadata == nil {
 		metadata = map[string]any{}
 	}
-	response := AuditLogResponse{
+	return AuditLogResponse{
 		ID:            entry.ID,
 		ActorID:       entry.ActorID,
 		ActorUsername: entry.ActorUsername,
-		ActorRole:     defaultString(entry.ActorRole, "user"),
+		ActorRole:     entry.ActorRole,
 		ActionType:    entry.ActionType,
 		TargetType:    entry.TargetType,
 		TargetID:      entry.TargetID,
 		Reason:        entry.Reason,
 		Metadata:      metadata,
-		CreatedAt:     formatTime(entry.CreatedAt),
+		CreatedAt:     timefmt.RFC3339(entry.CreatedAt),
 	}
-	if owner {
-		response.IPAddress = entry.IPAddress
-		response.UserAgent = entry.UserAgent
-	}
-	return response
-}
-
-func mapActorPointer(actor *ActorSummary) *ActorSummary {
-	if actor == nil {
-		return nil
-	}
-	mapped := withDefaultRole(*actor)
-	return &mapped
-}
-
-func mapMediaPointer(media *MediaSummary) *MediaSummary {
-	if media == nil {
-		return nil
-	}
-	mapped := *media
-	if strings.TrimSpace(mapped.MediaVariant) == "" {
-		mapped.MediaVariant = "main"
-	}
-	return &mapped
-}
-
-func withDefaultRole(actor ActorSummary) ActorSummary {
-	actor.Role = defaultString(actor.Role, "user")
-	return actor
-}
-
-func defaultString(value string, fallback string) string {
-	if strings.TrimSpace(value) == "" {
-		return fallback
-	}
-	return value
-}
-
-func formatTime(value time.Time) string {
-	if value.IsZero() {
-		return ""
-	}
-	return value.UTC().Format(time.RFC3339)
-}
-
-func formatTimePointer(value *time.Time) *string {
-	if value == nil {
-		return nil
-	}
-	formatted := formatTime(*value)
-	return &formatted
 }

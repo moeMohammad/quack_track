@@ -1,7 +1,5 @@
 # Email Verification Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Add backend-owned email verification with a persistent unverified-email notification, resend confirmation dialog, verification link handling, and a compact profile verified indicator.
 
 **Architecture:** The backend owns verification state and tokens. `public.users.email_verified_at` stores account state, `private.email_verification_tokens` stores hashed one-time tokens, and Spring services send Resend emails plus verify links. The frontend derives the persistent notification from `AuthUser.emailVerified === false` rather than storing a social notification row.

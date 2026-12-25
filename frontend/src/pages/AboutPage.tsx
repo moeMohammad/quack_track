@@ -1,3 +1,4 @@
+import { eyebrowStyle, paragraphStyle, titleStyle } from '../legal/styles';
 import { Seo } from '../seo/Seo';
 
 export function AboutPage() {
@@ -59,22 +60,6 @@ const heroStyle: React.CSSProperties = {
   marginBottom: 36,
 };
 
-const eyebrowStyle: React.CSSProperties = {
-  margin: 0,
-  marginBottom: 8,
-  color: 'var(--accent)',
-  fontSize: 12,
-  fontWeight: 700,
-  textTransform: 'uppercase',
-  letterSpacing: 0,
-};
-
-const titleStyle: React.CSSProperties = {
-  margin: 0,
-  fontSize: 34,
-  lineHeight: 1.1,
-};
-
 const leadStyle: React.CSSProperties = {
   maxWidth: 720,
   margin: '14px 0 0',
@@ -91,13 +76,6 @@ const sectionTitleStyle: React.CSSProperties = {
   margin: 0,
   marginBottom: 14,
   fontSize: 20,
-};
-
-const paragraphStyle: React.CSSProperties = {
-  margin: 0,
-  color: 'var(--text-dim)',
-  fontSize: 14,
-  lineHeight: 1.7,
 };
 
 const gridStyle: React.CSSProperties = {

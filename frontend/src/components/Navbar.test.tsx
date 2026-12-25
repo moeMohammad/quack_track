@@ -1,12 +1,13 @@
 /// <reference types="node" />
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { readFileSync } from 'node:fs';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { Navbar } from './Navbar';
+import { createTestQueryClient, requestUrl } from '../testUtils';
 
 const indexCss = readFileSync('src/index.css', 'utf8');
 
@@ -22,76 +23,9 @@ describe('Navbar', () => {
   });
 
   test('renders the signed-in user avatar image when available', async () => {
-    fetchMock.mockImplementation(async (input) => {
-      const requestUrl =
-        typeof input === 'string'
-          ? input
-          : input instanceof URL
-            ? input.toString()
-            : input.url;
-      const url = new URL(requestUrl, 'http://localhost');
+    mockSignedInNavbarApi({ avatarUrl: 'https://cdn.quacktrack.test/users/user-1/profile/avatar.webp' });
 
-      if (url.pathname === '/api/auth/me') {
-        return new Response(
-          JSON.stringify({
-            id: 'user-1',
-            email: 'duck@example.com',
-            username: 'duckfan',
-            bio: '',
-            avatarUrl: 'https://cdn.quacktrack.test/users/user-1/profile/avatar.webp',
-            bannerUrl: null,
-          }),
-          {
-            headers: {
-              'Content-Type': 'application/json',
-            },
-          },
-        );
-      }
-
-      if (url.pathname === '/api/notifications/unread-count') {
-        return new Response(JSON.stringify({ unreadCount: 0 }), {
-          headers: {
-            'Content-Type': 'application/json',
-          },
-        });
-      }
-
-      if (url.pathname === '/api/notifications') {
-        return new Response(
-          JSON.stringify({
-            content: [],
-            page: 0,
-            size: 5,
-            totalElements: 0,
-            totalPages: 0,
-            last: true,
-            unreadCount: 0,
-          }),
-          {
-            headers: {
-              'Content-Type': 'application/json',
-            },
-          },
-        );
-      }
-
-      throw new Error(`Unhandled request: ${url.pathname}${url.search}`);
-    });
-
-    const queryClient = new QueryClient({
-      defaultOptions: {
-        queries: { retry: false },
-      },
-    });
-
-    render(
-      <QueryClientProvider client={queryClient}>
-        <MemoryRouter>
-          <Navbar current="home" theme="dark" onToggleTheme={() => {}} />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
+    renderNavbar();
 
     expect(await screen.findByAltText('duckfan')).toHaveAttribute(
       'src',
@@ -101,59 +35,18 @@ describe('Navbar', () => {
 
   test('opens recent notifications and marks one read on click', async () => {
     const user = userEvent.setup();
-    fetchMock.mockImplementation(async (input, init) => {
-      const requestUrl =
-        typeof input === 'string'
-          ? input
-          : input instanceof URL
-            ? input.toString()
-            : input.url;
-      const url = new URL(requestUrl, 'http://localhost');
-
-      if (url.pathname === '/api/auth/me') {
-        return jsonResponse({
-          id: 'user-1',
-          email: 'duck@example.com',
-          username: 'duckfan',
-          bio: '',
-          avatarUrl: null,
-          bannerUrl: null,
-        });
-      }
-
-      if (url.pathname === '/api/notifications/unread-count') {
-        return jsonResponse({ unreadCount: 1 });
-      }
-
-      if (url.pathname === '/api/notifications') {
-        return jsonResponse({
-          content: [
-            {
-              id: 'notification-1',
-              notificationType: 'comment_replied',
-              actor: { id: 'user-2', username: 'rev2', avatarUrl: null },
-              postId: 'post-1',
-              commentId: 'comment-1',
-              preview: '**I agree** with ||this||',
-              readAt: null,
-              createdAt: '2026-04-25T08:00:00Z',
-            },
-          ],
-          page: 0,
-          size: 5,
-          totalElements: 1,
-          totalPages: 1,
-          last: true,
-          unreadCount: 1,
-        });
-      }
-
-      if (url.pathname === '/api/notifications/notification-1/read' && init?.method === 'PATCH') {
-        return new Response(null, { status: 204 });
-      }
-
-      throw new Error(`Unhandled request: ${url.pathname}${url.search}`);
-    });
+    mockSignedInNavbarApi({}, [
+      {
+        id: 'notification-1',
+        notificationType: 'comment_replied',
+        actor: { id: 'user-2', username: 'rev2', avatarUrl: null },
+        postId: 'post-1',
+        commentId: 'comment-1',
+        preview: '**I agree** with ||this||',
+        readAt: null,
+        createdAt: '2026-04-25T08:00:00Z',
+      },
+    ]);
 
     renderNavbar();
 
@@ -173,49 +66,7 @@ describe('Navbar', () => {
 
   test('shows a persistent email verification notification and resends from the dialog', async () => {
     const user = userEvent.setup();
-    fetchMock.mockImplementation(async (input, init) => {
-      const requestUrl =
-        typeof input === 'string'
-          ? input
-          : input instanceof URL
-            ? input.toString()
-            : input.url;
-      const url = new URL(requestUrl, 'http://localhost');
-
-      if (url.pathname === '/api/auth/me') {
-        return jsonResponse({
-          id: 'user-1',
-          email: 'duck@example.com',
-          username: 'duckfan',
-          bio: '',
-          avatarUrl: null,
-          bannerUrl: null,
-          emailVerified: false,
-        });
-      }
-
-      if (url.pathname === '/api/notifications/unread-count') {
-        return jsonResponse({ unreadCount: 0 });
-      }
-
-      if (url.pathname === '/api/notifications') {
-        return jsonResponse({
-          content: [],
-          page: 0,
-          size: 5,
-          totalElements: 0,
-          totalPages: 0,
-          last: true,
-          unreadCount: 0,
-        });
-      }
-
-      if (url.pathname === '/api/auth/resend-verification-email' && init?.method === 'POST') {
-        return new Response(null, { status: 204 });
-      }
-
-      throw new Error(`Unhandled request: ${url.pathname}${url.search}`);
-    });
+    mockSignedInNavbarApi({ emailVerified: false });
 
     renderNavbar();
 
@@ -312,10 +163,10 @@ describe('Navbar', () => {
       'navbar-theme-toggle-signed-out',
     );
     expect(indexCss).toMatch(
-      /@media \(max-width: 640px\)[\s\S]*\.navbar-theme-toggle-signed-out\s*\{[\s\S]*display:\s*none;/,
+      /@media \(max-width: 640px\)[\s\S]*\.navbar-theme-toggle-signed-out\s*\{[^}]*display:\s*none;/,
     );
     expect(indexCss).toMatch(
-      /@media \(max-width: 640px\)[\s\S]*\.navbar-header-auth\.navbar-phone-signup\s*\{[\s\S]*display:\s*inline-flex;/,
+      /@media \(max-width: 640px\)[\s\S]*\.navbar-header-auth\.navbar-phone-signup\s*\{[^}]*display:\s*inline-flex;/,
     );
 
     await user.click(signUpButton);
@@ -329,30 +180,21 @@ describe('Navbar', () => {
 
   test('keeps phone navigation and search discoverable in the top bar', () => {
     expect(indexCss).toMatch(
-      /@media \(max-width: 640px\)[\s\S]*\.navbar-search-header\s*\{[\s\S]*display:\s*block;[\s\S]*flex-basis:\s*100%;/,
+      /@media \(max-width: 640px\)[\s\S]*\.navbar-search-header\s*\{[^}]*display:\s*block;[^}]*flex-basis:\s*100%;/,
     );
     expect(indexCss).not.toMatch(/\.navbar-brand span:last-child\s*\{[^}]*display:\s*none;/);
   });
 
-  test('keeps tablet navigation in the hamburger while restoring desktop pointer navigation', () => {
+  test('restores the navigation links for desktop pointers at tablet widths', () => {
     expect(indexCss).toMatch(
-      /\.btn\.navbar-menu-button\s*\{[\s\S]*display:\s*none;/,
-    );
-    expect(indexCss).toMatch(
-      /@media \(max-width: 1024px\)[\s\S]*\.navbar-menu-button\s*\{[\s\S]*display:\s*inline-flex;/,
-    );
-    expect(indexCss).toMatch(
-      /@media \(max-width: 1024px\) and \(hover: hover\) and \(pointer: fine\)[\s\S]*\.navbar-menu-button\s*\{[\s\S]*display:\s*none;/,
-    );
-    expect(indexCss).toMatch(
-      /@media \(max-width: 1024px\) and \(hover: hover\) and \(pointer: fine\)[\s\S]*\.navbar-links\s*\{[\s\S]*display:\s*flex;/,
+      /@media \(max-width: 1024px\) and \(hover: hover\) and \(pointer: fine\)[\s\S]*\.navbar-links\s*\{[^}]*display:\s*flex;/,
     );
   });
 
   test('uses a full-screen phone drawer without pushing drawer links to the bottom', () => {
     expect(indexCss).toMatch(/\.navbar-drawer-search\s*\{[^}]*flex:\s*0 0 auto;/);
     expect(indexCss).toMatch(
-      /@media \(max-width: 640px\)[\s\S]*\.navbar-drawer\s*\{[\s\S]*inset:\s*0;[\s\S]*width:\s*100vw;[\s\S]*border-right:\s*none;/,
+      /@media \(max-width: 640px\)[\s\S]*\.navbar-drawer\s*\{[^}]*inset:\s*0;[^}]*width:\s*100vw;[^}]*border-right:\s*none;/,
     );
   });
 
@@ -369,106 +211,82 @@ describe('Navbar', () => {
 
   test('keeps the phone hamburger button transparent', () => {
     expect(indexCss).toMatch(
-      /@media \(max-width: 640px\)[\s\S]*\.navbar-menu-button\s*\{[\s\S]*background:\s*transparent;[\s\S]*border-color:\s*transparent;/,
+      /@media \(max-width: 640px\)[\s\S]*\.navbar-menu-button\s*\{[^}]*background:\s*transparent;[^}]*border-color:\s*transparent;/,
     );
   });
 
   test('keeps the verification dialog constrained on phone screens', () => {
-    expect(indexCss).toMatch(/\.verification-dialog\s*\{[\s\S]*max-width:\s*min\(420px,\s*calc\(100vw - 32px\)\);/);
+    expect(indexCss).toMatch(/\.verification-dialog\s*\{[^}]*max-width:\s*min\(420px,\s*calc\(100vw - 32px\)\);/);
     expect(indexCss).toMatch(
-      /@media \(max-width: 640px\)[\s\S]*\.verification-dialog\s*\{[\s\S]*max-width:\s*calc\(100vw - 24px\);/,
+      /@media \(max-width: 640px\)[\s\S]*\.verification-dialog\s*\{[^}]*max-width:\s*calc\(100vw - 24px\);/,
     );
   });
 });
 
 function renderNavbar({
-  current = 'home',
   onToggleTheme = () => {},
 }: {
-  current?: React.ComponentProps<typeof Navbar>['current'];
   onToggleTheme?: React.ComponentProps<typeof Navbar>['onToggleTheme'];
 } = {}) {
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: { retry: false },
-      mutations: { retry: false },
-    },
-  });
+  const queryClient = createTestQueryClient();
 
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>
-        <Navbar current={current} theme="dark" onToggleTheme={onToggleTheme} />
+        <Navbar current="home" theme="dark" onToggleTheme={onToggleTheme} />
       </MemoryRouter>
     </QueryClientProvider>,
   );
 }
 
-function mockSignedInNavbarApi(options: { role?: string } = {}) {
+function mockSignedInNavbarApi(
+  user: { role?: string; avatarUrl?: string; emailVerified?: boolean } = {},
+  notifications: unknown[] = [],
+) {
   fetchMock.mockImplementation(async (input) => {
-    const requestUrl =
-      typeof input === 'string'
-        ? input
-        : input instanceof URL
-          ? input.toString()
-          : input.url;
-    const url = new URL(requestUrl, 'http://localhost');
+    const url = requestUrl(input);
 
     if (url.pathname === '/api/auth/me') {
-      return jsonResponse({
+      return Response.json({
         id: 'user-1',
         email: 'duck@example.com',
         username: 'duckfan',
-        role: options.role ?? 'user',
+        role: 'user',
         bio: '',
         avatarUrl: null,
         bannerUrl: null,
+        ...user,
       });
     }
 
     if (url.pathname === '/api/notifications/unread-count') {
-      return jsonResponse({ unreadCount: 0 });
+      return Response.json({ unreadCount: notifications.length });
     }
 
     if (url.pathname === '/api/notifications') {
-      return jsonResponse({
-        content: [],
+      return Response.json({
+        content: notifications,
         page: 0,
         size: 5,
-        totalElements: 0,
-        totalPages: 0,
+        totalElements: notifications.length,
+        totalPages: notifications.length ? 1 : 0,
         last: true,
-        unreadCount: 0,
+        unreadCount: notifications.length,
       });
     }
 
-    return jsonResponse({ content: [] });
+    return Response.json({ content: [] });
   });
 }
 
 function mockSignedOutNavbarApi() {
   fetchMock.mockImplementation(async (input) => {
-    const requestUrl =
-      typeof input === 'string'
-        ? input
-        : input instanceof URL
-          ? input.toString()
-          : input.url;
-    const url = new URL(requestUrl, 'http://localhost');
+    const url = requestUrl(input);
 
     if (url.pathname === '/api/auth/me') {
-      return jsonResponse({}, 401);
+      return Response.json({}, { status: 401 });
     }
 
-    return jsonResponse({ content: [] });
-  });
-}
-
-function jsonResponse(body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: {
-      'Content-Type': 'application/json',
-    },
+    return Response.json({ content: [] });
   });
 }

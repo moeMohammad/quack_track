@@ -2,6 +2,7 @@ package recommendations
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -113,10 +114,12 @@ func (s *MemoryStore) FindRecommendationRun(_ context.Context, _ string) (Cached
 	return *s.run, true, nil
 }
 
-func (s *MemoryStore) FindRecommendationItems(_ context.Context, userID string, section string) ([]RecommendationItem, error) {
+func (s *MemoryStore) FindAllRecommendationItems(_ context.Context, userID string) ([]RecommendationItem, []RecommendationItem, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return append([]RecommendationItem{}, s.items[itemKey(userID, section)]...), nil
+	personal := append([]RecommendationItem{}, s.items[itemKey(userID, "personal")]...)
+	social := append([]RecommendationItem{}, s.items[itemKey(userID, "followed_watched")]...)
+	return personal, social, nil
 }
 
 func (s *MemoryStore) LoadRecentRecommendationEvents(_ context.Context, _ string, since time.Time) ([]RecommendationEventSignal, error) {
@@ -131,16 +134,10 @@ func (s *MemoryStore) LoadRecentRecommendationEvents(_ context.Context, _ string
 	return events, nil
 }
 
-func (s *MemoryStore) LoadRecommendationTasteItems(_ context.Context, _ string) ([]TasteItem, error) {
+func (s *MemoryStore) LoadRecommendationTasteAndLibrary(_ context.Context, _ string) ([]TasteItem, []MediaKey, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return append([]TasteItem{}, s.tasteItems...), nil
-}
-
-func (s *MemoryStore) LoadRecommendationViewerLibraryKeys(_ context.Context, _ string) ([]MediaKey, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return append([]MediaKey{}, s.viewerLibrary...), nil
+	return append([]TasteItem{}, s.tasteItems...), append([]MediaKey{}, s.viewerLibrary...), nil
 }
 
 func (s *MemoryStore) LoadRecommendationCatalogCandidates(_ context.Context, limit int) ([]CandidateItem, error) {
@@ -158,7 +155,7 @@ func (s *MemoryStore) LoadRecommendationGenreCandidates(_ context.Context, genre
 	defer s.mu.Unlock()
 	candidates := []CandidateItem{}
 	for _, candidate := range s.catalogCandidates {
-		if !genresOverlap(candidate.GenreNames, genres) {
+		if !slices.ContainsFunc(candidate.GenreNames, func(genre string) bool { return slices.Contains(genres, genre) }) {
 			continue
 		}
 		candidates = append(candidates, candidate)
@@ -167,17 +164,6 @@ func (s *MemoryStore) LoadRecommendationGenreCandidates(_ context.Context, genre
 		}
 	}
 	return candidates, nil
-}
-
-func genresOverlap(left []string, right []string) bool {
-	for _, a := range left {
-		for _, b := range right {
-			if a == b {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func (s *MemoryStore) LoadRecommendationCollaborativeCandidates(_ context.Context, _ []MediaKey, excluded map[string]bool, limit int) ([]CollaborativeCandidate, error) {
@@ -233,16 +219,16 @@ func (s *MemoryStore) ReplaceRecommendationCache(_ context.Context, userID strin
 	return nil
 }
 
-func (s *MemoryStore) DuplicateRecommendationEventExists(_ context.Context, userID string, event RecommendationEvent) (bool, error) {
+func (s *MemoryStore) SaveRecommendationEventsBatch(_ context.Context, userID string, events []RecommendationEvent) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.duplicateImpressions[duplicateKey(userID, event.MediaType, event.MediaVariant, event.TMDBID, intPointerValue(event.Rank), event.RequestID)], nil
-}
-
-func (s *MemoryStore) SaveRecommendationEvent(_ context.Context, _ string, event RecommendationEvent) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.savedEvents = append(s.savedEvents, event)
+	for _, event := range events {
+		if event.EventType == "impression" && event.RequestID != nil && event.Rank != nil &&
+			s.duplicateImpressions[duplicateKey(userID, event.MediaType, event.MediaVariant, event.TMDBID, *event.Rank, *event.RequestID)] {
+			continue
+		}
+		s.savedEvents = append(s.savedEvents, event)
+	}
 	return nil
 }
 
@@ -250,17 +236,6 @@ func itemKey(userID string, section string) string {
 	return userID + ":" + section
 }
 
-func duplicateKey(userID string, mediaType string, mediaVariant string, tmdbID int64, rank int, requestID *string) string {
-	value := userID + ":" + mediaType + ":" + mediaVariant + ":" + strconv.FormatInt(tmdbID, 10) + ":" + strconv.Itoa(rank)
-	if requestID != nil {
-		value += ":" + *requestID
-	}
-	return value
-}
-
-func intPointerValue(value *int) int {
-	if value == nil {
-		return 0
-	}
-	return *value
+func duplicateKey(userID string, mediaType string, mediaVariant string, tmdbID int64, rank int, requestID string) string {
+	return userID + ":" + mediaType + ":" + mediaVariant + ":" + strconv.FormatInt(tmdbID, 10) + ":" + strconv.Itoa(rank) + ":" + requestID
 }

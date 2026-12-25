@@ -63,7 +63,6 @@ export interface EpisodeProgress {
 
 export interface EpisodeProgressEntry {
   mediaType: MediaType;
-  mediaVariant?: MediaVariant;
   tmdbId: number;
   seasonNumber: number;
   episodeNumber: number;
@@ -77,19 +76,14 @@ export interface EpisodeProgressChange {
 
 export interface EpisodeProgressBatchResult {
   mediaType: MediaType;
-  mediaVariant?: MediaVariant;
   tmdbId: number;
   seasonNumber: number;
   accepted: EpisodeProgressEntry[];
   rejectedEpisodeNumbers: number[];
-  seasonCompleted: boolean;
-  activitySummary: string | null;
 }
 
 export interface RewatchPassResult {
   mediaType: MediaType;
-  mediaVariant?: MediaVariant;
-  parentTitle?: string | null;
   tmdbId: number;
   scope: 'movie' | 'season';
   seasonNumber: number | null;
@@ -97,45 +91,37 @@ export interface RewatchPassResult {
   startedAt: string | null;
   completedAt: string | null;
   rewatches: number;
-  showRewatches: number;
 }
 
 export interface RewatchProgress {
   mediaType: MediaType;
-  mediaVariant?: MediaVariant;
   tmdbId: number;
   seasonNumber: number;
   status: 'active' | 'completed' | null;
   startedAt: string | null;
   completedAt: string | null;
   seasonRewatches: number;
-  showRewatches: number;
   episodes: EpisodeProgressItem[];
 }
 
 export interface RewatchEpisodeProgressEntry {
   mediaType: MediaType;
-  mediaVariant?: MediaVariant;
   tmdbId: number;
   seasonNumber: number;
   episodeNumber: number;
   watched: boolean;
   passCompleted: boolean;
   seasonRewatches: number;
-  showRewatches: number;
 }
 
 export interface RewatchEpisodeProgressBatchResult {
   mediaType: MediaType;
-  mediaVariant?: MediaVariant;
   tmdbId: number;
   seasonNumber: number;
   accepted: RewatchEpisodeProgressEntry[];
   rejectedEpisodeNumbers: number[];
   passCompleted: boolean;
   seasonRewatches: number;
-  showRewatches: number;
-  activitySummary: string | null;
 }
 
 export interface SeasonEntry {
@@ -176,7 +162,6 @@ export interface LibrarySeasonSummary {
 export interface LibraryEntryDetail {
   mediaType: MediaType;
   mediaVariant?: MediaVariant;
-  parentTitle?: string | null;
   tmdbId: number;
   title: string;
   releaseYear: number | null;
@@ -207,8 +192,6 @@ export interface LibraryEntryDetail {
 }
 
 export interface ListUserLibraryOptions {
-  mediaType?: MediaType;
-  status?: LibraryStatus;
   inProgress?: boolean;
 }
 
@@ -301,23 +284,6 @@ export function getEpisodeProgress(mediaType: MediaType, tmdbId: number, season:
   return apiFetch<EpisodeProgress>(appendVariant(`/api/library/${mediaType}/${tmdbId}/episodes?season=${season}`, mediaVariant), init);
 }
 
-export function setEpisodeWatched(
-  mediaType: MediaType,
-  tmdbId: number,
-  seasonNumber: number,
-  episodeNumber: number,
-  watched: boolean,
-  mediaVariant: MediaVariant = 'main',
-) {
-  return apiFetch<EpisodeProgressEntry>(
-    appendVariant(`/api/library/${mediaType}/${tmdbId}/episodes/${seasonNumber}/${episodeNumber}`, mediaVariant),
-    {
-      method: 'PUT',
-      body: JSON.stringify({ watched }),
-    },
-  );
-}
-
 export function setEpisodeWatchedBatch(
   mediaType: MediaType,
   tmdbId: number,
@@ -349,23 +315,6 @@ export function startSeasonRewatch(mediaType: MediaType, tmdbId: number, seasonN
   );
 }
 
-export function setRewatchEpisodeWatched(
-  mediaType: MediaType,
-  tmdbId: number,
-  seasonNumber: number,
-  episodeNumber: number,
-  watched: boolean,
-  mediaVariant: MediaVariant = 'main',
-) {
-  return apiFetch<RewatchEpisodeProgressEntry>(
-    appendVariant(`/api/library/${mediaType}/${tmdbId}/seasons/${seasonNumber}/rewatch/episodes/${episodeNumber}`, mediaVariant),
-    {
-      method: 'PUT',
-      body: JSON.stringify({ watched }),
-    },
-  );
-}
-
 export function setRewatchEpisodeWatchedBatch(
   mediaType: MediaType,
   tmdbId: number,
@@ -383,12 +332,7 @@ export function setRewatchEpisodeWatchedBatch(
 }
 
 export function listUserLibrary(username: string, options: ListUserLibraryOptions = {}, init?: RequestInit) {
-  const params = new URLSearchParams();
-  if (options.mediaType) params.set('mediaType', options.mediaType);
-  if (options.status) params.set('status', options.status);
-  if (options.inProgress) params.set('inProgress', 'true');
-  const query = params.toString();
-  const suffix = query ? `?${query}` : '';
+  const suffix = options.inProgress ? '?inProgress=true' : '';
   return apiFetch<LibraryEntryDetail[]>(
     `/api/users/${encodeURIComponent(username)}/library${suffix}`,
     init,

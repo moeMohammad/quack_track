@@ -23,30 +23,27 @@ func NewService(store Store) *Service {
 }
 
 func (s *Service) Report(ctx context.Context, reporterID string, request CreateReportRequest) error {
-	targetType, err := normalizeTargetType(request.TargetType)
-	if err != nil {
-		return err
-	}
 	reason, err := normalizeReason(request.Reason)
 	if err != nil {
 		return err
 	}
-	switch targetType {
+	report := Report{ReporterID: reporterID, TargetType: strings.ToLower(strings.TrimSpace(request.TargetType)), TargetID: strings.TrimSpace(request.TargetID), Reason: reason}
+	switch report.TargetType {
 	case "post":
-		return s.reportPost(ctx, reporterID, strings.TrimSpace(request.TargetID), reason)
+		return s.reportPost(ctx, report)
 	case "review":
-		return s.reportReview(ctx, reporterID, strings.TrimSpace(request.TargetID), reason)
+		return s.reportOwned(ctx, report, s.store.FindReviewAuthor, "Review not found", "You cannot report your own review")
 	case "comment":
-		return s.reportComment(ctx, reporterID, strings.TrimSpace(request.TargetID), reason)
+		return s.reportOwned(ctx, report, s.store.FindCommentAuthor, "Comment not found", "You cannot report your own comment")
 	case "user":
-		return s.reportUser(ctx, reporterID, strings.TrimSpace(request.TargetID), reason)
+		return s.reportOwned(ctx, report, s.store.FindActiveUser, "User not found", "You cannot report yourself")
 	default:
 		return NewHTTPError(http.StatusBadRequest, "Unsupported report target")
 	}
 }
 
-func (s *Service) reportPost(ctx context.Context, reporterID string, postID string, reason string) error {
-	target, ok, err := s.store.FindReportPostTarget(ctx, postID)
+func (s *Service) reportPost(ctx context.Context, report Report) error {
+	target, ok, err := s.store.FindReportPostTarget(ctx, report.TargetID)
 	if err != nil {
 		return err
 	}
@@ -56,62 +53,24 @@ func (s *Service) reportPost(ctx context.Context, reporterID string, postID stri
 	if target.Generated {
 		return NewHTTPError(http.StatusBadRequest, "Generated posts cannot be reported")
 	}
-	if reporterID == target.AuthorID {
+	if report.ReporterID == target.AuthorID {
 		return NewHTTPError(http.StatusBadRequest, "You cannot report your own post")
 	}
-	return s.store.PersistReport(ctx, Report{ReporterID: reporterID, TargetType: "post", TargetID: postID, Reason: reason})
+	return s.store.PersistReport(ctx, report)
 }
 
-func (s *Service) reportReview(ctx context.Context, reporterID string, reviewID string, reason string) error {
-	authorID, ok, err := s.store.FindReviewAuthor(ctx, reviewID)
+func (s *Service) reportOwned(ctx context.Context, report Report, findOwner func(context.Context, string) (string, bool, error), missing string, own string) error {
+	ownerID, ok, err := findOwner(ctx, report.TargetID)
 	if err != nil {
 		return err
 	}
 	if !ok {
-		return NewHTTPError(http.StatusNotFound, "Review not found")
+		return NewHTTPError(http.StatusNotFound, missing)
 	}
-	if reporterID == authorID {
-		return NewHTTPError(http.StatusBadRequest, "You cannot report your own review")
+	if report.ReporterID == ownerID {
+		return NewHTTPError(http.StatusBadRequest, own)
 	}
-	return s.store.PersistReport(ctx, Report{ReporterID: reporterID, TargetType: "review", TargetID: reviewID, Reason: reason})
-}
-
-func (s *Service) reportComment(ctx context.Context, reporterID string, commentID string, reason string) error {
-	authorID, ok, err := s.store.FindCommentAuthor(ctx, commentID)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return NewHTTPError(http.StatusNotFound, "Comment not found")
-	}
-	if reporterID == authorID {
-		return NewHTTPError(http.StatusBadRequest, "You cannot report your own comment")
-	}
-	return s.store.PersistReport(ctx, Report{ReporterID: reporterID, TargetType: "comment", TargetID: commentID, Reason: reason})
-}
-
-func (s *Service) reportUser(ctx context.Context, reporterID string, userID string, reason string) error {
-	targetID, ok, err := s.store.FindActiveUser(ctx, userID)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return NewHTTPError(http.StatusNotFound, "User not found")
-	}
-	if reporterID == targetID {
-		return NewHTTPError(http.StatusBadRequest, "You cannot report yourself")
-	}
-	return s.store.PersistReport(ctx, Report{ReporterID: reporterID, TargetType: "user", TargetID: targetID, Reason: reason})
-}
-
-func normalizeTargetType(raw string) (string, error) {
-	targetType := strings.ToLower(strings.TrimSpace(raw))
-	switch targetType {
-	case "post", "review", "comment", "user":
-		return targetType, nil
-	default:
-		return "", NewHTTPError(http.StatusBadRequest, "Unsupported report target")
-	}
+	return s.store.PersistReport(ctx, report)
 }
 
 func normalizeReason(raw string) (string, error) {

@@ -20,15 +20,8 @@ type CalendarApp interface {
 	Render(context.Context, string) (string, error)
 }
 
-func (s *Server) requireCalendar() CalendarApp {
-	if s.config.Calendar == nil {
-		panic("httpapi: ServerConfig.Calendar is required for calendar routes")
-	}
-	return s.config.Calendar
-}
-
 func (s *Server) handleExportMe(w http.ResponseWriter, r *http.Request) {
-	export, err := s.requireApp().ExportMe(r.Context(), s.readSessionCookie(r))
+	export, err := s.config.App.ExportMe(r.Context(), s.readSessionCookie(r))
 	if err != nil {
 		writeError(w, err)
 		return
@@ -38,59 +31,27 @@ func (s *Server) handleExportMe(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, export)
 }
 
-func (s *Server) handleLibraryImport(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireAuthenticatedUser(w, r)
-	if !ok {
-		return
-	}
+func (s *Server) handleLibraryImport(w http.ResponseWriter, r *http.Request, user AuthUser) {
 	var request library.ImportRequest
 	if !decodeJSON(w, r, &request) {
 		return
 	}
-	response, err := s.requireLibrary().ImportBatch(r.Context(), user.ID, request)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+	response, err := s.config.Library.ImportBatch(r.Context(), user.ID, request)
+	writeResult(w, http.StatusOK, response, err)
 }
 
-func (s *Server) handleCalendarFeedStatus(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireAuthenticatedUser(w, r)
-	if !ok {
-		return
-	}
-	status, err := s.requireCalendar().Status(r.Context(), user.ID)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, status)
+func (s *Server) handleCalendarFeedStatus(w http.ResponseWriter, r *http.Request, user AuthUser) {
+	status, err := s.config.Calendar.Status(r.Context(), user.ID)
+	writeResult(w, http.StatusOK, status, err)
 }
 
-func (s *Server) handleCalendarFeedCreate(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireAuthenticatedUser(w, r)
-	if !ok {
-		return
-	}
-	link, err := s.requireCalendar().CreateLink(r.Context(), user.ID)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, link)
+func (s *Server) handleCalendarFeedCreate(w http.ResponseWriter, r *http.Request, user AuthUser) {
+	link, err := s.config.Calendar.CreateLink(r.Context(), user.ID)
+	writeResult(w, http.StatusOK, link, err)
 }
 
-func (s *Server) handleCalendarFeedDisable(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireAuthenticatedUser(w, r)
-	if !ok {
-		return
-	}
-	if err := s.requireCalendar().Disable(r.Context(), user.ID); err != nil {
-		writeError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+func (s *Server) handleCalendarFeedDisable(w http.ResponseWriter, r *http.Request, user AuthUser) {
+	writeNoContent(w, s.config.Calendar.Disable(r.Context(), user.ID))
 }
 
 // handleCalendarFeed is public because calendar apps can't log in. The token in
@@ -102,7 +63,7 @@ func (s *Server) handleCalendarFeed(w http.ResponseWriter, r *http.Request) {
 		writeError(w, NewHTTPError(http.StatusNotFound, "Calendar feed not found"))
 		return
 	}
-	body, err := s.requireCalendar().Render(r.Context(), token)
+	body, err := s.config.Calendar.Render(r.Context(), token)
 	if errors.Is(err, calendar.ErrFeedNotFound) {
 		writeError(w, NewHTTPError(http.StatusNotFound, "Calendar feed not found"))
 		return
@@ -111,17 +72,9 @@ func (s *Server) handleCalendarFeed(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	raw := []byte(body)
-	etag := computeETag(raw)
 	w.Header().Set("Content-Type", "text/calendar; charset=utf-8")
 	w.Header().Set("Cache-Control", "private, max-age=3600")
-	w.Header().Set("ETag", etag)
 	w.Header().Del("Pragma")
 	w.Header().Del("Expires")
-	if etagMatches(r.Header.Get("If-None-Match"), etag) {
-		w.WriteHeader(http.StatusNotModified)
-		return
-	}
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(raw)
+	writeWithETag(w, r, []byte(body))
 }

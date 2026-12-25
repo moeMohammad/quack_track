@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"quacktrack/backend/internal/catalog"
+	"quacktrack/backend/internal/testutil"
 )
 
 func TestListUserCollectionsReturnsSummariesWithPreviews(t *testing.T) {
@@ -17,18 +18,18 @@ func TestListUserCollectionsReturnsSummariesWithPreviews(t *testing.T) {
 		UserID:      "owner-id",
 		Name:        "Festival Picks",
 		Slug:        "festival-picks",
-		Description: pointer("Small screens, big moods"),
+		Description: new("Small screens, big moods"),
 		Visibility:  "public",
 		CreatedAt:   parseTime("2026-01-01T00:00:00Z"),
 		UpdatedAt:   parseTime("2026-01-02T00:00:00Z"),
 	})
-	store.SaveMedia(Media{ID: "media-1", MediaType: "movie", TMDBID: 101, Title: "The Quiet Hour", ReleaseYear: pointer(2026), PosterPath: pointer("/poster-1.jpg"), Variant: "main"})
-	store.SaveMedia(Media{ID: "media-2", MediaType: "tv", TMDBID: 202, Title: "Northwind: Specials", PosterPath: pointer("/poster-2.jpg"), Variant: "specials"})
+	store.SaveMedia(Media{ID: "media-1", MediaType: "movie", TMDBID: 101, Title: "The Quiet Hour", ReleaseYear: new(2026), PosterPath: new("/poster-1.jpg"), Variant: "main"})
+	store.SaveMedia(Media{ID: "media-2", MediaType: "tv", TMDBID: 202, Title: "Northwind: Specials", PosterPath: new("/poster-2.jpg"), Variant: "specials"})
 	store.SaveItem(CollectionItem{ID: "item-1", CollectionID: collection.ID, MediaID: "media-1", Position: 0, AddedAt: parseTime("2026-01-03T00:00:00Z")})
 	store.SaveItem(CollectionItem{ID: "item-2", CollectionID: collection.ID, MediaID: "media-2", Position: 1, AddedAt: parseTime("2026-01-04T00:00:00Z")})
-	service := NewService(store)
+	service := NewService(store, nil)
 
-	results, err := service.ListUserCollections(context.Background(), "DuckFan", pointer("owner-id"))
+	results, err := service.ListUserCollections(context.Background(), "DuckFan", new("owner-id"))
 	if err != nil {
 		t.Fatalf("ListUserCollections returned error: %v", err)
 	}
@@ -46,13 +47,13 @@ func TestListUserCollectionsReturnsSummariesWithPreviews(t *testing.T) {
 
 func TestGetUserCollectionReturnsOrderedDetail(t *testing.T) {
 	store := NewMemoryStore()
-	store.SaveUser(User{ID: "owner-id", Username: "duckfan", Role: "user", AvatarURL: pointer("https://cdn.example.com/a.webp"), IsActive: true})
+	store.SaveUser(User{ID: "owner-id", Username: "duckfan", Role: "user", AvatarURL: new("https://cdn.example.com/a.webp"), IsActive: true})
 	store.SaveCollection(Collection{ID: "collection-id", UserID: "owner-id", Name: "Festival Picks", Slug: "festival-picks", Visibility: "public"})
 	store.SaveMedia(Media{ID: "media-1", MediaType: "movie", TMDBID: 101, Title: "The Quiet Hour", Variant: "main"})
 	store.SaveItem(CollectionItem{ID: "item-1", CollectionID: "collection-id", MediaID: "media-1", Position: 0, AddedAt: parseTime("2026-01-03T00:00:00Z")})
-	service := NewService(store)
+	service := NewService(store, nil)
 
-	detail, err := service.GetUserCollection(context.Background(), "duckfan", "festival-picks", pointer("viewer-id"))
+	detail, err := service.GetUserCollection(context.Background(), "duckfan", "festival-picks", new("viewer-id"))
 	if err != nil {
 		t.Fatalf("GetUserCollection returned error: %v", err)
 	}
@@ -67,23 +68,23 @@ func TestGetUserCollectionReturnsOrderedDetail(t *testing.T) {
 func TestCollectionsRejectInactiveUsersAndMissingCollections(t *testing.T) {
 	store := NewMemoryStore()
 	store.SaveUser(User{ID: "owner-id", Username: "deleted", IsActive: false})
-	service := NewService(store)
+	service := NewService(store, nil)
 
 	_, err := service.ListUserCollections(context.Background(), "deleted", nil)
-	assertHTTPError(t, err, 404, "User not found")
+	testutil.AssertHTTPError(t, err, 404, "User not found")
 
 	store.SaveUser(User{ID: "active-id", Username: "active", IsActive: true})
 	_, err = service.GetUserCollection(context.Background(), "active", "missing", nil)
-	assertHTTPError(t, err, 404, "Collection not found")
+	testutil.AssertHTTPError(t, err, 404, "Collection not found")
 }
 
 func TestCreateCollectionSlugifiesAndRejectsDuplicate(t *testing.T) {
 	store := NewMemoryStore()
-	service := NewService(store)
+	service := NewService(store, nil)
 
 	created, err := service.CreateCollection(context.Background(), "owner-id", CreateCollectionRequest{
 		Name:        "  Halloween Night!  ",
-		Description: pointer("  Spooky picks  "),
+		Description: new("  Spooky picks  "),
 	})
 	if err != nil {
 		t.Fatalf("CreateCollection returned error: %v", err)
@@ -93,7 +94,7 @@ func TestCreateCollectionSlugifiesAndRejectsDuplicate(t *testing.T) {
 	}
 
 	_, err = service.CreateCollection(context.Background(), "owner-id", CreateCollectionRequest{Name: "Halloween Night"})
-	assertHTTPError(t, err, 409, "Collection name already exists")
+	testutil.AssertHTTPError(t, err, 409, "Collection name already exists")
 }
 
 func TestListCurrentUserCollectionsMarksRequestedMedia(t *testing.T) {
@@ -101,9 +102,9 @@ func TestListCurrentUserCollectionsMarksRequestedMedia(t *testing.T) {
 	collection := store.SaveCollection(Collection{ID: "collection-id", UserID: "owner-id", Name: "Festival Picks", Slug: "festival-picks", Visibility: "public"})
 	store.SaveMedia(Media{ID: "media-id", MediaType: "movie", TMDBID: 101, Title: "The Quiet Hour", Variant: "main"})
 	store.SaveItem(CollectionItem{ID: "item-id", CollectionID: collection.ID, MediaID: "media-id", Position: 0})
-	service := NewService(store)
+	service := NewService(store, nil)
 
-	results, err := service.ListCurrentUserCollections(context.Background(), "owner-id", "movie", pointer[int64](101), "main")
+	results, err := service.ListCurrentUserCollections(context.Background(), "owner-id", "movie", new(int64(101)), "main")
 	if err != nil {
 		t.Fatalf("ListCurrentUserCollections returned error: %v", err)
 	}
@@ -118,8 +119,8 @@ func TestCollectionOwnerAddRemoveAndReorderItems(t *testing.T) {
 	collection := store.SaveCollection(Collection{ID: "collection-id", UserID: "owner-id", Name: "Festival Picks", Slug: "festival-picks", Visibility: "public"})
 	service := NewService(store, &fakeCatalog{
 		details: map[string]catalog.MediaDetail{
-			"movie:101": {ID: 101, MediaType: "movie", Title: "The Quiet Hour", ReleaseYear: pointer(2026), PosterPath: pointer("/quiet.jpg")},
-			"movie:102": {ID: 102, MediaType: "movie", Title: "Second Film", ReleaseYear: pointer(2027), PosterPath: pointer("/second.jpg")},
+			"movie:101": {ID: 101, MediaType: "movie", Title: "The Quiet Hour", ReleaseYear: new(2026), PosterPath: new("/quiet.jpg")},
+			"movie:102": {ID: 102, MediaType: "movie", Title: "Second Film", ReleaseYear: new(2027), PosterPath: new("/second.jpg")},
 		},
 	})
 
@@ -131,8 +132,9 @@ func TestCollectionOwnerAddRemoveAndReorderItems(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("FindMedia returned media=%#v ok=%v err=%v, want saved media", firstMedia, ok, err)
 	}
-	if first.ID == "" || first.Position != 0 || first.Title != "The Quiet Hour" || !store.HasPlanningLibraryEntry("owner-id", firstMedia.ID) {
-		t.Fatalf("first = %#v planning=%v, want first item and planning entry", first, store.HasPlanningLibraryEntry("owner-id", firstMedia.ID))
+	planning, _ := store.LibraryEntryExists(context.Background(), "owner-id", firstMedia.ID)
+	if first.ID == "" || first.Position != 0 || first.Title != "The Quiet Hour" || !planning {
+		t.Fatalf("first = %#v planning=%v, want first item and planning entry", first, planning)
 	}
 	activities := store.CollectionActivities()
 	if len(activities) != 1 || activities[0].Body != "Plans to watch The Quiet Hour" || activities[0].Metadata != `{"status":"planning","previousStatus":null}` {
@@ -169,12 +171,13 @@ func TestCollectionOwnerAddRemoveAndReorderItems(t *testing.T) {
 	if err := service.RemoveItem(context.Background(), "owner-id", collection.ID, first.ID); err != nil {
 		t.Fatalf("RemoveItem returned error: %v", err)
 	}
-	items, err := store.ListCollectionItems(context.Background(), collection.ID)
+	items, err := store.ListCollectionItemsByCollectionIDs(context.Background(), []string{collection.ID})
 	if err != nil {
-		t.Fatalf("ListCollectionItems returned error: %v", err)
+		t.Fatalf("ListCollectionItemsByCollectionIDs returned error: %v", err)
 	}
-	if len(items) != 1 || items[0].ID != second.ID || !store.HasPlanningLibraryEntry("owner-id", firstMedia.ID) {
-		t.Fatalf("items=%#v planning=%v, want removed collection item but library entry retained", items, store.HasPlanningLibraryEntry("owner-id", firstMedia.ID))
+	planning, _ = store.LibraryEntryExists(context.Background(), "owner-id", firstMedia.ID)
+	if len(items) != 1 || items[0].ID != second.ID || !planning {
+		t.Fatalf("items=%#v planning=%v, want removed collection item but library entry retained", items, planning)
 	}
 }
 
@@ -183,20 +186,20 @@ func TestCollectionOwnerMutationsValidateOwnershipAndOrder(t *testing.T) {
 	collection := store.SaveCollection(Collection{ID: "collection-id", UserID: "owner-id", Name: "Festival Picks", Slug: "festival-picks", Visibility: "public"})
 	store.SaveMedia(Media{ID: "media-id", MediaType: "movie", TMDBID: 101, Title: "The Quiet Hour", Variant: "main"})
 	store.SaveItem(CollectionItem{ID: "item-id", CollectionID: collection.ID, MediaID: "media-id", Position: 0})
-	service := NewService(store)
+	service := NewService(store, nil)
 
 	_, err := service.UpdateCollection(context.Background(), "other-id", collection.ID, UpdateCollectionRequest{Name: "Other"})
-	assertHTTPError(t, err, 403, "Collection not found")
+	testutil.AssertHTTPError(t, err, 403, "Collection not found")
 
 	_, err = service.ReorderItems(context.Background(), "owner-id", collection.ID, ReorderCollectionItemsRequest{ItemIDs: []string{}})
-	assertHTTPError(t, err, 400, "itemIds must match the collection items")
+	testutil.AssertHTTPError(t, err, 400, "itemIds must match the collection items")
 }
 
 type fakeCatalog struct {
 	details map[string]catalog.MediaDetail
 }
 
-func (f *fakeCatalog) MediaDetail(_ context.Context, mediaType string, tmdbID int) (catalog.MediaDetail, error) {
+func (f *fakeCatalog) MediaMetadata(_ context.Context, mediaType string, tmdbID int) (catalog.MediaDetail, error) {
 	if detail, ok := f.details[mediaType+":"+strconv.Itoa(tmdbID)]; ok {
 		return detail, nil
 	}
@@ -213,8 +216,4 @@ func parseTime(value string) time.Time {
 		panic(err)
 	}
 	return parsed
-}
-
-func pointer[T any](value T) *T {
-	return &value
 }

@@ -2,18 +2,16 @@ package notifications
 
 import (
 	"context"
-	"math"
 	"net/http"
 	"sync"
 	"time"
+
+	"quacktrack/backend/internal/paging"
+	"quacktrack/backend/internal/timefmt"
 )
 
-type combinedCountsStore interface {
-	NotificationCounts(context.Context, string) (int64, int64, error)
-}
-
 type Store interface {
-	CountNotifications(context.Context, string) (int64, error)
+	NotificationCounts(context.Context, string) (total int64, unread int64, err error)
 	CountUnreadNotifications(context.Context, string) (int64, error)
 	ListNotifications(context.Context, string, int, int) ([]Notification, error)
 	MarkNotificationRead(context.Context, string, string, time.Time) (bool, error)
@@ -29,15 +27,7 @@ func NewService(store Store) *Service {
 }
 
 func (s *Service) ListNotifications(ctx context.Context, viewerID string, page int, size int) (PageResponse, error) {
-	if page < 0 {
-		page = 0
-	}
-	if size <= 0 {
-		size = 10
-	}
-	if size > 50 {
-		size = 50
-	}
+	page, size = paging.Clamp(page, size, 10, 50)
 	var (
 		total    int64
 		unread   int64
@@ -46,47 +36,20 @@ func (s *Service) ListNotifications(ctx context.Context, viewerID string, page i
 		itemsErr error
 		wg       sync.WaitGroup
 	)
-	if combined, ok := s.store.(combinedCountsStore); ok {
-		wg.Add(2)
-		go func() {
-			defer wg.Done()
-			total, unread, countErr = combined.NotificationCounts(ctx, viewerID)
-		}()
-		go func() {
-			defer wg.Done()
-			items, itemsErr = s.store.ListNotifications(ctx, viewerID, size, page*size)
-		}()
-		wg.Wait()
-	} else {
-		var unreadErr error
-		wg.Add(3)
-		go func() {
-			defer wg.Done()
-			total, countErr = s.store.CountNotifications(ctx, viewerID)
-		}()
-		go func() {
-			defer wg.Done()
-			unread, unreadErr = s.store.CountUnreadNotifications(ctx, viewerID)
-		}()
-		go func() {
-			defer wg.Done()
-			items, itemsErr = s.store.ListNotifications(ctx, viewerID, size, page*size)
-		}()
-		wg.Wait()
-		if countErr == nil {
-			countErr = unreadErr
-		}
-	}
+	wg.Go(func() {
+		total, unread, countErr = s.store.NotificationCounts(ctx, viewerID)
+	})
+	wg.Go(func() {
+		items, itemsErr = s.store.ListNotifications(ctx, viewerID, size, page*size)
+	})
+	wg.Wait()
 	if countErr != nil {
 		return PageResponse{}, countErr
 	}
 	if itemsErr != nil {
 		return PageResponse{}, itemsErr
 	}
-	totalPages := 0
-	if total > 0 {
-		totalPages = int(math.Ceil(float64(total) / float64(size)))
-	}
+	totalPages := paging.TotalPages(total, size)
 	content := make([]NotificationResponse, 0, len(items))
 	for _, item := range items {
 		content = append(content, toResponse(item))
@@ -97,7 +60,7 @@ func (s *Service) ListNotifications(ctx context.Context, viewerID string, page i
 		Size:          size,
 		TotalElements: total,
 		TotalPages:    totalPages,
-		Last:          totalPages == 0 || page+1 >= totalPages,
+		Last:          page+1 >= totalPages,
 		UnreadCount:   unread,
 	}, nil
 }
@@ -129,38 +92,12 @@ func toResponse(notification Notification) NotificationResponse {
 	return NotificationResponse{
 		ID:               notification.ID,
 		NotificationType: notification.NotificationType,
-		Actor:            normalizeActor(notification.Actor),
+		Actor:            notification.Actor,
 		PostID:           notification.PostID,
 		ReviewID:         notification.ReviewID,
 		CommentID:        notification.CommentID,
 		Preview:          notification.Preview,
-		ReadAt:           formatTimePointer(notification.ReadAt),
-		CreatedAt:        formatTime(notification.CreatedAt),
+		ReadAt:           timefmt.RFC3339Pointer(notification.ReadAt),
+		CreatedAt:        timefmt.RFC3339(notification.CreatedAt),
 	}
-}
-
-func normalizeActor(actor *ActorSummary) *ActorSummary {
-	if actor == nil {
-		return nil
-	}
-	copy := *actor
-	if copy.Role == "" {
-		copy.Role = "user"
-	}
-	return &copy
-}
-
-func formatTimePointer(value *time.Time) *string {
-	if value == nil {
-		return nil
-	}
-	formatted := formatTime(*value)
-	return &formatted
-}
-
-func formatTime(value time.Time) string {
-	if value.IsZero() {
-		return ""
-	}
-	return value.UTC().Format(time.RFC3339)
 }

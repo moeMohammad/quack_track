@@ -1,8 +1,10 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"quacktrack/backend/internal/auth"
 	"strings"
 	"testing"
 )
@@ -28,9 +30,7 @@ func TestCsrfEndpointIssuesCookieAndHeaderPayload(t *testing.T) {
 	if !strings.Contains(setCookie, "qt_csrf=") || !strings.Contains(setCookie, "HttpOnly") || !strings.Contains(setCookie, "SameSite=Lax") {
 		t.Fatalf("Set-Cookie = %q, want qt_csrf HttpOnly SameSite=Lax", setCookie)
 	}
-	if body := response.Body.String(); !strings.Contains(body, `"headerName":"X-XSRF-TOKEN"`) || !strings.Contains(body, `"token":"`) {
-		t.Fatalf("body = %s, want CSRF headerName and token", body)
-	}
+	assertFreshCSRFToken(t, response)
 }
 
 func TestCsrfEndpointReusesExistingCookieToken(t *testing.T) {
@@ -39,7 +39,7 @@ func TestCsrfEndpointReusesExistingCookieToken(t *testing.T) {
 		CSRFHeaderName: "X-XSRF-TOKEN",
 	})
 
-	existing := randomToken()
+	existing := auth.NewToken()
 	request := httptest.NewRequest(http.MethodGet, "/api/auth/csrf", nil)
 	request.AddCookie(&http.Cookie{Name: "qt_csrf", Value: existing})
 	response := httptest.NewRecorder()
@@ -73,29 +73,48 @@ func TestCsrfEndpointReplacesMalformedCookieToken(t *testing.T) {
 	if body := response.Body.String(); strings.Contains(body, "attacker-supplied-value") {
 		t.Fatalf("body = %s, must not echo malformed cookie value", body)
 	}
-	if body := response.Body.String(); !strings.Contains(body, `"token":"`) {
-		t.Fatalf("body = %s, want a fresh token", body)
+	assertFreshCSRFToken(t, response)
+}
+
+func assertFreshCSRFToken(t *testing.T, response *httptest.ResponseRecorder) {
+	t.Helper()
+	var body struct{ HeaderName, Token string }
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil || body.HeaderName != "X-XSRF-TOKEN" {
+		t.Fatalf("body = %s, %v, want CSRF headerName", response.Body.String(), err)
+	}
+	if setCookie := response.Header().Get("Set-Cookie"); !isWellFormedCSRFToken(body.Token) || !strings.HasPrefix(setCookie, "qt_csrf="+body.Token+";") {
+		t.Fatalf("token = %q, Set-Cookie = %q, want one well-formed token in both", body.Token, setCookie)
 	}
 }
 
 func TestCsrfProtectionRejectsMutatingAPIRequestsWithoutMatchingToken(t *testing.T) {
-	app := &fakeApp{}
 	server := NewServer(ServerConfig{
-		App:            app,
+		App:            &fakeApp{},
 		CSRFEnabled:    true,
 		CSRFCookieName: "qt_csrf",
 		CSRFHeaderName: "X-XSRF-TOKEN",
 	})
 
-	response := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodPost, "/api/auth/logout", nil)
-	server.ServeHTTP(response, request)
+	for _, test := range []struct{ name, cookie, header string }{
+		{"no cookie", "", ""},
+		{"missing header", "csrf-token", ""},
+		{"wrong header", "csrf-token", "other-token"},
+	} {
+		request := httptest.NewRequest(http.MethodPost, "/api/auth/logout", nil)
+		if test.cookie != "" {
+			request.AddCookie(&http.Cookie{Name: "qt_csrf", Value: test.cookie})
+		}
+		if test.header != "" {
+			request.Header.Set("X-XSRF-TOKEN", test.header)
+		}
+		response := serve(server, request)
 
-	if response.Code != http.StatusForbidden {
-		t.Fatalf("status = %d, want %d", response.Code, http.StatusForbidden)
-	}
-	if !strings.Contains(response.Body.String(), `"message":"CSRF token is missing or invalid"`) {
-		t.Fatalf("body = %s, want CSRF error", response.Body.String())
+		if response.Code != http.StatusForbidden {
+			t.Fatalf("%s: status = %d, want %d", test.name, response.Code, http.StatusForbidden)
+		}
+		if !strings.Contains(response.Body.String(), `"message":"CSRF token is missing or invalid"`) {
+			t.Fatalf("%s: body = %s, want CSRF error", test.name, response.Body.String())
+		}
 	}
 }
 

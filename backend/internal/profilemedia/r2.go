@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -52,10 +51,6 @@ func NewR2Storage(config R2Config) (*R2Storage, error) {
 	if endpoint.Scheme == "" || endpoint.Host == "" {
 		return nil, fmt.Errorf("invalid PROFILE_MEDIA_R2_ENDPOINT")
 	}
-	region := strings.TrimSpace(config.Region)
-	if region == "" {
-		region = "auto"
-	}
 	client := config.HTTPClient
 	if client == nil {
 		transport := http.DefaultTransport.(*http.Transport).Clone()
@@ -73,7 +68,7 @@ func NewR2Storage(config R2Config) (*R2Storage, error) {
 	endpoint.Fragment = ""
 	return &R2Storage{
 		endpoint:        *endpoint,
-		region:          region,
+		region:          strings.TrimSpace(config.Region),
 		bucket:          strings.Trim(strings.TrimSpace(config.Bucket), "/"),
 		accessKeyID:     strings.TrimSpace(config.AccessKeyID),
 		secretAccessKey: strings.TrimSpace(config.SecretAccessKey),
@@ -83,9 +78,6 @@ func NewR2Storage(config R2Config) (*R2Storage, error) {
 }
 
 func (s *R2Storage) CreatePresignedUploadURL(objectKey string, contentType string, expiresIn time.Duration) (string, error) {
-	if expiresIn <= 0 {
-		return "", fmt.Errorf("profile media upload expiry must be positive")
-	}
 	expiresSeconds := int64(expiresIn / time.Second)
 	now := s.now().UTC()
 	dateStamp := now.Format("20060102")
@@ -103,8 +95,8 @@ func (s *R2Storage) CreatePresignedUploadURL(objectKey string, contentType strin
 
 	canonicalRequest := strings.Join([]string{
 		http.MethodPut,
-		awsPathEncode(objectURL.EscapedPath()),
-		canonicalQuery(query),
+		objectURL.EscapedPath(),
+		query.Encode(),
 		"content-type:" + strings.TrimSpace(contentType) + "\n" +
 			"host:" + objectURL.Host + "\n",
 		"content-type;host",
@@ -112,7 +104,7 @@ func (s *R2Storage) CreatePresignedUploadURL(objectKey string, contentType strin
 	}, "\n")
 	signature := s.signature(dateStamp, amzDate, scope, canonicalRequest)
 	query.Set("X-Amz-Signature", signature)
-	objectURL.RawQuery = canonicalQuery(query)
+	objectURL.RawQuery = query.Encode()
 	return objectURL.String(), nil
 }
 
@@ -126,20 +118,15 @@ func (s *R2Storage) ObjectMetadata(ctx context.Context, objectKey string) (Objec
 		return ObjectMetadata{}, false, err
 	}
 	defer response.Body.Close()
-	_, _ = io.Copy(io.Discard, response.Body)
 	if response.StatusCode == http.StatusNotFound {
 		return ObjectMetadata{}, false, nil
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return ObjectMetadata{}, false, fmt.Errorf("could not read profile media metadata: r2 returned %d", response.StatusCode)
 	}
-	contentLength := response.ContentLength
-	if contentLength < 0 {
-		contentLength, _ = strconv.ParseInt(response.Header.Get("Content-Length"), 10, 64)
-	}
 	return ObjectMetadata{
 		ContentType:   response.Header.Get("Content-Type"),
-		ContentLength: contentLength,
+		ContentLength: response.ContentLength,
 	}, true, nil
 }
 
@@ -179,7 +166,7 @@ func (s *R2Storage) signedRequest(ctx context.Context, method string, objectKey 
 		"x-amz-date:" + amzDate + "\n"
 	canonicalRequest := strings.Join([]string{
 		method,
-		awsPathEncode(objectURL.EscapedPath()),
+		objectURL.EscapedPath(),
 		"",
 		canonicalHeaders,
 		signedHeaders,
@@ -193,10 +180,8 @@ func (s *R2Storage) signedRequest(ctx context.Context, method string, objectKey 
 func (s *R2Storage) objectURL(objectKey string) url.URL {
 	objectURL := s.endpoint
 	prefix := strings.TrimRight(objectURL.Path, "/")
-	cleanKey := strings.TrimLeft(objectKey, "/")
-	objectURL.Path = prefix + "/" + s.bucket + "/" + cleanKey
+	objectURL.Path = prefix + "/" + s.bucket + "/" + objectKey
 	objectURL.RawPath = ""
-	objectURL.RawQuery = ""
 	return objectURL
 }
 
@@ -216,44 +201,6 @@ func (s *R2Storage) signature(dateStamp string, amzDate string, scope string, ca
 	signingKey = hmacSHA256(signingKey, "s3")
 	signingKey = hmacSHA256(signingKey, "aws4_request")
 	return hex.EncodeToString(hmacSHA256(signingKey, stringToSign))
-}
-
-func canonicalQuery(values url.Values) string {
-	keys := make([]string, 0, len(values))
-	for key := range values {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	parts := make([]string, 0, len(values))
-	for _, key := range keys {
-		items := append([]string(nil), values[key]...)
-		sort.Strings(items)
-		for _, value := range items {
-			parts = append(parts, awsQueryEncode(key)+"="+awsQueryEncode(value))
-		}
-	}
-	return strings.Join(parts, "&")
-}
-
-func awsPathEncode(path string) string {
-	segments := strings.Split(path, "/")
-	for index, segment := range segments {
-		segments[index] = awsQueryEncode(segment)
-	}
-	return strings.Join(segments, "/")
-}
-
-func awsQueryEncode(value string) string {
-	var builder strings.Builder
-	for _, b := range []byte(value) {
-		if (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-' || b == '_' || b == '.' || b == '~' {
-			builder.WriteByte(b)
-			continue
-		}
-		builder.WriteByte('%')
-		builder.WriteString(strings.ToUpper(hex.EncodeToString([]byte{b})))
-	}
-	return builder.String()
 }
 
 func sha256Hex(value []byte) string {

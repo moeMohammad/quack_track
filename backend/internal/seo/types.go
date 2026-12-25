@@ -23,7 +23,7 @@ type Dependencies struct {
 }
 
 type CatalogProvider interface {
-	MediaDetail(context.Context, string, int) (catalog.MediaDetail, error)
+	MediaDetailWithoutCollection(context.Context, string, int) (catalog.MediaDetail, error)
 	SpecialsDetail(context.Context, int) (catalog.MediaDetail, error)
 	SeasonEpisode(context.Context, string, int, int, int) (catalog.EpisodeDetail, error)
 	PersonDetail(context.Context, int) (catalog.PersonDetail, error)
@@ -45,17 +45,13 @@ type CollectionProvider interface {
 }
 
 type Store interface {
-	CountSitemapMedia(mediaType string) (int64, error)
-	ListSitemapMedia(mediaType string, limit int, offset int) ([]SitemapMedia, error)
-	CountSitemapUsers() (int64, error)
-	ListSitemapUsers(limit int, offset int) ([]SitemapUser, error)
-	SyncMedia(context.Context, string, int64, string, catalog.MediaDetail) error
+	CountSitemapIndexCtx(ctx context.Context) (movies int64, tv int64, users int64, reviews int64, collections int64, err error)
+	ListSitemapMediaCtx(ctx context.Context, mediaType string, limit int, offset int) ([]SitemapMedia, error)
+	ListSitemapUsersCtx(ctx context.Context, limit int, offset int) ([]SitemapUser, error)
 	ListPopularMedia(ctx context.Context, mediaType string, limit int) ([]SitemapMedia, error)
-	CountSitemapReviews() (int64, error)
-	ListSitemapReviews(limit int, offset int) ([]SitemapReview, error)
+	ListSitemapReviewsCtx(ctx context.Context, limit int, offset int) ([]SitemapReview, error)
 	ListRecentSitemapReviews(ctx context.Context, limit int) ([]SitemapReview, error)
-	CountSitemapCollections() (int64, error)
-	ListSitemapCollections(limit int, offset int) ([]SitemapCollection, error)
+	ListSitemapCollectionsCtx(ctx context.Context, limit int, offset int) ([]SitemapCollection, error)
 }
 
 type SitemapCollection struct {

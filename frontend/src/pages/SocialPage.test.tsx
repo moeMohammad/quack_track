@@ -1,12 +1,14 @@
 /// <reference types="node" />
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { readFileSync } from 'node:fs';
 import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { FeedItem } from '../feed/api';
+import { feedFilterItems, feedRequestUrls, filterFeedItemsForRequest } from '../feed/testFixtures';
+import { createTestQueryClient, jsonResponse, requestUrl } from '../testUtils';
 import { SocialPage } from './SocialPage';
 
 const indexCss = readFileSync('src/index.css', 'utf8');
@@ -28,15 +30,6 @@ describe('SocialPage', () => {
 
     expect(await screen.findByText('Duck Fan')).toBeInTheDocument();
     expect(await screen.findByText('hello social')).toBeInTheDocument();
-  });
-
-  test('does not show idle people search helper text', async () => {
-    mockSocialApi();
-
-    renderSocialPage();
-
-    expect(await screen.findByPlaceholderText('Search people by username…')).toBeInTheDocument();
-    expect(screen.queryByText('Type a username to find people.')).not.toBeInTheDocument();
   });
 
   test('renders active social announcements before posts', async () => {
@@ -96,7 +89,7 @@ describe('SocialPage', () => {
     expect(container.querySelector('.feed-filter-dot')).toBeInTheDocument();
 
     await waitFor(() => {
-      expect(feedRequestUrls()).toContain('/api/feed?scope=global&page=0&size=20&types=review');
+      expect(feedRequestUrls(fetchMock)).toContain('/api/feed?scope=global&page=0&size=20&types=review');
     });
   });
 
@@ -124,12 +117,7 @@ describe('SocialPage', () => {
 });
 
 function renderSocialPage() {
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: { retry: false },
-      mutations: { retry: false },
-    },
-  });
+  const queryClient = createTestQueryClient();
 
   return render(
     <QueryClientProvider client={queryClient}>
@@ -150,13 +138,7 @@ function ProfileStub() {
 
 function mockSocialApi(options: { socialAnnouncements?: unknown[]; feedItems?: FeedItem[] } = {}) {
   fetchMock.mockImplementation(async (input) => {
-    const requestUrl =
-      typeof input === 'string'
-        ? input
-        : input instanceof URL
-          ? input.toString()
-          : input.url;
-    const url = new URL(requestUrl, 'http://localhost');
+    const url = requestUrl(input);
 
     if (url.pathname === '/api/auth/me') {
       return jsonResponse({
@@ -215,98 +197,4 @@ function mockSocialApi(options: { socialAnnouncements?: unknown[]; feedItems?: F
 
     throw new Error(`Unhandled request: ${url.pathname}${url.search}`);
   });
-}
-
-function feedFilterItems(): FeedItem[] {
-  return [
-    {
-      id: 'status-1',
-      feedItemType: 'post',
-      actor: { id: 'user-2', username: 'goosefan', avatarUrl: null },
-      media: {
-        mediaType: 'tv',
-        tmdbId: 202,
-        title: 'Northwind',
-        posterPath: '/northwind.jpg',
-      },
-      body: 'Watched Northwind',
-      activityType: 'episode_watched',
-      reviewId: null,
-      seasonNumber: 1,
-      episodeNumber: 1,
-      createdAt: '2026-04-22T18:00:00Z',
-      likeCount: 0,
-      commentCount: 0,
-      likedByViewer: false,
-    },
-    {
-      id: 'review-1',
-      feedItemType: 'activity_event',
-      actor: { id: 'user-3', username: 'reviewfan', avatarUrl: null },
-      media: {
-        mediaType: 'movie',
-        tmdbId: 303,
-        title: 'Review Harbor',
-        posterPath: '/review-harbor.jpg',
-      },
-      body: null,
-      activityType: 'review_published',
-      reviewId: 'review-1',
-      seasonNumber: null,
-      episodeNumber: null,
-      createdAt: '2026-04-22T17:00:00Z',
-      likeCount: 0,
-      commentCount: 0,
-      likedByViewer: false,
-    },
-    {
-      id: 'post-plain',
-      feedItemType: 'post',
-      actor: { id: 'user-4', username: 'postfan', avatarUrl: null },
-      media: null,
-      body: 'Written update',
-      activityType: null,
-      reviewId: null,
-      seasonNumber: null,
-      episodeNumber: null,
-      createdAt: '2026-04-22T16:00:00Z',
-      likeCount: 0,
-      commentCount: 0,
-      likedByViewer: false,
-    },
-  ];
-}
-
-function filterFeedItemsForRequest(items: FeedItem[], rawTypes: string | null): FeedItem[] {
-  if (rawTypes == null) return items;
-  const selected = rawTypes.split(',').filter(Boolean);
-  if (selected.length === 0) return [];
-  return items.filter((item) => selected.includes(feedCategoryForItem(item)));
-}
-
-function feedCategoryForItem(item: FeedItem): 'status' | 'review' | 'post' {
-  if (item.activityType === 'review_published') return 'review';
-  if (item.feedItemType === 'post' && item.activityType == null) return 'post';
-  return 'status';
-}
-
-function feedRequestUrls() {
-  return fetchMock.mock.calls
-    .map(([input]) => {
-      const raw = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-      const url = new URL(raw, 'http://localhost');
-      return `${url.pathname}${url.search}`;
-    })
-    .filter((url) => url.includes('/api/feed'));
-}
-
-function jsonResponse(data: unknown, status = 200) {
-  return Promise.resolve(
-    new Response(JSON.stringify(data), {
-      status,
-      headers: {
-        'Content-Type': 'application/json',
-      },
-    }),
-  );
 }

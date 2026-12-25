@@ -16,6 +16,7 @@ type LibraryApp interface {
 	AiringSoon(context.Context, string) ([]library.AiringSoonResponse, error)
 	ImportBatch(context.Context, string, library.ImportRequest) (library.ImportResponse, error)
 	ListForUser(context.Context, string, string, string) ([]library.LibraryItemDetailResponse, error)
+	ListInProgressForUser(context.Context, string) ([]library.LibraryItemDetailResponse, error)
 	CountsForUser(context.Context, string, string) (library.LibraryStatusCountsResponse, error)
 	PageForUser(context.Context, string, string, string, string, string, int, int) (library.PagedResponse[library.LibraryItemDetailResponse], error)
 	GetEpisodeProgress(context.Context, string, string, int64, int, string) (library.EpisodeProgressResponse, error)
@@ -38,29 +39,21 @@ func (s *Server) handleUserLibraryList(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	if q.Get("inProgress") == "true" {
-		if inProgressApp, ok := s.requireLibrary().(interface {
-			ListInProgressForUser(context.Context, string) ([]library.LibraryItemDetailResponse, error)
-		}); ok {
-			response, err := inProgressApp.ListInProgressForUser(r.Context(), user.ID)
-			if err != nil {
-				writeError(w, err)
-				return
-			}
-			writeJSON(w, http.StatusOK, response)
+		response, err := s.config.Library.ListInProgressForUser(r.Context(), user.ID)
+		if err != nil {
+			writeError(w, err)
 			return
 		}
+		writeJSON(w, http.StatusOK, response)
+		return
 	}
-	response, err := s.requireLibrary().ListForUser(
+	response, err := s.config.Library.ListForUser(
 		r.Context(),
 		user.ID,
 		q.Get("mediaType"),
 		q.Get("status"),
 	)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+	writeResult(w, http.StatusOK, response, err)
 }
 
 func (s *Server) handleUserLibraryCounts(w http.ResponseWriter, r *http.Request) {
@@ -68,16 +61,12 @@ func (s *Server) handleUserLibraryCounts(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	response, err := s.requireLibrary().CountsForUser(
+	response, err := s.config.Library.CountsForUser(
 		r.Context(),
 		user.ID,
 		r.URL.Query().Get("mediaType"),
 	)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+	writeResult(w, http.StatusOK, response, err)
 }
 
 func (s *Server) handleUserLibraryPage(w http.ResponseWriter, r *http.Request) {
@@ -85,7 +74,7 @@ func (s *Server) handleUserLibraryPage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	response, err := s.requireLibrary().PageForUser(
+	response, err := s.config.Library.PageForUser(
 		r.Context(),
 		user.ID,
 		r.URL.Query().Get("mediaType"),
@@ -95,71 +84,39 @@ func (s *Server) handleUserLibraryPage(w http.ResponseWriter, r *http.Request) {
 		queryInt(r, "page", 0),
 		queryInt(r, "size", 50),
 	)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+	writeResult(w, http.StatusOK, response, err)
 }
 
-func (s *Server) handleLibraryAiringSoon(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireAuthenticatedUser(w, r)
-	if !ok {
-		return
-	}
-	response, err := s.requireLibrary().AiringSoon(r.Context(), user.ID)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+func (s *Server) handleLibraryAiringSoon(w http.ResponseWriter, r *http.Request, user AuthUser) {
+	response, err := s.config.Library.AiringSoon(r.Context(), user.ID)
+	writeResult(w, http.StatusOK, response, err)
 }
 
-func (s *Server) handleLibraryGetItem(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireAuthenticatedUser(w, r)
-	if !ok {
-		return
-	}
+func (s *Server) handleLibraryGetItem(w http.ResponseWriter, r *http.Request, user AuthUser) {
 	tmdbID, ok := pathInt(w, r, "tmdbID")
 	if !ok {
 		return
 	}
-	response, err := s.requireLibrary().GetItem(r.Context(), user.ID, r.PathValue("mediaType"), int64(tmdbID), queryString(r, "variant", "main"))
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+	response, err := s.config.Library.GetItem(r.Context(), user.ID, r.PathValue("mediaType"), int64(tmdbID), queryString(r, "variant", "main"))
+	writeResult(w, http.StatusOK, response, err)
 }
 
-func (s *Server) handleLibraryFollowingStatuses(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireAuthenticatedUser(w, r)
-	if !ok {
-		return
-	}
+func (s *Server) handleLibraryFollowingStatuses(w http.ResponseWriter, r *http.Request, user AuthUser) {
 	tmdbID, ok := pathInt(w, r, "tmdbID")
 	if !ok {
 		return
 	}
-	response, err := s.requireLibrary().ListFollowingStatusesForMedia(
+	response, err := s.config.Library.ListFollowingStatusesForMedia(
 		r.Context(),
 		user.ID,
 		r.PathValue("mediaType"),
 		int64(tmdbID),
 		queryString(r, "variant", "main"),
 	)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+	writeResult(w, http.StatusOK, response, err)
 }
 
-func (s *Server) handleLibraryUpsertItem(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireAuthenticatedUser(w, r)
-	if !ok {
-		return
-	}
+func (s *Server) handleLibraryUpsertItem(w http.ResponseWriter, r *http.Request, user AuthUser) {
 	tmdbID, ok := pathInt(w, r, "tmdbID")
 	if !ok {
 		return
@@ -168,102 +125,62 @@ func (s *Server) handleLibraryUpsertItem(w http.ResponseWriter, r *http.Request)
 	if !decodeJSON(w, r, &request) {
 		return
 	}
-	response, err := s.requireLibrary().UpsertItem(r.Context(), user.ID, r.PathValue("mediaType"), int64(tmdbID), queryString(r, "variant", "main"), request)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+	response, err := s.config.Library.UpsertItem(r.Context(), user.ID, r.PathValue("mediaType"), int64(tmdbID), queryString(r, "variant", "main"), request)
+	writeResult(w, http.StatusOK, response, err)
 }
 
-func (s *Server) handleLibraryDeleteItem(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireAuthenticatedUser(w, r)
-	if !ok {
-		return
-	}
+func (s *Server) handleLibraryDeleteItem(w http.ResponseWriter, r *http.Request, user AuthUser) {
 	tmdbID, ok := pathInt(w, r, "tmdbID")
 	if !ok {
 		return
 	}
-	if err := s.requireLibrary().DeleteItem(r.Context(), user.ID, r.PathValue("mediaType"), int64(tmdbID), queryString(r, "variant", "main")); err != nil {
-		writeError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	writeNoContent(w, s.config.Library.DeleteItem(r.Context(), user.ID, r.PathValue("mediaType"), int64(tmdbID), queryString(r, "variant", "main")))
 }
 
-func (s *Server) handleLibraryToggleFavorite(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireAuthenticatedUser(w, r)
-	if !ok {
-		return
-	}
+func (s *Server) handleLibraryToggleFavorite(w http.ResponseWriter, r *http.Request, user AuthUser) {
 	tmdbID, ok := pathInt(w, r, "tmdbID")
 	if !ok {
 		return
 	}
-	response, err := s.requireLibrary().ToggleFavorite(r.Context(), user.ID, r.PathValue("mediaType"), int64(tmdbID), queryString(r, "variant", "main"))
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+	response, err := s.config.Library.ToggleFavorite(r.Context(), user.ID, r.PathValue("mediaType"), int64(tmdbID), queryString(r, "variant", "main"))
+	writeResult(w, http.StatusOK, response, err)
 }
 
-func (s *Server) handleLibraryLogMovieRewatch(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireAuthenticatedUser(w, r)
-	if !ok {
-		return
-	}
+func (s *Server) handleLibraryLogMovieRewatch(w http.ResponseWriter, r *http.Request, user AuthUser) {
 	tmdbID, ok := pathInt(w, r, "tmdbID")
 	if !ok {
 		return
 	}
-	response, err := s.requireLibrary().LogMovieRewatch(
+	response, err := s.config.Library.LogMovieRewatch(
 		r.Context(),
 		user.ID,
 		r.PathValue("mediaType"),
 		int64(tmdbID),
 	)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+	writeResult(w, http.StatusOK, response, err)
 }
 
-func (s *Server) handleLibraryPeekNextEpisode(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireAuthenticatedUser(w, r)
-	if !ok {
-		return
-	}
+func (s *Server) handleLibraryPeekNextEpisode(w http.ResponseWriter, r *http.Request, user AuthUser) {
 	tmdbID, ok := pathInt(w, r, "tmdbID")
 	if !ok {
 		return
 	}
-	response, err := s.requireLibrary().PeekNextEpisode(
+	response, err := s.config.Library.PeekNextEpisode(
 		r.Context(),
 		user.ID,
 		r.PathValue("mediaType"),
 		int64(tmdbID),
 		queryString(r, "variant", "main"),
 	)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+	writeResult(w, http.StatusOK, response, err)
 }
 
-func (s *Server) handleLibraryMarkNextEpisode(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireAuthenticatedUser(w, r)
-	if !ok {
-		return
-	}
+func (s *Server) handleLibraryMarkNextEpisode(w http.ResponseWriter, r *http.Request, user AuthUser) {
 	tmdbID, ok := pathInt(w, r, "tmdbID")
 	if !ok {
 		return
 	}
-	response, marked, err := s.requireLibrary().MarkNextEpisode(
+	response, marked, err := s.config.Library.MarkNextEpisode(
 		r.Context(),
 		user.ID,
 		r.PathValue("mediaType"),
@@ -281,16 +198,12 @@ func (s *Server) handleLibraryMarkNextEpisode(w http.ResponseWriter, r *http.Req
 	writeJSON(w, http.StatusOK, response)
 }
 
-func (s *Server) handleLibraryGetEpisodeProgress(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireAuthenticatedUser(w, r)
-	if !ok {
-		return
-	}
+func (s *Server) handleLibraryGetEpisodeProgress(w http.ResponseWriter, r *http.Request, user AuthUser) {
 	tmdbID, ok := pathInt(w, r, "tmdbID")
 	if !ok {
 		return
 	}
-	response, err := s.requireLibrary().GetEpisodeProgress(
+	response, err := s.config.Library.GetEpisodeProgress(
 		r.Context(),
 		user.ID,
 		r.PathValue("mediaType"),
@@ -298,18 +211,10 @@ func (s *Server) handleLibraryGetEpisodeProgress(w http.ResponseWriter, r *http.
 		queryInt(r, "season", 0),
 		queryString(r, "variant", "main"),
 	)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+	writeResult(w, http.StatusOK, response, err)
 }
 
-func (s *Server) handleLibrarySetEpisodeWatched(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireAuthenticatedUser(w, r)
-	if !ok {
-		return
-	}
+func (s *Server) handleLibrarySetEpisodeWatched(w http.ResponseWriter, r *http.Request, user AuthUser) {
 	tmdbID, ok := pathInt(w, r, "tmdbID")
 	if !ok {
 		return
@@ -326,7 +231,7 @@ func (s *Server) handleLibrarySetEpisodeWatched(w http.ResponseWriter, r *http.R
 	if !decodeJSON(w, r, &request) {
 		return
 	}
-	response, err := s.requireLibrary().SetEpisodeWatched(
+	response, err := s.config.Library.SetEpisodeWatched(
 		r.Context(),
 		user.ID,
 		r.PathValue("mediaType"),
@@ -336,18 +241,10 @@ func (s *Server) handleLibrarySetEpisodeWatched(w http.ResponseWriter, r *http.R
 		queryString(r, "variant", "main"),
 		request,
 	)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+	writeResult(w, http.StatusOK, response, err)
 }
 
-func (s *Server) handleLibrarySetEpisodeWatchedBatch(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireAuthenticatedUser(w, r)
-	if !ok {
-		return
-	}
+func (s *Server) handleLibrarySetEpisodeWatchedBatch(w http.ResponseWriter, r *http.Request, user AuthUser) {
 	tmdbID, ok := pathInt(w, r, "tmdbID")
 	if !ok {
 		return
@@ -360,7 +257,7 @@ func (s *Server) handleLibrarySetEpisodeWatchedBatch(w http.ResponseWriter, r *h
 	if !decodeJSON(w, r, &request) {
 		return
 	}
-	response, err := s.requireLibrary().SetEpisodeWatchedBatch(
+	response, err := s.config.Library.SetEpisodeWatchedBatch(
 		r.Context(),
 		user.ID,
 		r.PathValue("mediaType"),
@@ -369,18 +266,10 @@ func (s *Server) handleLibrarySetEpisodeWatchedBatch(w http.ResponseWriter, r *h
 		queryString(r, "variant", "main"),
 		request,
 	)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+	writeResult(w, http.StatusOK, response, err)
 }
 
-func (s *Server) handleLibraryGetSeasonEntry(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireAuthenticatedUser(w, r)
-	if !ok {
-		return
-	}
+func (s *Server) handleLibraryGetSeasonEntry(w http.ResponseWriter, r *http.Request, user AuthUser) {
 	tmdbID, ok := pathInt(w, r, "tmdbID")
 	if !ok {
 		return
@@ -389,7 +278,7 @@ func (s *Server) handleLibraryGetSeasonEntry(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
-	response, err := s.requireLibrary().GetSeasonEntry(
+	response, err := s.config.Library.GetSeasonEntry(
 		r.Context(),
 		user.ID,
 		r.PathValue("mediaType"),
@@ -397,18 +286,10 @@ func (s *Server) handleLibraryGetSeasonEntry(w http.ResponseWriter, r *http.Requ
 		seasonNumber,
 		queryString(r, "variant", "main"),
 	)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+	writeResult(w, http.StatusOK, response, err)
 }
 
-func (s *Server) handleLibraryUpsertSeasonEntry(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireAuthenticatedUser(w, r)
-	if !ok {
-		return
-	}
+func (s *Server) handleLibraryUpsertSeasonEntry(w http.ResponseWriter, r *http.Request, user AuthUser) {
 	tmdbID, ok := pathInt(w, r, "tmdbID")
 	if !ok {
 		return
@@ -421,7 +302,7 @@ func (s *Server) handleLibraryUpsertSeasonEntry(w http.ResponseWriter, r *http.R
 	if !decodeJSON(w, r, &request) {
 		return
 	}
-	response, err := s.requireLibrary().UpsertSeasonEntry(
+	response, err := s.config.Library.UpsertSeasonEntry(
 		r.Context(),
 		user.ID,
 		r.PathValue("mediaType"),
@@ -430,18 +311,10 @@ func (s *Server) handleLibraryUpsertSeasonEntry(w http.ResponseWriter, r *http.R
 		queryString(r, "variant", "main"),
 		request,
 	)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+	writeResult(w, http.StatusOK, response, err)
 }
 
-func (s *Server) handleLibraryGetSeasonRewatch(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireAuthenticatedUser(w, r)
-	if !ok {
-		return
-	}
+func (s *Server) handleLibraryGetSeasonRewatch(w http.ResponseWriter, r *http.Request, user AuthUser) {
 	tmdbID, ok := pathInt(w, r, "tmdbID")
 	if !ok {
 		return
@@ -450,7 +323,7 @@ func (s *Server) handleLibraryGetSeasonRewatch(w http.ResponseWriter, r *http.Re
 	if !ok {
 		return
 	}
-	response, err := s.requireLibrary().GetSeasonRewatch(
+	response, err := s.config.Library.GetSeasonRewatch(
 		r.Context(),
 		user.ID,
 		r.PathValue("mediaType"),
@@ -458,18 +331,10 @@ func (s *Server) handleLibraryGetSeasonRewatch(w http.ResponseWriter, r *http.Re
 		seasonNumber,
 		queryString(r, "variant", "main"),
 	)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+	writeResult(w, http.StatusOK, response, err)
 }
 
-func (s *Server) handleLibraryStartSeasonRewatch(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireAuthenticatedUser(w, r)
-	if !ok {
-		return
-	}
+func (s *Server) handleLibraryStartSeasonRewatch(w http.ResponseWriter, r *http.Request, user AuthUser) {
 	tmdbID, ok := pathInt(w, r, "tmdbID")
 	if !ok {
 		return
@@ -478,7 +343,7 @@ func (s *Server) handleLibraryStartSeasonRewatch(w http.ResponseWriter, r *http.
 	if !ok {
 		return
 	}
-	response, err := s.requireLibrary().StartSeasonRewatch(
+	response, err := s.config.Library.StartSeasonRewatch(
 		r.Context(),
 		user.ID,
 		r.PathValue("mediaType"),
@@ -486,18 +351,10 @@ func (s *Server) handleLibraryStartSeasonRewatch(w http.ResponseWriter, r *http.
 		seasonNumber,
 		queryString(r, "variant", "main"),
 	)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+	writeResult(w, http.StatusOK, response, err)
 }
 
-func (s *Server) handleLibrarySetRewatchEpisode(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireAuthenticatedUser(w, r)
-	if !ok {
-		return
-	}
+func (s *Server) handleLibrarySetRewatchEpisode(w http.ResponseWriter, r *http.Request, user AuthUser) {
 	tmdbID, ok := pathInt(w, r, "tmdbID")
 	if !ok {
 		return
@@ -514,7 +371,7 @@ func (s *Server) handleLibrarySetRewatchEpisode(w http.ResponseWriter, r *http.R
 	if !decodeJSON(w, r, &request) {
 		return
 	}
-	response, err := s.requireLibrary().SetRewatchEpisodeWatched(
+	response, err := s.config.Library.SetRewatchEpisodeWatched(
 		r.Context(),
 		user.ID,
 		r.PathValue("mediaType"),
@@ -524,18 +381,10 @@ func (s *Server) handleLibrarySetRewatchEpisode(w http.ResponseWriter, r *http.R
 		queryString(r, "variant", "main"),
 		request,
 	)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+	writeResult(w, http.StatusOK, response, err)
 }
 
-func (s *Server) handleLibrarySetRewatchEpisodeBatch(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireAuthenticatedUser(w, r)
-	if !ok {
-		return
-	}
+func (s *Server) handleLibrarySetRewatchEpisodeBatch(w http.ResponseWriter, r *http.Request, user AuthUser) {
 	tmdbID, ok := pathInt(w, r, "tmdbID")
 	if !ok {
 		return
@@ -548,7 +397,7 @@ func (s *Server) handleLibrarySetRewatchEpisodeBatch(w http.ResponseWriter, r *h
 	if !decodeJSON(w, r, &request) {
 		return
 	}
-	response, err := s.requireLibrary().SetRewatchEpisodeWatchedBatch(
+	response, err := s.config.Library.SetRewatchEpisodeWatchedBatch(
 		r.Context(),
 		user.ID,
 		r.PathValue("mediaType"),
@@ -557,9 +406,5 @@ func (s *Server) handleLibrarySetRewatchEpisodeBatch(w http.ResponseWriter, r *h
 		queryString(r, "variant", "main"),
 		request,
 	)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+	writeResult(w, http.StatusOK, response, err)
 }

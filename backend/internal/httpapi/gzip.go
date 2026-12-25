@@ -13,8 +13,7 @@ const gzipMinBytes = 1024
 
 var gzipWriterPool = sync.Pool{
 	New: func() any {
-		writer, _ := gzip.NewWriterLevel(io.Discard, gzip.DefaultCompression)
-		return writer
+		return gzip.NewWriter(io.Discard)
 	},
 }
 
@@ -22,11 +21,7 @@ func acceptsGzip(r *http.Request) bool {
 	if r.Method == http.MethodHead || r.Method == http.MethodOptions {
 		return false
 	}
-	header := r.Header.Get("Accept-Encoding")
-	if header == "" {
-		return false
-	}
-	for _, part := range strings.Split(header, ",") {
+	for _, part := range strings.Split(r.Header.Get("Accept-Encoding"), ",") {
 		part = strings.TrimSpace(part)
 		name, params, _ := strings.Cut(part, ";")
 		if !strings.EqualFold(strings.TrimSpace(name), "gzip") {
@@ -68,7 +63,6 @@ type gzipResponseWriter struct {
 	status      int
 	wroteHeader bool
 	decided     bool
-	compress    bool
 }
 
 func (w *gzipResponseWriter) WriteHeader(status int) {
@@ -79,7 +73,6 @@ func (w *gzipResponseWriter) WriteHeader(status int) {
 	w.status = status
 	if status < 200 || status == http.StatusNoContent || status == http.StatusNotModified || w.Header().Get("Content-Encoding") != "" {
 		w.decided = true
-		w.compress = false
 		w.ResponseWriter.WriteHeader(status)
 	}
 }
@@ -88,10 +81,10 @@ func (w *gzipResponseWriter) Write(p []byte) (int, error) {
 	if !w.wroteHeader {
 		w.WriteHeader(http.StatusOK)
 	}
+	if w.gz != nil {
+		return w.gz.Write(p)
+	}
 	if w.decided {
-		if w.compress {
-			return w.gz.Write(p)
-		}
 		return w.ResponseWriter.Write(p)
 	}
 
@@ -104,7 +97,7 @@ func (w *gzipResponseWriter) Write(p []byte) (int, error) {
 		sample := append(append([]byte(nil), w.buf.Bytes()...), p...)
 		contentType = http.DetectContentType(sample)
 	}
-	if isCompressibleContentType(contentType) && w.Header().Get("Content-Encoding") == "" {
+	if isCompressibleContentType(contentType) {
 		w.startGzip()
 		if w.buf.Len() > 0 {
 			if _, err := w.gz.Write(w.buf.Bytes()); err != nil {
@@ -127,7 +120,6 @@ func (w *gzipResponseWriter) Write(p []byte) (int, error) {
 
 func (w *gzipResponseWriter) startGzip() {
 	w.decided = true
-	w.compress = true
 	header := w.Header()
 	header.Set("Content-Encoding", "gzip")
 	header.Del("Content-Length")
@@ -143,7 +135,6 @@ func (w *gzipResponseWriter) startGzip() {
 
 func (w *gzipResponseWriter) startPlain() {
 	w.decided = true
-	w.compress = false
 	w.ResponseWriter.WriteHeader(w.status)
 }
 

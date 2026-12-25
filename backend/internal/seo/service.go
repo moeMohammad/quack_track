@@ -22,6 +22,8 @@ import (
 
 	"quacktrack/backend/internal/catalog"
 	"quacktrack/backend/internal/reviews"
+	"quacktrack/backend/internal/timefmt"
+	"quacktrack/backend/internal/ttlcache"
 )
 
 const siteName = "QuackTrack"
@@ -45,40 +47,24 @@ const snapshotSeasonLimit = 30
 const snapshotCollectionLimit = 8
 const metaDescriptionMaxRunes = 160
 
+const sitemapCacheTTL = 10 * time.Minute
+const renderCacheTTL = 5 * time.Minute
+
 // browseMediaLimit caps how many reviewed titles of each type /browse links.
 // It is deliberately generous: /browse is the one page meant to link every
 // indexable title, so none of them depends on the sitemap alone.
 const browseMediaLimit = 100
-
-type ctxSitemapStore interface {
-	CountSitemapIndexCtx(ctx context.Context) (movies int64, tv int64, users int64, reviews int64, collections int64, err error)
-	ListSitemapMediaCtx(ctx context.Context, mediaType string, limit int, offset int) ([]SitemapMedia, error)
-	ListSitemapUsersCtx(ctx context.Context, limit int, offset int) ([]SitemapUser, error)
-	ListSitemapReviewsCtx(ctx context.Context, limit int, offset int) ([]SitemapReview, error)
-	ListSitemapCollectionsCtx(ctx context.Context, limit int, offset int) ([]SitemapCollection, error)
-}
-
-type lightMediaDetailCatalog interface {
-	MediaDetailWithoutCollection(context.Context, string, int) (catalog.MediaDetail, error)
-}
 
 type Service struct {
 	config Config
 	store  Store
 	deps   Dependencies
 
-	pagesXMLOnce sync.Once
-	pagesXML     string
-	pagesXMLErr  error
-
-	sitemapCache *seoTTLCache[string]
-	renderCache  *seoTTLCache[RenderResponse]
+	sitemapCache *ttlcache.Cache[string]
+	renderCache  *ttlcache.Cache[RenderResponse]
 }
 
 func NewService(config Config, store Store, deps ...Dependencies) *Service {
-	if config.SiteURL == "" {
-		config.SiteURL = "http://localhost:5173"
-	}
 	config.SiteURL = strings.TrimRight(config.SiteURL, "/")
 	if config.SitemapPageSize <= 0 {
 		config.SitemapPageSize = 5000
@@ -89,8 +75,8 @@ func NewService(config Config, store Store, deps ...Dependencies) *Service {
 	service := &Service{
 		config:       config,
 		store:        store,
-		sitemapCache: newSEOTTLCache[string](10*time.Minute, 64),
-		renderCache:  newSEOTTLCache[RenderResponse](5*time.Minute, 512),
+		sitemapCache: ttlcache.New[string](64),
+		renderCache:  ttlcache.New[RenderResponse](512),
 	}
 	if len(deps) > 0 {
 		service.deps = deps[0]
@@ -123,37 +109,10 @@ func (s *Service) RobotsTxt() string {
 }
 
 func (s *Service) SitemapIndex(ctx context.Context) (string, error) {
-	return s.sitemapCache.GetOrLoad(ctx, "index", func(loadCtx context.Context) (string, error) {
-		var (
-			movies, tv, users, reviewCount, collectionCount int64
-			err                                             error
-		)
-		if ctxStore, ok := s.store.(ctxSitemapStore); ok {
-			movies, tv, users, reviewCount, collectionCount, err = ctxStore.CountSitemapIndexCtx(loadCtx)
-			if err != nil {
-				return "", err
-			}
-		} else {
-			movies, err = s.store.CountSitemapMedia("movie")
-			if err != nil {
-				return "", err
-			}
-			tv, err = s.store.CountSitemapMedia("tv")
-			if err != nil {
-				return "", err
-			}
-			users, err = s.store.CountSitemapUsers()
-			if err != nil {
-				return "", err
-			}
-			reviewCount, err = s.store.CountSitemapReviews()
-			if err != nil {
-				return "", err
-			}
-			collectionCount, err = s.store.CountSitemapCollections()
-			if err != nil {
-				return "", err
-			}
+	return s.sitemapCache.GetOrLoad(ctx, "index", sitemapCacheTTL, func(loadCtx context.Context) (string, error) {
+		movies, tv, users, reviewCount, collectionCount, err := s.store.CountSitemapIndexCtx(loadCtx)
+		if err != nil {
+			return "", err
 		}
 		root := struct {
 			XMLName  xml.Name            `xml:"sitemapindex"`
@@ -171,135 +130,59 @@ func (s *Service) SitemapIndex(ctx context.Context) (string, error) {
 }
 
 func (s *Service) PagesSitemap() (string, error) {
-	s.pagesXMLOnce.Do(func() {
-		urls := []sitemapURL{
-			{Loc: s.config.SiteURL + "/"},
-			{Loc: s.config.SiteURL + "/browse"},
-			{Loc: s.config.SiteURL + "/about"},
-			{Loc: s.config.SiteURL + "/contact"},
-			{Loc: s.config.SiteURL + "/privacy"},
-			{Loc: s.config.SiteURL + "/terms"},
-		}
-		s.pagesXML, s.pagesXMLErr = urlSetXML(urls)
+	return urlSetXML([]sitemapURL{
+		{Loc: s.config.SiteURL + "/"},
+		{Loc: s.config.SiteURL + "/browse"},
+		{Loc: s.config.SiteURL + "/about"},
+		{Loc: s.config.SiteURL + "/contact"},
+		{Loc: s.config.SiteURL + "/privacy"},
+		{Loc: s.config.SiteURL + "/terms"},
 	})
-	return s.pagesXML, s.pagesXMLErr
 }
 
 func (s *Service) MediaSitemap(ctx context.Context, mediaType string, page int) (string, error) {
-	if page < 1 {
-		return "", NewHTTPError(http.StatusNotFound, "Sitemap pages are one-based")
+	list := func(ctx context.Context, limit int, offset int) ([]SitemapMedia, error) {
+		return s.store.ListSitemapMediaCtx(ctx, mediaType, limit, offset)
 	}
-	key := "media:" + mediaType + ":" + strconv.Itoa(page)
-	return s.sitemapCache.GetOrLoad(ctx, key, func(loadCtx context.Context) (string, error) {
-		var (
-			rows []SitemapMedia
-			err  error
-		)
-		offset := (page - 1) * s.config.SitemapPageSize
-		if ctxStore, ok := s.store.(ctxSitemapStore); ok {
-			rows, err = ctxStore.ListSitemapMediaCtx(loadCtx, mediaType, s.config.SitemapPageSize, offset)
-		} else {
-			rows, err = s.store.ListSitemapMedia(mediaType, s.config.SitemapPageSize, offset)
-		}
-		if err != nil {
-			return "", err
-		}
-		if page > 1 && len(rows) == 0 {
-			return "", NewHTTPError(http.StatusNotFound, "Sitemap page not found")
-		}
-		urls := make([]sitemapURL, 0, len(rows))
-		for _, row := range rows {
-			urls = append(urls, sitemapURL{
-				Loc:     s.config.SiteURL + mediaPath(row),
-				LastMod: formatSitemapTime(row.UpdatedAt),
-			})
-		}
-		return urlSetXML(urls)
+	return sitemapPage(ctx, s, "media:"+mediaType, page, list, func(row SitemapMedia) (string, time.Time) {
+		return mediaPath(row), row.UpdatedAt
 	})
 }
 
 func (s *Service) UserSitemap(ctx context.Context, page int) (string, error) {
-	if page < 1 {
-		return "", NewHTTPError(http.StatusNotFound, "Sitemap pages are one-based")
-	}
-	key := "users:" + strconv.Itoa(page)
-	return s.sitemapCache.GetOrLoad(ctx, key, func(loadCtx context.Context) (string, error) {
-		var (
-			rows []SitemapUser
-			err  error
-		)
-		offset := (page - 1) * s.config.SitemapPageSize
-		if ctxStore, ok := s.store.(ctxSitemapStore); ok {
-			rows, err = ctxStore.ListSitemapUsersCtx(loadCtx, s.config.SitemapPageSize, offset)
-		} else {
-			rows, err = s.store.ListSitemapUsers(s.config.SitemapPageSize, offset)
-		}
-		if err != nil {
-			return "", err
-		}
-		if page > 1 && len(rows) == 0 {
-			return "", NewHTTPError(http.StatusNotFound, "Sitemap page not found")
-		}
-		urls := make([]sitemapURL, 0, len(rows))
-		for _, row := range rows {
-			urls = append(urls, sitemapURL{
-				Loc:     s.config.SiteURL + "/user/" + url.PathEscape(row.Username),
-				LastMod: formatSitemapTime(row.UpdatedAt),
-			})
-		}
-		return urlSetXML(urls)
+	return sitemapPage(ctx, s, "users", page, s.store.ListSitemapUsersCtx, func(row SitemapUser) (string, time.Time) {
+		return canonicalProfilePath(row.Username), row.UpdatedAt
 	})
 }
 
 func (s *Service) ReviewSitemap(ctx context.Context, page int) (string, error) {
-	if page < 1 {
-		return "", NewHTTPError(http.StatusNotFound, "Sitemap pages are one-based")
-	}
-	key := "reviews:" + strconv.Itoa(page)
-	return s.sitemapCache.GetOrLoad(ctx, key, func(loadCtx context.Context) (string, error) {
-		var (
-			rows []SitemapReview
-			err  error
-		)
-		offset := (page - 1) * s.config.SitemapPageSize
-		if ctxStore, ok := s.store.(ctxSitemapStore); ok {
-			rows, err = ctxStore.ListSitemapReviewsCtx(loadCtx, s.config.SitemapPageSize, offset)
-		} else {
-			rows, err = s.store.ListSitemapReviews(s.config.SitemapPageSize, offset)
-		}
-		if err != nil {
-			return "", err
-		}
-		if page > 1 && len(rows) == 0 {
-			return "", NewHTTPError(http.StatusNotFound, "Sitemap page not found")
-		}
-		urls := make([]sitemapURL, 0, len(rows))
-		for _, row := range rows {
-			urls = append(urls, sitemapURL{
-				Loc:     s.config.SiteURL + canonicalReviewPath(row.ID),
-				LastMod: formatSitemapTime(row.UpdatedAt),
-			})
-		}
-		return urlSetXML(urls)
+	return sitemapPage(ctx, s, "reviews", page, s.store.ListSitemapReviewsCtx, func(row SitemapReview) (string, time.Time) {
+		return canonicalReviewPath(row.ID), row.UpdatedAt
 	})
 }
 
 func (s *Service) CollectionSitemap(ctx context.Context, page int) (string, error) {
+	return sitemapPage(ctx, s, "collections", page, s.store.ListSitemapCollectionsCtx, func(row SitemapCollection) (string, time.Time) {
+		return canonicalCollectionPath(row.Username, row.Slug), row.UpdatedAt
+	})
+}
+
+// sitemapPage renders one cached, one-based sitemap page. entry maps a row to
+// its site-relative path and last modification time.
+func sitemapPage[T any](
+	ctx context.Context,
+	s *Service,
+	name string,
+	page int,
+	list func(ctx context.Context, limit int, offset int) ([]T, error),
+	entry func(T) (string, time.Time),
+) (string, error) {
 	if page < 1 {
 		return "", NewHTTPError(http.StatusNotFound, "Sitemap pages are one-based")
 	}
-	key := "collections:" + strconv.Itoa(page)
-	return s.sitemapCache.GetOrLoad(ctx, key, func(loadCtx context.Context) (string, error) {
-		var (
-			rows []SitemapCollection
-			err  error
-		)
-		offset := (page - 1) * s.config.SitemapPageSize
-		if ctxStore, ok := s.store.(ctxSitemapStore); ok {
-			rows, err = ctxStore.ListSitemapCollectionsCtx(loadCtx, s.config.SitemapPageSize, offset)
-		} else {
-			rows, err = s.store.ListSitemapCollections(s.config.SitemapPageSize, offset)
-		}
+	key := name + ":" + strconv.Itoa(page)
+	return s.sitemapCache.GetOrLoad(ctx, key, sitemapCacheTTL, func(loadCtx context.Context) (string, error) {
+		rows, err := list(loadCtx, s.config.SitemapPageSize, (page-1)*s.config.SitemapPageSize)
 		if err != nil {
 			return "", err
 		}
@@ -308,9 +191,10 @@ func (s *Service) CollectionSitemap(ctx context.Context, page int) (string, erro
 		}
 		urls := make([]sitemapURL, 0, len(rows))
 		for _, row := range rows {
+			path, updatedAt := entry(row)
 			urls = append(urls, sitemapURL{
-				Loc:     s.config.SiteURL + canonicalCollectionPath(row.Username, row.Slug),
-				LastMod: formatSitemapTime(row.UpdatedAt),
+				Loc:     s.config.SiteURL + path,
+				LastMod: timefmt.RFC3339(updatedAt),
 			})
 		}
 		return urlSetXML(urls)
@@ -319,31 +203,25 @@ func (s *Service) CollectionSitemap(ctx context.Context, page int) (string, erro
 
 func (s *Service) RenderForPath(ctx context.Context, rawPath string) (RenderResponse, error) {
 	cacheKey := strings.TrimSpace(rawPath)
-	return s.renderCache.GetOrLoad(ctx, cacheKey, func(loadCtx context.Context) (RenderResponse, error) {
-		return s.renderForPathUncached(loadCtx, rawPath)
+	return s.renderCache.GetOrLoad(ctx, cacheKey, renderCacheTTL, func(loadCtx context.Context) (RenderResponse, error) {
+		resp, err := s.renderForPathUncached(loadCtx, rawPath)
+		if hasNonRootTrailingSlash(rawPath) && resp.RedirectPath == nil && resp.CanonicalPath != "" && resp.CanonicalPath != "/" {
+			resp.RedirectPath = new(resp.CanonicalPath)
+		}
+		return resp, err
 	})
 }
 
 func (s *Service) renderForPathUncached(ctx context.Context, rawPath string) (RenderResponse, error) {
-	hasTrailingSlash := hasNonRootTrailingSlash(rawPath)
 	path := normalizePath(rawPath)
 	if path == "/" {
 		return s.homeRender(ctx), nil
 	}
 	if path == "/browse" {
-		return withTrailingSlashRedirect(s.browseRender(ctx), hasTrailingSlash), nil
+		return s.browseRender(ctx), nil
 	}
-	if path == "/about" {
-		return withTrailingSlashRedirect(s.aboutRender(path), hasTrailingSlash), nil
-	}
-	if path == "/contact" {
-		return withTrailingSlashRedirect(s.contactRender(path), hasTrailingSlash), nil
-	}
-	if path == "/privacy" {
-		return withTrailingSlashRedirect(s.privacyRender(path), hasTrailingSlash), nil
-	}
-	if path == "/terms" {
-		return withTrailingSlashRedirect(s.termsRender(path), hasTrailingSlash), nil
+	if page, ok := staticPages[path]; ok {
+		return staticRender(path, page), nil
 	}
 	segments := pathSegments(path)
 	if len(segments) == 0 {
@@ -354,16 +232,14 @@ func (s *Service) renderForPathUncached(ctx context.Context, rawPath string) (Re
 		if err != nil {
 			return RenderResponse{}, err
 		}
-		resp, err := s.personRender(ctx, personID, path)
-		return withTrailingSlashRedirect(resp, hasTrailingSlash), err
+		return s.personRender(ctx, personID, path)
 	}
 	if len(segments) == 3 && segments[0] == "tv" && segments[2] == "specials" {
 		tmdbID, err := parseIDSlug(segments[1], "tmdbId")
 		if err != nil {
 			return RenderResponse{}, err
 		}
-		resp, err := s.specialsRender(ctx, tmdbID, path)
-		return withTrailingSlashRedirect(resp, hasTrailingSlash), err
+		return s.specialsRender(ctx, tmdbID, path)
 	}
 	if len(segments) == 5 && segments[0] == "tv" && segments[2] == "specials" && segments[3] == "episode" {
 		tmdbID, err := parseIDSlug(segments[1], "tmdbId")
@@ -374,24 +250,21 @@ func (s *Service) renderForPathUncached(ctx context.Context, rawPath string) (Re
 		if err != nil {
 			return RenderResponse{}, err
 		}
-		resp, err := s.episodeRender(ctx, tmdbID, 0, episodeNumber, path)
-		return withTrailingSlashRedirect(resp, hasTrailingSlash), err
+		return s.episodeRender(ctx, tmdbID, 0, episodeNumber, path)
 	}
 	if len(segments) == 2 && isPublicMediaType(segments[0]) {
 		tmdbID, err := parseIDSlug(segments[1], "tmdbId")
 		if err != nil {
 			return RenderResponse{}, err
 		}
-		resp, err := s.mediaRender(ctx, segments[0], tmdbID, path)
-		return withTrailingSlashRedirect(resp, hasTrailingSlash), err
+		return s.mediaRender(ctx, segments[0], tmdbID, path)
 	}
 	if len(segments) == 3 && segments[0] == "media" {
 		tmdbID, err := parsePositiveInt(segments[2], "tmdbId")
 		if err != nil {
 			return RenderResponse{}, err
 		}
-		resp, err := s.mediaRender(ctx, segments[1], tmdbID, path)
-		return withTrailingSlashRedirect(resp, hasTrailingSlash), err
+		return s.mediaRender(ctx, segments[1], tmdbID, path)
 	}
 	if len(segments) == 6 && segments[0] == "tv" && segments[2] == "season" && segments[4] == "episode" {
 		tmdbID, err := parseIDSlug(segments[1], "tmdbId")
@@ -406,8 +279,7 @@ func (s *Service) renderForPathUncached(ctx context.Context, rawPath string) (Re
 		if err != nil {
 			return RenderResponse{}, err
 		}
-		resp, err := s.episodeRender(ctx, tmdbID, seasonNumber, episodeNumber, path)
-		return withTrailingSlashRedirect(resp, hasTrailingSlash), err
+		return s.episodeRender(ctx, tmdbID, seasonNumber, episodeNumber, path)
 	}
 	if len(segments) == 7 && segments[0] == "media" && segments[1] == "tv" && segments[3] == "seasons" && segments[5] == "episodes" {
 		tmdbID, err := parsePositiveInt(segments[2], "tmdbId")
@@ -422,18 +294,15 @@ func (s *Service) renderForPathUncached(ctx context.Context, rawPath string) (Re
 		if err != nil {
 			return RenderResponse{}, err
 		}
-		resp, err := s.episodeRender(ctx, tmdbID, seasonNumber, episodeNumber, path)
-		return withTrailingSlashRedirect(resp, hasTrailingSlash), err
+		return s.episodeRender(ctx, tmdbID, seasonNumber, episodeNumber, path)
 	}
 	if len(segments) == 2 && (segments[0] == "user" || segments[0] == "u") {
-		resp, err := s.profileRender(ctx, decodeSegment(segments[1]), path)
-		return withTrailingSlashRedirect(resp, hasTrailingSlash), err
+		return s.profileRender(ctx, decodeSegment(segments[1]), path)
 	}
 	if len(segments) == 3 && (segments[0] == "user" || segments[0] == "u") && segments[2] == "reviews" {
-		resp, err := s.profileReviewsRender(ctx, decodeSegment(segments[1]), path, reviewPageNumber(rawPath))
-		return withTrailingSlashRedirect(resp, hasTrailingSlash), err
+		return s.profileReviewsRender(ctx, decodeSegment(segments[1]), path, reviewPageNumber(rawPath))
 	}
-	if len(segments) == 3 && (segments[0] == "user" || segments[0] == "u") && isProfileTab(segments[2]) {
+	if len(segments) == 3 && (segments[0] == "user" || segments[0] == "u") && profileTabs[segments[2]] {
 		username := decodeSegment(segments[1])
 		// Legacy /u/:username/:tab redirects to the canonical /user/:username
 		// profile; /user/:username/:tab canonicalizes without redirecting.
@@ -441,24 +310,17 @@ func (s *Service) renderForPathUncached(ctx context.Context, rawPath string) (Re
 		if segments[0] == "u" {
 			requested = path
 		}
-		resp, err := s.profileRender(ctx, username, requested)
-		return withTrailingSlashRedirect(resp, hasTrailingSlash), err
+		return s.profileRender(ctx, username, requested)
 	}
-	if len(segments) == 4 && segments[0] == "user" && segments[2] == "collection" {
-		resp, err := s.collectionRender(ctx, decodeSegment(segments[1]), decodeSegment(segments[3]), path)
-		return withTrailingSlashRedirect(resp, hasTrailingSlash), err
-	}
-	if len(segments) == 4 && segments[0] == "u" && segments[2] == "collections" {
-		resp, err := s.collectionRender(ctx, decodeSegment(segments[1]), decodeSegment(segments[3]), path)
-		return withTrailingSlashRedirect(resp, hasTrailingSlash), err
+	if len(segments) == 4 && (segments[0] == "user" && segments[2] == "collection" || segments[0] == "u" && segments[2] == "collections") {
+		return s.collectionRender(ctx, decodeSegment(segments[1]), decodeSegment(segments[3]), path)
 	}
 	if len(segments) == 2 && segments[0] == "reviews" {
 		reviewID, err := parseReviewID(segments[1])
 		if err != nil {
 			return RenderResponse{}, err
 		}
-		resp, err := s.reviewRender(ctx, reviewID, path)
-		return withTrailingSlashRedirect(resp, hasTrailingSlash), err
+		return s.reviewRender(ctx, reviewID, path)
 	}
 	return RenderResponse{}, NewHTTPError(http.StatusNotFound, "SEO payload not available for this route")
 }
@@ -496,15 +358,12 @@ func (s *Service) homeRender(ctx context.Context) RenderResponse {
 		recentReviews   []SnapshotReview
 		wg              sync.WaitGroup
 	)
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		popularSections = s.popularMediaSections(ctx, 12, "Popular movies on QuackTrack", "Popular TV shows on QuackTrack")
-	}()
-	go func() {
-		defer wg.Done()
+	})
+	wg.Go(func() {
 		recentReviews = s.recentReviewSnapshots(ctx, snapshotReviewLimit)
-	}()
+	})
 	wg.Wait()
 	sections = append(sections, popularSections...)
 
@@ -514,14 +373,14 @@ func (s *Service) homeRender(ctx context.Context) RenderResponse {
 		CanonicalPath:  "/",
 		RedirectPath:   nil,
 		Robots:         indexRobots,
-		ImageURL:       stringPointer(defaultOGImage),
+		ImageURL:       new(defaultOGImage),
 		StructuredData: []map[string]any{website, organization},
 		Snapshot: Snapshot{
 			Type:           "website",
 			Label:          "Movies and TV",
 			Title:          siteName,
 			Description:    description,
-			ImageURL:       stringPointer(defaultOGImage),
+			ImageURL:       new(defaultOGImage),
 			ImageAlt:       "QuackTrack",
 			Facts:          []string{"Movies", "TV Shows", "Reviews", "Watchlists"},
 			Sections:       sections,
@@ -550,14 +409,14 @@ func (s *Service) browseRender(ctx context.Context) RenderResponse {
 		CanonicalPath:  "/browse",
 		RedirectPath:   nil,
 		Robots:         indexRobots,
-		ImageURL:       stringPointer(defaultOGImage),
-		StructuredData: []map[string]any{page, breadcrumb("Home", "/", "Browse", "/browse")},
+		ImageURL:       new(defaultOGImage),
+		StructuredData: []map[string]any{page, breadcrumb("Browse", "/browse")},
 		Snapshot: Snapshot{
 			Type:        "website",
 			Label:       "Browse",
 			Title:       "Browse Movies & TV Shows",
 			Description: description,
-			ImageURL:    stringPointer(defaultOGImage),
+			ImageURL:    new(defaultOGImage),
 			ImageAlt:    "QuackTrack",
 			Facts:       []string{"Movies", "TV Shows"},
 			Sections:    s.popularMediaSections(ctx, browseMediaLimit, "Movies members are reviewing", "TV shows members are reviewing"),
@@ -571,9 +430,6 @@ func (s *Service) browseRender(ctx context.Context) RenderResponse {
 // flow. Every indexable title needs a link from here or it is reachable only
 // through the sitemap.
 func (s *Service) popularMediaSections(ctx context.Context, limit int, movieHeading string, tvHeading string) []SnapshotSection {
-	if s.store == nil {
-		return nil
-	}
 	groups := []struct {
 		mediaType string
 		heading   string
@@ -582,11 +438,9 @@ func (s *Service) popularMediaSections(ctx context.Context, limit int, movieHead
 	errs := make([]error, len(groups))
 	var wg sync.WaitGroup
 	for i, group := range groups {
-		wg.Add(1)
-		go func(idx int, mt string) {
-			defer wg.Done()
-			results[idx], errs[idx] = s.store.ListPopularMedia(ctx, mt, limit)
-		}(i, group.mediaType)
+		wg.Go(func() {
+			results[i], errs[i] = s.store.ListPopularMedia(ctx, group.mediaType, limit)
+		})
 	}
 	wg.Wait()
 	sections := []SnapshotSection{}
@@ -604,9 +458,6 @@ func (s *Service) popularMediaSections(ctx context.Context, limit int, movieHead
 }
 
 func (s *Service) recentReviewSnapshots(ctx context.Context, limit int) []SnapshotReview {
-	if s.store == nil {
-		return nil
-	}
 	items, err := s.store.ListRecentSitemapReviews(ctx, limit)
 	if err != nil {
 		return nil
@@ -625,9 +476,6 @@ func (s *Service) recentReviewSnapshots(ctx context.Context, limit int) []Snapsh
 }
 
 func (s *Service) personRender(ctx context.Context, personID int, requestedPath string) (RenderResponse, error) {
-	if s.deps.Catalog == nil {
-		return RenderResponse{}, NewHTTPError(http.StatusNotFound, "SEO payload not available for this route")
-	}
 	person, err := s.deps.Catalog.PersonDetail(ctx, personID)
 	if err != nil {
 		return RenderResponse{}, err
@@ -645,10 +493,7 @@ func (s *Service) personRender(ctx context.Context, personID int, requestedPath 
 	// every credit let crawlers walk the entire TMDB graph (title -> cast ->
 	// credits -> ...), flooding the index queue with thin, unengaged pages.
 	credits := make([]string, 0, min(len(person.CombinedCredits), snapshotCastLimit))
-	for _, credit := range person.CombinedCredits {
-		if len(credits) >= snapshotCastLimit {
-			break
-		}
+	for _, credit := range person.CombinedCredits[:min(len(person.CombinedCredits), snapshotCastLimit)] {
 		if credit.ReleaseYear != nil {
 			credits = append(credits, fmt.Sprintf("%s (%d)", credit.Title, *credit.ReleaseYear))
 		} else {
@@ -683,7 +528,7 @@ func (s *Service) personRender(ctx context.Context, personID int, requestedPath 
 		RedirectPath:   redirectPath(requestedPath, canonicalPath),
 		Robots:         noindexRobots,
 		ImageURL:       imageURL,
-		StructuredData: []map[string]any{personSchema, breadcrumb("Home", "/", person.Name, canonicalPath)},
+		StructuredData: []map[string]any{personSchema, breadcrumb(person.Name, canonicalPath)},
 		Snapshot: Snapshot{
 			Type:        "person",
 			Label:       "Person",
@@ -697,140 +542,83 @@ func (s *Service) personRender(ctx context.Context, personID int, requestedPath 
 	}, nil
 }
 
-func (s *Service) aboutRender(path string) RenderResponse {
-	description := "Learn more about QuackTrack, our mission, and the features we offer for tracking movies and TV shows."
-	aboutPage := map[string]any{
+type staticPage struct {
+	schemaType  string
+	name        string
+	description string
+	label       string
+	heading     string
+	facts       []string
+}
+
+var staticPages = map[string]staticPage{
+	"/about": {
+		schemaType:  "AboutPage",
+		name:        "About Us",
+		description: "Learn more about QuackTrack, our mission, and the features we offer for tracking movies and TV shows.",
+		label:       "About",
+		heading:     "About QuackTrack",
+		facts:       []string{"About Us", "Our Mission"},
+	},
+	"/contact": {
+		schemaType:  "ContactPage",
+		name:        "Contact Us",
+		description: "Get in touch with the QuackTrack team. We would love to hear your feedback, feature requests, or questions.",
+		label:       "Contact",
+		heading:     "Contact QuackTrack",
+		facts:       []string{"Support", "Feedback", "Inquiries"},
+	},
+	"/privacy": {
+		schemaType:  "WebPage",
+		name:        "Privacy Policy",
+		description: "Read the QuackTrack Privacy Policy to learn how we collect, use, and protect your personal information.",
+		label:       "Privacy",
+		heading:     "Privacy Policy",
+		facts:       []string{"Privacy Protection", "Data Usage"},
+	},
+	"/terms": {
+		schemaType:  "WebPage",
+		name:        "Terms of Service",
+		description: "Read the QuackTrack Terms of Service to understand the rules and guidelines for using our platform.",
+		label:       "Terms",
+		heading:     "Terms of Service",
+		facts:       []string{"Terms & Conditions", "User Guidelines"},
+	},
+}
+
+func staticRender(path string, page staticPage) RenderResponse {
+	title := page.name + " | QuackTrack"
+	schema := map[string]any{
 		"@context":    "https://schema.org",
-		"@type":       "AboutPage",
-		"name":        "About Us | QuackTrack",
-		"description": description,
+		"@type":       page.schemaType,
+		"name":        title,
+		"description": page.description,
 		"url":         path,
 	}
 	return RenderResponse{
-		Title:          "About Us | QuackTrack",
-		Description:    description,
+		Title:          title,
+		Description:    page.description,
 		CanonicalPath:  path,
 		RedirectPath:   nil,
 		Robots:         indexRobots,
-		ImageURL:       stringPointer(defaultOGImage),
-		StructuredData: []map[string]any{aboutPage, breadcrumb("Home", "/", "About Us", path)},
+		ImageURL:       new(defaultOGImage),
+		StructuredData: []map[string]any{schema, breadcrumb(page.name, path)},
 		Snapshot: Snapshot{
 			Type:        "website",
-			Label:       "About",
-			Title:       "About QuackTrack",
-			Description: description,
-			ImageURL:    stringPointer(defaultOGImage),
+			Label:       page.label,
+			Title:       page.heading,
+			Description: page.description,
+			ImageURL:    new(defaultOGImage),
 			ImageAlt:    "QuackTrack Logo",
-			Facts:       []string{"About Us", "Our Mission"},
+			Facts:       page.facts,
 			Links:       []SnapshotLink{{Label: "Go to Home", Href: "/"}},
 		},
 	}
 }
 
-func (s *Service) contactRender(path string) RenderResponse {
-	description := "Get in touch with the QuackTrack team. We would love to hear your feedback, feature requests, or questions."
-	contactPage := map[string]any{
-		"@context":    "https://schema.org",
-		"@type":       "ContactPage",
-		"name":        "Contact Us | QuackTrack",
-		"description": description,
-		"url":         path,
-	}
-	return RenderResponse{
-		Title:          "Contact Us | QuackTrack",
-		Description:    description,
-		CanonicalPath:  path,
-		RedirectPath:   nil,
-		Robots:         indexRobots,
-		ImageURL:       stringPointer(defaultOGImage),
-		StructuredData: []map[string]any{contactPage, breadcrumb("Home", "/", "Contact Us", path)},
-		Snapshot: Snapshot{
-			Type:        "website",
-			Label:       "Contact",
-			Title:       "Contact QuackTrack",
-			Description: description,
-			ImageURL:    stringPointer(defaultOGImage),
-			ImageAlt:    "QuackTrack Logo",
-			Facts:       []string{"Support", "Feedback", "Inquiries"},
-			Links:       []SnapshotLink{{Label: "Go to Home", Href: "/"}},
-		},
-	}
-}
-
-func (s *Service) privacyRender(path string) RenderResponse {
-	description := "Read the QuackTrack Privacy Policy to learn how we collect, use, and protect your personal information."
-	privacyPage := map[string]any{
-		"@context":    "https://schema.org",
-		"@type":       "WebPage",
-		"name":        "Privacy Policy | QuackTrack",
-		"description": description,
-		"url":         path,
-	}
-	return RenderResponse{
-		Title:          "Privacy Policy | QuackTrack",
-		Description:    description,
-		CanonicalPath:  path,
-		RedirectPath:   nil,
-		Robots:         indexRobots,
-		ImageURL:       stringPointer(defaultOGImage),
-		StructuredData: []map[string]any{privacyPage, breadcrumb("Home", "/", "Privacy Policy", path)},
-		Snapshot: Snapshot{
-			Type:        "website",
-			Label:       "Privacy",
-			Title:       "Privacy Policy",
-			Description: description,
-			ImageURL:    stringPointer(defaultOGImage),
-			ImageAlt:    "QuackTrack Logo",
-			Facts:       []string{"Privacy Protection", "Data Usage"},
-			Links:       []SnapshotLink{{Label: "Go to Home", Href: "/"}},
-		},
-	}
-}
-
-func (s *Service) termsRender(path string) RenderResponse {
-	description := "Read the QuackTrack Terms of Service to understand the rules and guidelines for using our platform."
-	termsPage := map[string]any{
-		"@context":    "https://schema.org",
-		"@type":       "WebPage",
-		"name":        "Terms of Service | QuackTrack",
-		"description": description,
-		"url":         path,
-	}
-	return RenderResponse{
-		Title:          "Terms of Service | QuackTrack",
-		Description:    description,
-		CanonicalPath:  path,
-		RedirectPath:   nil,
-		Robots:         indexRobots,
-		ImageURL:       stringPointer(defaultOGImage),
-		StructuredData: []map[string]any{termsPage, breadcrumb("Home", "/", "Terms of Service", path)},
-		Snapshot: Snapshot{
-			Type:        "website",
-			Label:       "Terms",
-			Title:       "Terms of Service",
-			Description: description,
-			ImageURL:    stringPointer(defaultOGImage),
-			ImageAlt:    "QuackTrack Logo",
-			Facts:       []string{"Terms & Conditions", "User Guidelines"},
-			Links:       []SnapshotLink{{Label: "Go to Home", Href: "/"}},
-		},
-	}
-}
-
-func (s *Service) mediaDetailForSEO(ctx context.Context, kind string, tmdbID int) (catalog.MediaDetail, error) {
-	if light, ok := s.deps.Catalog.(lightMediaDetailCatalog); ok {
-		return light.MediaDetailWithoutCollection(ctx, kind, tmdbID)
-	}
-	return s.deps.Catalog.MediaDetail(ctx, kind, tmdbID)
-}
-
-func (s *Service) mediaRender(ctx context.Context, mediaType string, tmdbID int, requestedPath string) (RenderResponse, error) {
-	if s.deps.Catalog == nil {
-		return RenderResponse{}, NewHTTPError(http.StatusNotFound, "SEO payload not available for this route")
-	}
-	kind, err := parseMediaKind(mediaType)
-	if err != nil {
-		return RenderResponse{}, err
+func (s *Service) mediaRender(ctx context.Context, kind string, tmdbID int, requestedPath string) (RenderResponse, error) {
+	if !isPublicMediaType(kind) {
+		return RenderResponse{}, NewHTTPError(http.StatusNotFound, "Unsupported media route")
 	}
 	var (
 		detail       catalog.MediaDetail
@@ -838,21 +626,15 @@ func (s *Service) mediaRender(ctx context.Context, mediaType string, tmdbID int,
 		mediaReviews []reviews.ReviewResponse
 		wg           sync.WaitGroup
 	)
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		detail, detailErr = s.mediaDetailForSEO(ctx, kind, tmdbID)
-	}()
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
+		detail, detailErr = s.deps.Catalog.MediaDetailWithoutCollection(ctx, kind, tmdbID)
+	})
+	wg.Go(func() {
 		mediaReviews = s.publicReviews(ctx, kind, tmdbID, "main", "media", nil, nil)
-	}()
+	})
 	wg.Wait()
 	if detailErr != nil {
 		return RenderResponse{}, detailErr
-	}
-	if err := s.store.SyncMedia(ctx, kind, int64(tmdbID), "main", detail); err != nil {
-		return RenderResponse{}, err
 	}
 	titleWithYear := detail.Title
 	if detail.ReleaseYear != nil {
@@ -870,7 +652,7 @@ func (s *Service) mediaRender(ctx context.Context, mediaType string, tmdbID int,
 		RedirectPath:   redirectPath(requestedPath, canonicalPath),
 		Robots:         reviewedRobots(mediaReviews),
 		ImageURL:       imageURL,
-		StructuredData: []map[string]any{mediaSchema(kind, detail, canonicalPath, imageURL, mediaReviews), breadcrumb("Home", "/", detail.Title, canonicalPath)},
+		StructuredData: []map[string]any{mediaSchema(kind, detail, canonicalPath, imageURL, mediaReviews), breadcrumb(detail.Title, canonicalPath)},
 		Snapshot:       snapshot,
 	}, nil
 }
@@ -904,7 +686,7 @@ func (s *Service) publicReviews(ctx context.Context, mediaType string, tmdbID in
 // carries public community reviews. Without them the page is TMDB's metadata
 // and nothing else, which search engines crawl and then decline to index, and
 // offering thousands of such pages drags down how the whole site is judged.
-// Keep this in step with sitemapMediaReviewedCondition in the postgres store.
+// Keep this in step with sitemapMediaReviewBaseWhere in the postgres store.
 func reviewedRobots(items []reviews.ReviewResponse) string {
 	if len(items) == 0 {
 		return noindexRobots
@@ -932,30 +714,21 @@ func snapshotReviews(items []reviews.ReviewResponse) []SnapshotReview {
 }
 
 func (s *Service) specialsRender(ctx context.Context, tmdbID int, requestedPath string) (RenderResponse, error) {
-	if s.deps.Catalog == nil {
-		return RenderResponse{}, NewHTTPError(http.StatusNotFound, "SEO payload not available for this route")
-	}
 	var (
 		detail          catalog.MediaDetail
 		detailErr       error
 		specialsReviews []reviews.ReviewResponse
 		wg              sync.WaitGroup
 	)
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		detail, detailErr = s.deps.Catalog.SpecialsDetail(ctx, tmdbID)
-	}()
-	go func() {
-		defer wg.Done()
+	})
+	wg.Go(func() {
 		specialsReviews = s.publicReviews(ctx, "tv", tmdbID, "specials", "media", nil, nil)
-	}()
+	})
 	wg.Wait()
 	if detailErr != nil {
 		return RenderResponse{}, detailErr
-	}
-	if err := s.store.SyncMedia(ctx, "tv", int64(tmdbID), "specials", detail); err != nil {
-		return RenderResponse{}, err
 	}
 	parentTitle := detail.Title
 	if detail.ParentTitle != nil && strings.TrimSpace(*detail.ParentTitle) != "" {
@@ -989,7 +762,7 @@ func (s *Service) specialsRender(ctx context.Context, tmdbID int, requestedPath 
 		RedirectPath:   redirectPath(requestedPath, canonicalPath),
 		Robots:         reviewedRobots(specialsReviews),
 		ImageURL:       imageURL,
-		StructuredData: []map[string]any{schema, breadcrumb("Home", "/", parentTitle, parentPath, "Specials", canonicalPath)},
+		StructuredData: []map[string]any{schema, breadcrumb(parentTitle, parentPath, "Specials", canonicalPath)},
 		Snapshot: Snapshot{
 			Type:        "media",
 			Label:       "TV Specials",
@@ -1000,7 +773,7 @@ func (s *Service) specialsRender(ctx context.Context, tmdbID int, requestedPath 
 			Facts: compactFacts(
 				"TV Season",
 				"Season 0",
-				countFact(detail.EpisodeCount, " special episodes"),
+				intSuffix(detail.EpisodeCount, " special episodes"),
 				ratingFact(detail.CommunityRating10),
 			),
 			Sections: communitySections(detail),
@@ -1011,9 +784,6 @@ func (s *Service) specialsRender(ctx context.Context, tmdbID int, requestedPath 
 }
 
 func (s *Service) episodeRender(ctx context.Context, tmdbID int, seasonNumber int, episodeNumber int, requestedPath string) (RenderResponse, error) {
-	if s.deps.Catalog == nil {
-		return RenderResponse{}, NewHTTPError(http.StatusNotFound, "SEO payload not available for this route")
-	}
 	reviewVariant := "main"
 	if seasonNumber == 0 {
 		reviewVariant = "specials"
@@ -1026,28 +796,21 @@ func (s *Service) episodeRender(ctx context.Context, tmdbID int, seasonNumber in
 		episodeReviews []reviews.ReviewResponse
 		wg             sync.WaitGroup
 	)
-	wg.Add(3)
-	go func() {
-		defer wg.Done()
-		show, showErr = s.mediaDetailForSEO(ctx, "tv", tmdbID)
-	}()
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
+		show, showErr = s.deps.Catalog.MediaDetailWithoutCollection(ctx, "tv", tmdbID)
+	})
+	wg.Go(func() {
 		episode, episodeErr = s.deps.Catalog.SeasonEpisode(ctx, "tv", tmdbID, seasonNumber, episodeNumber)
-	}()
-	go func() {
-		defer wg.Done()
+	})
+	wg.Go(func() {
 		episodeReviews = s.publicReviews(ctx, "tv", tmdbID, reviewVariant, "episode", &seasonNumber, &episodeNumber)
-	}()
+	})
 	wg.Wait()
 	if showErr != nil {
 		return RenderResponse{}, showErr
 	}
 	if episodeErr != nil {
 		return RenderResponse{}, episodeErr
-	}
-	if err := s.store.SyncMedia(ctx, "tv", int64(tmdbID), "main", show); err != nil {
-		return RenderResponse{}, err
 	}
 	sectionLabel := "Season " + strconv.Itoa(seasonNumber)
 	if seasonNumber == 0 {
@@ -1082,8 +845,6 @@ func (s *Service) episodeRender(ctx context.Context, tmdbID int, seasonNumber in
 	if imageURL != nil {
 		schema["image"] = *imageURL
 	}
-	// An episode page without community reviews is just TMDB's synopsis, so it
-	// is only indexed once members have reviewed that specific episode.
 	return RenderResponse{
 		Title:          fmt.Sprintf("%s - %s S%d E%d | %s", episode.Title, show.Title, seasonNumber, episodeNumber, siteName),
 		Description:    description,
@@ -1091,7 +852,7 @@ func (s *Service) episodeRender(ctx context.Context, tmdbID int, seasonNumber in
 		RedirectPath:   redirectPath(requestedPath, canonicalPath),
 		Robots:         reviewedRobots(episodeReviews),
 		ImageURL:       fallbackImage,
-		StructuredData: []map[string]any{schema, breadcrumb("Home", "/", parentLabel, parentPath, episode.Title, canonicalPath)},
+		StructuredData: []map[string]any{schema, breadcrumb(parentLabel, parentPath, episode.Title, canonicalPath)},
 		Snapshot: Snapshot{
 			Type:        "episode",
 			Label:       "TV Episode",
@@ -1112,9 +873,6 @@ func (s *Service) episodeRender(ctx context.Context, tmdbID int, seasonNumber in
 }
 
 func (s *Service) profileRender(ctx context.Context, username string, requestedPath string) (RenderResponse, error) {
-	if s.deps.Profiles == nil {
-		return RenderResponse{}, NewHTTPError(http.StatusNotFound, "SEO payload not available for this route")
-	}
 	profile, err := s.deps.Profiles.GetProfile(ctx, username)
 	if err != nil {
 		return RenderResponse{}, err
@@ -1149,7 +907,7 @@ func (s *Service) profileRender(ctx context.Context, username string, requestedP
 		RedirectPath:   redirectPath(requestedPath, canonicalPath),
 		Robots:         profileRobots(profile),
 		ImageURL:       profile.AvatarURL,
-		StructuredData: []map[string]any{schema, breadcrumb("Home", "/", profile.Username, canonicalPath)},
+		StructuredData: []map[string]any{schema, breadcrumb(profile.Username, canonicalPath)},
 		Snapshot: Snapshot{
 			Type:        "profile",
 			Label:       "Profile",
@@ -1193,9 +951,6 @@ func (s *Service) publicProfileCollectionLinks(ctx context.Context, username str
 }
 
 func (s *Service) profileReviewsRender(ctx context.Context, username string, requestedPath string, pageNumber int) (RenderResponse, error) {
-	if s.deps.Profiles == nil {
-		return RenderResponse{}, NewHTTPError(http.StatusNotFound, "SEO payload not available for this route")
-	}
 	profile, err := s.deps.Profiles.GetProfile(ctx, username)
 	if err != nil {
 		return RenderResponse{}, err
@@ -1230,7 +985,7 @@ func (s *Service) profileReviewsRender(ctx context.Context, username string, req
 		RedirectPath:   redirectPath(requestedPath, canonicalPath),
 		Robots:         robots,
 		ImageURL:       profile.AvatarURL,
-		StructuredData: []map[string]any{schema, breadcrumb("Home", "/", profile.Username, profilePath, "Reviews", canonicalPath)},
+		StructuredData: []map[string]any{schema, breadcrumb(profile.Username, profilePath, "Reviews", canonicalPath)},
 		Snapshot: Snapshot{
 			Type:           "profile",
 			Label:          "Reviews",
@@ -1283,9 +1038,6 @@ func (s *Service) publicUserReviewSnapshots(ctx context.Context, username string
 }
 
 func (s *Service) collectionRender(ctx context.Context, username string, slug string, requestedPath string) (RenderResponse, error) {
-	if s.deps.Collections == nil {
-		return RenderResponse{}, NewHTTPError(http.StatusNotFound, "SEO payload not available for this route")
-	}
 	collection, err := s.deps.Collections.GetUserCollection(ctx, username, slug, nil)
 	if err != nil {
 		return RenderResponse{}, err
@@ -1301,10 +1053,7 @@ func (s *Service) collectionRender(ctx context.Context, username string, slug st
 	ownerPath := canonicalProfilePath(collection.Owner.Username)
 	canonicalPath := canonicalCollectionPath(collection.Owner.Username, collection.Slug)
 	links := make([]SnapshotLink, 0, min(len(collection.Items), 8))
-	for _, item := range collection.Items {
-		if len(links) >= 8 {
-			break
-		}
+	for _, item := range collection.Items[:min(len(collection.Items), 8)] {
 		title := item.Title
 		if item.ParentTitle != nil {
 			title = *item.ParentTitle
@@ -1330,7 +1079,7 @@ func (s *Service) collectionRender(ctx context.Context, username string, slug st
 		RedirectPath:   redirectPath(requestedPath, canonicalPath),
 		Robots:         robots,
 		ImageURL:       imageURL,
-		StructuredData: []map[string]any{schema, breadcrumb("Home", "/", collection.Owner.Username, ownerPath, collection.Name, canonicalPath)},
+		StructuredData: []map[string]any{schema, breadcrumb(collection.Owner.Username, ownerPath, collection.Name, canonicalPath)},
 		Snapshot: Snapshot{
 			Type:        "collection",
 			Label:       "Collection",
@@ -1345,9 +1094,6 @@ func (s *Service) collectionRender(ctx context.Context, username string, slug st
 }
 
 func (s *Service) reviewRender(ctx context.Context, reviewID string, canonicalPath string) (RenderResponse, error) {
-	if s.deps.Reviews == nil {
-		return RenderResponse{}, NewHTTPError(http.StatusNotFound, "SEO payload not available for this route")
-	}
 	review, err := s.deps.Reviews.GetReview(ctx, nil, reviewID)
 	if err != nil {
 		return RenderResponse{}, err
@@ -1380,18 +1126,14 @@ func (s *Service) reviewRender(ctx context.Context, reviewID string, canonicalPa
 		itemReviewed["image"] = *imageURL
 	}
 	schema := map[string]any{
-		"@context":     "https://schema.org",
-		"@type":        "Review",
-		"url":          canonicalPath,
-		"author":       map[string]any{"@type": "Person", "name": review.Author.Username, "url": authorPath},
-		"itemReviewed": itemReviewed,
-		"reviewBody":   stripMarkdown(review.Body),
-	}
-	if review.CreatedAt != "" {
-		schema["datePublished"] = review.CreatedAt
-	}
-	if review.UpdatedAt != "" {
-		schema["dateModified"] = review.UpdatedAt
+		"@context":      "https://schema.org",
+		"@type":         "Review",
+		"url":           canonicalPath,
+		"author":        map[string]any{"@type": "Person", "name": review.Author.Username, "url": authorPath},
+		"itemReviewed":  itemReviewed,
+		"reviewBody":    stripMarkdown(review.Body),
+		"datePublished": review.CreatedAt,
+		"dateModified":  review.UpdatedAt,
 	}
 	robots := visibilityRobots(review.Visibility)
 	if !isIndexableReviewBody(review.Body) {
@@ -1403,7 +1145,7 @@ func (s *Service) reviewRender(ctx context.Context, reviewID string, canonicalPa
 		CanonicalPath:  canonicalPath,
 		Robots:         robots,
 		ImageURL:       imageURL,
-		StructuredData: []map[string]any{schema, breadcrumb("Home", "/", review.Media.Title, mediaPath, "Review", canonicalPath)},
+		StructuredData: []map[string]any{schema, breadcrumb(review.Media.Title, mediaPath, "Review", canonicalPath)},
 		Snapshot: Snapshot{
 			Type:  "review",
 			Label: "Review",
@@ -1468,10 +1210,7 @@ func mediaSchema(kind string, detail catalog.MediaDetail, canonicalPath string, 
 	}
 	if len(detail.Cast) > 0 {
 		actors := make([]map[string]any, 0, min(len(detail.Cast), 8))
-		for _, person := range detail.Cast {
-			if len(actors) >= 8 {
-				break
-			}
+		for _, person := range detail.Cast[:min(len(detail.Cast), 8)] {
 			actors = append(actors, map[string]any{"@type": "Person", "name": person.Name})
 		}
 		schema["actor"] = actors
@@ -1492,18 +1231,14 @@ func mediaSchema(kind string, detail catalog.MediaDetail, canonicalPath string, 
 				continue
 			}
 			entry := map[string]any{
-				"@type":      "Review",
-				"author":     map[string]any{"@type": "Person", "name": r.Author.Username, "url": canonicalProfilePath(r.Author.Username)},
-				"reviewBody": excerpt(body, snapshotReviewExcerptChars),
+				"@type":         "Review",
+				"author":        map[string]any{"@type": "Person", "name": r.Author.Username, "url": canonicalProfilePath(r.Author.Username)},
+				"reviewBody":    excerpt(body, snapshotReviewExcerptChars),
+				"datePublished": r.CreatedAt,
+				"dateModified":  r.UpdatedAt,
 			}
 			if isIndexableReviewBody(r.Body) {
 				entry["url"] = canonicalReviewPath(r.ID)
-			}
-			if r.CreatedAt != "" {
-				entry["datePublished"] = r.CreatedAt
-			}
-			if r.UpdatedAt != "" {
-				entry["dateModified"] = r.UpdatedAt
 			}
 			reviewSchemas = append(reviewSchemas, entry)
 		}
@@ -1521,10 +1256,6 @@ func mediaSnapshot(kind string, detail catalog.MediaDetail, description string, 
 		label = "TV"
 		altSuffix = " TV Poster"
 	}
-	genreStr := ""
-	if len(detail.Genres) > 0 {
-		genreStr = strings.Join(detail.Genres, ", ")
-	}
 	runtimeStr := ""
 	if detail.Runtime != nil && *detail.Runtime > 0 {
 		runtimeStr = fmt.Sprintf("%d mins", *detail.Runtime)
@@ -1535,22 +1266,16 @@ func mediaSnapshot(kind string, detail catalog.MediaDetail, description string, 
 		stringValue(detail.Certification),
 		stringValue(detail.ReleaseDate),
 		runtimeStr,
-		genreStr,
+		strings.Join(detail.Genres, ", "),
 		stringValue(detail.NetworkOrStudio),
 		ratingFact(detail.CommunityRating10),
 	)
-	if len(facts) == 0 {
-		facts = detail.Genres
-	}
 	sections := communitySections(detail)
 	// Cast is plain text, not links to person pages: those are noindex, and
 	// linking them opened an unbounded crawl path through all of TMDB.
 	if len(detail.Cast) > 0 {
 		cast := make([]string, 0, min(len(detail.Cast), snapshotCastLimit))
-		for _, person := range detail.Cast {
-			if len(cast) >= snapshotCastLimit {
-				break
-			}
+		for _, person := range detail.Cast[:min(len(detail.Cast), snapshotCastLimit)] {
 			cast = append(cast, castLabel(person))
 		}
 		sections = append(sections, SnapshotSection{Heading: "Cast", Paragraphs: []string{strings.Join(cast, ", ")}})
@@ -1615,9 +1340,8 @@ func seasonSummary(season catalog.MediaSeason) string {
 	return strings.Join(parts, " · ")
 }
 
-func breadcrumb(firstName string, firstHref string, currentName string, currentHref string, rest ...string) map[string]any {
-	items := []map[string]any{breadcrumbItem(1, firstName, firstHref)}
-	items = append(items, breadcrumbItem(2, currentName, currentHref))
+func breadcrumb(currentName string, currentHref string, rest ...string) map[string]any {
+	items := []map[string]any{breadcrumbItem(1, "Home", "/"), breadcrumbItem(2, currentName, currentHref)}
 	if len(rest) >= 2 {
 		items = append(items, breadcrumbItem(3, rest[0], rest[1]))
 	}
@@ -1655,13 +1379,6 @@ func isPublicVisibility(visibility string) bool {
 	return visibility == "" || strings.EqualFold(visibility, "public")
 }
 
-func parseMediaKind(mediaType string) (string, error) {
-	if mediaType == "movie" || mediaType == "tv" {
-		return mediaType, nil
-	}
-	return "", NewHTTPError(http.StatusNotFound, "Unsupported media route")
-}
-
 func isPublicMediaType(value string) bool {
 	return value == "movie" || value == "tv"
 }
@@ -1677,15 +1394,8 @@ var profileTabs = map[string]bool{
 	"collections": true,
 }
 
-func isProfileTab(value string) bool {
-	return profileTabs[value]
-}
-
 func parseIDSlug(raw string, label string) (int, error) {
-	idPart := raw
-	if index := strings.Index(raw, "-"); index >= 0 {
-		idPart = raw[:index]
-	}
+	idPart, _, _ := strings.Cut(raw, "-")
 	return parsePositiveInt(idPart, label)
 }
 
@@ -1752,7 +1462,7 @@ func canonicalMediaPathForVariant(kind string, tmdbID int, title string, variant
 }
 
 func canonicalSpecialsPath(tmdbID int, showTitle string) string {
-	return canonicalMediaPath("tv", tmdbID, showTitle) + "/specials"
+	return canonicalMediaPath("tv", tmdbID, strings.TrimSuffix(showTitle, ": Specials")) + "/specials"
 }
 
 func canonicalEpisodePath(tmdbID int, showTitle string, seasonNumber int, episodeNumber int, episodeTitle string) string {
@@ -1807,7 +1517,7 @@ func excerpt(value string, maxRunes int) string {
 	if len(runes) <= maxRunes {
 		return value
 	}
-	cut := string(runes[:maxRunes])
+	cut := string(runes[:maxRunes-1])
 	if index := strings.LastIndexAny(cut, " \n\t"); index > len(cut)/2 {
 		cut = cut[:index]
 	}
@@ -1822,10 +1532,7 @@ func redirectPath(requestedPath string, canonicalPath string) *string {
 }
 
 func fullPointerOrFallback(raw *string, fallback string) string {
-	if raw == nil || strings.TrimSpace(*raw) == "" {
-		return fallback
-	}
-	return strings.TrimSpace(*raw)
+	return fullStringOrFallback(stringValue(raw), fallback)
 }
 
 func fullStringOrFallback(raw string, fallback string) string {
@@ -1836,10 +1543,7 @@ func fullStringOrFallback(raw string, fallback string) string {
 }
 
 func summaryPointerOrFallback(raw *string, fallback string) string {
-	if raw == nil {
-		return trimSummary(fallback)
-	}
-	return summaryStringOrFallback(*raw, fallback)
+	return summaryStringOrFallback(stringValue(raw), fallback)
 }
 
 func summaryStringOrFallback(raw string, fallback string) string {
@@ -1866,16 +1570,7 @@ func stripMarkdown(value string) string {
 }
 
 func trimSummary(value string) string {
-	cleaned := stripMarkdown(value)
-	runes := []rune(cleaned)
-	if len(runes) <= metaDescriptionMaxRunes {
-		return cleaned
-	}
-	cut := string(runes[:metaDescriptionMaxRunes-1])
-	if index := strings.LastIndexAny(cut, " \n\t"); index > len(cut)/2 {
-		cut = cut[:index]
-	}
-	return strings.TrimSpace(cut) + "…"
+	return excerpt(stripMarkdown(value), metaDescriptionMaxRunes)
 }
 
 func tmdbImage(path *string, size string) *string {
@@ -1928,13 +1623,6 @@ func intSuffix(value *int, suffix string) string {
 	return strconv.Itoa(*value) + suffix
 }
 
-func countFact(value *int, suffix string) string {
-	if value == nil {
-		return ""
-	}
-	return strconv.Itoa(*value) + suffix
-}
-
 func ratingFact(value *float64) string {
 	if value == nil {
 		return ""
@@ -1965,13 +1653,7 @@ type sitemapIndexEntry struct {
 }
 
 func appendSitemapPages(items []sitemapIndexEntry, siteURL string, prefix string, count int64, pageSize int) []sitemapIndexEntry {
-	if count <= 0 {
-		return items
-	}
-	pages := int(math.Ceil(float64(count) / float64(pageSize)))
-	if pages < 1 {
-		pages = 1
-	}
+	pages := (int(count) + pageSize - 1) / pageSize
 	for page := 1; page <= pages; page++ {
 		items = append(items, sitemapIndexEntry{Loc: siteURL + "/" + prefix + "_" + strconv.Itoa(page) + ".xml"})
 	}
@@ -2001,15 +1683,7 @@ func xmlString(value any) (string, error) {
 }
 
 func mediaPath(item SitemapMedia) string {
-	title := item.Title
-	if item.MediaType == "tv" && item.Variant == "specials" {
-		title = strings.TrimSuffix(title, ": Specials")
-	}
-	path := "/" + item.MediaType + "/" + strconv.FormatInt(item.TMDBID, 10) + "-" + slugify(title)
-	if item.MediaType == "tv" && item.Variant == "specials" {
-		return path + "/specials"
-	}
-	return path
+	return canonicalMediaPathForVariant(item.MediaType, int(item.TMDBID), item.Title, item.Variant)
 }
 
 var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)
@@ -2038,19 +1712,8 @@ func isASCII(value string) bool {
 }
 
 func hasNonRootTrailingSlash(raw string) bool {
-	path := strings.TrimSpace(raw)
-	if index := strings.Index(path, "?"); index >= 0 {
-		path = path[:index]
-	}
+	path, _, _ := strings.Cut(strings.TrimSpace(raw), "?")
 	return len(path) > 1 && strings.HasSuffix(path, "/")
-}
-
-func withTrailingSlashRedirect(resp RenderResponse, hasTrailingSlash bool) RenderResponse {
-	if hasTrailingSlash && resp.RedirectPath == nil && resp.CanonicalPath != "" {
-		canonical := resp.CanonicalPath
-		resp.RedirectPath = &canonical
-	}
-	return resp
 }
 
 func normalizePath(raw string) string {
@@ -2058,9 +1721,7 @@ func normalizePath(raw string) string {
 	if path == "" {
 		return "/browse"
 	}
-	if index := strings.Index(path, "?"); index >= 0 {
-		path = path[:index]
-	}
+	path, _, _ = strings.Cut(path, "?")
 	if !strings.HasPrefix(path, "/") {
 		path = "/" + path
 	}
@@ -2068,15 +1729,4 @@ func normalizePath(raw string) string {
 		return "/"
 	}
 	return strings.TrimRight(path, "/")
-}
-
-func formatSitemapTime(value time.Time) string {
-	if value.IsZero() {
-		return ""
-	}
-	return value.UTC().Format(time.RFC3339)
-}
-
-func stringPointer(value string) *string {
-	return &value
 }

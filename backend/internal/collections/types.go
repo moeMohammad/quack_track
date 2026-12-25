@@ -70,17 +70,10 @@ type CollectionMediaResponse struct {
 }
 
 type CollectionItemResponse struct {
-	ID           string  `json:"id"`
-	MediaType    string  `json:"mediaType"`
-	TMDBID       int64   `json:"tmdbId"`
-	Title        string  `json:"title"`
-	ReleaseYear  *int    `json:"releaseYear"`
-	PosterPath   *string `json:"posterPath"`
-	BackdropPath *string `json:"backdropPath"`
-	Position     int     `json:"position"`
-	AddedAt      string  `json:"addedAt"`
-	MediaVariant string  `json:"mediaVariant"`
-	ParentTitle  *string `json:"parentTitle"`
+	ID string `json:"id"`
+	CollectionMediaResponse
+	Position int    `json:"position"`
+	AddedAt  string `json:"addedAt"`
 }
 
 type CollectionSummaryResponse struct {

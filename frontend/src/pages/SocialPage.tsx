@@ -4,12 +4,12 @@ import { Link } from 'react-router-dom';
 import { buildUserHref } from '../routing/seoUrls';
 import type { NavFn } from '../types';
 import { ActivityCard } from '../components/ActivityCard';
+import { Avatar } from '../components/Avatar';
 import { FeedFilterMenu } from '../components/FeedFilterMenu';
 import { useDebouncedValue } from '../components/useDebouncedValue';
 import { AnnouncementBanner } from '../announcements/AnnouncementBanner';
 import { useMe } from '../auth/queryHooks';
-import { ALL_FEED_TYPES, type FeedType } from '../feed/api';
-import { isAllFeedTypesSelected } from '../feed/filters';
+import { useFeedFilters } from '../feed/filters';
 import { useInfiniteFeed } from '../feed/queryHooks';
 import { useUserSearch } from '../users/queryHooks';
 import type { UserSummary } from '../users/api';
@@ -24,27 +24,13 @@ export function SocialPage({ onNav }: Props) {
   const me = useMe();
   const loggedIn = Boolean(me.data);
   const [peopleQuery, setPeopleQuery] = useState('');
-  const [feedFilters, setFeedFilters] = useState<FeedType[]>([...ALL_FEED_TYPES]);
+  const feedFilters = useFeedFilters();
   const trimmedPeopleQuery = peopleQuery.trim();
-  const debouncedPeopleQuery = useDebouncedValue(trimmedPeopleQuery, 220);
+  const debouncedPeopleQuery = useDebouncedValue(trimmedPeopleQuery);
   const userSearch = useUserSearch(debouncedPeopleQuery);
-  const feed = useInfiniteFeed('global', feedFilters);
-  const filtersActive = !isAllFeedTypesSelected(feedFilters);
+  const feed = useInfiniteFeed('global', feedFilters.types);
   const people = userSearch.data ?? [];
   const posts = feed.data?.pages.flatMap((page) => page.content) ?? [];
-
-  const toggleFeedFilter = (type: FeedType) => {
-    setFeedFilters((current) => {
-      const next = current.includes(type)
-        ? current.filter((selected) => selected !== type)
-        : ALL_FEED_TYPES.filter((candidate) => candidate === type || current.includes(candidate));
-      return next;
-    });
-  };
-
-  const resetFeedFilters = () => {
-    setFeedFilters([...ALL_FEED_TYPES]);
-  };
 
   return (
     <main className="container page-shell" style={{ maxWidth: 860 }}>
@@ -124,16 +110,16 @@ export function SocialPage({ onNav }: Props) {
         <div className="section-head">
           <h2>Posts</h2>
           <FeedFilterMenu
-            selectedTypes={feedFilters}
-            active={filtersActive}
-            onToggle={toggleFeedFilter}
+            selectedTypes={feedFilters.types}
+            active={feedFilters.active}
+            onToggle={feedFilters.toggle}
           />
         </div>
         {feed.isLoading ? (
           <div className="card" style={{ padding: 24, color: 'var(--text-dim)', textAlign: 'center', fontSize: 13 }}>
             Loading posts…
           </div>
-        ) : posts.length === 0 && filtersActive ? (
+        ) : posts.length === 0 && feedFilters.active ? (
           <div className="card" style={{ padding: 24, textAlign: 'center' }}>
             <h3 style={{ margin: 0, fontSize: 16, fontWeight: 600, letterSpacing: '-0.02em' }}>
               No activity matches these filters
@@ -149,7 +135,7 @@ export function SocialPage({ onNav }: Props) {
             >
               Enable more activity types to bring more of the feed back.
             </p>
-            <button className="btn" type="button" onClick={resetFeedFilters}>
+            <button className="btn" type="button" onClick={feedFilters.reset}>
               Show everything
             </button>
           </div>
@@ -225,7 +211,12 @@ function PeopleSearchResults({
             color: 'var(--text)',
           }}
         >
-          <UserThumb user={person} size={34} />
+          <Avatar
+            name={person.username}
+            imageUrl={person.avatarUrl}
+            size={34}
+            style={{ borderRadius: 6, fontSize: 12, fontWeight: 700, cursor: 'inherit' }}
+          />
           <span style={{ fontSize: 13, fontWeight: 600 }}>{person.username}</span>
         </Link>
       ))}
@@ -238,41 +229,5 @@ function SearchState({ children }: { children: ReactNode }) {
     <div style={{ marginTop: 12, color: 'var(--text-dim)', fontSize: 12.5 }}>
       {children}
     </div>
-  );
-}
-
-function UserThumb({ user, size }: { user: UserSummary; size: number }) {
-  const initials = user.username.slice(0, 2).toUpperCase();
-  return (
-    <span
-      style={{
-        width: size,
-        height: size,
-        borderRadius: 6,
-        overflow: 'hidden',
-        display: 'inline-flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        flexShrink: 0,
-        background: 'oklch(55% 0.08 28)',
-        color: '#fff',
-        fontSize: 12,
-        fontWeight: 700,
-      }}
-    >
-      {user.avatarUrl ? (
-        <img
-          src={user.avatarUrl}
-          alt={`${user.username} Avatar`}
-          width={size}
-          height={size}
-          loading="lazy"
-          decoding="async"
-          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-        />
-      ) : (
-        initials
-      )}
-    </span>
   );
 }

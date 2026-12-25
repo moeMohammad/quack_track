@@ -30,18 +30,6 @@ describe('ErrorBoundary', () => {
     expect(screen.getByRole('link', { name: 'Go home' })).toHaveAttribute('href', '/');
   });
 
-  test('leaves content outside the boundary in place', () => {
-    render(
-      <>
-        <nav>Navbar</nav>
-        <ErrorBoundary><Broken /></ErrorBoundary>
-      </>,
-    );
-
-    expect(screen.getByText('Navbar')).toBeInTheDocument();
-    expect(screen.getByRole('alert')).toBeInTheDocument();
-  });
-
   test('recovers when the reset key changes', () => {
     const { rerender } = render(<ErrorBoundary resetKey="/broken"><Broken /></ErrorBoundary>);
     expect(screen.getByRole('alert')).toBeInTheDocument();

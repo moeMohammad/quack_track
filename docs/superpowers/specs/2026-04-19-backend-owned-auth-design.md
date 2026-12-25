@@ -26,7 +26,7 @@ This design replaces the current Supabase-Auth-coupled schema with an applicatio
 
 ## Current-State Findings
 
-- The current migration in [20260419_initial_social_schema.sql](<C:/Users/mepix/coding/quack_track/supabase/migrations/20260419_initial_social_schema.sql>) is tied to Supabase Auth through `public.profiles.id references auth.users (id)`.
+- The current migration in `20260419_initial_social_schema.sql` is tied to Supabase Auth through `public.profiles.id references auth.users (id)`.
 - The current schema includes a `private.handle_new_user()` trigger that creates `public.profiles` rows from `auth.users`.
 - The current RLS model depends on `auth.uid()`, which only works cleanly when database access is authenticated through Supabase-issued or Supabase-compatible JWTs.
 - The Spring Boot backend already includes Spring Security, JPA, and PostgreSQL dependencies, but datasource/JPA autoconfiguration is currently disabled and all routes are effectively open.

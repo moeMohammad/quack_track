@@ -2,12 +2,14 @@ package library
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
 	"time"
 
 	"quacktrack/backend/internal/catalog"
+	"quacktrack/backend/internal/testutil"
 )
 
 func TestGetItemReturnsEmptyResponseWhenMediaIsUnknown(t *testing.T) {
@@ -23,7 +25,7 @@ func TestGetItemReturnsEmptyResponseWhenMediaIsUnknown(t *testing.T) {
 	}
 }
 
-func TestUpsertItemAppliesSpringStatusDefaultsAndDateRules(t *testing.T) {
+func TestUpsertItemAppliesStatusDefaultsAndDateRules(t *testing.T) {
 	store := NewMemoryStore()
 	service := NewService(store, &fakeCatalog{
 		details: map[string]catalog.MediaDetail{
@@ -31,22 +33,22 @@ func TestUpsertItemAppliesSpringStatusDefaultsAndDateRules(t *testing.T) {
 				ID:          101,
 				MediaType:   "movie",
 				Title:       "The Quiet Hour",
-				ReleaseDate: pointer("2024-03-01"),
-				Status:      pointer("Released"),
-				Rating10:    pointer(7.8),
+				ReleaseDate: new("2024-03-01"),
+				Status:      new("Released"),
+				Rating10:    new(7.8),
 			},
 			"tv:202": {
 				ID:          202,
 				MediaType:   "tv",
 				Title:       "Northwind",
-				ReleaseDate: pointer("2025-01-10"),
-				Status:      pointer("Returning Series"),
-				Rating10:    pointer(8.4),
+				ReleaseDate: new("2025-01-10"),
+				Status:      new("Returning Series"),
+				Rating10:    new(8.4),
 			},
 		},
 	})
 
-	movie, err := service.UpsertItem(context.Background(), "user-id", "movie", 101, "main", UpsertItemRequest{Score: pointer(8.0)})
+	movie, err := service.UpsertItem(context.Background(), "user-id", "movie", 101, "main", UpsertItemRequest{Score: new(8.0)})
 	if err != nil {
 		t.Fatalf("movie UpsertItem returned error: %v", err)
 	}
@@ -57,7 +59,7 @@ func TestUpsertItemAppliesSpringStatusDefaultsAndDateRules(t *testing.T) {
 		t.Fatalf("movie CompletedAt = %#v, want automatic completion timestamp", movie.CompletedAt)
 	}
 
-	tv, err := service.UpsertItem(context.Background(), "user-id", "tv", 202, "main", UpsertItemRequest{Score: pointer(7.0)})
+	tv, err := service.UpsertItem(context.Background(), "user-id", "tv", 202, "main", UpsertItemRequest{Score: new(7.0)})
 	if err != nil {
 		t.Fatalf("tv UpsertItem returned error: %v", err)
 	}
@@ -68,8 +70,8 @@ func TestUpsertItemAppliesSpringStatusDefaultsAndDateRules(t *testing.T) {
 		t.Fatalf("tv StartedAt = %#v, want automatic start timestamp", tv.StartedAt)
 	}
 
-	_, err = service.UpsertItem(context.Background(), "user-id", "movie", 101, "main", UpsertItemRequest{Status: pointer("watching")})
-	assertHTTPError(t, err, 400, "Movies do not support 'watching' - use planning or completed")
+	_, err = service.UpsertItem(context.Background(), "user-id", "movie", 101, "main", UpsertItemRequest{Status: new("watching")})
+	testutil.AssertHTTPError(t, err, 400, "Movies do not support 'watching' - use planning or completed")
 }
 
 func TestUpsertItemRejectsUnreleasedCompletionAndRating(t *testing.T) {
@@ -87,22 +89,22 @@ func TestUpsertItemRejectsUnreleasedCompletionAndRating(t *testing.T) {
 				MediaType:   "tv",
 				Title:       "Future Show",
 				ReleaseDate: &future,
-				Status:      pointer("Returning Series"),
+				Status:      new("Returning Series"),
 			},
 		},
 	})
 
-	_, err := service.UpsertItem(context.Background(), "user-id", "movie", 101, "main", UpsertItemRequest{Status: pointer("completed")})
-	assertHTTPError(t, err, 400, "Cannot mark a movie as completed before it has been released")
+	_, err := service.UpsertItem(context.Background(), "user-id", "movie", 101, "main", UpsertItemRequest{Status: new("completed")})
+	testutil.AssertHTTPError(t, err, 400, "Cannot mark a movie as completed before it has been released")
 
-	_, err = service.UpsertItem(context.Background(), "user-id", "movie", 101, "main", UpsertItemRequest{Score: pointer(7.0)})
-	assertHTTPError(t, err, 400, "Cannot rate this movie before it has been released")
+	_, err = service.UpsertItem(context.Background(), "user-id", "movie", 101, "main", UpsertItemRequest{Score: new(7.0)})
+	testutil.AssertHTTPError(t, err, 400, "Cannot rate this movie before it has been released")
 
-	_, err = service.UpsertItem(context.Background(), "user-id", "tv", 202, "main", UpsertItemRequest{Status: pointer("completed")})
-	assertHTTPError(t, err, 400, "Cannot mark a show as completed until it has finished airing")
+	_, err = service.UpsertItem(context.Background(), "user-id", "tv", 202, "main", UpsertItemRequest{Status: new("completed")})
+	testutil.AssertHTTPError(t, err, 400, "Cannot mark a show as completed until it has finished airing")
 
-	_, err = service.UpsertItem(context.Background(), "user-id", "tv", 202, "main", UpsertItemRequest{Score: pointer(7.0)})
-	assertHTTPError(t, err, 400, "Cannot rate this show before it has premiered")
+	_, err = service.UpsertItem(context.Background(), "user-id", "tv", 202, "main", UpsertItemRequest{Score: new(7.0)})
+	testutil.AssertHTTPError(t, err, 400, "Cannot rate this show before it has premiered")
 }
 
 func TestToggleFavoriteCreatesPlanningEntryThenToggles(t *testing.T) {
@@ -112,7 +114,7 @@ func TestToggleFavoriteCreatesPlanningEntryThenToggles(t *testing.T) {
 				ID:          101,
 				MediaType:   "movie",
 				Title:       "The Quiet Hour",
-				ReleaseDate: pointer("2024-03-01"),
+				ReleaseDate: new("2024-03-01"),
 			},
 		},
 	})
@@ -158,12 +160,12 @@ func TestSpecialsVariantCreatesParentAndSpecialsMedia(t *testing.T) {
 				MediaType:    "tv",
 				Title:        "Northwind: Specials",
 				MediaVariant: "specials",
-				ParentTitle:  pointer("Northwind"),
+				ParentTitle:  new("Northwind"),
 			},
 		},
 	})
 
-	if _, err := service.UpsertItem(context.Background(), "user-id", "tv", 202, "specials", UpsertItemRequest{Status: pointer("planning")}); err != nil {
+	if _, err := service.UpsertItem(context.Background(), "user-id", "tv", 202, "specials", UpsertItemRequest{Status: new("planning")}); err != nil {
 		t.Fatalf("UpsertItem specials returned error: %v", err)
 	}
 	parent, ok, err := store.FindMedia(context.Background(), "tv", 202, "main")
@@ -182,32 +184,32 @@ func TestSpecialsVariantCreatesParentAndSpecialsMedia(t *testing.T) {
 func TestLogMovieRewatchRequiresCompletedMovieAndCountsRewatches(t *testing.T) {
 	service := NewService(NewMemoryStore(), &fakeCatalog{
 		details: map[string]catalog.MediaDetail{
-			"movie:101": {ID: 101, MediaType: "movie", Title: "The Quiet Hour", ReleaseDate: pointer("2024-03-01")},
+			"movie:101": {ID: 101, MediaType: "movie", Title: "The Quiet Hour", ReleaseDate: new("2024-03-01")},
 		},
 	})
 
 	_, err := service.LogMovieRewatch(context.Background(), "user-id", "tv", 202)
-	assertHTTPError(t, err, 400, "Movie rewatches are movie-only")
+	testutil.AssertHTTPError(t, err, 400, "Movie rewatches are movie-only")
 
 	_, err = service.LogMovieRewatch(context.Background(), "user-id", "movie", 101)
-	assertHTTPError(t, err, 400, "Complete the movie before logging a rewatch")
+	testutil.AssertHTTPError(t, err, 400, "Complete the movie before logging a rewatch")
 
-	if _, err := service.UpsertItem(context.Background(), "user-id", "movie", 101, "main", UpsertItemRequest{Status: pointer("completed")}); err != nil {
+	if _, err := service.UpsertItem(context.Background(), "user-id", "movie", 101, "main", UpsertItemRequest{Status: new("completed")}); err != nil {
 		t.Fatalf("UpsertItem returned error: %v", err)
 	}
 	first, err := service.LogMovieRewatch(context.Background(), "user-id", "movie", 101)
 	if err != nil {
 		t.Fatalf("first LogMovieRewatch returned error: %v", err)
 	}
-	if first.Scope != "movie" || first.Status != "completed" || first.SeasonNumber != nil || first.Rewatches != 1 || first.ShowRewatches != 1 || first.CompletedAt == nil {
+	if first.Scope != "movie" || first.Status != "completed" || first.SeasonNumber != nil || first.Rewatches != 1 || first.CompletedAt == nil {
 		t.Fatalf("first response = %#v, want completed movie rewatch count 1", first)
 	}
 	second, err := service.LogMovieRewatch(context.Background(), "user-id", "movie", 101)
 	if err != nil {
 		t.Fatalf("second LogMovieRewatch returned error: %v", err)
 	}
-	if second.Rewatches != 2 || second.ShowRewatches != 2 {
-		t.Fatalf("second counts = (%d,%d), want 2", second.Rewatches, second.ShowRewatches)
+	if second.Rewatches != 2 {
+		t.Fatalf("second count = %d, want 2", second.Rewatches)
 	}
 }
 
@@ -218,28 +220,28 @@ func TestNewRewatchPassesLetStoreAssignID(t *testing.T) {
 	}
 	service := NewService(store, &fakeCatalog{
 		details: map[string]catalog.MediaDetail{
-			"movie:101": {ID: 101, MediaType: "movie", Title: "The Quiet Hour", ReleaseDate: pointer("2024-03-01")},
+			"movie:101": {ID: 101, MediaType: "movie", Title: "The Quiet Hour", ReleaseDate: new("2024-03-01")},
 			"tv:202": {
 				ID:          202,
 				MediaType:   "tv",
 				Title:       "Northwind",
-				ReleaseDate: pointer("2025-01-10"),
-				Seasons:     []catalog.MediaSeason{{SeasonNumber: 1, AirDate: pointer("2025-01-10")}},
+				ReleaseDate: new("2025-01-10"),
+				Seasons:     []catalog.MediaSeason{{SeasonNumber: 1, AirDate: new("2025-01-10")}},
 			},
 		},
 	})
 
-	if _, err := service.UpsertItem(context.Background(), "user-id", "movie", 101, "main", UpsertItemRequest{Status: pointer("completed")}); err != nil {
+	if _, err := service.UpsertItem(context.Background(), "user-id", "movie", 101, "main", UpsertItemRequest{Status: new("completed")}); err != nil {
 		t.Fatalf("UpsertItem movie returned error: %v", err)
 	}
 	if _, err := service.LogMovieRewatch(context.Background(), "user-id", "movie", 101); err != nil {
 		t.Fatalf("LogMovieRewatch returned error: %v", err)
 	}
 
-	if _, err := service.UpsertItem(context.Background(), "user-id", "tv", 202, "main", UpsertItemRequest{Status: pointer("watching")}); err != nil {
+	if _, err := service.UpsertItem(context.Background(), "user-id", "tv", 202, "main", UpsertItemRequest{Status: new("watching")}); err != nil {
 		t.Fatalf("UpsertItem tv returned error: %v", err)
 	}
-	if _, err := service.UpsertSeasonEntry(context.Background(), "user-id", "tv", 202, 1, "main", SeasonEntryRequest{Status: pointer("completed")}); err != nil {
+	if _, err := service.UpsertSeasonEntry(context.Background(), "user-id", "tv", 202, 1, "main", SeasonEntryRequest{Status: new("completed")}); err != nil {
 		t.Fatalf("UpsertSeasonEntry returned error: %v", err)
 	}
 	if _, err := service.StartSeasonRewatch(context.Background(), "user-id", "tv", 202, 1, "main"); err != nil {
@@ -250,18 +252,18 @@ func TestNewRewatchPassesLetStoreAssignID(t *testing.T) {
 func TestCountsForUserGroupsStatusesByMediaType(t *testing.T) {
 	service := NewService(NewMemoryStore(), &fakeCatalog{
 		details: map[string]catalog.MediaDetail{
-			"movie:101": {ID: 101, MediaType: "movie", Title: "One", ReleaseDate: pointer("2024-03-01")},
-			"movie:102": {ID: 102, MediaType: "movie", Title: "Two", ReleaseDate: pointer("2024-04-01")},
-			"tv:202":    {ID: 202, MediaType: "tv", Title: "Northwind", ReleaseDate: pointer("2025-01-10")},
+			"movie:101": {ID: 101, MediaType: "movie", Title: "One", ReleaseDate: new("2024-03-01")},
+			"movie:102": {ID: 102, MediaType: "movie", Title: "Two", ReleaseDate: new("2024-04-01")},
+			"tv:202":    {ID: 202, MediaType: "tv", Title: "Northwind", ReleaseDate: new("2025-01-10")},
 		},
 	})
-	if _, err := service.UpsertItem(context.Background(), "user-id", "movie", 101, "main", UpsertItemRequest{Status: pointer("completed")}); err != nil {
+	if _, err := service.UpsertItem(context.Background(), "user-id", "movie", 101, "main", UpsertItemRequest{Status: new("completed")}); err != nil {
 		t.Fatalf("UpsertItem movie 101 returned error: %v", err)
 	}
-	if _, err := service.UpsertItem(context.Background(), "user-id", "movie", 102, "main", UpsertItemRequest{Status: pointer("planning")}); err != nil {
+	if _, err := service.UpsertItem(context.Background(), "user-id", "movie", 102, "main", UpsertItemRequest{Status: new("planning")}); err != nil {
 		t.Fatalf("UpsertItem movie 102 returned error: %v", err)
 	}
-	if _, err := service.UpsertItem(context.Background(), "user-id", "tv", 202, "main", UpsertItemRequest{Status: pointer("watching")}); err != nil {
+	if _, err := service.UpsertItem(context.Background(), "user-id", "tv", 202, "main", UpsertItemRequest{Status: new("watching")}); err != nil {
 		t.Fatalf("UpsertItem tv returned error: %v", err)
 	}
 
@@ -281,18 +283,18 @@ func TestListForUserReturnsLibraryDetailWithSeasonAndEpisodeCounts(t *testing.T)
 				ID:          202,
 				MediaType:   "tv",
 				Title:       "Northwind",
-				ReleaseDate: pointer("2025-01-10"),
-				ReleaseYear: pointer(2025),
-				PosterPath:  pointer("/poster.jpg"),
-				Rating10:    pointer(8.4),
-				Seasons:     []catalog.MediaSeason{{SeasonNumber: 1, AirDate: pointer("2025-01-10")}},
+				ReleaseDate: new("2025-01-10"),
+				ReleaseYear: new(2025),
+				PosterPath:  new("/poster.jpg"),
+				Rating10:    new(8.4),
+				Seasons:     []catalog.MediaSeason{{SeasonNumber: 1, AirDate: new("2025-01-10")}},
 			},
 		},
 	})
-	if _, err := service.UpsertItem(context.Background(), "user-id", "tv", 202, "main", UpsertItemRequest{Status: pointer("watching"), Score: pointer(7.2)}); err != nil {
+	if _, err := service.UpsertItem(context.Background(), "user-id", "tv", 202, "main", UpsertItemRequest{Status: new("watching"), Score: new(7.2)}); err != nil {
 		t.Fatalf("UpsertItem returned error: %v", err)
 	}
-	if _, err := service.UpsertSeasonEntry(context.Background(), "user-id", "tv", 202, 1, "main", SeasonEntryRequest{Status: pointer("watching"), Score: pointer(8.0)}); err != nil {
+	if _, err := service.UpsertSeasonEntry(context.Background(), "user-id", "tv", 202, 1, "main", SeasonEntryRequest{Status: new("watching"), Score: new(8.0)}); err != nil {
 		t.Fatalf("UpsertSeasonEntry returned error: %v", err)
 	}
 	if _, err := service.SetEpisodeWatched(context.Background(), "user-id", "tv", 202, 1, 2, "main", EpisodeProgressRequest{Watched: true}); err != nil {
@@ -324,7 +326,7 @@ func TestListForUserMarksWatchingTVWithAiredUnwatchedEpisode(t *testing.T) {
 				ID:          202,
 				MediaType:   "tv",
 				Title:       "Northwind",
-				ReleaseDate: pointer("2025-01-10"),
+				ReleaseDate: new("2025-01-10"),
 				Seasons:     []catalog.MediaSeason{{SeasonNumber: 1, AirDate: &past}},
 			},
 		},
@@ -335,7 +337,7 @@ func TestListForUserMarksWatchingTVWithAiredUnwatchedEpisode(t *testing.T) {
 			},
 		},
 	})
-	if _, err := service.UpsertItem(context.Background(), "user-id", "tv", 202, "main", UpsertItemRequest{Status: pointer("watching")}); err != nil {
+	if _, err := service.UpsertItem(context.Background(), "user-id", "tv", 202, "main", UpsertItemRequest{Status: new("watching")}); err != nil {
 		t.Fatalf("UpsertItem returned error: %v", err)
 	}
 
@@ -362,6 +364,16 @@ func TestListForUserMarksWatchingTVWithAiredUnwatchedEpisode(t *testing.T) {
 	}
 }
 
+func startSeasonOneRewatch(t *testing.T, service *Service) {
+	t.Helper()
+	if _, err := service.UpsertSeasonEntry(context.Background(), "user-id", "tv", 202, 1, "main", SeasonEntryRequest{Status: new("completed")}); err != nil {
+		t.Fatalf("UpsertSeasonEntry returned error: %v", err)
+	}
+	if _, err := service.StartSeasonRewatch(context.Background(), "user-id", "tv", 202, 1, "main"); err != nil {
+		t.Fatalf("StartSeasonRewatch returned error: %v", err)
+	}
+}
+
 func TestListForUserIncludesActiveSeasonRewatchSummary(t *testing.T) {
 	past := time.Now().UTC().AddDate(0, 0, -2).Format(time.DateOnly)
 	service := NewService(NewMemoryStore(), &fakeCatalog{
@@ -370,7 +382,7 @@ func TestListForUserIncludesActiveSeasonRewatchSummary(t *testing.T) {
 				ID:          202,
 				MediaType:   "tv",
 				Title:       "Northwind",
-				ReleaseDate: pointer("2025-01-10"),
+				ReleaseDate: new("2025-01-10"),
 				Seasons:     []catalog.MediaSeason{{SeasonNumber: 1, AirDate: &past, EpisodeCount: 3}},
 			},
 		},
@@ -382,15 +394,7 @@ func TestListForUserIncludesActiveSeasonRewatchSummary(t *testing.T) {
 			},
 		},
 	})
-	if _, err := service.UpsertItem(context.Background(), "user-id", "tv", 202, "main", UpsertItemRequest{Status: pointer("watching")}); err != nil {
-		t.Fatalf("UpsertItem returned error: %v", err)
-	}
-	if _, err := service.UpsertSeasonEntry(context.Background(), "user-id", "tv", 202, 1, "main", SeasonEntryRequest{Status: pointer("completed")}); err != nil {
-		t.Fatalf("UpsertSeasonEntry returned error: %v", err)
-	}
-	if _, err := service.StartSeasonRewatch(context.Background(), "user-id", "tv", 202, 1, "main"); err != nil {
-		t.Fatalf("StartSeasonRewatch returned error: %v", err)
-	}
+	startSeasonOneRewatch(t, service)
 	if _, err := service.SetRewatchEpisodeWatched(context.Background(), "user-id", "tv", 202, 1, 1, "main", EpisodeProgressRequest{Watched: true}); err != nil {
 		t.Fatalf("SetRewatchEpisodeWatched returned error: %v", err)
 	}
@@ -411,14 +415,14 @@ func TestListForUserIncludesActiveSeasonRewatchSummary(t *testing.T) {
 func TestPageForUserAppliesSizeAndSortsByRating(t *testing.T) {
 	service := NewService(NewMemoryStore(), &fakeCatalog{
 		details: map[string]catalog.MediaDetail{
-			"movie:101": {ID: 101, MediaType: "movie", Title: "Lower", ReleaseDate: pointer("2024-03-01")},
-			"movie:102": {ID: 102, MediaType: "movie", Title: "Higher", ReleaseDate: pointer("2024-04-01")},
+			"movie:101": {ID: 101, MediaType: "movie", Title: "Lower", ReleaseDate: new("2024-03-01")},
+			"movie:102": {ID: 102, MediaType: "movie", Title: "Higher", ReleaseDate: new("2024-04-01")},
 		},
 	})
-	if _, err := service.UpsertItem(context.Background(), "user-id", "movie", 101, "main", UpsertItemRequest{Status: pointer("completed"), Score: pointer(6.0)}); err != nil {
+	if _, err := service.UpsertItem(context.Background(), "user-id", "movie", 101, "main", UpsertItemRequest{Status: new("completed"), Score: new(6.0)}); err != nil {
 		t.Fatalf("UpsertItem 101 returned error: %v", err)
 	}
-	if _, err := service.UpsertItem(context.Background(), "user-id", "movie", 102, "main", UpsertItemRequest{Status: pointer("completed"), Score: pointer(9.0)}); err != nil {
+	if _, err := service.UpsertItem(context.Background(), "user-id", "movie", 102, "main", UpsertItemRequest{Status: new("completed"), Score: new(9.0)}); err != nil {
 		t.Fatalf("UpsertItem 102 returned error: %v", err)
 	}
 
@@ -438,8 +442,8 @@ func TestSeasonRewatchRequiresCompletedSeasonAndTracksEpisodes(t *testing.T) {
 				ID:          202,
 				MediaType:   "tv",
 				Title:       "Northwind",
-				ReleaseDate: pointer("2025-01-10"),
-				Seasons:     []catalog.MediaSeason{{SeasonNumber: 1, AirDate: pointer("2025-01-10")}},
+				ReleaseDate: new("2025-01-10"),
+				Seasons:     []catalog.MediaSeason{{SeasonNumber: 1, AirDate: new("2025-01-10")}},
 			},
 		},
 	})
@@ -448,17 +452,17 @@ func TestSeasonRewatchRequiresCompletedSeasonAndTracksEpisodes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetSeasonRewatch empty returned error: %v", err)
 	}
-	if empty.Status != nil || len(empty.Episodes) != 0 || empty.SeasonRewatches != 0 || empty.ShowRewatches != 0 {
+	if empty.Status != nil || len(empty.Episodes) != 0 || empty.SeasonRewatches != 0 {
 		t.Fatalf("empty = %#v, want empty rewatch progress", empty)
 	}
 
-	if _, err := service.UpsertItem(context.Background(), "user-id", "tv", 202, "main", UpsertItemRequest{Status: pointer("watching")}); err != nil {
+	if _, err := service.UpsertItem(context.Background(), "user-id", "tv", 202, "main", UpsertItemRequest{Status: new("watching")}); err != nil {
 		t.Fatalf("UpsertItem returned error: %v", err)
 	}
 	_, err = service.StartSeasonRewatch(context.Background(), "user-id", "tv", 202, 1, "main")
-	assertHTTPError(t, err, 400, "Complete this season before starting a rewatch")
+	testutil.AssertHTTPError(t, err, 400, "Complete this season before starting a rewatch")
 
-	if _, err := service.UpsertSeasonEntry(context.Background(), "user-id", "tv", 202, 1, "main", SeasonEntryRequest{Status: pointer("completed")}); err != nil {
+	if _, err := service.UpsertSeasonEntry(context.Background(), "user-id", "tv", 202, 1, "main", SeasonEntryRequest{Status: new("completed")}); err != nil {
 		t.Fatalf("UpsertSeasonEntry returned error: %v", err)
 	}
 	started, err := service.StartSeasonRewatch(context.Background(), "user-id", "tv", 202, 1, "main")
@@ -493,20 +497,12 @@ func TestSeasonRewatchBatchAcceptsValidChangesAndRejectsInvalidEpisodeNumbers(t 
 				ID:          202,
 				MediaType:   "tv",
 				Title:       "Northwind",
-				ReleaseDate: pointer("2025-01-10"),
+				ReleaseDate: new("2025-01-10"),
 				Seasons:     []catalog.MediaSeason{{SeasonNumber: 1, EpisodeCount: 2}},
 			},
 		},
 	})
-	if _, err := service.UpsertItem(context.Background(), "user-id", "tv", 202, "main", UpsertItemRequest{Status: pointer("watching")}); err != nil {
-		t.Fatalf("UpsertItem returned error: %v", err)
-	}
-	if _, err := service.UpsertSeasonEntry(context.Background(), "user-id", "tv", 202, 1, "main", SeasonEntryRequest{Status: pointer("completed")}); err != nil {
-		t.Fatalf("UpsertSeasonEntry returned error: %v", err)
-	}
-	if _, err := service.StartSeasonRewatch(context.Background(), "user-id", "tv", 202, 1, "main"); err != nil {
-		t.Fatalf("StartSeasonRewatch returned error: %v", err)
-	}
+	startSeasonOneRewatch(t, service)
 
 	response, err := service.SetRewatchEpisodeWatchedBatch(context.Background(), "user-id", "tv", 202, 1, "main", EpisodeProgressBatchRequest{
 		Changes: []EpisodeProgressChange{
@@ -533,26 +529,18 @@ func TestSeasonRewatchCompletesPassWhenAllAiredEpisodesAreRewatched(t *testing.T
 				ID:          202,
 				MediaType:   "tv",
 				Title:       "Northwind",
-				ReleaseDate: pointer("2025-01-10"),
+				ReleaseDate: new("2025-01-10"),
 				Seasons:     []catalog.MediaSeason{{SeasonNumber: 1, EpisodeCount: 2}},
 			},
 		},
 		episodes: map[string][]catalog.SeasonEpisode{
 			"tv:202:1": {
-				{EpisodeNumber: 1, Title: "Pilot", AirDate: pointer("2026-04-01")},
-				{EpisodeNumber: 2, Title: "Second", AirDate: pointer("2026-04-08")},
+				{EpisodeNumber: 1, Title: "Pilot", AirDate: new("2026-04-01")},
+				{EpisodeNumber: 2, Title: "Second", AirDate: new("2026-04-08")},
 			},
 		},
 	})
-	if _, err := service.UpsertItem(context.Background(), "user-id", "tv", 202, "main", UpsertItemRequest{Status: pointer("watching")}); err != nil {
-		t.Fatalf("UpsertItem returned error: %v", err)
-	}
-	if _, err := service.UpsertSeasonEntry(context.Background(), "user-id", "tv", 202, 1, "main", SeasonEntryRequest{Status: pointer("completed")}); err != nil {
-		t.Fatalf("UpsertSeasonEntry returned error: %v", err)
-	}
-	if _, err := service.StartSeasonRewatch(context.Background(), "user-id", "tv", 202, 1, "main"); err != nil {
-		t.Fatalf("StartSeasonRewatch returned error: %v", err)
-	}
+	startSeasonOneRewatch(t, service)
 	if first, err := service.SetRewatchEpisodeWatched(context.Background(), "user-id", "tv", 202, 1, 1, "main", EpisodeProgressRequest{Watched: true}); err != nil || first.PassCompleted {
 		t.Fatalf("first rewatch = %#v err=%v, want incomplete pass", first, err)
 	}
@@ -561,8 +549,8 @@ func TestSeasonRewatchCompletesPassWhenAllAiredEpisodesAreRewatched(t *testing.T
 	if err != nil {
 		t.Fatalf("second SetRewatchEpisodeWatched returned error: %v", err)
 	}
-	if !second.PassCompleted || second.SeasonRewatches != 1 || second.ShowRewatches != 1 {
-		t.Fatalf("second rewatch = %#v, want completed pass with counts", second)
+	if !second.PassCompleted || second.SeasonRewatches != 1 {
+		t.Fatalf("second rewatch = %#v, want completed pass with count", second)
 	}
 }
 
@@ -573,12 +561,12 @@ func TestDeleteItemRemovesExistingEntryOnly(t *testing.T) {
 				ID:          101,
 				MediaType:   "movie",
 				Title:       "The Quiet Hour",
-				ReleaseDate: pointer("2024-03-01"),
+				ReleaseDate: new("2024-03-01"),
 			},
 		},
 	})
 
-	if _, err := service.UpsertItem(context.Background(), "user-id", "movie", 101, "main", UpsertItemRequest{Status: pointer("planning")}); err != nil {
+	if _, err := service.UpsertItem(context.Background(), "user-id", "movie", 101, "main", UpsertItemRequest{Status: new("planning")}); err != nil {
 		t.Fatalf("UpsertItem returned error: %v", err)
 	}
 	if err := service.DeleteItem(context.Background(), "user-id", "movie", 101, "main"); err != nil {
@@ -605,12 +593,12 @@ func TestUpsertItemCreatesStatusActivityOnlyWhenStatusChanges(t *testing.T) {
 				ID:          101,
 				MediaType:   "movie",
 				Title:       "The Quiet Hour",
-				ReleaseDate: pointer("2024-03-01"),
+				ReleaseDate: new("2024-03-01"),
 			},
 		},
 	})
 
-	if _, err := service.UpsertItem(context.Background(), "user-id", "movie", 101, "main", UpsertItemRequest{Status: pointer("planning")}); err != nil {
+	if _, err := service.UpsertItem(context.Background(), "user-id", "movie", 101, "main", UpsertItemRequest{Status: new("planning")}); err != nil {
 		t.Fatalf("UpsertItem planning returned error: %v", err)
 	}
 	activities := store.LibraryActivities()
@@ -618,7 +606,7 @@ func TestUpsertItemCreatesStatusActivityOnlyWhenStatusChanges(t *testing.T) {
 		t.Fatalf("activities after planning = %#v", activities)
 	}
 
-	movie, err := service.UpsertItem(context.Background(), "user-id", "movie", 101, "main", UpsertItemRequest{Score: pointer(8.0)})
+	movie, err := service.UpsertItem(context.Background(), "user-id", "movie", 101, "main", UpsertItemRequest{Score: new(8.0)})
 	if err != nil {
 		t.Fatalf("UpsertItem score-only returned error: %v", err)
 	}
@@ -630,7 +618,7 @@ func TestUpsertItemCreatesStatusActivityOnlyWhenStatusChanges(t *testing.T) {
 		t.Fatalf("activities after score-only update = %#v", activities)
 	}
 
-	if _, err := service.UpsertItem(context.Background(), "user-id", "movie", 101, "main", UpsertItemRequest{Status: pointer("completed")}); err != nil {
+	if _, err := service.UpsertItem(context.Background(), "user-id", "movie", 101, "main", UpsertItemRequest{Status: new("completed")}); err != nil {
 		t.Fatalf("UpsertItem completed returned error: %v", err)
 	}
 	if len(store.LibraryActivities()) != 2 {
@@ -645,8 +633,8 @@ func TestEpisodeProgressCreatesWatchingEntryAndCanBeReadBack(t *testing.T) {
 				ID:          202,
 				MediaType:   "tv",
 				Title:       "Northwind",
-				ReleaseDate: pointer("2025-01-10"),
-				Status:      pointer("Returning Series"),
+				ReleaseDate: new("2025-01-10"),
+				Status:      new("Returning Series"),
 			},
 		},
 	})
@@ -683,13 +671,13 @@ func TestEpisodeProgressRejectsKnownUnairedEpisode(t *testing.T) {
 		},
 		episodes: map[string][]catalog.SeasonEpisode{
 			"tv:202:1": {
-				{EpisodeNumber: 1, Title: "Future", AirDate: pointer("2999-01-01")},
+				{EpisodeNumber: 1, Title: "Future", AirDate: new("2999-01-01")},
 			},
 		},
 	})
 
 	_, err := service.SetEpisodeWatched(context.Background(), "user-id", "tv", 202, 1, 1, "main", EpisodeProgressRequest{Watched: true})
-	assertHTTPError(t, err, 400, "This episode has not aired yet")
+	testutil.AssertHTTPError(t, err, 400, "This episode has not aired yet")
 }
 
 func TestEpisodeProgressBatchAcceptsValidChangesAndRejectsInvalidEpisodeNumbers(t *testing.T) {
@@ -699,8 +687,8 @@ func TestEpisodeProgressBatchAcceptsValidChangesAndRejectsInvalidEpisodeNumbers(
 				ID:          202,
 				MediaType:   "tv",
 				Title:       "Northwind",
-				ReleaseDate: pointer("2025-01-10"),
-				Seasons:     []catalog.MediaSeason{{SeasonNumber: 1, AirDate: pointer("2025-01-10")}},
+				ReleaseDate: new("2025-01-10"),
+				Seasons:     []catalog.MediaSeason{{SeasonNumber: 1, AirDate: new("2025-01-10")}},
 			},
 		},
 	})
@@ -726,27 +714,23 @@ func TestEpisodeProgressBatchAcceptsValidChangesAndRejectsInvalidEpisodeNumbers(
 func TestEpisodeProgressBatchCompletesSeasonWhenAllAiredEpisodesAreWatched(t *testing.T) {
 	service := NewService(NewMemoryStore(), &fakeCatalog{
 		details: map[string]catalog.MediaDetail{
-			"tv:202": {ID: 202, MediaType: "tv", Title: "Northwind", ReleaseDate: pointer("2025-01-10")},
+			"tv:202": {ID: 202, MediaType: "tv", Title: "Northwind", ReleaseDate: new("2025-01-10")},
 		},
 		episodes: map[string][]catalog.SeasonEpisode{
 			"tv:202:1": {
-				{EpisodeNumber: 1, Title: "Pilot", AirDate: pointer("2026-04-01")},
-				{EpisodeNumber: 2, Title: "Second", AirDate: pointer("2026-04-08")},
+				{EpisodeNumber: 1, Title: "Pilot", AirDate: new("2026-04-01")},
+				{EpisodeNumber: 2, Title: "Second", AirDate: new("2026-04-08")},
 			},
 		},
 	})
 
-	response, err := service.SetEpisodeWatchedBatch(context.Background(), "user-id", "tv", 202, 1, "main", EpisodeProgressBatchRequest{
+	if _, err := service.SetEpisodeWatchedBatch(context.Background(), "user-id", "tv", 202, 1, "main", EpisodeProgressBatchRequest{
 		Changes: []EpisodeProgressChange{
 			{EpisodeNumber: 1, Watched: true},
 			{EpisodeNumber: 2, Watched: true},
 		},
-	})
-	if err != nil {
+	}); err != nil {
 		t.Fatalf("SetEpisodeWatchedBatch returned error: %v", err)
-	}
-	if !response.SeasonCompleted {
-		t.Fatalf("SeasonCompleted = false, want true")
 	}
 
 	season, err := service.GetSeasonEntry(context.Background(), "user-id", "tv", 202, 1, "main")
@@ -758,34 +742,30 @@ func TestEpisodeProgressBatchCompletesSeasonWhenAllAiredEpisodesAreWatched(t *te
 	}
 }
 
-func TestEpisodeProgressBatchReturnsActivitySummary(t *testing.T) {
+func TestEpisodeProgressBatchPostsOneEpisodeRangeActivity(t *testing.T) {
 	store := NewMemoryStore()
 	service := NewService(store, &fakeCatalog{
 		details: map[string]catalog.MediaDetail{
-			"tv:202": {ID: 202, MediaType: "tv", Title: "Northwind", ReleaseDate: pointer("2025-01-10")},
+			"tv:202": {ID: 202, MediaType: "tv", Title: "Northwind", ReleaseDate: new("2025-01-10")},
 		},
 		episodes: map[string][]catalog.SeasonEpisode{
 			"tv:202:1": {
-				{EpisodeNumber: 1, Title: "Pilot", AirDate: pointer("2026-04-01")},
-				{EpisodeNumber: 2, Title: "Second", AirDate: pointer("2026-04-08")},
-				{EpisodeNumber: 3, Title: "Third", AirDate: pointer("2026-04-15")},
+				{EpisodeNumber: 1, Title: "Pilot", AirDate: new("2026-04-01")},
+				{EpisodeNumber: 2, Title: "Second", AirDate: new("2026-04-08")},
+				{EpisodeNumber: 3, Title: "Third", AirDate: new("2026-04-15")},
 			},
 		},
 	})
 
-	response, err := service.SetEpisodeWatchedBatch(context.Background(), "user-id", "tv", 202, 1, "main", EpisodeProgressBatchRequest{
+	if _, err := service.SetEpisodeWatchedBatch(context.Background(), "user-id", "tv", 202, 1, "main", EpisodeProgressBatchRequest{
 		Changes: []EpisodeProgressChange{
 			{EpisodeNumber: 2, Watched: true},
 			{EpisodeNumber: 1, Watched: true},
 		},
-	})
-	if err != nil {
+	}); err != nil {
 		t.Fatalf("SetEpisodeWatchedBatch returned error: %v", err)
 	}
 	wantSummary := "Watched Season 1 Episodes 1-2 of Northwind"
-	if response.ActivitySummary == nil || *response.ActivitySummary != wantSummary {
-		t.Fatalf("ActivitySummary = %#v, want %q", response.ActivitySummary, wantSummary)
-	}
 	activities := store.LibraryActivities()
 	if len(activities) != 2 {
 		t.Fatalf("activities = %#v, want status and episode activity", activities)
@@ -803,13 +783,13 @@ func TestEpisodeProgressMergesRecentEpisodeActivity(t *testing.T) {
 	store := NewMemoryStore()
 	service := NewService(store, &fakeCatalog{
 		details: map[string]catalog.MediaDetail{
-			"tv:202": {ID: 202, MediaType: "tv", Title: "Northwind", ReleaseDate: pointer("2025-01-10")},
+			"tv:202": {ID: 202, MediaType: "tv", Title: "Northwind", ReleaseDate: new("2025-01-10")},
 		},
 		episodes: map[string][]catalog.SeasonEpisode{
 			"tv:202:1": {
-				{EpisodeNumber: 1, Title: "Pilot", AirDate: pointer("2026-04-01")},
-				{EpisodeNumber: 2, Title: "Second", AirDate: pointer("2026-04-08")},
-				{EpisodeNumber: 3, Title: "Third", AirDate: pointer("2026-04-15")},
+				{EpisodeNumber: 1, Title: "Pilot", AirDate: new("2026-04-01")},
+				{EpisodeNumber: 2, Title: "Second", AirDate: new("2026-04-08")},
+				{EpisodeNumber: 3, Title: "Third", AirDate: new("2026-04-15")},
 			},
 		},
 	})
@@ -838,16 +818,16 @@ func TestEpisodeProgressConcurrentTogglesMergeIntoOneActivity(t *testing.T) {
 	store := NewMemoryStore()
 	service := NewService(store, &fakeCatalog{
 		details: map[string]catalog.MediaDetail{
-			"tv:202": {ID: 202, MediaType: "tv", Title: "Northwind", ReleaseDate: pointer("2025-01-10")},
+			"tv:202": {ID: 202, MediaType: "tv", Title: "Northwind", ReleaseDate: new("2025-01-10")},
 		},
 		episodes: map[string][]catalog.SeasonEpisode{
 			"tv:202:1": {
-				{EpisodeNumber: 1, Title: "Pilot", AirDate: pointer("2026-04-01")},
-				{EpisodeNumber: 2, Title: "Second", AirDate: pointer("2026-04-08")},
-				{EpisodeNumber: 3, Title: "Third", AirDate: pointer("2026-04-15")},
-				{EpisodeNumber: 4, Title: "Fourth", AirDate: pointer("2026-04-22")},
-				{EpisodeNumber: 5, Title: "Fifth", AirDate: pointer("2026-04-29")},
-				{EpisodeNumber: 6, Title: "Sixth", AirDate: pointer("2026-05-06")},
+				{EpisodeNumber: 1, Title: "Pilot", AirDate: new("2026-04-01")},
+				{EpisodeNumber: 2, Title: "Second", AirDate: new("2026-04-08")},
+				{EpisodeNumber: 3, Title: "Third", AirDate: new("2026-04-15")},
+				{EpisodeNumber: 4, Title: "Fourth", AirDate: new("2026-04-22")},
+				{EpisodeNumber: 5, Title: "Fifth", AirDate: new("2026-04-29")},
+				{EpisodeNumber: 6, Title: "Sixth", AirDate: new("2026-05-06")},
 			},
 		},
 	})
@@ -859,11 +839,9 @@ func TestEpisodeProgressConcurrentTogglesMergeIntoOneActivity(t *testing.T) {
 	var wg sync.WaitGroup
 	errs := make([]error, 4)
 	for i, episode := range []int{2, 3, 4, 5} {
-		wg.Add(1)
-		go func(i int, episode int) {
-			defer wg.Done()
+		wg.Go(func() {
 			_, errs[i] = service.SetEpisodeWatched(context.Background(), "user-id", "tv", 202, 1, episode, "main", EpisodeProgressRequest{Watched: true})
-		}(i, episode)
+		})
 	}
 	wg.Wait()
 	for i, err := range errs {
@@ -891,7 +869,7 @@ func TestEpisodeProgressConcurrentTogglesMergeIntoOneActivity(t *testing.T) {
 	}
 }
 
-func TestRewatchEpisodeBatchReturnsActivitySummary(t *testing.T) {
+func TestRewatchEpisodeBatchPostsRangeSeasonAndShowActivities(t *testing.T) {
 	store := NewMemoryStore()
 	service := NewService(store, &fakeCatalog{
 		details: map[string]catalog.MediaDetail{
@@ -899,40 +877,28 @@ func TestRewatchEpisodeBatchReturnsActivitySummary(t *testing.T) {
 				ID:          202,
 				MediaType:   "tv",
 				Title:       "Northwind",
-				ReleaseDate: pointer("2025-01-10"),
+				ReleaseDate: new("2025-01-10"),
 				Seasons:     []catalog.MediaSeason{{SeasonNumber: 1, EpisodeCount: 2}},
 			},
 		},
 		episodes: map[string][]catalog.SeasonEpisode{
 			"tv:202:1": {
-				{EpisodeNumber: 1, Title: "Pilot", AirDate: pointer("2026-04-01")},
-				{EpisodeNumber: 2, Title: "Second", AirDate: pointer("2026-04-08")},
+				{EpisodeNumber: 1, Title: "Pilot", AirDate: new("2026-04-01")},
+				{EpisodeNumber: 2, Title: "Second", AirDate: new("2026-04-08")},
 			},
 		},
 	})
-	if _, err := service.UpsertItem(context.Background(), "user-id", "tv", 202, "main", UpsertItemRequest{Status: pointer("watching")}); err != nil {
-		t.Fatalf("UpsertItem returned error: %v", err)
-	}
-	if _, err := service.UpsertSeasonEntry(context.Background(), "user-id", "tv", 202, 1, "main", SeasonEntryRequest{Status: pointer("completed")}); err != nil {
-		t.Fatalf("UpsertSeasonEntry returned error: %v", err)
-	}
-	if _, err := service.StartSeasonRewatch(context.Background(), "user-id", "tv", 202, 1, "main"); err != nil {
-		t.Fatalf("StartSeasonRewatch returned error: %v", err)
-	}
+	startSeasonOneRewatch(t, service)
 
-	response, err := service.SetRewatchEpisodeWatchedBatch(context.Background(), "user-id", "tv", 202, 1, "main", EpisodeProgressBatchRequest{
+	if _, err := service.SetRewatchEpisodeWatchedBatch(context.Background(), "user-id", "tv", 202, 1, "main", EpisodeProgressBatchRequest{
 		Changes: []EpisodeProgressChange{
 			{EpisodeNumber: 2, Watched: true},
 			{EpisodeNumber: 1, Watched: true},
 		},
-	})
-	if err != nil {
+	}); err != nil {
 		t.Fatalf("SetRewatchEpisodeWatchedBatch returned error: %v", err)
 	}
 	wantSummary := "Rewatched Season 1 Episodes 1-2 of Northwind"
-	if response.ActivitySummary == nil || *response.ActivitySummary != wantSummary {
-		t.Fatalf("ActivitySummary = %#v, want %q", response.ActivitySummary, wantSummary)
-	}
 	activities := store.LibraryActivities()
 	if len(activities) < 3 {
 		t.Fatalf("activities = %#v, want rewatch activity entries", activities)
@@ -964,7 +930,7 @@ func TestGetSeasonEntryReturnsEmptyResponseWhenEntryIsUnknown(t *testing.T) {
 	}
 
 	_, err = service.GetSeasonEntry(context.Background(), "user-id", "movie", 101, 1, "main")
-	assertHTTPError(t, err, 400, "Episodes/seasons are TV-only")
+	testutil.AssertHTTPError(t, err, 400, "Episodes/seasons are TV-only")
 }
 
 func TestUpsertSeasonEntryCreatesWatchingShowAndStoresSeasonFields(t *testing.T) {
@@ -974,17 +940,17 @@ func TestUpsertSeasonEntryCreatesWatchingShowAndStoresSeasonFields(t *testing.T)
 				ID:          202,
 				MediaType:   "tv",
 				Title:       "Northwind",
-				ReleaseDate: pointer("2025-01-10"),
-				Seasons:     []catalog.MediaSeason{{SeasonNumber: 1, AirDate: pointer("2025-01-10")}},
+				ReleaseDate: new("2025-01-10"),
+				Seasons:     []catalog.MediaSeason{{SeasonNumber: 1, AirDate: new("2025-01-10")}},
 			},
 		},
 	})
 
 	startedAt := "2026-05-01T10:00:00Z"
 	response, err := service.UpsertSeasonEntry(context.Background(), "user-id", "tv", 202, 1, "main", SeasonEntryRequest{
-		Status:    pointer("watching"),
-		Score:     pointer(8.26),
-		Rewatches: pointer(-2),
+		Status:    new("watching"),
+		Score:     new(8.26),
+		Rewatches: new(-2),
 		StartedAt: &startedAt,
 	})
 	if err != nil {
@@ -1032,7 +998,7 @@ func TestUpsertSeasonEntryUsesSavedEntryIDForNewShow(t *testing.T) {
 				ID:          202,
 				MediaType:   "tv",
 				Title:       "Northwind",
-				ReleaseDate: pointer("2025-01-10"),
+				ReleaseDate: new("2025-01-10"),
 				Seasons:     []catalog.MediaSeason{{SeasonNumber: 1, AirDate: &past}},
 			},
 		},
@@ -1044,7 +1010,7 @@ func TestUpsertSeasonEntryUsesSavedEntryIDForNewShow(t *testing.T) {
 		},
 	})
 
-	response, err := service.UpsertSeasonEntry(context.Background(), "user-id", "tv", 202, 1, "main", SeasonEntryRequest{Status: pointer("completed")})
+	response, err := service.UpsertSeasonEntry(context.Background(), "user-id", "tv", 202, 1, "main", SeasonEntryRequest{Status: new("completed")})
 	if err != nil {
 		t.Fatalf("UpsertSeasonEntry returned error: %v", err)
 	}
@@ -1056,14 +1022,14 @@ func TestUpsertSeasonEntryUsesSavedEntryIDForNewShow(t *testing.T) {
 func TestUpsertCompletedSeasonReturnsCompletionDatesAndNormalizesSpecials(t *testing.T) {
 	service := NewService(NewMemoryStore(), &fakeCatalog{
 		details: map[string]catalog.MediaDetail{
-			"tv:202": {ID: 202, MediaType: "tv", Title: "Northwind", ReleaseDate: pointer("2025-01-10")},
+			"tv:202": {ID: 202, MediaType: "tv", Title: "Northwind", ReleaseDate: new("2025-01-10")},
 		},
 	})
 
 	startedAt := "2026-05-10T10:00:00Z"
 	completedAt := "2026-05-02T10:00:00Z"
 	response, err := service.UpsertSeasonEntry(context.Background(), "user-id", "tv", 202, 9, "specials", SeasonEntryRequest{
-		Status:      pointer("completed"),
+		Status:      new("completed"),
 		StartedAt:   &startedAt,
 		CompletedAt: &completedAt,
 	})
@@ -1101,11 +1067,11 @@ func TestUpsertSeasonEntryRejectsFutureCompletionAndRating(t *testing.T) {
 		},
 	})
 
-	_, err := service.UpsertSeasonEntry(context.Background(), "user-id", "tv", 202, 1, "main", SeasonEntryRequest{Status: pointer("completed")})
-	assertHTTPError(t, err, 400, "Cannot complete this season until all episodes have aired")
+	_, err := service.UpsertSeasonEntry(context.Background(), "user-id", "tv", 202, 1, "main", SeasonEntryRequest{Status: new("completed")})
+	testutil.AssertHTTPError(t, err, 400, "Cannot complete this season until all episodes have aired")
 
-	_, err = service.UpsertSeasonEntry(context.Background(), "user-id", "tv", 202, 1, "main", SeasonEntryRequest{Score: pointer(7.0)})
-	assertHTTPError(t, err, 400, "Cannot rate this season before it has premiered")
+	_, err = service.UpsertSeasonEntry(context.Background(), "user-id", "tv", 202, 1, "main", SeasonEntryRequest{Score: new(7.0)})
+	testutil.AssertHTTPError(t, err, 400, "Cannot rate this season before it has premiered")
 }
 
 func TestCompletedSeasonsCascadeEndedShowToCompleted(t *testing.T) {
@@ -1116,7 +1082,7 @@ func TestCompletedSeasonsCascadeEndedShowToCompleted(t *testing.T) {
 				ID:        202,
 				MediaType: "tv",
 				Title:     "Northwind",
-				Status:    pointer("Ended"),
+				Status:    new("Ended"),
 				Seasons: []catalog.MediaSeason{
 					{SeasonNumber: 1, EpisodeCount: 1},
 					{SeasonNumber: 2, EpisodeCount: 1},
@@ -1124,17 +1090,14 @@ func TestCompletedSeasonsCascadeEndedShowToCompleted(t *testing.T) {
 			},
 		},
 		episodes: map[string][]catalog.SeasonEpisode{
-			"tv:202:1": {{EpisodeNumber: 1, Title: "Pilot", AirDate: pointer("2026-04-01")}},
-			"tv:202:2": {{EpisodeNumber: 1, Title: "Finale", AirDate: pointer("2026-04-08")}},
+			"tv:202:1": {{EpisodeNumber: 1, Title: "Pilot", AirDate: new("2026-04-01")}},
+			"tv:202:2": {{EpisodeNumber: 1, Title: "Finale", AirDate: new("2026-04-08")}},
 		},
 	})
-	if _, err := service.UpsertItem(context.Background(), "user-id", "tv", 202, "main", UpsertItemRequest{Status: pointer("watching")}); err != nil {
-		t.Fatalf("UpsertItem returned error: %v", err)
-	}
-	if _, err := service.UpsertSeasonEntry(context.Background(), "user-id", "tv", 202, 1, "main", SeasonEntryRequest{Status: pointer("completed")}); err != nil {
+	if _, err := service.UpsertSeasonEntry(context.Background(), "user-id", "tv", 202, 1, "main", SeasonEntryRequest{Status: new("completed")}); err != nil {
 		t.Fatalf("UpsertSeasonEntry season 1 returned error: %v", err)
 	}
-	if _, err := service.UpsertSeasonEntry(context.Background(), "user-id", "tv", 202, 2, "main", SeasonEntryRequest{Status: pointer("completed")}); err != nil {
+	if _, err := service.UpsertSeasonEntry(context.Background(), "user-id", "tv", 202, 2, "main", SeasonEntryRequest{Status: new("completed")}); err != nil {
 		t.Fatalf("UpsertSeasonEntry season 2 returned error: %v", err)
 	}
 
@@ -1148,13 +1111,14 @@ func TestCompletedSeasonsCascadeEndedShowToCompleted(t *testing.T) {
 }
 
 func TestShowRewatchCountRequiresEveryNormalSeason(t *testing.T) {
-	service := NewService(NewMemoryStore(), &fakeCatalog{
+	store := NewMemoryStore()
+	service := NewService(store, &fakeCatalog{
 		details: map[string]catalog.MediaDetail{
 			"tv:202": {
 				ID:        202,
 				MediaType: "tv",
 				Title:     "Northwind",
-				Status:    pointer("Ended"),
+				Status:    new("Ended"),
 				Seasons: []catalog.MediaSeason{
 					{SeasonNumber: 1, EpisodeCount: 1},
 					{SeasonNumber: 2, EpisodeCount: 1},
@@ -1162,17 +1126,14 @@ func TestShowRewatchCountRequiresEveryNormalSeason(t *testing.T) {
 			},
 		},
 		episodes: map[string][]catalog.SeasonEpisode{
-			"tv:202:1": {{EpisodeNumber: 1, Title: "Pilot", AirDate: pointer("2026-04-01")}},
-			"tv:202:2": {{EpisodeNumber: 1, Title: "Finale", AirDate: pointer("2026-04-08")}},
+			"tv:202:1": {{EpisodeNumber: 1, Title: "Pilot", AirDate: new("2026-04-01")}},
+			"tv:202:2": {{EpisodeNumber: 1, Title: "Finale", AirDate: new("2026-04-08")}},
 		},
 	})
-	if _, err := service.UpsertItem(context.Background(), "user-id", "tv", 202, "main", UpsertItemRequest{Status: pointer("watching")}); err != nil {
-		t.Fatalf("UpsertItem returned error: %v", err)
-	}
-	if _, err := service.UpsertSeasonEntry(context.Background(), "user-id", "tv", 202, 1, "main", SeasonEntryRequest{Status: pointer("completed")}); err != nil {
+	if _, err := service.UpsertSeasonEntry(context.Background(), "user-id", "tv", 202, 1, "main", SeasonEntryRequest{Status: new("completed")}); err != nil {
 		t.Fatalf("UpsertSeasonEntry season 1 returned error: %v", err)
 	}
-	if _, err := service.UpsertSeasonEntry(context.Background(), "user-id", "tv", 202, 2, "main", SeasonEntryRequest{Status: pointer("completed")}); err != nil {
+	if _, err := service.UpsertSeasonEntry(context.Background(), "user-id", "tv", 202, 2, "main", SeasonEntryRequest{Status: new("completed")}); err != nil {
 		t.Fatalf("UpsertSeasonEntry season 2 returned error: %v", err)
 	}
 
@@ -1183,8 +1144,9 @@ func TestShowRewatchCountRequiresEveryNormalSeason(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SetRewatchEpisodeWatched season 1 returned error: %v", err)
 	}
-	if first.SeasonRewatches != 1 || first.ShowRewatches != 0 {
-		t.Fatalf("first rewatch = %#v, want one season rewatch and zero show rewatches", first)
+	showRewatched := func(activity LibraryActivity) bool { return activity.ActivityType == "show_rewatched" }
+	if first.SeasonRewatches != 1 || slices.ContainsFunc(store.LibraryActivities(), showRewatched) {
+		t.Fatalf("first rewatch = %#v, want one season rewatch and no show rewatch activity", first)
 	}
 
 	if _, err := service.StartSeasonRewatch(context.Background(), "user-id", "tv", 202, 2, "main"); err != nil {
@@ -1194,8 +1156,8 @@ func TestShowRewatchCountRequiresEveryNormalSeason(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SetRewatchEpisodeWatched season 2 returned error: %v", err)
 	}
-	if second.SeasonRewatches != 1 || second.ShowRewatches != 1 {
-		t.Fatalf("second rewatch = %#v, want first full-show rewatch", second)
+	if second.SeasonRewatches != 1 || !slices.ContainsFunc(store.LibraryActivities(), showRewatched) {
+		t.Fatalf("second rewatch = %#v, want first full-show rewatch activity", second)
 	}
 }
 
@@ -1211,8 +1173,8 @@ func TestPeekNextEpisodeFindsNextAiredEpisodeAndLastWatched(t *testing.T) {
 		},
 		episodes: map[string][]catalog.SeasonEpisode{
 			"tv:202:1": {
-				{EpisodeNumber: 1, Title: "Pilot", AirDate: pointer("2026-04-01")},
-				{EpisodeNumber: 2, Title: "Second", AirDate: pointer("2026-04-08")},
+				{EpisodeNumber: 1, Title: "Pilot", AirDate: new("2026-04-01")},
+				{EpisodeNumber: 2, Title: "Second", AirDate: new("2026-04-08")},
 			},
 		},
 	})
@@ -1251,10 +1213,10 @@ func TestPeekNextEpisodeReturnsContinuationSeason(t *testing.T) {
 		},
 		episodes: map[string][]catalog.SeasonEpisode{
 			"tv:202:1": {
-				{EpisodeNumber: 1, Title: "Pilot", AirDate: pointer("2026-04-01")},
+				{EpisodeNumber: 1, Title: "Pilot", AirDate: new("2026-04-01")},
 			},
 			"tv:202:2": {
-				{EpisodeNumber: 1, Title: "Return", AirDate: pointer("2026-04-08")},
+				{EpisodeNumber: 1, Title: "Return", AirDate: new("2026-04-08")},
 			},
 		},
 	})
@@ -1287,8 +1249,8 @@ func TestMarkNextEpisodeMarksFirstAiredUnwatchedEpisode(t *testing.T) {
 		},
 		episodes: map[string][]catalog.SeasonEpisode{
 			"tv:202:1": {
-				{EpisodeNumber: 1, Title: "Pilot", AirDate: pointer("2026-04-01")},
-				{EpisodeNumber: 2, Title: "Future", AirDate: pointer("2999-01-01")},
+				{EpisodeNumber: 1, Title: "Pilot", AirDate: new("2026-04-01")},
+				{EpisodeNumber: 2, Title: "Future", AirDate: new("2999-01-01")},
 			},
 		},
 	})
@@ -1326,7 +1288,7 @@ func TestAiringSoonUsesUpcomingEpisodePointer(t *testing.T) {
 		TMDBID:     202,
 		Variant:    "main",
 		Title:      "Northwind",
-		PosterPath: pointer("/northwind.jpg"),
+		PosterPath: new("/northwind.jpg"),
 	})
 	if err != nil {
 		t.Fatalf("SaveMedia returned error: %v", err)
@@ -1355,8 +1317,8 @@ func TestAiringSoonUsesUpcomingEpisodePointer(t *testing.T) {
 		},
 		episodes: map[string][]catalog.SeasonEpisode{
 			"tv:202:5": {
-				{EpisodeNumber: 4, Title: "King of Hell", AirDate: pointer(time.Now().UTC().Format(time.DateOnly))},
-				{EpisodeNumber: 5, Title: "One-Shots", AirDate: pointer(future)},
+				{EpisodeNumber: 4, Title: "King of Hell", AirDate: new(time.Now().UTC().Format(time.DateOnly))},
+				{EpisodeNumber: 5, Title: "One-Shots", AirDate: new(future)},
 			},
 		},
 	})
@@ -1398,54 +1360,35 @@ func savePeekMovie(t *testing.T, store *MemoryStore, tmdbID int64, releaseDate *
 	}
 }
 
-func TestPeekNextEpisodeRefreshesStaleFutureMovieReleaseDate(t *testing.T) {
-	store := NewMemoryStore()
-	future := time.Now().UTC().AddDate(0, 2, 0)
-	savePeekMovie(t, store, 301, &future, "planning")
-	service := NewService(store, &fakeCatalog{
-		details: map[string]catalog.MediaDetail{
-			"movie:301": {ID: 301, MediaType: "movie", Title: "Moved Up", ReleaseDate: pointer("2024-03-01")},
-		},
-	})
+func TestPeekNextEpisodeRefreshesStaleOrMissingMovieReleaseDate(t *testing.T) {
+	for name, storedReleaseDate := range map[string]*time.Time{
+		"stale future release date": new(time.Now().UTC().AddDate(0, 2, 0)),
+		"missing release date":      nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := NewMemoryStore()
+			savePeekMovie(t, store, 301, storedReleaseDate, "planning")
+			service := NewService(store, &fakeCatalog{
+				details: map[string]catalog.MediaDetail{
+					"movie:301": {ID: 301, MediaType: "movie", Title: "Moved Up", ReleaseDate: new("2024-03-01")},
+				},
+			})
 
-	response, err := service.PeekNextEpisode(context.Background(), "user-id", "movie", 301, "main")
-	if err != nil {
-		t.Fatalf("PeekNextEpisode returned error: %v", err)
-	}
-	if !response.CanAdvance {
-		t.Fatalf("CanAdvance = false, want true after refreshing stale future release date")
-	}
-	saved, _, err := store.FindMedia(context.Background(), "movie", 301, "main")
-	if err != nil {
-		t.Fatalf("FindMedia returned error: %v", err)
-	}
-	if saved.ReleaseDate == nil || saved.ReleaseDate.Format(time.DateOnly) != "2024-03-01" {
-		t.Fatalf("stored ReleaseDate = %v, want 2024-03-01", saved.ReleaseDate)
-	}
-}
-
-func TestPeekNextEpisodeRefreshesMissingMovieReleaseDate(t *testing.T) {
-	store := NewMemoryStore()
-	savePeekMovie(t, store, 301, nil, "planning")
-	service := NewService(store, &fakeCatalog{
-		details: map[string]catalog.MediaDetail{
-			"movie:301": {ID: 301, MediaType: "movie", Title: "Moved Up", ReleaseDate: pointer("2024-03-01")},
-		},
-	})
-
-	response, err := service.PeekNextEpisode(context.Background(), "user-id", "movie", 301, "main")
-	if err != nil {
-		t.Fatalf("PeekNextEpisode returned error: %v", err)
-	}
-	if !response.CanAdvance {
-		t.Fatalf("CanAdvance = false, want true after backfilling missing release date")
-	}
-	saved, _, err := store.FindMedia(context.Background(), "movie", 301, "main")
-	if err != nil {
-		t.Fatalf("FindMedia returned error: %v", err)
-	}
-	if saved.ReleaseDate == nil || saved.ReleaseDate.Format(time.DateOnly) != "2024-03-01" {
-		t.Fatalf("stored ReleaseDate = %v, want 2024-03-01", saved.ReleaseDate)
+			response, err := service.PeekNextEpisode(context.Background(), "user-id", "movie", 301, "main")
+			if err != nil {
+				t.Fatalf("PeekNextEpisode returned error: %v", err)
+			}
+			if !response.CanAdvance {
+				t.Fatalf("CanAdvance = false, want true after refreshing release date")
+			}
+			saved, _, err := store.FindMedia(context.Background(), "movie", 301, "main")
+			if err != nil {
+				t.Fatalf("FindMedia returned error: %v", err)
+			}
+			if saved.ReleaseDate == nil || saved.ReleaseDate.Format(time.DateOnly) != "2024-03-01" {
+				t.Fatalf("stored ReleaseDate = %v, want 2024-03-01", saved.ReleaseDate)
+			}
+		})
 	}
 }
 
@@ -1630,7 +1573,7 @@ func (s *storeAssignedRewatchIDStore) SaveRewatchPass(ctx context.Context, pass 
 	return saved, err
 }
 
-func (f *fakeCatalog) MediaDetail(_ context.Context, mediaType string, tmdbID int) (catalog.MediaDetail, error) {
+func (f *fakeCatalog) MediaMetadata(_ context.Context, mediaType string, tmdbID int) (catalog.MediaDetail, error) {
 	f.callsMutex.Lock()
 	f.mediaDetailCalls++
 	f.callsMutex.Unlock()
@@ -1644,7 +1587,7 @@ func (f *fakeCatalog) MediaDetail(_ context.Context, mediaType string, tmdbID in
 		ID:          tmdbID,
 		MediaType:   mediaType,
 		Title:       "Untitled",
-		ReleaseDate: pointer(time.Now().AddDate(-1, 0, 0).Format(time.DateOnly)),
+		ReleaseDate: new(time.Now().AddDate(-1, 0, 0).Format(time.DateOnly)),
 	}, nil
 }
 
@@ -1661,23 +1604,5 @@ func (f *fakeCatalog) SpecialsDetail(_ context.Context, tmdbID int) (catalog.Med
 }
 
 func (f *fakeCatalog) SeasonEpisodes(_ context.Context, mediaType string, tmdbID int, seasonNumber int) ([]catalog.SeasonEpisode, error) {
-	if episodes, ok := f.episodes[mediaType+":"+strconv.Itoa(tmdbID)+":"+strconv.Itoa(seasonNumber)]; ok {
-		return episodes, nil
-	}
-	return nil, nil
-}
-
-func assertHTTPError(t *testing.T, err error, status int, message string) {
-	t.Helper()
-	httpErr, ok := err.(HTTPError)
-	if !ok {
-		t.Fatalf("error = %T %[1]v, want library.HTTPError", err)
-	}
-	if httpErr.Status != status || httpErr.Message != message {
-		t.Fatalf("HTTPError = (%d, %q), want (%d, %q)", httpErr.Status, httpErr.Message, status, message)
-	}
-}
-
-func pointer[T any](value T) *T {
-	return &value
+	return f.episodes[mediaType+":"+strconv.Itoa(tmdbID)+":"+strconv.Itoa(seasonNumber)], nil
 }

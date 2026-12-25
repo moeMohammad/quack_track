@@ -2,7 +2,6 @@ package library
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"math"
 	"sync"
@@ -86,10 +85,8 @@ func (s *Service) ImportBatch(ctx context.Context, userID string, request Import
 	}
 	close(indices)
 	var wg sync.WaitGroup
-	for w := 0; w < workerCount; w++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range workerCount {
+		wg.Go(func() {
 			for i := range indices {
 				if ctx.Err() != nil {
 					return
@@ -97,7 +94,7 @@ func (s *Service) ImportBatch(ctx context.Context, userID string, request Import
 				mt, id, found, err := s.resolveImportTarget(ctx, request.Items[i])
 				resolved[i] = resolvedTarget{mediaType: mt, tmdbID: id, found: found, err: err}
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	if ctx.Err() != nil {
@@ -132,7 +129,7 @@ func (s *Service) ImportBatch(ctx context.Context, userID string, request Import
 func (s *Service) importResolvedItem(ctx context.Context, userID string, item ImportItem, mediaType string, tmdbID int64) (ImportResult, error) {
 	result := ImportResult{Outcome: ImportOutcomeUnmatched, MediaType: &mediaType, TMDBID: &tmdbID, Title: item.Title}
 	media, err := s.resolveOrCreateMedia(ctx, mediaType, tmdbID, "main")
-	if isCatalogNotFound(err) {
+	if catalog.IsNotFound(err) {
 		return result, nil
 	}
 	if err != nil {
@@ -180,15 +177,6 @@ func (s *Service) resolveImportTarget(ctx context.Context, item ImportItem) (str
 	return mediaType, int64(tmdbID), found, err
 }
 
-func isCatalogNotFound(err error) bool {
-	var notFound catalog.NotFoundError
-	if errors.As(err, &notFound) {
-		return true
-	}
-	var apiError catalog.APIError
-	return errors.As(err, &apiError) && apiError.StatusCode == 404
-}
-
 func newImportEntry(userID string, media Media, item ImportItem, now time.Time) Entry {
 	watchedAt := parseImportDate(item.WatchedAt, now)
 	interactedAt := now
@@ -196,13 +184,10 @@ func newImportEntry(userID string, media Media, item ImportItem, now time.Time) 
 		interactedAt = *watchedAt
 	}
 	entry := Entry{
-		ID:               newID(),
 		UserID:           userID,
 		MediaID:          media.ID,
 		Status:           importStatus(media, item, now),
 		LastInteractedAt: interactedAt,
-		CreatedAt:        now,
-		UpdatedAt:        now,
 	}
 	if entry.Status == "planning" {
 		return entry
@@ -241,7 +226,7 @@ func parseImportDate(value *string, now time.Time) *time.Time {
 	}
 	parsed := parseTimePointer(value)
 	if parsed == nil {
-		parsed = parseDatePointer(value)
+		parsed = parseCatalogDate(value)
 	}
 	if parsed == nil || parsed.After(now) {
 		return nil
@@ -268,16 +253,8 @@ func (s *Service) importEpisodes(ctx context.Context, entry Entry, tmdbID int64,
 	if len(batchItems) == 0 {
 		return nil
 	}
-	if batchStore, ok := s.store.(batchLibraryStore); ok {
-		if _, err := batchStore.SaveEpisodeProgressBatch(ctx, entry.ID, batchItems, time.Now().UTC()); err != nil {
-			return err
-		}
-	} else {
-		for _, item := range batchItems {
-			if _, _, err := s.setEpisode(ctx, entry.ID, item.SeasonNumber, item.EpisodeNumber, true); err != nil {
-				return err
-			}
-		}
+	if _, err := s.store.SaveEpisodeProgressBatch(ctx, entry.ID, batchItems, time.Now().UTC()); err != nil {
+		return err
 	}
 	for seasonNumber := range seasons {
 		if _, err := s.syncSeasonProgressCounts(ctx, entry.ID, seasonNumber); err != nil {
@@ -291,7 +268,7 @@ func (s *Service) importEpisodes(ctx context.Context, entry Entry, tmdbID int64,
 // the show once it has ended and every season is done. Without this, finished
 // shows would stay in "watching" and fill Airing soon with nothing to air.
 func (s *Service) completeImportedSeasons(ctx context.Context, entry Entry, tmdbID int64) error {
-	detail, err := s.mediaMetadata(ctx, "tv", int(tmdbID))
+	detail, err := s.catalog.MediaMetadata(ctx, "tv", int(tmdbID))
 	if err != nil {
 		return err
 	}
@@ -324,7 +301,6 @@ func (s *Service) completeImportedSeasons(ctx context.Context, entry Entry, tmdb
 	completedAt := entry.LastInteractedAt
 	entry.Status = "completed"
 	entry.CompletedAt = &completedAt
-	entry.UpdatedAt = time.Now().UTC()
 	_, err = s.store.SaveEntry(ctx, entry)
 	return err
 }
