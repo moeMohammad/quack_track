@@ -21,9 +21,10 @@ func (s *Store) ListAllAnnouncements(ctx context.Context) ([]announcements.Annou
 func (s *Store) CreateAnnouncement(ctx context.Context, actorID string, input announcements.Input) (announcements.Announcement, error) {
 	row := s.pool.QueryRow(ctx, `
 		insert into public.announcements (
-			title, body, placements, status, starts_at, expires_at, created_by, updated_by
+			title, body, placements, status, starts_at, expires_at, created_by, updated_by, published_at
 		)
-		values ($1, $2, $3::text[], $4::public.announcement_status, $5, $6, $7::uuid, $7::uuid)
+		values ($1, $2, $3::text[], $4::public.announcement_status, $5, $6, $7::uuid, $7::uuid,
+			case when $4::public.announcement_status = 'published' then now() end)
 		returning id::text, title, body, placements, status::text,
 			starts_at, expires_at, published_at, unpublished_at, created_at, updated_at
 	`, pointerString(input.Title), pointerString(input.Body), input.Placements, pointerString(input.Status), input.StartsAt, input.ExpiresAt, actorID)
@@ -41,7 +42,9 @@ func (s *Store) UpdateAnnouncement(ctx context.Context, actorID string, announce
 			body = coalesce($3, body),
 			placements = coalesce($4::text[], placements),
 			status = coalesce($5::public.announcement_status, status),
-			starts_at = $6,
+			published_at = case when $5::public.announcement_status = 'published' then coalesce(published_at, now()) else published_at end,
+			unpublished_at = case when $5::public.announcement_status in ('published', 'scheduled') then null else unpublished_at end,
+			starts_at = case when coalesce($5::public.announcement_status, status) = 'scheduled' then coalesce($6, starts_at) else $6 end,
 			expires_at = $7,
 			updated_by = $8::uuid
 		where id = $1::uuid
@@ -71,12 +74,14 @@ func (s *Store) ListActiveAnnouncements(ctx context.Context, placement string, n
 		select id::text, title, body, placements, status::text,
 			starts_at, expires_at, published_at, unpublished_at, created_at, updated_at
 		from public.announcements
-		where status = 'published'::public.announcement_status
-			and $1 = any(placements)
-			and (starts_at is null or starts_at <= $2)
+		where $1 = any(placements)
+			and (
+				(status = 'published'::public.announcement_status and (starts_at is null or starts_at <= $2))
+				or (status = 'scheduled'::public.announcement_status and starts_at <= $2)
+			)
 			and (expires_at is null or expires_at > $2)
 			and unpublished_at is null
-		order by published_at desc nulls last, starts_at desc nulls last, created_at desc
+		order by case when status = 'scheduled'::public.announcement_status then starts_at else published_at end desc nulls last, starts_at desc nulls last, created_at desc
 	`, placement, now)
 	return collect(rows, err, scanAnnouncement)
 }

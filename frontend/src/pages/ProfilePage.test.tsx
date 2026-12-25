@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState, type ComponentProps, type ReactNode } from 'react';
 import { readFileSync } from 'node:fs';
@@ -11,6 +11,7 @@ import {
   createMatchMedia,
   createTestQueryClient,
   emptyResponse,
+  failRequests,
   jsonResponse,
   movieLibraryEntry,
   requestUrl,
@@ -148,6 +149,8 @@ describe('ProfilePage media editing', () => {
     await user.upload(input, new File(['source'], 'avatar.png', { type: 'image/png' }));
 
     expect(await screen.findByRole('dialog', { name: 'Edit image' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
+    fireEvent.load(screen.getByAltText('Selected profile avatar preview'));
 
     await user.click(screen.getByRole('button', { name: 'Apply' }));
 
@@ -175,6 +178,126 @@ describe('ProfilePage media editing', () => {
     ])?.pages[0].content[0].actor.avatarUrl).toBe(
       'https://cdn.quacktrack.test/users/user-1/profile/avatar/new-avatar.webp',
     );
+  });
+
+  test('says when the chosen image cannot be read or cropped', async () => {
+    const user = userEvent.setup();
+    cropMocks.renderProfileMediaBlob.mockRejectedValue(new Error('Could not export cropped image'));
+    renderProfilePage();
+    await user.upload(
+      await screen.findByLabelText('Choose avatar image'),
+      new File(['source'], 'avatar.png', { type: 'image/png' }),
+    );
+    const preview = await screen.findByAltText('Selected profile avatar preview');
+
+    fireEvent.error(preview);
+    expect(screen.getByRole('alert')).toHaveTextContent('This image could not be read.');
+
+    fireEvent.load(preview);
+    await user.click(screen.getByRole('button', { name: 'Apply' }));
+    expect(await screen.findByText('Could not export cropped image')).toBeInTheDocument();
+  });
+
+  test('dragging the crop follows the pointer when the page is zoomed', async () => {
+    const user = userEvent.setup();
+    renderProfilePage();
+    await user.upload(
+      await screen.findByLabelText('Choose avatar image'),
+      new File(['source'], 'avatar.png', { type: 'image/png' }),
+    );
+    const preview = await screen.findByAltText('Selected profile avatar preview');
+    Object.defineProperties(preview, { naturalWidth: { value: 480 }, naturalHeight: { value: 240 } });
+    fireEvent.load(preview);
+    const frame = preview.parentElement!;
+    frame.setPointerCapture = vi.fn();
+    vi.spyOn(frame, 'getBoundingClientRect').mockReturnValue({ height: 300 } as DOMRect);
+    expect(preview).toHaveStyle({ left: '-120px' });
+
+    fireEvent.pointerDown(frame, { pointerId: 1, clientX: 100, clientY: 0 });
+    fireEvent.pointerMove(frame, { pointerId: 1, clientX: 200, clientY: 0 });
+
+    expect(Number.parseFloat(preview.style.left)).toBeCloseTo(-40);
+  });
+
+  test.each([
+    ['overview', '/api/users/duckfan/library', 'Could not load this library.'],
+    ['stats', '/api/users/duckfan/library', 'Could not load this library.'],
+    ['social', '/api/users/duckfan/following', 'Could not load following.'],
+    ['collections', '/api/users/duckfan/collections', 'Could not load collections.'],
+    ['overview', '/api/users/duckfan', 'Could not load profile stats.'],
+  ] as const)('the %s tab reports a failed request to %s', async (tab, pathname, message) => {
+    const restore = failRequests(fetchMock, pathname);
+    renderProfilePage({ tab });
+
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    restore();
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.queryByText(message)).not.toBeInTheDocument());
+  });
+
+  test.each([
+    [404, 'User Not Found'],
+    [500, 'Could not load this profile.'],
+  ])('another profile answers a %s with "%s"', async (status, message) => {
+    failRequests(fetchMock, '/api/users/goosefan', 'GET', status);
+
+    renderProfilePage({ username: 'goosefan' });
+
+    expect(await screen.findByText(message)).toBeInTheDocument();
+  });
+
+  test('a failed refresh keeps the loaded profile', async () => {
+    const queryClient = createTestQueryClient();
+    renderProfilePage({ username: 'goosefan' }, queryClient);
+    expect(await screen.findByRole('heading', { name: 'goosefan' })).toBeInTheDocument();
+    failRequests(fetchMock, '/api/users/goosefan');
+
+    await queryClient.invalidateQueries({ queryKey: ['user-profile', 'goosefan'] });
+
+    expect(queryClient.getQueryState(['user-profile', 'goosefan'])?.status).toBe('error');
+    expect(screen.getByRole('heading', { name: 'goosefan' })).toBeInTheDocument();
+  });
+
+  test('empty overviews invite only the owner to browse', async () => {
+    mockProfileApi({ library: [showLibraryEntry({ status: 'planning' })] });
+    const { unmount } = renderProfilePage();
+    expect(await screen.findByText('Nothing in your overview yet')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Browse catalog' })).toBeInTheDocument();
+    unmount();
+
+    renderProfilePage({ username: 'goosefan' });
+    expect(await screen.findByText('Nothing to show here yet')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Browse catalog' })).not.toBeInTheDocument();
+  });
+
+  test('activating a link in your own bio does not open the editor', async () => {
+    mockProfileApi({ bio: '[site](https://x.test)' });
+    const user = userEvent.setup();
+    renderProfilePage();
+    const link = await screen.findByRole('link', { name: 'site' });
+    link.addEventListener('click', (event) => event.preventDefault());
+
+    await user.click(link);
+    expect(fireEvent.keyDown(link, { key: 'Enter' })).toBe(true);
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+
+    await user.click(screen.getByTitle('Click to edit bio'));
+    expect(screen.getByRole('textbox')).toBeInTheDocument();
+  });
+
+  test('activity after the spring clock change lands on its own day', async () => {
+    vi.stubEnv('TZ', 'America/New_York');
+    vi.useFakeTimers({ now: new Date('2026-04-20T16:00:00Z'), toFake: ['Date'] });
+    try {
+      const watchedAt = '2026-04-20T14:00:00Z';
+      mockProfileApi({ library: [showLibraryEntry({ startedAt: watchedAt, completedAt: watchedAt })] });
+      renderProfilePage({ tab: 'stats' });
+
+      expect(await screen.findByTitle(/ 1 event$/)).toHaveAttribute('title', 'Apr 20 · 1 event');
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    }
   });
 
   test('shows following and follower avatar tiles on the social tab', async () => {
@@ -444,6 +567,17 @@ describe('ProfilePage media editing', () => {
 
     expect(await screen.findByText('Currently watching')).toBeInTheDocument();
     expect(screen.getByText('1/4 seasons')).toBeInTheDocument();
+  });
+
+  test('hides the season ratio when the season total is unknown', async () => {
+    mockProfileApi({
+      library: [{ ...partiallyCompletedWatchingShow(), seasonCount: null, airedSeasonCount: null }],
+    });
+
+    renderProfilePage();
+
+    expect(await screen.findByText('Currently watching')).toBeInTheDocument();
+    expect(screen.queryByText(/\d\/\d seasons?/)).not.toBeInTheDocument();
   });
 
   test('shows completed season ratio on shows grid cards only', async () => {
@@ -797,6 +931,15 @@ describe('ProfilePage media editing', () => {
     await waitFor(() => expect(wasRequested('POST', '/api/library/tv/202/mark-next-episode')).toBe(true));
   });
 
+  test('disables the next-episode action on a show with nothing to mark', async () => {
+    vi.stubGlobal('matchMedia', createMatchMedia(true));
+    mockProfileApi({ library: [showLibraryEntry({ status: 'planning' })], canAdvance: false });
+
+    renderProfilePage({ tab: 'shows' });
+
+    expect(await screen.findByTitle('No new episodes aired yet')).toBeDisabled();
+  });
+
   test('shows profile movie grid completion action on touch devices without hover', async () => {
     const user = userEvent.setup();
     vi.stubGlobal('matchMedia', createMatchMedia(true));
@@ -949,6 +1092,7 @@ function mockProfileApi(options: {
   library?: unknown[];
   gooseLibrary?: unknown[];
   nextEpisode?: { seasonNumber: number; episodeNumber: number } | null;
+  canAdvance?: boolean;
   profileRole?: 'user' | 'moderator' | 'admin' | 'owner';
   profileEmailVerified?: boolean;
   pendingGooseProfile?: boolean;
@@ -957,10 +1101,11 @@ function mockProfileApi(options: {
   pendingFollowing?: boolean;
   pendingCollections?: boolean;
   pendingReviews?: boolean;
+  bio?: string;
 } = {}) {
   let library = [...(options.library ?? [])];
   const gooseLibrary = [...(options.gooseLibrary ?? [])];
-  let selfBio = '';
+  let selfBio = options.bio ?? '';
 
   fetchMock.mockImplementation(async (input, init) => {
     const url = requestUrl(input);
@@ -1136,7 +1281,7 @@ function mockProfileApi(options: {
 
     if (url.pathname === '/api/library/tv/202/next-episode') {
       return jsonResponse({
-        canAdvance: true,
+        canAdvance: options.canAdvance ?? true,
         lastWatched: options.nextEpisode ?? null,
       });
     }

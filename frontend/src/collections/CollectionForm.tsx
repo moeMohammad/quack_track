@@ -62,7 +62,7 @@ export function CollectionForm({ initial, submitLabel, fallbackError, inDialog =
           {submitLabel}
         </button>
       </div>
-      {error && <div style={{ gridColumn: '1 / -1', color: 'salmon', fontSize: 12 }}>{error}</div>}
+      {error && <div style={{ gridColumn: '1 / -1', color: 'var(--danger)', fontSize: 12 }}>{error}</div>}
     </form>
   );
 }

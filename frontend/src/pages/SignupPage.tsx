@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Field } from '../auth/Field';
 import { errorStyle, inputStyle } from '../auth/formStyles';
+import { isStrongPassword, PASSWORD_RULE } from '../auth/password';
 import { useRegister } from '../auth/queryHooks';
 import { PasswordInput } from '../components/PasswordInput';
 import { Seo } from '../seo/Seo';
@@ -11,7 +12,7 @@ function validate(input: { email: string; username: string; password: string; ag
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email)) return 'Enter a valid email.';
   if (input.username.length < 3 || input.username.length > 30) return 'Username must be 3-30 characters.';
   if (!/^[A-Za-z0-9_. ]+$/.test(input.username)) return 'Username can only contain letters, digits, dots, underscores, and spaces.';
-  if (input.password.length < 8 || input.password.length > 120) return 'Password must be 8-120 characters.';
+  if (!isStrongPassword(input.password)) return `Password must be ${PASSWORD_RULE}.`;
   if (!input.ageConfirmed) return 'Confirm you are at least 16 years old.';
   if (!input.acceptedTerms) return 'Accept the Terms of Service to create an account.';
   return null;
@@ -92,7 +93,7 @@ export function SignupPage() {
           />
         </Field>
 
-        <Field label="Password" hint="At least 8 characters">
+        <Field label="Password" hint="8+ chars · upper, lower, number, symbol">
           <PasswordInput value={password} onChange={setPassword} required autoComplete="new-password" />
         </Field>
 

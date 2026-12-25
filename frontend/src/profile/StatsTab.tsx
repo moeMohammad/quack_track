@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { NavFn } from '../types';
 import { EmptyState } from '../components/EmptyState';
+import { LoadError } from '../components/LoadError';
 import type { LibraryEntryDetail } from '../library/api';
 import { EMPTY_LIBRARY_ENTRIES, useUserLibrary } from '../library/queryHooks';
 import { StatsTabLoadingSkeleton } from './tabSkeletons';
@@ -169,7 +170,7 @@ function ScoreDistributionChart({ buckets }: { buckets: number[] }) {
   );
 }
 
-export function StatsTab({ onNav, username }: { onNav: NavFn; username: string | null }) {
+export function StatsTab({ onNav, username, isSelf }: { onNav: NavFn; username: string | null; isSelf: boolean }) {
   const query = useUserLibrary(username);
   const entries = query.data ?? EMPTY_LIBRARY_ENTRIES;
 
@@ -181,8 +182,12 @@ export function StatsTab({ onNav, username }: { onNav: NavFn; username: string |
     return <StatsTabLoadingSkeleton />;
   }
 
+  if (query.isLoadingError) {
+    return <LoadError message="Could not load this library." onRetry={() => void query.refetch()} />;
+  }
+
   if (entries.length === 0) {
-    return <EmptyState label="No stats to show yet" onNav={onNav} />;
+    return <EmptyState label="No stats to show yet" onNav={isSelf ? onNav : undefined} />;
   }
 
   return (
@@ -203,7 +208,7 @@ export function StatsTab({ onNav, username }: { onNav: NavFn; username: string |
           {scoreDistribution.some((v) => v > 0) ? (
             <ScoreDistributionChart buckets={scoreDistribution} />
           ) : (
-            <EmptyPanel>Rate titles to see your score distribution.</EmptyPanel>
+            <EmptyPanel>{isSelf ? 'Rate titles to see your score distribution.' : 'No ratings yet.'}</EmptyPanel>
           )}
         </div>
       </section>
@@ -246,7 +251,8 @@ function buildActivityHeatmap(entries: LibraryEntryDetail[]): ActivityHeatmapDat
     const date = new Date(iso);
     if (Number.isNaN(date.getTime())) return;
     const day = startOfDay(date);
-    const diff = Math.floor((day.getTime() - start.getTime()) / 86_400_000);
+    // Rounded because the days around a clock change are 23 or 25 hours long.
+    const diff = Math.round((day.getTime() - start.getTime()) / 86_400_000);
     if (diff < 0 || diff >= HEATMAP_DAYS) return;
     days[diff] = (days[diff] ?? 0) + 1;
   };

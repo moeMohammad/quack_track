@@ -2,6 +2,7 @@ package recommendations
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"quacktrack/backend/internal/testutil"
 	"slices"
@@ -366,6 +367,33 @@ func TestHybridGenerationUsesProviderFallbackWhenLocalPoolIsSmall(t *testing.T) 
 	}
 }
 
+func TestProviderFailureKeepsOtherRecommendationsAndCachesBriefly(t *testing.T) {
+	now := time.Date(2026, 5, 2, 12, 0, 0, 0, time.UTC)
+	store := NewMemoryStore()
+	store.SetNow(now)
+	score := 9.0
+	store.SaveTasteItem(TasteItem{Genres: []string{"Drama"}, Status: "completed", Score: &score})
+	store.SaveCatalogCandidate(CandidateItem{MediaType: "movie", TMDBID: 1, Title: "Local Drama", GenreNames: []string{"Drama"}})
+	store.SaveSocialCandidate(SocialCandidate{Item: CandidateItem{MediaType: "movie", TMDBID: 2, Title: "Friend Pick"}, Sources: []SocialSource{{Username: "goose"}}})
+	provider := &fakeCandidateProvider{
+		items: map[string][]CandidateItem{"tv:Drama": {{MediaType: "tv", TMDBID: 3, Title: "Provider Drama", GenreNames: []string{"Drama"}}}},
+		errs:  map[string]error{"movie:Drama": errors.New("tmdb unavailable")},
+	}
+
+	response := browse(t, NewService(store, provider), "user-id")
+
+	titles := recommendationTitles(response.RecommendedForYou)
+	if len(titles) != 2 || !slices.Contains(titles, "Local Drama") || !slices.Contains(titles, "Provider Drama") {
+		t.Fatalf("personal = %v, want the local and the remaining provider items", titles)
+	}
+	if len(response.PeopleYouFollowWatched) != 1 {
+		t.Fatalf("social = %#v, want the followed item", response.PeopleYouFollowWatched)
+	}
+	if want := now.Add(incompleteCacheTTL); !store.run.ExpiresAt.Equal(want) {
+		t.Fatalf("cache expires at %v, want %v", store.run.ExpiresAt, want)
+	}
+}
+
 func setupImpressionFatigueStore(t *testing.T, impressionAge time.Duration) *MemoryStore {
 	t.Helper()
 	now := time.Date(2026, 5, 2, 12, 0, 0, 0, time.UTC)
@@ -466,6 +494,23 @@ func TestRecordEventValidatesNormalizesAndIgnoresDuplicateImpressions(t *testing
 	}
 }
 
+func TestRecordEventKeepsEventsWithMalformedRequestID(t *testing.T) {
+	store := NewMemoryStore()
+	requestID := "recommendation-1766000000000-ab12"
+	err := NewService(store).RecordEvent(context.Background(), "user-id", RecommendationEventRequest{
+		EventType: "not_interested",
+		MediaType: "movie",
+		TMDBID:    new(int64(101)),
+		RequestID: &requestID,
+	})
+	if err != nil {
+		t.Fatalf("RecordEvent returned error: %v", err)
+	}
+	if len(store.savedEvents) != 1 || store.savedEvents[0].RequestID != nil {
+		t.Fatalf("saved events = %#v, want the event without its request ID", store.savedEvents)
+	}
+}
+
 func TestRecordEventRejectsInvalidInput(t *testing.T) {
 	service := NewService(NewMemoryStore())
 
@@ -499,6 +544,7 @@ func recommendationTitles(items []RecommendationItem) []string {
 type fakeCandidateProvider struct {
 	mu    sync.Mutex
 	items map[string][]CandidateItem
+	errs  map[string]error
 	calls []string
 }
 
@@ -506,16 +552,16 @@ func (f *fakeCandidateProvider) Discover(_ context.Context, mediaType string, ge
 	key := mediaType + ":" + genreName
 	f.mu.Lock()
 	f.calls = append(f.calls, key)
-	items := f.items[key]
+	items, err := f.items[key], f.errs[key]
 	f.mu.Unlock()
-	return items, nil
+	return items, err
 }
 
 func (f *fakeCandidateProvider) DiscoverPopular(_ context.Context, mediaType string) ([]CandidateItem, error) {
 	key := mediaType + ":popular"
 	f.mu.Lock()
 	f.calls = append(f.calls, key)
-	items := f.items[key]
+	items, err := f.items[key], f.errs[key]
 	f.mu.Unlock()
-	return items, nil
+	return items, err
 }

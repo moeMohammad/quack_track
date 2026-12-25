@@ -136,7 +136,7 @@ func TestBuildICSFormatsAllDayEvents(t *testing.T) {
 		"BEGIN:VCALENDAR\r\n",
 		"VERSION:2.0\r\n",
 		"UID:42-s02e13@quacktrack.tv\r\n",
-		"DTSTAMP:20261104T093000Z\r\n",
+		"DTSTAMP:20261104T000000Z\r\n",
 		"DTSTART;VALUE=DATE:20261231\r\n",
 		"DTEND;VALUE=DATE:20270101\r\n",
 		"TRANSP:TRANSPARENT\r\n",

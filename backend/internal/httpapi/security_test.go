@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -54,6 +56,25 @@ func TestCacheHeadersFollowPublicCatalogAndPrivateAPIPolicies(t *testing.T) {
 	}
 	if got := csrfResponse.Header().Get("Pragma"); got != "no-cache" {
 		t.Fatalf("private Pragma = %q, want no-cache", got)
+	}
+}
+
+type failingCatalog struct{ *fakeCatalog }
+
+func (failingCatalog) SearchMulti(context.Context, string, int) (catalog.PagedResponse[catalog.SearchResult], error) {
+	return catalog.PagedResponse[catalog.SearchResult]{}, errors.New("database is down")
+}
+
+func TestErrorsOnPublicRoutesAreNotCacheable(t *testing.T) {
+	server := NewServer(ServerConfig{Catalog: failingCatalog{}})
+
+	response := serve(server, httptest.NewRequest(http.MethodGet, "/api/search/multi?q=quiet", nil))
+
+	if response.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", response.Code)
+	}
+	if got := response.Header(); got.Get("Cache-Control") != "no-store" || got.Get("Expires") != "" {
+		t.Fatalf("Cache-Control = %q, Expires = %q, want no-store and none", got.Get("Cache-Control"), got.Get("Expires"))
 	}
 }
 

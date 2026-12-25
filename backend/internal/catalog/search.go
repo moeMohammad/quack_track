@@ -19,7 +19,7 @@ import (
 // maxSearchVariants caps how many TMDB queries a single search fans out to.
 const maxSearchVariants = 4
 
-// searchPageSize keeps the merged first page aligned with TMDB's page size.
+// searchPageSize caps how many variant-sourced results join the first page.
 const searchPageSize = 20
 
 // minVariantSimilarity drops variant-sourced results that barely resemble
@@ -205,7 +205,7 @@ func mergeSearchItems(primary []tmdbSearchItem, extra [][]tmdbSearchItem, queryF
 		default:
 			return
 		}
-		key := item.MediaType + ":" + strconv.Itoa(item.ID)
+		key := searchItemKey(item)
 		if seen[key] {
 			return
 		}
@@ -224,6 +224,27 @@ func mergeSearchItems(primary []tmdbSearchItem, extra [][]tmdbSearchItem, queryF
 		}
 	}
 	return merged
+}
+
+// limitVariantItems keeps every primary result, because later pages never
+// repeat them, and the best searchPageSize results only a variant found.
+func limitVariantItems(ranked []tmdbSearchItem, primary []tmdbSearchItem) []tmdbSearchItem {
+	primaryKeys := make(map[string]bool, len(primary))
+	for _, item := range primary {
+		primaryKeys[searchItemKey(item)] = true
+	}
+	variantItems := 0
+	return slices.DeleteFunc(ranked, func(item tmdbSearchItem) bool {
+		if primaryKeys[searchItemKey(item)] {
+			return false
+		}
+		variantItems++
+		return variantItems > searchPageSize
+	})
+}
+
+func searchItemKey(item tmdbSearchItem) string {
+	return item.MediaType + ":" + strconv.Itoa(item.ID)
 }
 
 // rankSearchItems orders results by title similarity to the query blended

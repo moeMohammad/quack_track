@@ -127,9 +127,9 @@ func (s *Store) PersistCollectionItem(ctx context.Context, item collections.Coll
 	return scanCollectionItem(row)
 }
 
-func (s *Store) PersistCollectionItems(ctx context.Context, items []collections.CollectionItem) ([]collections.CollectionItem, error) {
+func (s *Store) PersistCollectionItems(ctx context.Context, items []collections.CollectionItem) error {
 	if len(items) == 0 {
-		return []collections.CollectionItem{}, nil
+		return nil
 	}
 	ids := make([]string, len(items))
 	positions := make([]int, len(items))
@@ -138,22 +138,20 @@ func (s *Store) PersistCollectionItems(ctx context.Context, items []collections.
 		ids[i] = item.ID
 		positions[i] = item.Position
 	}
-	rows, err := s.pool.Query(ctx, `
+	updated, err := s.pool.Exec(ctx, `
 		update public.collection_items ci
 		set position = v.position
-		from unnest($1::uuid[], $2::int[]) with ordinality as v(id, position, ord)
+		from unnest($1::uuid[], $2::int[]) as v(id, position)
 		where ci.id = v.id
 			and ci.collection_id = $3::uuid
-		returning ci.id::text, ci.collection_id::text, ci.media_id::text, ci.position, ci.added_at
 	`, ids, positions, collectionID)
-	updated, err := collect(rows, err, scanCollectionItem)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if len(updated) != len(items) {
-		return nil, pgx.ErrNoRows
+	if updated.RowsAffected() != int64(len(items)) {
+		return pgx.ErrNoRows
 	}
-	return updated, nil
+	return nil
 }
 
 func (s *Store) DeleteCollectionItem(ctx context.Context, itemID string) error {
@@ -194,11 +192,12 @@ func (s *Store) PersistCollectionMedia(ctx context.Context, media collections.Me
 	row := s.pool.QueryRow(ctx, `
 		insert into public.media (
 			id, media_type, tmdb_id, media_variant, parent_media_id, variant_season_number,
-			title, release_year, poster_path, backdrop_path, metadata_synced_at
+			title, release_year, poster_path, backdrop_path, release_date, rating_10,
+			vote_count, runtime_minutes, is_adult, genres, metadata_synced_at
 		)
 		values (
 			$1::uuid, $2::public.media_type, $3, $4::public.media_variant, $5::uuid, $6,
-			$7, $8, $9, $10, now()
+			$7, $8, $9, $10, $11::date, $12, $13, nullif($14::integer, 0), $15, $16, now()
 		)
 		on conflict (media_type, tmdb_id, media_variant)
 		do update set
@@ -208,11 +207,18 @@ func (s *Store) PersistCollectionMedia(ctx context.Context, media collections.Me
 			release_year = excluded.release_year,
 			poster_path = excluded.poster_path,
 			backdrop_path = excluded.backdrop_path,
+			release_date = excluded.release_date,
+			rating_10 = excluded.rating_10,
+			vote_count = excluded.vote_count,
+			runtime_minutes = excluded.runtime_minutes,
+			is_adult = excluded.is_adult,
+			genres = excluded.genres,
 			metadata_synced_at = now(),
 			updated_at = now()
 		returning id::text, media_type::text, tmdb_id, title, release_year,
 			poster_path, backdrop_path, media_variant::text, parent_media_id::text, variant_season_number
-	`, media.ID, media.MediaType, media.TMDBID, media.Variant, media.ParentMediaID, media.VariantSeasonNumber, media.Title, media.ReleaseYear, media.PosterPath, media.BackdropPath)
+	`, media.ID, media.MediaType, media.TMDBID, media.Variant, media.ParentMediaID, media.VariantSeasonNumber, media.Title, media.ReleaseYear, media.PosterPath, media.BackdropPath,
+		parseDateOnlyPointer(media.ReleaseDate), media.Rating10, media.VoteCount, media.RuntimeMinutes, media.IsAdult, nonNilStrings(media.Genres))
 	return scanCollectionMedia(row)
 }
 

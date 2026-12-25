@@ -113,6 +113,23 @@ describe('JSON-LD builders', () => {
     });
   });
 
+  test.each([
+    ['main', 1, 3, 'Northwind S1 E3'],
+    ['main', 2, null, 'Northwind Season 2'],
+    ['specials', 0, 4, 'Northwind Episode 4'],
+  ] as const)('names the %s season %s episode %s that was reviewed', (mediaVariant, seasonNumber, episodeNumber, name) => {
+    const schema = buildReviewJsonLd({
+      ...review,
+      media: { ...review.media, mediaType: 'tv', title: 'Northwind', mediaVariant },
+      targetType: episodeNumber ? 'episode' : 'season',
+      seasonNumber,
+      episodeNumber,
+    });
+
+    expect(schema.itemReviewed).toMatchObject({ name, partOfSeries: { '@type': 'TVSeries', name: 'Northwind' } });
+    expect(schema.itemReviewed).not.toHaveProperty('url');
+  });
+
   test('builds ordered breadcrumb list and escapes script-breaking JSON', () => {
     const breadcrumbs = buildBreadcrumbJsonLd([
       { name: 'Home', path: '/browse' },

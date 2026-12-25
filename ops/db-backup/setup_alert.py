@@ -12,6 +12,7 @@ extra gcloud components. Safe to re-run.
 Environment:
   ALERT_EMAIL            required
   PROJECT_ID             default quacktrack-495916
+  REGION                 default europe-west3
   JOB_NAME               default quacktrack-db-backup
   ALERT_WINDOW_SECONDS   default 90000 (25 hours)
   ALERT_POLICY_NAME      default "QuackTrack database backup missing"
@@ -25,6 +26,7 @@ import urllib.error
 import urllib.request
 
 PROJECT_ID = os.environ.get("PROJECT_ID", "quacktrack-495916")
+REGION = os.environ.get("REGION", "europe-west3")
 JOB_NAME = os.environ.get("JOB_NAME", "quacktrack-db-backup")
 ALERT_EMAIL = os.environ.get("ALERT_EMAIL", "").strip()
 WINDOW_SECONDS = int(os.environ.get("ALERT_WINDOW_SECONDS", "90000"))
@@ -82,7 +84,7 @@ def main():
                 f"1. Open the job's executions in the Cloud Run console (project `{PROJECT_ID}`) "
                 "and read the logs of the latest run.\n"
                 f"2. If there was no run, check that the Cloud Scheduler job `{JOB_NAME}-nightly` is enabled.\n"
-                f"3. After fixing it, run `gcloud run jobs execute {JOB_NAME} --region=europe-west3 --wait`.\n\n"
+                f"3. After fixing it, run `gcloud run jobs execute {JOB_NAME} --region={REGION} --wait`.\n\n"
                 "See `ops/db-backup/README.md` in the repository."
             ),
         },

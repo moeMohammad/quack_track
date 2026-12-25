@@ -13,8 +13,8 @@ import type {
   Announcement,
 } from './types';
 
-export function getAdminStats(period: AdminPeriod) {
-  return apiFetch<AdminStats>(`/api/admin/stats?period=${period}`);
+export function getAdminStats(period: AdminPeriod, init?: RequestInit) {
+  return apiFetch<AdminStats>(`/api/admin/stats?period=${period}`, init);
 }
 
 export function listReportGroups(params: {
@@ -22,13 +22,13 @@ export function listReportGroups(params: {
   targetType?: AdminReportTargetType | '';
   page?: number;
   size?: number;
-}) {
+}, init?: RequestInit) {
   const query = new URLSearchParams();
   if (params.status) query.set('status', params.status);
   if (params.targetType) query.set('targetType', params.targetType);
   query.set('page', String(params.page ?? 0));
   query.set('size', String(params.size ?? 20));
-  return apiFetch<AdminReportGroupPage>(`/api/admin/report-groups?${query.toString()}`);
+  return apiFetch<AdminReportGroupPage>(`/api/admin/report-groups?${query.toString()}`, init);
 }
 
 export function actionReportGroup(input: AdminReportActionInput) {
@@ -38,8 +38,8 @@ export function actionReportGroup(input: AdminReportActionInput) {
   });
 }
 
-export function lookupAdminUser(identifier: string) {
-  return apiFetch<AdminUserDetail>(`/api/admin/users/lookup?identifier=${encodeURIComponent(identifier)}`);
+export function lookupAdminUser(identifier: string, init?: RequestInit) {
+  return apiFetch<AdminUserDetail>(`/api/admin/users/lookup?identifier=${encodeURIComponent(identifier)}`, init);
 }
 
 export function changeRole(userId: string, role: 'user' | 'moderator' | 'admin', reason: string) {
@@ -56,8 +56,8 @@ export function userAction(userId: string, action: AdminUserAction, input: Admin
   });
 }
 
-export function listAdminAnnouncements() {
-  return apiFetch<Announcement[]>('/api/admin/announcements');
+export function listAdminAnnouncements(init?: RequestInit) {
+  return apiFetch<Announcement[]>('/api/admin/announcements', init);
 }
 
 export function createAnnouncement(input: AdminAnnouncementInput) {
@@ -80,11 +80,11 @@ export function listAuditLog(params: {
   targetType?: string;
   page?: number;
   size?: number;
-}) {
+}, init?: RequestInit) {
   const query = new URLSearchParams();
   if (params.actionType) query.set('actionType', params.actionType);
   if (params.targetType) query.set('targetType', params.targetType);
   query.set('page', String(params.page ?? 0));
   query.set('size', String(params.size ?? 25));
-  return apiFetch<AdminAuditPage>(`/api/admin/audit-log?${query.toString()}`);
+  return apiFetch<AdminAuditPage>(`/api/admin/audit-log?${query.toString()}`, init);
 }

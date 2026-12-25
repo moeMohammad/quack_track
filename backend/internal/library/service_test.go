@@ -105,6 +105,180 @@ func TestUpsertItemRejectsUnreleasedCompletionAndRating(t *testing.T) {
 
 	_, err = service.UpsertItem(context.Background(), "user-id", "tv", 202, "main", UpsertItemRequest{Score: new(7.0)})
 	testutil.AssertHTTPError(t, err, 400, "Cannot rate this show before it has premiered")
+
+	for _, score := range []float64{-1, 10.01, 11} {
+		_, err = service.UpsertItem(context.Background(), "user-id", "movie", 101, "main", UpsertItemRequest{Score: &score})
+		testutil.AssertHTTPError(t, err, 400, "score must be between 0 and 10")
+		_, err = service.UpsertSeasonEntry(context.Background(), "user-id", "tv", 202, 1, "main", SeasonEntryRequest{Score: &score})
+		testutil.AssertHTTPError(t, err, 400, "score must be between 0 and 10")
+	}
+}
+
+// endedShow has two finished seasons of two episodes each.
+func endedShow() *fakeCatalog {
+	aired := new("2024-01-10")
+	episodes := []catalog.SeasonEpisode{{EpisodeNumber: 1, AirDate: aired}, {EpisodeNumber: 2, AirDate: aired}}
+	return &fakeCatalog{
+		details: map[string]catalog.MediaDetail{
+			"tv:202": {
+				ID:          202,
+				MediaType:   "tv",
+				Title:       "Northwind",
+				ReleaseDate: aired,
+				Status:      new("Ended"),
+				Seasons: []catalog.MediaSeason{
+					{SeasonNumber: 1, EpisodeCount: 2, AirDate: aired},
+					{SeasonNumber: 2, EpisodeCount: 2, AirDate: aired},
+				},
+			},
+		},
+		episodes: map[string][]catalog.SeasonEpisode{"tv:202:1": episodes, "tv:202:2": episodes},
+	}
+}
+
+func setEpisodes(t *testing.T, service *Service, season int, watched bool, episodes ...int) {
+	t.Helper()
+	changes := []EpisodeProgressChange{}
+	for _, episode := range episodes {
+		changes = append(changes, EpisodeProgressChange{EpisodeNumber: episode, Watched: watched})
+	}
+	response, err := service.SetEpisodeWatchedBatch(context.Background(), "user-id", "tv", 202, season, "main", EpisodeProgressBatchRequest{Changes: changes})
+	if err != nil || len(response.Accepted) != len(episodes) {
+		t.Fatalf("SetEpisodeWatchedBatch = %#v err=%v, want every change accepted", response, err)
+	}
+}
+
+func TestMarkingAnAlreadyWatchedEpisodeKeepsTheShowCompleted(t *testing.T) {
+	service := NewService(NewMemoryStore(), endedShow())
+	before, err := service.UpsertItem(context.Background(), "user-id", "tv", 202, "main", UpsertItemRequest{Status: new("completed"), CompletedAt: new("2025-01-05T00:00:00Z")})
+	if err != nil {
+		t.Fatalf("UpsertItem returned error: %v", err)
+	}
+
+	setEpisodes(t, service, 1, true, 2)
+	if _, err := service.SetEpisodeWatched(context.Background(), "user-id", "tv", 202, 1, 2, "main", EpisodeProgressRequest{Watched: true}); err != nil {
+		t.Fatalf("SetEpisodeWatched returned error: %v", err)
+	}
+	if _, marked, err := service.MarkNextEpisode(context.Background(), "user-id", "tv", 202, "main"); err != nil || marked {
+		t.Fatalf("MarkNextEpisode marked=%v err=%v, want nothing to mark", marked, err)
+	}
+
+	after, err := service.GetItem(context.Background(), "user-id", "tv", 202, "main")
+	if err != nil || *after.Status != "completed" || after.CompletedAt == nil || *after.CompletedAt != *before.CompletedAt {
+		t.Fatalf("item = %#v err=%v, want the completed show untouched", after, err)
+	}
+}
+
+func TestMarkNextEpisodeLeavesAnUnreleasedShowPlanned(t *testing.T) {
+	service := NewService(NewMemoryStore(), &fakeCatalog{})
+	if _, err := service.UpsertItem(context.Background(), "user-id", "tv", 202, "main", UpsertItemRequest{Status: new("planning")}); err != nil {
+		t.Fatalf("UpsertItem returned error: %v", err)
+	}
+	if _, marked, err := service.MarkNextEpisode(context.Background(), "user-id", "tv", 202, "main"); err != nil || marked {
+		t.Fatalf("MarkNextEpisode marked=%v err=%v, want nothing to mark", marked, err)
+	}
+	item, err := service.GetItem(context.Background(), "user-id", "tv", 202, "main")
+	if err != nil || *item.Status != "planning" {
+		t.Fatalf("item = %#v err=%v, want planning", item, err)
+	}
+}
+
+func TestEditingACompletedShowKeepsSeasonDates(t *testing.T) {
+	store := NewMemoryStore()
+	service := NewService(store, endedShow())
+	if _, err := service.UpsertItem(context.Background(), "user-id", "tv", 202, "main", UpsertItemRequest{Status: new("completed")}); err != nil {
+		t.Fatalf("UpsertItem returned error: %v", err)
+	}
+	entry := importedEntry(t, store, "user-id", "tv", 202)
+	before, _ := store.FindSeasonProgressForEntry(context.Background(), entry.ID)
+
+	if _, err := service.UpsertItem(context.Background(), "user-id", "tv", 202, "main", UpsertItemRequest{Score: new(9.0), CompletedAt: new("2025-01-05T00:00:00Z")}); err != nil {
+		t.Fatalf("UpsertItem edit returned error: %v", err)
+	}
+
+	after, _ := store.FindSeasonProgressForEntry(context.Background(), entry.ID)
+	for i := range before {
+		if !effectiveSeasonCompletedAt(after[i]).Equal(*effectiveSeasonCompletedAt(before[i])) {
+			t.Fatalf("season %d completed at %v, want %v", after[i].SeasonNumber, effectiveSeasonCompletedAt(after[i]), effectiveSeasonCompletedAt(before[i]))
+		}
+	}
+}
+
+func TestUnwatchingAnEpisodeReopensItsSeason(t *testing.T) {
+	service := NewService(NewMemoryStore(), endedShow())
+	if _, err := service.UpsertSeasonEntry(context.Background(), "user-id", "tv", 202, 1, "main", SeasonEntryRequest{Status: new("completed")}); err != nil {
+		t.Fatalf("UpsertSeasonEntry returned error: %v", err)
+	}
+
+	setEpisodes(t, service, 1, false, 2)
+	season, err := service.GetSeasonEntry(context.Background(), "user-id", "tv", 202, 1, "main")
+	if err != nil || *season.Status != "watching" || season.IsCompleted || season.CompletedAt != nil {
+		t.Fatalf("season = %#v err=%v, want watching without a completion date", season, err)
+	}
+	_, err = service.StartSeasonRewatch(context.Background(), "user-id", "tv", 202, 1, "main")
+	testutil.AssertHTTPError(t, err, 400, "Complete this season before starting a rewatch")
+
+	setEpisodes(t, service, 2, true, 1, 2)
+	item, err := service.GetItem(context.Background(), "user-id", "tv", 202, "main")
+	if err != nil || *item.Status != "watching" {
+		t.Fatalf("item = %#v err=%v, want watching while an episode is unwatched", item, err)
+	}
+}
+
+func TestExplicitSeasonStatusOverridesTheWatchedCount(t *testing.T) {
+	service := NewService(NewMemoryStore(), endedShow())
+	setEpisodes(t, service, 1, true, 1, 2)
+	for _, status := range []string{"watching", "dropped"} {
+		season, err := service.UpsertSeasonEntry(context.Background(), "user-id", "tv", 202, 1, "main", SeasonEntryRequest{Status: &status})
+		if err != nil || *season.Status != status || season.IsCompleted || season.CompletedAt != nil {
+			t.Fatalf("season = %#v err=%v, want %s and not completed", season, err, status)
+		}
+	}
+}
+
+// favoritingCatalog runs a hook during the lookup that decides whether the show
+// is finished, like a request that arrives while TMDB is being called.
+type favoritingCatalog struct {
+	*fakeCatalog
+	duringLookup func()
+}
+
+func (f *favoritingCatalog) MediaMetadata(ctx context.Context, mediaType string, tmdbID int) (catalog.MediaDetail, error) {
+	if f.duringLookup != nil {
+		hook := f.duringLookup
+		f.duringLookup = nil
+		hook()
+	}
+	return f.fakeCatalog.MediaMetadata(ctx, mediaType, tmdbID)
+}
+
+func TestCompletingAShowKeepsAFavoriteSavedMeanwhile(t *testing.T) {
+	source := &favoritingCatalog{fakeCatalog: endedShow()}
+	service := NewService(NewMemoryStore(), source)
+	setEpisodes(t, service, 1, true, 1, 2)
+	setEpisodes(t, service, 2, true, 1)
+	source.duringLookup = func() {
+		if _, err := service.ToggleFavorite(context.Background(), "user-id", "tv", 202, "main"); err != nil {
+			t.Errorf("ToggleFavorite returned error: %v", err)
+		}
+	}
+
+	setEpisodes(t, service, 2, true, 2)
+
+	item, err := service.GetItem(context.Background(), "user-id", "tv", 202, "main")
+	if err != nil || *item.Status != "completed" || !item.Favorite {
+		t.Fatalf("item = %#v err=%v, want a completed favorite", item, err)
+	}
+}
+
+func TestLongEpisodeRangesPostAShortSummary(t *testing.T) {
+	episodes := []int{}
+	for episode := 1; episode <= 199; episode += 2 {
+		episodes = append(episodes, episode)
+	}
+	if got := episodeRangeBody("Watched", Media{Title: "Northwind"}, 1, episodes); got != "Watched 100 episodes of Season 1 of Northwind" {
+		t.Fatalf("body = %q, want a short summary", got)
+	}
 }
 
 func TestToggleFavoriteCreatesPlanningEntryThenToggles(t *testing.T) {
@@ -210,6 +384,14 @@ func TestLogMovieRewatchRequiresCompletedMovieAndCountsRewatches(t *testing.T) {
 	}
 	if second.Rewatches != 2 {
 		t.Fatalf("second count = %d, want 2", second.Rewatches)
+	}
+	item, err := service.GetItem(context.Background(), "user-id", "movie", 101, "main")
+	if err != nil || item.Rewatches != 2 {
+		t.Fatalf("GetItem = %#v err=%v, want 2 rewatches", item, err)
+	}
+	item, err = service.UpsertItem(context.Background(), "user-id", "movie", 101, "main", UpsertItemRequest{Score: new(8.0)})
+	if err != nil || item.Rewatches != 2 {
+		t.Fatalf("UpsertItem = %#v err=%v, want 2 rewatches", item, err)
 	}
 }
 
@@ -327,7 +509,7 @@ func TestListForUserMarksWatchingTVWithAiredUnwatchedEpisode(t *testing.T) {
 				MediaType:   "tv",
 				Title:       "Northwind",
 				ReleaseDate: new("2025-01-10"),
-				Seasons:     []catalog.MediaSeason{{SeasonNumber: 1, AirDate: &past}},
+				Seasons:     []catalog.MediaSeason{{SeasonNumber: 1, AirDate: &past}, {SeasonNumber: 2, AirDate: &future}},
 			},
 		},
 		episodes: map[string][]catalog.SeasonEpisode{
@@ -347,6 +529,9 @@ func TestListForUserMarksWatchingTVWithAiredUnwatchedEpisode(t *testing.T) {
 	}
 	if len(items) != 1 {
 		t.Fatalf("len(items) = %d, want 1; items=%#v", len(items), items)
+	}
+	if items[0].AiredSeasonCount == nil || *items[0].AiredSeasonCount != 1 {
+		t.Fatalf("airedSeasonCount = %v, want 1", items[0].AiredSeasonCount)
 	}
 	if items[0].HasUnwatchedAiredEpisode == nil || !*items[0].HasUnwatchedAiredEpisode {
 		t.Fatalf("hasUnwatchedAiredEpisode = %#v, want true", items[0].HasUnwatchedAiredEpisode)
@@ -1159,6 +1344,14 @@ func TestShowRewatchCountRequiresEveryNormalSeason(t *testing.T) {
 	if second.SeasonRewatches != 1 || !slices.ContainsFunc(store.LibraryActivities(), showRewatched) {
 		t.Fatalf("second rewatch = %#v, want first full-show rewatch activity", second)
 	}
+	items, err := service.ListForUser(context.Background(), "user-id", "tv", "")
+	if err != nil || len(items) != 1 || items[0].Rewatches != 2 || items[0].Seasons[0].Rewatches != 1 || items[0].Seasons[1].Rewatches != 1 {
+		t.Fatalf("items = %#v err=%v, want one rewatch per season", items, err)
+	}
+	item, err := service.GetItem(context.Background(), "user-id", "tv", 202, "main")
+	if err != nil || item.Rewatches != 2 {
+		t.Fatalf("GetItem = %#v err=%v, want 2 rewatches", item, err)
+	}
 }
 
 func TestPeekNextEpisodeFindsNextAiredEpisodeAndLastWatched(t *testing.T) {
@@ -1322,6 +1515,10 @@ func TestAiringSoonUsesUpcomingEpisodePointer(t *testing.T) {
 			},
 		},
 	})
+
+	if _, err := service.UpsertItem(context.Background(), "user-id", "tv", 202, "specials", UpsertItemRequest{Status: new("watching")}); err != nil {
+		t.Fatalf("UpsertItem specials returned error: %v", err)
+	}
 
 	items, err := service.AiringSoon(context.Background(), "user-id")
 	if err != nil {

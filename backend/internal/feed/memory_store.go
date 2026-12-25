@@ -197,6 +197,13 @@ func (s *MemoryStore) PersistComment(_ context.Context, comment Comment) (Commen
 func (s *MemoryStore) CreateNotification(_ context.Context, notification Notification) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	for _, existing := range s.notifications {
+		if existing.RecipientID == notification.RecipientID && existing.ActorID == notification.ActorID &&
+			existing.NotificationType == notification.NotificationType && *existing.PostID == *notification.PostID &&
+			existing.CommentID == nil && notification.CommentID == nil {
+			return nil
+		}
+	}
 	s.notifications = append(s.notifications, notification)
 	return nil
 }

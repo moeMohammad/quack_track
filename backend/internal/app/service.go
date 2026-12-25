@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 	"uuid"
 
 	"quacktrack/backend/internal/auth"
@@ -42,6 +44,14 @@ type Service struct {
 	config ServiceConfig
 	store  Store
 }
+
+// The signup page (frontend/src/pages/SignupPage.tsx) applies the same patterns.
+var (
+	usernamePattern = regexp.MustCompile(`^[A-Za-z0-9_. ]+$`)
+	emailPattern    = regexp.MustCompile(`^[^\s@[:cntrl:]]+@[^\s@[:cntrl:]]+\.[^\s@[:cntrl:]]+$`)
+)
+
+const maxEmailLength = 254
 
 // banPurgeBatchSize bounds one purge run; anything left waits for the next.
 const banPurgeBatchSize = 50
@@ -86,6 +96,7 @@ type Store interface {
 	DeleteUser(ctx context.Context, userID string) error
 	ExportUserData(ctx context.Context, userID string) (map[string]json.RawMessage, error)
 	FindUsersPastBanDeadline(ctx context.Context, now time.Time, limit int) ([]User, error)
+	IsPastBanDeadline(ctx context.Context, userID string, now time.Time) (bool, error)
 	DeleteBannedUser(ctx context.Context, userID string, now time.Time) (bool, error)
 	LiftExpiredSuspensions(ctx context.Context, now time.Time) (int64, error)
 	CreateSession(ctx context.Context, session Session) error
@@ -181,6 +192,12 @@ func (s *Service) Register(ctx context.Context, request httpapi.RegisterRequest,
 	if len(username) < 3 || len(username) > 30 {
 		return httpapi.SessionAuthResult{}, httpapi.NewHTTPError(400, "Username must be 3-30 characters")
 	}
+	if !usernamePattern.MatchString(username) {
+		return httpapi.SessionAuthResult{}, httpapi.NewHTTPError(400, "Username can only contain letters, digits, dots, underscores, and spaces")
+	}
+	if len(email) > maxEmailLength || !emailPattern.MatchString(email) {
+		return httpapi.SessionAuthResult{}, httpapi.NewHTTPError(400, "Enter a valid email")
+	}
 	if !request.AgeConfirmed {
 		return httpapi.SessionAuthResult{}, httpapi.NewHTTPError(400, "You must confirm you are at least 16 years old")
 	}
@@ -219,7 +236,7 @@ func (s *Service) Register(ctx context.Context, request httpapi.RegisterRequest,
 }
 
 func (s *Service) Login(ctx context.Context, request httpapi.LoginRequest, info httpapi.RequestInfo) (httpapi.SessionAuthResult, error) {
-	if len(request.Password) < 8 || len(request.Password) > 120 {
+	if len(request.Password) < 8 || utf8.RuneCountInString(request.Password) > 120 {
 		return httpapi.SessionAuthResult{}, httpapi.NewHTTPError(401, "Invalid credentials")
 	}
 	user, credential, err := s.store.FindUserByIdentifier(ctx, strings.TrimSpace(request.Identifier))
@@ -339,7 +356,7 @@ func (s *Service) UpdateMe(ctx context.Context, token string, request httpapi.Up
 	}
 	var bio *string
 	if request.Bio != nil {
-		if len(*request.Bio) > 280 {
+		if utf8.RuneCountInString(*request.Bio) > 280 {
 			return httpapi.AuthUser{}, httpapi.NewHTTPError(400, "Bio must be 280 characters or fewer")
 		}
 		trimmed := strings.TrimSpace(*request.Bio)
@@ -379,7 +396,7 @@ func (s *Service) DeleteMe(ctx context.Context, token string, password string) e
 	if err != nil {
 		return err
 	}
-	if len(password) < 8 || len(password) > 120 {
+	if len(password) < 8 || utf8.RuneCountInString(password) > 120 {
 		return httpapi.NewHTTPError(401, "Invalid credentials")
 	}
 	credential, err := s.store.FindCredentialByUserID(ctx, user.ID)
@@ -429,6 +446,13 @@ func (s *Service) PurgeExpiredBans(ctx context.Context, now time.Time) (int, err
 	purged := 0
 	var failures []error
 	for _, user := range users {
+		// An appeal can be granted while earlier accounts are being purged.
+		if expired, err := s.store.IsPastBanDeadline(ctx, user.ID, now); err != nil {
+			failures = append(failures, fmt.Errorf("recheck ban for user %s: %w", user.ID, err))
+			continue
+		} else if !expired {
+			continue
+		}
 		if err := s.config.ProfileMedia.DeleteUserMedia(ctx, user.AvatarURL, user.BannerURL); err != nil {
 			failures = append(failures, fmt.Errorf("delete profile media for user %s: %w", user.ID, err))
 			continue
@@ -709,7 +733,7 @@ func normalizeUsername(username string) string {
 }
 
 func validateStrongPassword(password string) error {
-	if len(password) < 8 || len(password) > 120 {
+	if length := utf8.RuneCountInString(password); length < 8 || length > 120 {
 		return weakPasswordError()
 	}
 	var hasUpper, hasLower, hasDigit, hasSymbol bool

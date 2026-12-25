@@ -19,6 +19,10 @@ export class ApiError extends Error {
   }
 }
 
+export function isNotFoundError(error: unknown) {
+  return error instanceof ApiError && error.status === 404;
+}
+
 let csrfToken: CsrfTokenPayload | null = null;
 let csrfTokenPromise: Promise<CsrfTokenPayload> | null = null;
 

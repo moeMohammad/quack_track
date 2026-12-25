@@ -113,9 +113,9 @@ func (e HTTPError) HTTPMessage() string {
 	return e.Message
 }
 
-func requestInfo(r *http.Request) RequestInfo {
+func (s *Server) requestInfo(r *http.Request) RequestInfo {
 	return RequestInfo{
-		IPAddress: r.RemoteAddr,
+		IPAddress: s.clientIP(r),
 		UserAgent: r.UserAgent(),
 	}
 }

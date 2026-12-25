@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 	"uuid"
 
 	"quacktrack/backend/internal/catalog"
@@ -20,6 +21,7 @@ const (
 	maxCalendarEpisodesPerShow = 30
 	maxConcurrentShowLookups   = 8
 	maxFollowingStatuses       = 50
+	maxActivityBodyLength      = 280
 )
 
 type Store interface {
@@ -33,6 +35,9 @@ type Store interface {
 	CountEntriesByStatus(ctx context.Context, userID string, mediaType string) (LibraryStatusCountsResponse, error)
 	ListWatchingTVMedia(ctx context.Context, userID string) ([]Media, error)
 	SaveEntry(ctx context.Context, entry Entry) (Entry, error)
+	// CompleteEntry leaves the score and favorite alone, so it cannot undo a
+	// change saved since the entry was read.
+	CompleteEntry(ctx context.Context, entryID string, completedAt time.Time) error
 	DeleteEntry(ctx context.Context, userID string, mediaID string) error
 	FindEpisodeProgress(ctx context.Context, libraryEntryID string, seasonNumber int) ([]EpisodeProgress, error)
 	FindEpisodeProgressEntry(ctx context.Context, libraryEntryID string, seasonNumber int, episodeNumber int) (EpisodeProgress, bool, error)
@@ -101,7 +106,7 @@ func (s *Service) GetItem(ctx context.Context, userID string, mediaType string, 
 	if !ok {
 		return emptyItem(mediaType, tmdbID, variant), nil
 	}
-	return itemResponse(mediaType, tmdbID, variant, entry), nil
+	return s.itemResponse(ctx, mediaType, tmdbID, variant, entry)
 }
 
 func (s *Service) findUserEntry(ctx context.Context, userID string, mediaType string, tmdbID int64, variant string) (Media, Entry, bool, error) {
@@ -126,6 +131,14 @@ func (s *Service) UpsertItem(ctx context.Context, userID string, mediaType strin
 	if err != nil {
 		return ItemResponse{}, err
 	}
+	status, err := requestedStatus(request.Status)
+	if err != nil {
+		return ItemResponse{}, err
+	}
+	score, err := normalizeScore(request.Score)
+	if err != nil {
+		return ItemResponse{}, err
+	}
 	media, err := s.resolveOrCreateMedia(ctx, mediaType, tmdbID, variant)
 	if err != nil {
 		return ItemResponse{}, err
@@ -135,10 +148,6 @@ func (s *Service) UpsertItem(ctx context.Context, userID string, mediaType strin
 		return ItemResponse{}, err
 	}
 
-	status, err := requestedStatus(request.Status)
-	if err != nil {
-		return ItemResponse{}, err
-	}
 	if status == "" {
 		switch {
 		case request.Score != nil && mediaType == "movie":
@@ -180,8 +189,8 @@ func (s *Service) UpsertItem(ctx context.Context, userID string, mediaType strin
 		}
 	}
 	entry.Status = status
-	if request.Score != nil {
-		entry.Score = new(math.Round(*request.Score*10) / 10)
+	if score != nil {
+		entry.Score = score
 	}
 	if startedAt := parseTimePointer(request.StartedAt); startedAt != nil {
 		entry.StartedAt = startedAt
@@ -207,7 +216,7 @@ func (s *Service) UpsertItem(ctx context.Context, userID string, mediaType strin
 	if err != nil {
 		return ItemResponse{}, err
 	}
-	if status == "completed" && mediaType == "tv" {
+	if statusChanged && status == "completed" && mediaType == "tv" {
 		if variant == "specials" {
 			if err := s.silentlyCompleteSpecials(ctx, saved, int(tmdbID)); err != nil {
 				return ItemResponse{}, err
@@ -221,7 +230,7 @@ func (s *Service) UpsertItem(ctx context.Context, userID string, mediaType strin
 			return ItemResponse{}, err
 		}
 	}
-	return itemResponse(mediaType, tmdbID, variant, saved), nil
+	return s.itemResponse(ctx, mediaType, tmdbID, variant, saved)
 }
 
 func (s *Service) DeleteItem(ctx context.Context, userID string, mediaType string, tmdbID int64, variant string) error {
@@ -606,7 +615,19 @@ func (s *Service) SetEpisodeWatched(ctx context.Context, userID string, mediaTyp
 	if err != nil {
 		return EpisodeProgressEntry{}, err
 	}
-	entry, err := s.ensureWatchingEntry(ctx, userID, media)
+	response := EpisodeProgressEntry{MediaType: mediaType, TMDBID: tmdbID, SeasonNumber: effectiveSeasonNumber, EpisodeNumber: episodeNumber, Watched: request.Watched}
+	entry, _, err := s.store.FindEntry(ctx, userID, media.ID)
+	if err != nil {
+		return EpisodeProgressEntry{}, err
+	}
+	watched, err := s.watchedEpisodes(ctx, entry.ID, effectiveSeasonNumber)
+	if err != nil {
+		return EpisodeProgressEntry{}, err
+	}
+	if watched[episodeNumber] == request.Watched {
+		return response, nil
+	}
+	entry, err = s.ensureWatchingEntry(ctx, userID, media)
 	if err != nil {
 		return EpisodeProgressEntry{}, err
 	}
@@ -615,9 +636,12 @@ func (s *Service) SetEpisodeWatched(ctx context.Context, userID string, mediaTyp
 		return EpisodeProgressEntry{}, err
 	}
 	if request.Watched && !wasWatched {
-		if err := s.promoteSeasonToWatching(ctx, entry.ID, effectiveSeasonNumber); err != nil {
-			return EpisodeProgressEntry{}, err
-		}
+		err = s.promoteSeasonToWatching(ctx, entry.ID, effectiveSeasonNumber)
+	} else if !request.Watched {
+		err = s.reopenCompletedSeason(ctx, entry.ID, effectiveSeasonNumber)
+	}
+	if err != nil {
+		return EpisodeProgressEntry{}, err
 	}
 	if _, err := s.syncSeasonProgressCounts(ctx, entry.ID, effectiveSeasonNumber); err != nil {
 		return EpisodeProgressEntry{}, err
@@ -634,7 +658,7 @@ func (s *Service) SetEpisodeWatched(ctx context.Context, userID string, mediaTyp
 			}
 		}
 	}
-	return EpisodeProgressEntry{MediaType: mediaType, TMDBID: tmdbID, SeasonNumber: effectiveSeasonNumber, EpisodeNumber: episodeNumber, Watched: request.Watched}, nil
+	return response, nil
 }
 
 func (s *Service) SetEpisodeWatchedBatch(ctx context.Context, userID string, mediaType string, tmdbID int64, seasonNumber int, variant string, request EpisodeProgressBatchRequest) (EpisodeProgressBatchResponse, error) {
@@ -647,14 +671,17 @@ func (s *Service) SetEpisodeWatchedBatch(ctx context.Context, userID string, med
 	if err != nil {
 		return EpisodeProgressBatchResponse{}, err
 	}
-	entry, err := s.ensureWatchingEntry(ctx, userID, media)
+	entry, _, err := s.store.FindEntry(ctx, userID, media.ID)
+	if err != nil {
+		return EpisodeProgressBatchResponse{}, err
+	}
+	watched, err := s.watchedEpisodes(ctx, entry.ID, effectiveSeasonNumber)
 	if err != nil {
 		return EpisodeProgressBatchResponse{}, err
 	}
 	accepted := make([]EpisodeProgressEntry, 0, len(request.Changes))
 	rejected := []int{}
 	seen := map[int]bool{}
-	newlyWatched := []int{}
 	batchItems := make([]EpisodeBatchUpsertItem, 0, len(request.Changes))
 	for _, change := range request.Changes {
 		if change.EpisodeNumber <= 0 || (change.Watched && isKnownUnairedEpisode(episodes, change.EpisodeNumber)) {
@@ -665,23 +692,40 @@ func (s *Service) SetEpisodeWatchedBatch(ctx context.Context, userID string, med
 			continue
 		}
 		seen[change.EpisodeNumber] = true
-		batchItems = append(batchItems, EpisodeBatchUpsertItem{
-			SeasonNumber:  effectiveSeasonNumber,
-			EpisodeNumber: change.EpisodeNumber,
-			Watched:       change.Watched,
-		})
+		if watched[change.EpisodeNumber] != change.Watched {
+			batchItems = append(batchItems, EpisodeBatchUpsertItem{
+				SeasonNumber:  effectiveSeasonNumber,
+				EpisodeNumber: change.EpisodeNumber,
+				Watched:       change.Watched,
+			})
+		}
 		accepted = append(accepted, EpisodeProgressEntry{MediaType: mediaType, TMDBID: tmdbID, SeasonNumber: effectiveSeasonNumber, EpisodeNumber: change.EpisodeNumber, Watched: change.Watched})
 	}
-	if len(batchItems) > 0 {
-		newlyWatched, err = s.store.SaveEpisodeProgressBatch(ctx, entry.ID, batchItems, time.Now().UTC())
-		if err != nil {
-			return EpisodeProgressBatchResponse{}, err
-		}
+	response := EpisodeProgressBatchResponse{
+		MediaType:              mediaType,
+		TMDBID:                 tmdbID,
+		SeasonNumber:           effectiveSeasonNumber,
+		Accepted:               accepted,
+		RejectedEpisodeNumbers: rejected,
+	}
+	if len(batchItems) == 0 {
+		return response, nil
+	}
+	entry, err = s.ensureWatchingEntry(ctx, userID, media)
+	if err != nil {
+		return EpisodeProgressBatchResponse{}, err
+	}
+	newlyWatched, err := s.store.SaveEpisodeProgressBatch(ctx, entry.ID, batchItems, time.Now().UTC())
+	if err != nil {
+		return EpisodeProgressBatchResponse{}, err
 	}
 	if len(newlyWatched) > 0 {
-		if err := s.promoteSeasonToWatching(ctx, entry.ID, effectiveSeasonNumber); err != nil {
-			return EpisodeProgressBatchResponse{}, err
-		}
+		err = s.promoteSeasonToWatching(ctx, entry.ID, effectiveSeasonNumber)
+	} else {
+		err = s.reopenCompletedSeason(ctx, entry.ID, effectiveSeasonNumber)
+	}
+	if err != nil {
+		return EpisodeProgressBatchResponse{}, err
 	}
 	if _, err := s.syncSeasonProgressCounts(ctx, entry.ID, effectiveSeasonNumber); err != nil {
 		return EpisodeProgressBatchResponse{}, err
@@ -694,13 +738,7 @@ func (s *Service) SetEpisodeWatchedBatch(ctx context.Context, userID string, med
 			return EpisodeProgressBatchResponse{}, err
 		}
 	}
-	return EpisodeProgressBatchResponse{
-		MediaType:              mediaType,
-		TMDBID:                 tmdbID,
-		SeasonNumber:           effectiveSeasonNumber,
-		Accepted:               accepted,
-		RejectedEpisodeNumbers: rejected,
-	}, nil
+	return response, nil
 }
 
 func (s *Service) GetSeasonEntry(ctx context.Context, userID string, mediaType string, tmdbID int64, seasonNumber int, variant string) (SeasonEntryResponse, error) {
@@ -731,6 +769,10 @@ func (s *Service) UpsertSeasonEntry(ctx context.Context, userID string, mediaTyp
 		return SeasonEntryResponse{}, err
 	}
 	status, err := requestedStatus(request.Status)
+	if err != nil {
+		return SeasonEntryResponse{}, err
+	}
+	score, err := normalizeScore(request.Score)
 	if err != nil {
 		return SeasonEntryResponse{}, err
 	}
@@ -798,8 +840,8 @@ func (s *Service) UpsertSeasonEntry(ctx context.Context, userID string, mediaTyp
 		season.Status = status
 		effectiveStatus = status
 	}
-	if request.Score != nil {
-		season.Score = new(math.Round(*request.Score*10) / 10)
+	if score != nil {
+		season.Score = score
 	}
 	if request.Rewatches != nil {
 		season.Rewatches = max(0, *request.Rewatches)
@@ -1009,7 +1051,11 @@ func episodeRangeBody(action string, media Media, seasonNumber int, episodeNumbe
 	if len(episodeNumbers) > 1 {
 		episodeLabel = "Episodes " + episodeRangeLabel(episodeNumbers)
 	}
-	return action + " Season " + strconv.Itoa(seasonNumber) + " " + episodeLabel + " of " + media.Title
+	body := action + " Season " + strconv.Itoa(seasonNumber) + " " + episodeLabel + " of " + media.Title
+	if utf8.RuneCountInString(body) > maxActivityBodyLength {
+		return action + " " + strconv.Itoa(len(episodeNumbers)) + " episodes of Season " + strconv.Itoa(seasonNumber) + " of " + media.Title
+	}
+	return body
 }
 
 func episodeRangeLabel(episodeNumbers []int) string {
@@ -1109,7 +1155,7 @@ func (s *Service) MarkNextEpisode(ctx context.Context, userID string, mediaType 
 	if err != nil {
 		return EpisodeProgressEntry{}, false, err
 	}
-	entry, err := s.ensureWatchingEntry(ctx, userID, media)
+	entry, _, err := s.store.FindEntry(ctx, userID, media.ID)
 	if err != nil {
 		return EpisodeProgressEntry{}, false, err
 	}
@@ -1119,6 +1165,10 @@ func (s *Service) MarkNextEpisode(ctx context.Context, userID string, mediaType 
 	}
 	if !ok {
 		return EpisodeProgressEntry{}, false, nil
+	}
+	entry, err = s.ensureWatchingEntry(ctx, userID, media)
+	if err != nil {
+		return EpisodeProgressEntry{}, false, err
 	}
 	if err := s.promoteSeasonToWatching(ctx, entry.ID, next.SeasonNumber); err != nil {
 		return EpisodeProgressEntry{}, false, err
@@ -1198,6 +1248,10 @@ func (s *Service) upcomingForWatchedShows(ctx context.Context, userID string, li
 // upcomingForShow returns nothing when TMDB fails, so one bad title can't take
 // down the whole list.
 func (s *Service) upcomingForShow(ctx context.Context, media Media, limit int, now time.Time) []AiringSoonResponse {
+	// TMDB's upcoming episodes belong to the main show.
+	if media.Variant == "specials" {
+		return nil
+	}
 	detail, err := s.catalog.MediaMetadata(ctx, "tv", int(media.TMDBID))
 	if err != nil {
 		return nil
@@ -1293,8 +1347,37 @@ func (s *Service) promoteSeasonToWatching(ctx context.Context, libraryEntryID st
 	}
 	season.Status = "watching"
 	season.Completed = false
+	season.CompletedAtOverride = nil
 	_, err = s.store.SaveSeasonProgress(ctx, season)
 	return err
+}
+
+// reopenCompletedSeason is for a season that just had an episode unwatched.
+func (s *Service) reopenCompletedSeason(ctx context.Context, libraryEntryID string, seasonNumber int) error {
+	season, _, err := s.store.FindSeasonProgress(ctx, libraryEntryID, seasonNumber)
+	if err != nil || season.Status != "completed" {
+		return err
+	}
+	return s.promoteSeasonToWatching(ctx, libraryEntryID, seasonNumber)
+}
+
+// watchedEpisodes accepts an empty libraryEntryID, for a title that is not in
+// the library yet.
+func (s *Service) watchedEpisodes(ctx context.Context, libraryEntryID string, seasonNumber int) (map[int]bool, error) {
+	watched := map[int]bool{}
+	if libraryEntryID == "" {
+		return watched, nil
+	}
+	rows, err := s.store.FindEpisodeProgress(ctx, libraryEntryID, seasonNumber)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if row.Watched {
+			watched[row.EpisodeNumber] = true
+		}
+	}
+	return watched, nil
 }
 
 func (s *Service) requireCompletedSeason(ctx context.Context, libraryEntryID string, seasonNumber int) error {
@@ -1302,7 +1385,7 @@ func (s *Service) requireCompletedSeason(ctx context.Context, libraryEntryID str
 	if err != nil {
 		return err
 	}
-	if !ok || !isSeasonComplete(season) {
+	if !ok || (!season.Completed && !isSeasonComplete(season)) {
 		return NewHTTPError(400, "Complete this season before starting a rewatch")
 	}
 	return nil
@@ -1724,17 +1807,10 @@ func (s *Service) maybeCompleteShow(ctx context.Context, userID string, media Me
 
 func (s *Service) completeShowEntry(ctx context.Context, userID string, media Media, entry Entry) error {
 	previousStatus := entry.Status
-	now := time.Now().UTC()
-	entry.Status = "completed"
-	if entry.CompletedAt == nil {
-		entry.CompletedAt = &now
-	}
-	entry.LastInteractedAt = now
-	saved, err := s.store.SaveEntry(ctx, entry)
-	if err != nil {
+	if err := s.store.CompleteEntry(ctx, entry.ID, time.Now().UTC()); err != nil {
 		return err
 	}
-	return s.store.CreateLibraryActivity(ctx, libraryStatusActivity(userID, media, saved, &previousStatus, "completed"))
+	return s.store.CreateLibraryActivity(ctx, libraryStatusActivity(userID, media, entry, &previousStatus, "completed"))
 }
 
 func (s *Service) silentlyCompleteEverySeason(ctx context.Context, entry Entry, tmdbID int) error {
@@ -1853,9 +1929,13 @@ func (s *Service) findNextAiredEpisode(ctx context.Context, libraryEntryID strin
 	if variant == "specials" {
 		return s.findNextAiredEpisodeInSeason(ctx, libraryEntryID, tmdbID, 0)
 	}
-	seasonsProgress, err := s.store.FindSeasonProgressForEntry(ctx, libraryEntryID)
-	if err != nil {
-		return nil, false, err
+	var seasonsProgress []SeasonProgress
+	if libraryEntryID != "" {
+		var err error
+		seasonsProgress, err = s.store.FindSeasonProgressForEntry(ctx, libraryEntryID)
+		if err != nil {
+			return nil, false, err
+		}
 	}
 	return s.findNextAiredEpisodeWithSeasons(ctx, libraryEntryID, tmdbID, variant, seasonsProgress)
 }
@@ -1898,15 +1978,9 @@ func (s *Service) findNextAiredEpisodeWithSeasons(ctx context.Context, libraryEn
 }
 
 func (s *Service) findNextAiredEpisodeInSeason(ctx context.Context, libraryEntryID string, tmdbID int, seasonNumber int) (*EpisodePosition, bool, error) {
-	progress, err := s.store.FindEpisodeProgress(ctx, libraryEntryID, seasonNumber)
+	watched, err := s.watchedEpisodes(ctx, libraryEntryID, seasonNumber)
 	if err != nil {
 		return nil, false, err
-	}
-	watched := map[int]bool{}
-	for _, row := range progress {
-		if row.Watched {
-			watched[row.EpisodeNumber] = true
-		}
 	}
 	episodes, err := s.catalog.SeasonEpisodes(ctx, "tv", tmdbID, seasonNumber)
 	if err != nil {
@@ -1954,16 +2028,19 @@ func ResolveOrCreateMedia(ctx context.Context, store MediaStore, source MediaCat
 		return Media{}, err
 	}
 	media := Media{
-		MediaType:    mediaType,
-		TMDBID:       tmdbID,
-		Variant:      variant,
-		Title:        detail.Title,
-		ReleaseDate:  parseCatalogDate(detail.ReleaseDate),
-		ReleaseYear:  detail.ReleaseYear,
-		PosterPath:   detail.PosterPath,
-		BackdropPath: detail.BackdropPath,
-		Rating10:     detail.Rating10,
-		Genres:       detail.Genres,
+		MediaType:      mediaType,
+		TMDBID:         tmdbID,
+		Variant:        variant,
+		Title:          detail.Title,
+		ReleaseDate:    parseCatalogDate(detail.ReleaseDate),
+		ReleaseYear:    detail.ReleaseYear,
+		PosterPath:     detail.PosterPath,
+		BackdropPath:   detail.BackdropPath,
+		Rating10:       detail.Rating10,
+		VoteCount:      detail.VoteCount,
+		RuntimeMinutes: detail.Runtime,
+		IsAdult:        detail.Adult,
+		Genres:         detail.Genres,
 	}
 	if parent != nil {
 		media.ParentMediaID = &parent.ID
@@ -1979,7 +2056,11 @@ func emptyItem(mediaType string, tmdbID int64, variant string) ItemResponse {
 	return ItemResponse{MediaType: mediaType, TMDBID: tmdbID, MediaVariant: variant}
 }
 
-func itemResponse(mediaType string, tmdbID int64, variant string, entry Entry) ItemResponse {
+func (s *Service) itemResponse(ctx context.Context, mediaType string, tmdbID int64, variant string, entry Entry) (ItemResponse, error) {
+	rewatches, err := s.countRewatches(ctx, mediaType, entry.ID)
+	if err != nil {
+		return ItemResponse{}, err
+	}
 	return ItemResponse{
 		MediaType:    mediaType,
 		TMDBID:       tmdbID,
@@ -1988,9 +2069,28 @@ func itemResponse(mediaType string, tmdbID int64, variant string, entry Entry) I
 		Score:        entry.Score,
 		StartedAt:    timefmt.RFC3339Pointer(entry.StartedAt),
 		CompletedAt:  timefmt.RFC3339Pointer(entry.CompletedAt),
-		Rewatches:    0,
+		Rewatches:    rewatches,
 		MediaVariant: variant,
+	}, nil
+}
+
+func (s *Service) countRewatches(ctx context.Context, mediaType string, libraryEntryID string) (int, error) {
+	if mediaType == "movie" {
+		return s.store.CountMovieRewatches(ctx, libraryEntryID)
 	}
+	seasons, err := s.store.FindSeasonProgressForEntry(ctx, libraryEntryID)
+	if err != nil {
+		return 0, err
+	}
+	completedPasses, err := s.store.CountCompletedSeasonRewatchesByEntry(ctx, libraryEntryID)
+	if err != nil {
+		return 0, err
+	}
+	total := 0
+	for _, season := range seasons {
+		total += season.Rewatches + completedPasses[season.SeasonNumber]
+	}
+	return total, nil
 }
 
 func detailResponse(entry Entry, media Media, seasons []SeasonProgress, watchedEpisodes int, movieRewatches int) LibraryItemDetailResponse {
@@ -2070,8 +2170,8 @@ func seasonEntryResponse(mediaType string, tmdbID int64, season SeasonProgress) 
 }
 
 func isSeasonComplete(season SeasonProgress) bool {
-	if season.Completed || season.Status == "completed" {
-		return true
+	if season.Status != "" {
+		return season.Status == "completed"
 	}
 	return season.TotalEpisodeCount != nil && *season.TotalEpisodeCount > 0 && season.WatchedEpisodeCount >= *season.TotalEpisodeCount
 }
@@ -2321,6 +2421,16 @@ func requestedStatus(value *string) (string, error) {
 	default:
 		return "", NewHTTPError(400, "Unsupported status: "+*value)
 	}
+}
+
+func normalizeScore(score *float64) (*float64, error) {
+	if score == nil {
+		return nil, nil
+	}
+	if *score < 0 || *score > 10 {
+		return nil, NewHTTPError(400, "score must be between 0 and 10")
+	}
+	return new(math.Round(*score*10) / 10), nil
 }
 
 type upcomingEpisode struct {

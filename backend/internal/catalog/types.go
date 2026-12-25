@@ -54,6 +54,7 @@ type MediaDetail struct {
 	Rating10             *float64          `json:"rating10"`
 	CommunityScore100    *int              `json:"communityScore100"`
 	VoteCount            *int              `json:"voteCount"`
+	Adult                bool              `json:"-"`
 	CommunityRating10    *float64          `json:"communityRating10"`
 	CommunityRatingCount int64             `json:"communityRatingCount"`
 	Cast                 []MediaCast       `json:"cast"`

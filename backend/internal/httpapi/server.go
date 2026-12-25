@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"strconv"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // maxJSONBodyBytes is far above any legitimate request: the largest text fields
@@ -459,8 +461,15 @@ func writeError(w http.ResponseWriter, err error) {
 		HTTPStatus() int
 		HTTPMessage() string
 	}
-	if errors.As(err, &expected) {
+	var pgErr *pgconn.PgError
+	switch {
+	case errors.As(err, &expected):
 		httpErr = NewHTTPError(expected.HTTPStatus(), expected.HTTPMessage())
+	case errors.As(err, &pgErr) && pgErr.Routine == "string_to_uuid":
+		// Every ID the server passes itself is valid, so this one came from the request.
+		httpErr = NewHTTPError(http.StatusNotFound, "Not found")
+	case errors.As(err, &pgErr) && pgErr.Code == "22021":
+		httpErr = NewHTTPError(http.StatusBadRequest, "Request contains invalid characters")
 	}
 	if httpErr.Status >= http.StatusInternalServerError {
 		logServerError(w, httpErr.Status, err)
@@ -469,6 +478,8 @@ func writeError(w http.ResponseWriter, err error) {
 }
 
 func writeHTTPError(w http.ResponseWriter, httpErr HTTPError) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Del("Expires")
 	writeJSON(w, httpErr.Status, map[string]any{
 		"status":    httpErr.Status,
 		"error":     http.StatusText(httpErr.Status),

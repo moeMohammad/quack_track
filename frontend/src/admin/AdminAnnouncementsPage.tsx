@@ -97,6 +97,7 @@ export function AdminAnnouncementsPage() {
               <span>Starts</span>
               <input
                 type="datetime-local"
+                required={form.status === 'scheduled'}
                 value={toLocalInput(form.startsAt)}
                 onChange={(event) => {
                   const value = fromLocalInput(event.currentTarget.value);
@@ -148,6 +149,7 @@ export function AdminAnnouncementsPage() {
 function AnnouncementRow({ announcement }: { announcement: Announcement }) {
   const publish = usePublishAnnouncement();
   const unpublish = useUnpublishAnnouncement();
+  const error = publish.error ?? unpublish.error;
 
   return (
     <article className="admin-panel admin-announcement-row">
@@ -157,14 +159,15 @@ function AnnouncementRow({ announcement }: { announcement: Announcement }) {
           <p>{announcement.placements.join(', ')} · {announcement.status}</p>
         </div>
         <div className="admin-row-actions">
-          <button className="btn" type="button" onClick={() => publish.mutate(announcement.id)} disabled={publish.isPending}>
+          <button className="btn" type="button" onClick={() => { unpublish.reset(); publish.mutate(announcement.id); }} disabled={publish.isPending}>
             Publish
           </button>
-          <button className="btn" type="button" onClick={() => unpublish.mutate(announcement.id)} disabled={unpublish.isPending}>
+          <button className="btn" type="button" onClick={() => { publish.reset(); unpublish.mutate(announcement.id); }} disabled={unpublish.isPending}>
             Unpublish
           </button>
         </div>
       </div>
+      {error && <div className="admin-error-text" role="alert">{error.message}</div>}
       <MarkdownContent content={announcement.body} />
     </article>
   );

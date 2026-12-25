@@ -73,6 +73,27 @@ func TestRegisterRejectsWeakPasswordAndMissingAcknowledgements(t *testing.T) {
 	testutil.AssertHTTPError(t, err, http.StatusBadRequest, "You must confirm you are at least 16 years old")
 }
 
+func TestRegisterRejectsInvalidUsernamesAndEmails(t *testing.T) {
+	service := NewService(ServiceConfig{PasswordPepper: "test-pepper"}, NewMemoryStore())
+	register := func(username string, email string) error {
+		_, err := service.Register(context.Background(), httpapi.RegisterRequest{
+			Email: email, Username: username, Password: "Strong1!", AgeConfirmed: true, AcceptedTerms: true,
+		}, httpapi.RequestInfo{})
+		return err
+	}
+	for _, username := range []string{"john-doe", "duck@home", "بطة"} {
+		if err := register(username, "duck@example.com"); err == nil {
+			t.Fatalf("Register(%q) succeeded, want an error", username)
+		}
+	}
+	for _, email := range []string{"", "duck", "duck@localhost", "a b@example.com", "duck@example.com\x00", strings.Repeat("a", 250) + "@example.com"} {
+		testutil.AssertHTTPError(t, register("duck", email), http.StatusBadRequest, "Enter a valid email")
+	}
+	if err := register("J.R. Duck_1", "duck+tv@mail.example.co.uk"); err != nil {
+		t.Fatalf("Register() error = %v", err)
+	}
+}
+
 func TestLoginMatchesStoredPasswordAndRejectsInvalidCredentials(t *testing.T) {
 	service := NewService(ServiceConfig{PasswordPepper: "test-pepper", SessionDays: 14}, NewMemoryStore())
 	registered := registerUser(t, service, "duck")
@@ -495,6 +516,40 @@ func TestPurgeExpiredBansSkipsAccountAfterUnban(t *testing.T) {
 	}
 }
 
+// unbanningMediaDeleter lifts every remaining ban while the first account is purged.
+type unbanningMediaDeleter struct {
+	recordingMediaDeleter
+	store *MemoryStore
+}
+
+func (d *unbanningMediaDeleter) DeleteUserMedia(ctx context.Context, avatarURL *string, bannerURL *string) error {
+	d.store.mu.Lock()
+	for id, user := range d.store.users {
+		if user.AvatarURL != avatarURL {
+			user.AccountStatus = "active"
+			d.store.users[id] = user
+		}
+	}
+	d.store.mu.Unlock()
+	return d.recordingMediaDeleter.DeleteUserMedia(ctx, avatarURL, bannerURL)
+}
+
+func TestPurgeExpiredBansKeepsMediaWhenTheBanIsLiftedMidRun(t *testing.T) {
+	store := NewMemoryStore()
+	media := &unbanningMediaDeleter{store: store}
+	service := NewService(ServiceConfig{PasswordPepper: "test-pepper", SessionDays: 14, ProfileMedia: media}, store)
+	now := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)
+	for _, name := range []string{"first", "second"} {
+		banUser(store, registerUser(t, service, name).User.ID, now.Add(-time.Minute), "https://cdn.example.com/"+name+".png")
+	}
+
+	purged, err := service.PurgeExpiredBans(context.Background(), now)
+
+	if err != nil || purged != 1 || len(media.deletedFor) != 1 {
+		t.Fatalf("purged = %d, media deletions = %d, err = %v, want only the first account", purged, len(media.deletedFor), err)
+	}
+}
+
 func TestPurgeExpiredBansKeepsAccountWhenMediaDeletionFails(t *testing.T) {
 	store := NewMemoryStore()
 	mediaErr := errors.New("r2 unavailable")
@@ -577,6 +632,12 @@ func TestUpdateMeTrimsBioForAuthenticatedSession(t *testing.T) {
 	if updated.Bio != "pond critic" {
 		t.Fatalf("Bio = %q, want trimmed bio", updated.Bio)
 	}
+
+	if _, err := service.UpdateMe(context.Background(), registered.SessionToken, httpapi.UpdateProfileRequest{Bio: new(strings.Repeat("ب", 280))}); err != nil {
+		t.Fatalf("UpdateMe() with 280 characters error = %v", err)
+	}
+	_, err = service.UpdateMe(context.Background(), registered.SessionToken, httpapi.UpdateProfileRequest{Bio: new(strings.Repeat("ب", 281))})
+	testutil.AssertHTTPError(t, err, http.StatusBadRequest, "Bio must be 280 characters or fewer")
 }
 
 func TestDeleteMeRequiresPasswordAndRemovesAccount(t *testing.T) {

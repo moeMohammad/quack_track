@@ -248,7 +248,7 @@ describe('ActivityCard', () => {
     await user.click(screen.getByRole('button', { name: 'Delete post' }));
 
     const dialog = screen.getByRole('dialog', { name: 'Delete post' });
-    expect(within(dialog).getByText('Are you sure want to delete this post')).toBeInTheDocument();
+    expect(within(dialog).getByText('Are you sure you want to delete this post?')).toBeInTheDocument();
     expect(within(dialog).queryByRole('textbox')).not.toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalled();
 
@@ -358,6 +358,41 @@ describe('ActivityCard', () => {
 
     expect(screen.getByRole('button', { name: 'keyboard secret' })).toHaveClass('spoiler--revealed');
     expect(screen.queryByText('Post detail route')).not.toBeInTheDocument();
+  });
+
+  test('uses card controls from the keyboard without opening the post', async () => {
+    const user = userEvent.setup();
+    mockComments('post-keyboard', []);
+    renderCardWithRoutes(feedItem({ id: 'post-keyboard', body: 'Keyboard check' }));
+
+    screen.getByRole('button', { name: 'Show comments' }).focus();
+    await user.keyboard('{Enter}');
+
+    expect(await screen.findByText('No comments yet')).toBeInTheDocument();
+    expect(screen.queryByText('Post detail route')).not.toBeInTheDocument();
+
+    screen.getByText('Keyboard check').closest<HTMLElement>('[role="link"]')!.focus();
+    await user.keyboard('{Enter}');
+    expect(await screen.findByText('Post detail route')).toBeInTheDocument();
+  });
+
+  test('opens a link in the body without opening the post', async () => {
+    const user = userEvent.setup();
+    renderCardWithRoutes(feedItem({ id: 'post-link', body: '[site](https://example.com)' }));
+
+    await user.click(screen.getByRole('link', { name: 'site' }));
+
+    expect(screen.queryByText('Post detail route')).not.toBeInTheDocument();
+  });
+
+  test('shows automatic posts as plain text', () => {
+    renderCard(feedItem({
+      media: northwind,
+      activityType: 'episode_watched',
+      body: 'Watched Season 1 Episode 1 of M*A*S*H',
+    }));
+
+    expect(screen.getByText('Watched Season 1 Episode 1 of M*A*S*H')).toBeInTheDocument();
   });
 
   test('opens the media page when the media artwork is clicked', async () => {

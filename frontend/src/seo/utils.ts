@@ -1,3 +1,5 @@
+import type { MediaReview } from '../types';
+
 const SITE_NAME = 'QuackTrack';
 export const DEFAULT_OG_IMAGE_PATH = '/assets/og-default.png';
 export const DEFAULT_SEO_DESCRIPTION =
@@ -15,6 +17,17 @@ export function profileSeoTitle(username: string) {
 
 export function reviewSeoTitle(username: string, title: string) {
   return `${username}'s Review of ${title} | ${SITE_NAME}`;
+}
+
+/** Names what was reviewed, such as "Pond Show S1 E2". Matches reviewSubject in backend/internal/seo. */
+export function reviewSubject({ media, seasonNumber, episodeNumber }: MediaReview) {
+  const specials = media.mediaVariant === 'specials';
+  if (episodeNumber != null) {
+    return specials
+      ? `${media.title} Episode ${episodeNumber}`
+      : `${media.title} S${seasonNumber} E${episodeNumber}`;
+  }
+  return seasonNumber != null && !specials ? `${media.title} Season ${seasonNumber}` : media.title;
 }
 
 export function plainTextSummary(value: string | null | undefined, fallback = DEFAULT_SEO_DESCRIPTION) {

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 
+	"quacktrack/backend/internal/moderation"
 	"quacktrack/backend/internal/paging"
 )
 
@@ -23,7 +24,7 @@ type MemoryStore struct {
 	userDetails          map[string]UserDetail
 	lastLookupIdentifier string
 	targetUsers          map[string]TargetUser
-	warnings             []ModerationWarning
+	warnings             []moderation.Warning
 	notifications        []adminNotification
 	suspensions          []UserRestriction
 	bans                 []UserRestriction
@@ -125,11 +126,17 @@ func (s *MemoryStore) FindAdminTargetUser(_ context.Context, userID string) (Tar
 	return user, ok, nil
 }
 
-func (s *MemoryStore) CreateAdminModerationWarning(_ context.Context, warning ModerationWarning) error {
+func (s *MemoryStore) CreateModerationWarning(_ context.Context, warning moderation.Warning) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.warnings = append(s.warnings, warning)
-	return nil
+	count := 0
+	for _, existing := range s.warnings {
+		if existing.UserID == warning.UserID {
+			count++
+		}
+	}
+	return count, nil
 }
 
 func (s *MemoryStore) CreateAdminAccountNotification(_ context.Context, recipientID string, notificationType string, preview string) error {

@@ -1,4 +1,4 @@
-import { Fragment, memo, useState, type ReactNode } from 'react';
+import { memo, useState, type ReactNode } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
@@ -7,30 +7,29 @@ interface Props {
   className?: string;
 }
 
-const REMARK_PLUGINS = [remarkGfm];
+interface MarkdownNode {
+  type: string;
+  value?: string;
+  url?: string;
+  children?: MarkdownNode[];
+  data?: { hName: string };
+}
+
+const SPOILER_MARKER = '||';
+const REMARK_PLUGINS = [remarkGfm, remarkSpoilers];
 
 const MARKDOWN_COMPONENTS: Components = {
   img: () => null,
-  p: ({ children }) => <p>{processSpoilers(children)}</p>,
-  li: ({ children }) => <li>{processSpoilers(children)}</li>,
-  em: ({ children }) => <em>{processSpoilers(children)}</em>,
-  strong: ({ children }) => <strong>{processSpoilers(children)}</strong>,
-  del: ({ children }) => <del>{processSpoilers(children)}</del>,
-  blockquote: ({ children }) => <blockquote>{processSpoilers(children)}</blockquote>,
-  h1: ({ children }) => <h1>{processSpoilers(children)}</h1>,
-  h2: ({ children }) => <h2>{processSpoilers(children)}</h2>,
-  h3: ({ children }) => <h3>{processSpoilers(children)}</h3>,
-  h4: ({ children }) => <h4>{processSpoilers(children)}</h4>,
-  h5: ({ children }) => <h5>{processSpoilers(children)}</h5>,
-  h6: ({ children }) => <h6>{processSpoilers(children)}</h6>,
+  // Raw HTML is skipped, so the only spans are the ones remarkSpoilers creates.
+  span: ({ children }) => <Spoiler>{children}</Spoiler>,
   a: ({ href, children }) => {
     const safeHref = safeLinkHref(href);
     if (!safeHref) {
-      return <>{processSpoilers(children)}</>;
+      return <>{children}</>;
     }
     return (
-      <a href={safeHref} target="_blank" rel="noopener noreferrer">
-        {processSpoilers(children)}
+      <a href={safeHref} target="_blank" rel="noopener noreferrer" onClick={(event) => event.stopPropagation()}>
+        {children}
       </a>
     );
   },
@@ -65,26 +64,49 @@ function safeLinkHref(href?: string): string | null {
   }
 }
 
-function processSpoilers(children: ReactNode): ReactNode {
-  if (typeof children === 'string') {
-    return splitSpoilers(children);
-  }
-  if (Array.isArray(children)) {
-    return children.map((child, i) => (
-      <Fragment key={i}>{processSpoilers(child)}</Fragment>
-    ));
-  }
-  return children;
+/** Turns `||text||` into spoilers, including text that contains other formatting. */
+function remarkSpoilers() {
+  return wrapSpoilers;
 }
 
-function splitSpoilers(text: string): ReactNode[] {
-  const parts = text.split(/(\|\|[^|]+?\|\|)/g);
-  return parts.map((part, i) => {
-    if (part.startsWith('||') && part.endsWith('||') && part.length > 4) {
-      return <Spoiler key={i}>{part.slice(2, -2)}</Spoiler>;
+function wrapSpoilers(node: MarkdownNode) {
+  if (!node.children) return;
+
+  const wrapped: MarkdownNode[] = [];
+  let opening = -1;
+  for (const child of node.children.flatMap(splitAtSpoilerMarkers)) {
+    if (child.type !== 'text' || child.value !== SPOILER_MARKER) {
+      wrapped.push(child);
+    } else if (opening >= 0 && opening < wrapped.length - 1) {
+      const children = wrapped.splice(opening + 1);
+      wrapped[opening] = { type: 'spoiler', data: { hName: 'span' }, children };
+      opening = -1;
+    } else {
+      opening = wrapped.push(child) - 1;
     }
-    return part;
-  });
+  }
+  node.children = wrapped;
+  wrapped.forEach(wrapSpoilers);
+}
+
+function splitAtSpoilerMarkers(node: MarkdownNode): MarkdownNode[] {
+  if (node.type === 'text') {
+    return (node.value ?? '')
+      .split(/(\|\|)/)
+      .filter(Boolean)
+      .map((value) => ({ type: 'text', value }));
+  }
+  // A bare URL swallows the marker that follows it: `||https://example.com||`.
+  const text = node.type === 'link' ? node.children?.[0]?.value : undefined;
+  const markerAt = text?.indexOf(SPOILER_MARKER) ?? -1;
+  if (text && markerAt > 0 && node.url?.endsWith(text)) {
+    const rest = text.slice(markerAt);
+    return [
+      { ...node, url: node.url.slice(0, -rest.length), children: [{ type: 'text', value: text.slice(0, markerAt) }] },
+      ...splitAtSpoilerMarkers({ type: 'text', value: rest }),
+    ];
+  }
+  return [node];
 }
 
 function Spoiler({ children }: { children: ReactNode }) {
@@ -92,15 +114,18 @@ function Spoiler({ children }: { children: ReactNode }) {
   return (
     <span
       className={`spoiler${revealed ? ' spoiler--revealed' : ''}`}
-      onClick={(e) => {
+      // Capturing keeps a link inside the spoiler from opening before it is revealed.
+      onClickCapture={(e) => {
+        if (revealed) return;
         e.preventDefault();
         e.stopPropagation();
         setRevealed(true);
       }}
+      onClick={(e) => e.stopPropagation()}
       role="button"
       tabIndex={0}
       onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
+        if (!revealed && (e.key === 'Enter' || e.key === ' ')) {
           e.preventDefault();
           e.stopPropagation();
           setRevealed(true);

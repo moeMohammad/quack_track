@@ -43,15 +43,23 @@ function targetQuery(target: ReviewTargetParams, extra: Record<string, string | 
   });
 }
 
-export function listReviews(params: ReviewListParams, init?: RequestInit) {
+export function listReviews(params: ReviewListParams, page: number, init?: RequestInit) {
   return apiFetch<PagedResponse<MediaReview>>(
     `/api/media/${params.mediaType}/${params.tmdbId}/reviews${targetQuery(params, {
       sort: params.sort,
-      page: 0,
+      page,
       size: 20,
     })}`,
     init,
   );
+}
+
+export async function getOwnReview(target: ReviewTargetParams, init?: RequestInit) {
+  const page = await apiFetch<PagedResponse<MediaReview>>(
+    `/api/media/${target.mediaType}/${target.tmdbId}/reviews${targetQuery(target, { mine: 'true' })}`,
+    init,
+  );
+  return page.content.find((review) => review.ownedByViewer) ?? null;
 }
 
 export function getReview(reviewId: string, init?: RequestInit) {
@@ -86,9 +94,9 @@ export function clearReviewVote(reviewId: string) {
   return apiFetch<void>(`/api/reviews/${reviewId}/vote`, { method: 'DELETE' });
 }
 
-export function listUserReviews(username: string, page = 0, size = 20, init?: RequestInit) {
+export function listUserReviews(username: string, page: number, init?: RequestInit) {
   return apiFetch<PagedResponse<MediaReview>>(
-    `/api/users/${encodeURIComponent(username)}/reviews${buildQuery({ page, size })}`,
+    `/api/users/${encodeURIComponent(username)}/reviews${buildQuery({ page, size: 20 })}`,
     init,
   );
 }

@@ -59,7 +59,7 @@ quack_track/
 │   │   ├── seo/                # Crawler snapshot payloads, JSON-LD, robots.txt, XML sitemaps
 │   │   ├── testutil/           # Assertions shared by the domain packages' tests
 │   │   ├── timefmt/            # UTC RFC 3339 timestamps for API responses
-│   │   └── ttlcache/           # Bounded TTL + singleflight cache shared by catalog and seo
+│   │   └── ttlcache/           # Bounded TTL + singleflight cache shared by catalog, recommendations and seo
 │   └── Dockerfile              # Multi-stage distroless static Linux binary
 ├── frontend/                   # React 19, TypeScript 6, Vite 8, TanStack Query 5, React Router 7
 │   ├── index.html              # Static metadata, Bunny Fonts, `/assets/` icons & manifest

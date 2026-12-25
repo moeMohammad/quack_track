@@ -2,6 +2,7 @@ package seo
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/xml"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+	"uuid"
 
 	"golang.org/x/text/runes"
 	"golang.org/x/text/transform"
@@ -215,17 +217,17 @@ func (s *Service) RenderForPath(ctx context.Context, rawPath string) (RenderResp
 func (s *Service) renderForPathUncached(ctx context.Context, rawPath string) (RenderResponse, error) {
 	path := normalizePath(rawPath)
 	if path == "/" {
-		return s.homeRender(ctx), nil
+		return s.homeRender(ctx)
 	}
 	if path == "/browse" {
-		return s.browseRender(ctx), nil
+		return s.browseRender(ctx)
 	}
 	if page, ok := staticPages[path]; ok {
 		return staticRender(path, page), nil
 	}
 	segments := pathSegments(path)
 	if len(segments) == 0 {
-		return s.homeRender(ctx), nil
+		return s.homeRender(ctx)
 	}
 	if len(segments) == 2 && segments[0] == "people" {
 		personID, err := parseIDSlug(segments[1], "personId")
@@ -325,7 +327,7 @@ func (s *Service) renderForPathUncached(ctx context.Context, rawPath string) (Re
 	return RenderResponse{}, NewHTTPError(http.StatusNotFound, "SEO payload not available for this route")
 }
 
-func (s *Service) homeRender(ctx context.Context) RenderResponse {
+func (s *Service) homeRender(ctx context.Context) (RenderResponse, error) {
 	description := "Track movies and TV shows on QuackTrack, discover what to watch next, follow community reviews, and keep your watchlist in one place."
 	website := map[string]any{
 		"@context":    "https://schema.org",
@@ -355,16 +357,21 @@ func (s *Service) homeRender(ctx context.Context) RenderResponse {
 	}
 	var (
 		popularSections []SnapshotSection
+		popularErr      error
 		recentReviews   []SnapshotReview
+		reviewsErr      error
 		wg              sync.WaitGroup
 	)
 	wg.Go(func() {
-		popularSections = s.popularMediaSections(ctx, 12, "Popular movies on QuackTrack", "Popular TV shows on QuackTrack")
+		popularSections, popularErr = s.popularMediaSections(ctx, 12, "Popular movies on QuackTrack", "Popular TV shows on QuackTrack")
 	})
 	wg.Go(func() {
-		recentReviews = s.recentReviewSnapshots(ctx, snapshotReviewLimit)
+		recentReviews, reviewsErr = s.recentReviewSnapshots(ctx, snapshotReviewLimit)
 	})
 	wg.Wait()
+	if err := cmp.Or(popularErr, reviewsErr); err != nil {
+		return RenderResponse{}, err
+	}
 	sections = append(sections, popularSections...)
 
 	return RenderResponse{
@@ -391,10 +398,10 @@ func (s *Service) homeRender(ctx context.Context) RenderResponse {
 				{Label: "About QuackTrack", Href: "/about"},
 			},
 		},
-	}
+	}, nil
 }
 
-func (s *Service) browseRender(ctx context.Context) RenderResponse {
+func (s *Service) browseRender(ctx context.Context) (RenderResponse, error) {
 	description := "Browse the movies and TV shows QuackTrack members are tracking, rating, and reviewing, and add them to your watchlist."
 	page := map[string]any{
 		"@context":    "https://schema.org",
@@ -402,6 +409,10 @@ func (s *Service) browseRender(ctx context.Context) RenderResponse {
 		"name":        "Browse Movies & TV Shows",
 		"description": description,
 		"url":         "/browse",
+	}
+	sections, err := s.popularMediaSections(ctx, browseMediaLimit, "Movies members are reviewing", "TV shows members are reviewing")
+	if err != nil {
+		return RenderResponse{}, err
 	}
 	return RenderResponse{
 		Title:          "Browse Movies & TV Shows | QuackTrack",
@@ -419,17 +430,17 @@ func (s *Service) browseRender(ctx context.Context) RenderResponse {
 			ImageURL:    new(defaultOGImage),
 			ImageAlt:    "QuackTrack",
 			Facts:       []string{"Movies", "TV Shows"},
-			Sections:    s.popularMediaSections(ctx, browseMediaLimit, "Movies members are reviewing", "TV shows members are reviewing"),
+			Sections:    sections,
 			Links:       []SnapshotLink{{Label: "QuackTrack home", Href: "/"}},
 		},
-	}
+	}, nil
 }
 
 // popularMediaSections links crawlers to the reviewed, indexable titles with
 // the most community activity, which is where internal link equity should
 // flow. Every indexable title needs a link from here or it is reachable only
 // through the sitemap.
-func (s *Service) popularMediaSections(ctx context.Context, limit int, movieHeading string, tvHeading string) []SnapshotSection {
+func (s *Service) popularMediaSections(ctx context.Context, limit int, movieHeading string, tvHeading string) ([]SnapshotSection, error) {
 	groups := []struct {
 		mediaType string
 		heading   string
@@ -445,7 +456,10 @@ func (s *Service) popularMediaSections(ctx context.Context, limit int, movieHead
 	wg.Wait()
 	sections := []SnapshotSection{}
 	for i, group := range groups {
-		if errs[i] != nil || len(results[i]) == 0 {
+		if errs[i] != nil {
+			return nil, errs[i]
+		}
+		if len(results[i]) == 0 {
 			continue
 		}
 		links := make([]SnapshotLink, 0, len(results[i]))
@@ -454,13 +468,13 @@ func (s *Service) popularMediaSections(ctx context.Context, limit int, movieHead
 		}
 		sections = append(sections, SnapshotSection{Heading: group.heading, Links: links})
 	}
-	return sections
+	return sections, nil
 }
 
-func (s *Service) recentReviewSnapshots(ctx context.Context, limit int) []SnapshotReview {
+func (s *Service) recentReviewSnapshots(ctx context.Context, limit int) ([]SnapshotReview, error) {
 	items, err := s.store.ListRecentSitemapReviews(ctx, limit)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	snapshots := make([]SnapshotReview, 0, len(items))
 	for _, item := range items {
@@ -472,7 +486,7 @@ func (s *Service) recentReviewSnapshots(ctx context.Context, limit int) []Snapsh
 			Href:    canonicalReviewPath(item.ID),
 		})
 	}
-	return snapshots
+	return snapshots, nil
 }
 
 func (s *Service) personRender(ctx context.Context, personID int, requestedPath string) (RenderResponse, error) {
@@ -624,17 +638,18 @@ func (s *Service) mediaRender(ctx context.Context, kind string, tmdbID int, requ
 		detail       catalog.MediaDetail
 		detailErr    error
 		mediaReviews []reviews.ReviewResponse
+		reviewsErr   error
 		wg           sync.WaitGroup
 	)
 	wg.Go(func() {
 		detail, detailErr = s.deps.Catalog.MediaDetailWithoutCollection(ctx, kind, tmdbID)
 	})
 	wg.Go(func() {
-		mediaReviews = s.publicReviews(ctx, kind, tmdbID, "main", "media", nil, nil)
+		mediaReviews, reviewsErr = s.publicReviews(ctx, kind, tmdbID, "main", "media", nil, nil)
 	})
 	wg.Wait()
-	if detailErr != nil {
-		return RenderResponse{}, detailErr
+	if err := cmp.Or(detailErr, reviewsErr); err != nil {
+		return RenderResponse{}, err
 	}
 	titleWithYear := detail.Title
 	if detail.ReleaseYear != nil {
@@ -660,14 +675,15 @@ func (s *Service) mediaRender(ctx context.Context, kind string, tmdbID int, requ
 // publicReviews returns the top public reviews for a title, season, or
 // episode. Reviews are QuackTrack's own content, so they are what separates
 // these pages from every other site republishing the same TMDB metadata.
-// Failures degrade to no reviews rather than failing the whole snapshot.
-func (s *Service) publicReviews(ctx context.Context, mediaType string, tmdbID int, variant string, targetType string, seasonNumber *int, episodeNumber *int) []reviews.ReviewResponse {
+// Failures fail the whole snapshot: without its reviews the page would be
+// cached as noindex.
+func (s *Service) publicReviews(ctx context.Context, mediaType string, tmdbID int, variant string, targetType string, seasonNumber *int, episodeNumber *int) ([]reviews.ReviewResponse, error) {
 	if s.deps.Reviews == nil {
-		return nil
+		return nil, nil
 	}
 	page, err := s.deps.Reviews.ListReviews(ctx, nil, mediaType, int64(tmdbID), variant, targetType, seasonNumber, episodeNumber, "top", 0, 50)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	items := make([]reviews.ReviewResponse, 0, min(len(page.Content), snapshotReviewLimit))
 	for _, review := range page.Content {
@@ -679,7 +695,7 @@ func (s *Service) publicReviews(ctx context.Context, mediaType string, tmdbID in
 		}
 		items = append(items, review)
 	}
-	return items
+	return items, nil
 }
 
 // reviewedRobots indexes a title, specials, or episode page only when it
@@ -718,17 +734,18 @@ func (s *Service) specialsRender(ctx context.Context, tmdbID int, requestedPath 
 		detail          catalog.MediaDetail
 		detailErr       error
 		specialsReviews []reviews.ReviewResponse
+		reviewsErr      error
 		wg              sync.WaitGroup
 	)
 	wg.Go(func() {
 		detail, detailErr = s.deps.Catalog.SpecialsDetail(ctx, tmdbID)
 	})
 	wg.Go(func() {
-		specialsReviews = s.publicReviews(ctx, "tv", tmdbID, "specials", "media", nil, nil)
+		specialsReviews, reviewsErr = s.publicReviews(ctx, "tv", tmdbID, "specials", "media", nil, nil)
 	})
 	wg.Wait()
-	if detailErr != nil {
-		return RenderResponse{}, detailErr
+	if err := cmp.Or(detailErr, reviewsErr); err != nil {
+		return RenderResponse{}, err
 	}
 	parentTitle := detail.Title
 	if detail.ParentTitle != nil && strings.TrimSpace(*detail.ParentTitle) != "" {
@@ -794,6 +811,7 @@ func (s *Service) episodeRender(ctx context.Context, tmdbID int, seasonNumber in
 		episode        catalog.EpisodeDetail
 		episodeErr     error
 		episodeReviews []reviews.ReviewResponse
+		reviewsErr     error
 		wg             sync.WaitGroup
 	)
 	wg.Go(func() {
@@ -803,14 +821,11 @@ func (s *Service) episodeRender(ctx context.Context, tmdbID int, seasonNumber in
 		episode, episodeErr = s.deps.Catalog.SeasonEpisode(ctx, "tv", tmdbID, seasonNumber, episodeNumber)
 	})
 	wg.Go(func() {
-		episodeReviews = s.publicReviews(ctx, "tv", tmdbID, reviewVariant, "episode", &seasonNumber, &episodeNumber)
+		episodeReviews, reviewsErr = s.publicReviews(ctx, "tv", tmdbID, reviewVariant, "episode", &seasonNumber, &episodeNumber)
 	})
 	wg.Wait()
-	if showErr != nil {
-		return RenderResponse{}, showErr
-	}
-	if episodeErr != nil {
-		return RenderResponse{}, episodeErr
+	if err := cmp.Or(showErr, episodeErr, reviewsErr); err != nil {
+		return RenderResponse{}, err
 	}
 	sectionLabel := "Season " + strconv.Itoa(seasonNumber)
 	if seasonNumber == 0 {
@@ -893,7 +908,11 @@ func (s *Service) profileRender(ctx context.Context, username string, requestedP
 	}
 	var sections []SnapshotSection
 	if isPublicVisibility(profile.Visibility) {
-		if collectionLinks := s.publicProfileCollectionLinks(ctx, profile.Username); len(collectionLinks) > 0 {
+		collectionLinks, err := s.publicProfileCollectionLinks(ctx, profile.Username)
+		if err != nil {
+			return RenderResponse{}, err
+		}
+		if len(collectionLinks) > 0 {
 			sections = append(sections, SnapshotSection{
 				Heading: "Public collections",
 				Links:   collectionLinks,
@@ -926,13 +945,13 @@ func (s *Service) profileRender(ctx context.Context, username string, requestedP
 	}, nil
 }
 
-func (s *Service) publicProfileCollectionLinks(ctx context.Context, username string) []SnapshotLink {
+func (s *Service) publicProfileCollectionLinks(ctx context.Context, username string) ([]SnapshotLink, error) {
 	if s.deps.Collections == nil {
-		return nil
+		return nil, nil
 	}
 	list, err := s.deps.Collections.ListUserCollections(ctx, username, nil)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	links := make([]SnapshotLink, 0, min(len(list), snapshotCollectionLimit))
 	for _, item := range list {
@@ -947,7 +966,7 @@ func (s *Service) publicProfileCollectionLinks(ctx context.Context, username str
 			Href:  canonicalCollectionPath(username, item.Slug),
 		})
 	}
-	return links
+	return links, nil
 }
 
 func (s *Service) profileReviewsRender(ctx context.Context, username string, requestedPath string, pageNumber int) (RenderResponse, error) {
@@ -976,7 +995,10 @@ func (s *Service) profileReviewsRender(ctx context.Context, username string, req
 	}
 	var userReviews []SnapshotReview
 	if isPublicVisibility(profile.Visibility) {
-		userReviews = s.publicUserReviewSnapshots(ctx, profile.Username, pageNumber)
+		userReviews, err = s.publicUserReviewSnapshots(ctx, profile.Username, pageNumber)
+		if err != nil {
+			return RenderResponse{}, err
+		}
 	}
 	return RenderResponse{
 		Title:          fmt.Sprintf("%s's Reviews | %s", profile.Username, siteName),
@@ -1005,9 +1027,9 @@ func (s *Service) profileReviewsRender(ctx context.Context, username string, req
 	}, nil
 }
 
-func (s *Service) publicUserReviewSnapshots(ctx context.Context, username string, pageNumber int) []SnapshotReview {
+func (s *Service) publicUserReviewSnapshots(ctx context.Context, username string, pageNumber int) ([]SnapshotReview, error) {
 	if s.deps.Reviews == nil {
-		return nil
+		return nil, nil
 	}
 	zeroBasedPage := 0
 	if pageNumber > 1 {
@@ -1015,7 +1037,7 @@ func (s *Service) publicUserReviewSnapshots(ctx context.Context, username string
 	}
 	page, err := s.deps.Reviews.ListUserReviews(ctx, nil, username, zeroBasedPage, snapshotReviewLimit)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	items := make([]SnapshotReview, 0, len(page.Content))
 	for _, review := range page.Content {
@@ -1034,7 +1056,7 @@ func (s *Service) publicUserReviewSnapshots(ctx context.Context, username string
 		}
 		items = append(items, item)
 	}
-	return items
+	return items, nil
 }
 
 func (s *Service) collectionRender(ctx context.Context, username string, slug string, requestedPath string) (RenderResponse, error) {
@@ -1098,7 +1120,8 @@ func (s *Service) reviewRender(ctx context.Context, reviewID string, canonicalPa
 	if err != nil {
 		return RenderResponse{}, err
 	}
-	description := summaryStringOrFallback(review.Body, fmt.Sprintf("%s reviewed %s on %s.", review.Author.Username, review.Media.Title, siteName))
+	subject := reviewSubject(review)
+	description := summaryStringOrFallback(review.Body, fmt.Sprintf("%s reviewed %s on %s.", review.Author.Username, subject, siteName))
 	imageURL := tmdbImage(review.Media.PosterPath, "w500")
 	mediaTitle := review.Media.Title
 	if review.Media.ParentTitle != nil {
@@ -1117,10 +1140,15 @@ func (s *Service) reviewRender(ctx context.Context, reviewID string, canonicalPa
 			itemType = "TVSeries"
 		}
 	}
-	itemReviewed := map[string]any{
-		"@type": itemType,
-		"name":  review.Media.Title,
-		"url":   mediaPath,
+	itemReviewed := map[string]any{"@type": itemType, "name": subject}
+	if subject == review.Media.Title {
+		itemReviewed["url"] = mediaPath
+	} else {
+		itemReviewed["partOfSeries"] = map[string]any{
+			"@type": "TVSeries",
+			"name":  mediaTitle,
+			"url":   canonicalMediaPath("tv", int(review.Media.TMDBID), mediaTitle),
+		}
 	}
 	if imageURL != nil {
 		itemReviewed["image"] = *imageURL
@@ -1140,7 +1168,7 @@ func (s *Service) reviewRender(ctx context.Context, reviewID string, canonicalPa
 		robots = noindexRobots
 	}
 	return RenderResponse{
-		Title:          fmt.Sprintf("%s's Review of %s | %s", review.Author.Username, review.Media.Title, siteName),
+		Title:          fmt.Sprintf("%s's Review of %s | %s", review.Author.Username, subject, siteName),
 		Description:    description,
 		CanonicalPath:  canonicalPath,
 		Robots:         robots,
@@ -1149,7 +1177,7 @@ func (s *Service) reviewRender(ctx context.Context, reviewID string, canonicalPa
 		Snapshot: Snapshot{
 			Type:  "review",
 			Label: "Review",
-			Title: review.Author.Username + " on " + review.Media.Title,
+			Title: review.Author.Username + " on " + subject,
 			// The full review is the page's unique content; the meta description
 			// is the only place it should be truncated.
 			Description: fullStringOrFallback(review.Body, description),
@@ -1163,6 +1191,20 @@ func (s *Service) reviewRender(ctx context.Context, reviewID string, canonicalPa
 			Links: []SnapshotLink{{Label: review.Media.Title, Href: mediaPath}, {Label: review.Author.Username, Href: authorPath}},
 		},
 	}, nil
+}
+
+// reviewSubject names what was reviewed, such as "Pond Show S1 E2".
+func reviewSubject(review reviews.ReviewResponse) string {
+	specials := strings.EqualFold(review.Media.MediaVariant, "specials")
+	switch {
+	case review.EpisodeNumber != nil && specials:
+		return fmt.Sprintf("%s Episode %d", review.Media.Title, *review.EpisodeNumber)
+	case review.EpisodeNumber != nil && review.SeasonNumber != nil:
+		return fmt.Sprintf("%s S%d E%d", review.Media.Title, *review.SeasonNumber, *review.EpisodeNumber)
+	case review.SeasonNumber != nil && !specials:
+		return fmt.Sprintf("%s Season %d", review.Media.Title, *review.SeasonNumber)
+	}
+	return review.Media.Title
 }
 
 type sitemapURL struct {
@@ -1416,7 +1458,8 @@ func parseNonNegativeInt(raw string, label string) (int, error) {
 }
 
 func parseReviewID(raw string) (string, error) {
-	if !isUUID(raw) {
+	// A 36-character ID that parses can only be the dashed form.
+	if _, err := uuid.Parse(raw); err != nil || len(raw) != 36 {
 		return "", NewHTTPError(http.StatusNotFound, "Invalid review route")
 	}
 	return raw, nil
@@ -1642,10 +1685,6 @@ func plural(count int, singular string, plural string) string {
 		return singular
 	}
 	return plural
-}
-
-func isUUID(value string) bool {
-	return len(value) == 36 && value[8] == '-' && value[13] == '-' && value[18] == '-' && value[23] == '-'
 }
 
 type sitemapIndexEntry struct {

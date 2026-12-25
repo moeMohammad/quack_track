@@ -49,6 +49,12 @@ type Media struct {
 	Variant             string
 	ParentMediaID       *string
 	VariantSeasonNumber *int
+	ReleaseDate         *string
+	Rating10            *float64
+	VoteCount           *int
+	RuntimeMinutes      *int
+	IsAdult             bool
+	Genres              []string
 }
 
 type UserSummaryResponse struct {

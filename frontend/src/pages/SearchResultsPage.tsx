@@ -1,6 +1,7 @@
 import { useSearchParams } from 'react-router-dom';
 import { CatalogPosterCard } from '../components/CatalogPosterCard';
 import { CatalogState } from '../components/CatalogState';
+import { Pager } from '../components/Pager';
 import { useCatalogSearch } from '../catalog/queryHooks';
 import { isMediaSearchResult } from '../catalog/utils';
 import { Seo } from '../seo/Seo';
@@ -52,50 +53,29 @@ export function SearchResultsPage() {
         <CatalogState label="Searching TMDB…" />
       ) : searchQuery.isError ? (
         <CatalogState label="Search failed. Please try again." />
-      ) : results.length === 0 ? (
-        <CatalogState label={`No titles found for “${query}”.`} />
       ) : (
         <>
-          <div className="catalog-grid">
-            {results.map((result, index) => (
-              <div key={`${result.mediaType}-${result.id}`} style={{ minWidth: 0 }}>
-                <CatalogPosterCard media={result} priority={index < 5} />
-              </div>
-            ))}
-          </div>
-
-          {totalPages > 1 && (
-            <nav
-              aria-label="Search results pages"
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 16,
-                marginTop: 40,
-              }}
-            >
-              <button
-                type="button"
-                className="btn"
-                disabled={page <= 1 || searchQuery.isFetching}
-                onClick={() => goToPage(page - 1)}
-              >
-                Previous
-              </button>
-              <span style={{ fontSize: 13, color: 'var(--text-dim)' }}>
-                Page {page} of {totalPages}
-              </span>
-              <button
-                type="button"
-                className="btn"
-                disabled={page >= totalPages || searchQuery.isFetching}
-                onClick={() => goToPage(page + 1)}
-              >
-                Next
-              </button>
-            </nav>
+          {results.length === 0 ? (
+            <CatalogState label={totalPages > 1 ? 'No titles on this page.' : `No titles found for “${query}”.`} />
+          ) : (
+            <div className="catalog-grid">
+              {results.map((result, index) => (
+                <div key={`${result.mediaType}-${result.id}`} style={{ minWidth: 0 }}>
+                  <CatalogPosterCard media={result} priority={index < 5} />
+                </div>
+              ))}
+            </div>
           )}
+
+          <div style={{ marginTop: 40 }}>
+            <Pager
+              label="Search results pages"
+              page={page}
+              totalPages={totalPages}
+              disabled={searchQuery.isFetching}
+              onPageChange={goToPage}
+            />
+          </div>
         </>
       )}
     </main>

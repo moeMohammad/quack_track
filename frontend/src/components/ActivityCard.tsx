@@ -65,10 +65,6 @@ export function ActivityCard({
     event.stopPropagation();
   };
 
-  const stopCardKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    event.stopPropagation();
-  };
-
   const openPost = () => {
     if (cardHref) {
       navigate(cardHref);
@@ -76,7 +72,7 @@ export function ActivityCard({
   };
 
   const handleCardKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (!cardHref || (event.key !== 'Enter' && event.key !== ' ')) return;
+    if (event.target !== event.currentTarget || !cardHref || (event.key !== 'Enter' && event.key !== ' ')) return;
     event.preventDefault();
     openPost();
   };
@@ -99,7 +95,6 @@ export function ActivityCard({
   };
 
   const closeModerationDialog = () => setModerationAction(null);
-
 
   const handleShare = async () => {
     const result = await shareOrCopyUrl(`Post by ${item.actor.username}`, postHref);
@@ -132,7 +127,6 @@ export function ActivityCard({
           <Link
             to={mediaHref!}
             onClick={stopCardClick}
-            onKeyDown={stopCardKeyDown}
             className="activity-card-poster"
             style={{
               ...(posterUrl ? { background: '#000' } : posterHatch(hue)),
@@ -165,7 +159,7 @@ export function ActivityCard({
 
           <div style={{ fontSize: 13, color: 'var(--text-dim)', lineHeight: 1.4 }}>
             {item.body ? (
-              <MarkdownContent content={item.body} />
+              isWrittenPost ? <MarkdownContent content={item.body} /> : item.body
             ) : item.activityType && media ? (
               <span>
                 {activityVerb(item)}{' '}
@@ -193,7 +187,7 @@ export function ActivityCard({
         </div>
 
         <div className="activity-card-side">
-          <div className="activity-card-meta-row" onClick={stopCardClick} onKeyDown={stopCardKeyDown}>
+          <div className="activity-card-meta-row" onClick={stopCardClick}>
             {isWrittenPost && (
               <div className="activity-card-action-strip">
                 <button

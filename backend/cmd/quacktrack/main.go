@@ -128,6 +128,7 @@ func main() {
 	adminService := admin.NewService(store, admin.Config{
 		EmailSender:  sanctionEmails,
 		SupportEmail: cfg.ModerationSupportEmail,
+		ProfileMedia: profileMediaService,
 	})
 	recommendationService := recommendations.NewService(store, recommendations.NewCatalogCandidateProvider(catalogService))
 	seoService := seo.NewService(seo.Config{

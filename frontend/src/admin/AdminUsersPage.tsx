@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
+import { isNotFoundError } from '../api/client';
 import { useAdminUserAction, useAdminUserLookup } from './queryHooks';
 import type { AdminUserAction, AdminUserDetail } from './types';
 
@@ -42,9 +43,13 @@ export function AdminUsersPage() {
       ) : userQuery.isLoading ? (
         <div className="admin-panel admin-empty">Looking up account...</div>
       ) : userQuery.isError ? (
-        <div className="admin-panel admin-error">No exact account match.</div>
+        <div className="admin-panel admin-error">
+          {isNotFoundError(userQuery.error)
+            ? 'No exact account match.'
+            : `Could not look up this account: ${userQuery.error.message}`}
+        </div>
       ) : userQuery.data ? (
-        <UserPanel user={userQuery.data} />
+        <UserPanel key={userQuery.data.id} user={userQuery.data} />
       ) : null}
     </div>
   );
@@ -119,7 +124,7 @@ function UserActionForm({
             <option value="custom">Custom</option>
           </select>
           {preset === 'custom' && (
-            <input type="datetime-local" value={customUntil} onChange={(event) => setCustomUntil(event.currentTarget.value)} />
+            <input type="datetime-local" required value={customUntil} onChange={(event) => setCustomUntil(event.currentTarget.value)} />
           )}
         </div>
       )}
@@ -134,7 +139,7 @@ function UserActionForm({
 
 function suspensionDate(preset: string, customUntil: string) {
   if (preset === 'custom') {
-    return customUntil ? new Date(customUntil).toISOString() : null;
+    return new Date(customUntil).toISOString();
   }
   const days = Number(preset);
   const date = new Date();

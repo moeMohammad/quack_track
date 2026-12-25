@@ -24,7 +24,7 @@ func TestR2StorageCreatesPresignedPUTUploadURL(t *testing.T) {
 		t.Fatalf("NewR2Storage() error = %v", err)
 	}
 
-	uploadURL, err := storage.CreatePresignedUploadURL("users/user-id/profile/avatar/123e4567-e89b-12d3-a456-426614174000.png", "image/png", 10*time.Minute)
+	uploadURL, err := storage.CreatePresignedUploadURL("users/user-id/profile/avatar/123e4567-e89b-12d3-a456-426614174000.png", "image/png", 1234, 10*time.Minute)
 	if err != nil {
 		t.Fatalf("CreatePresignedUploadURL() error = %v", err)
 	}
@@ -45,8 +45,8 @@ func TestR2StorageCreatesPresignedPUTUploadURL(t *testing.T) {
 	assertQueryValue(t, query, "X-Amz-Credential", "AKIDEXAMPLE/20260516/auto/s3/aws4_request")
 	assertQueryValue(t, query, "X-Amz-Date", "20260516T120000Z")
 	assertQueryValue(t, query, "X-Amz-Expires", "600")
-	assertQueryValue(t, query, "X-Amz-SignedHeaders", "content-type;host")
-	assertQueryValue(t, query, "X-Amz-Signature", "b496cfbb975a48eb343ed2556e2f50bae7d35a4ab6d07520251640a9dc2350e6")
+	assertQueryValue(t, query, "X-Amz-SignedHeaders", "content-length;content-type;host")
+	assertQueryValue(t, query, "X-Amz-Signature", "054d146625ffa40758c2d741338e2d68b85ce6bce265c9dd33aad332c1caf170")
 }
 
 func TestR2StorageReadsMetadataAndDeletesObject(t *testing.T) {

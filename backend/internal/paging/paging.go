@@ -10,11 +10,14 @@ type Page[T any] struct {
 	Last          bool  `json:"last"`
 }
 
+// maxPage is past any real list, and keeps page*size from overflowing.
+const maxPage = 1_000_000
+
 func Clamp(page int, size int, defaultSize int, maxSize int) (int, int) {
 	if size <= 0 {
 		size = defaultSize
 	}
-	return max(page, 0), min(size, maxSize)
+	return min(max(page, 0), maxPage), min(size, maxSize)
 }
 
 func TotalPages(total int64, size int) int {

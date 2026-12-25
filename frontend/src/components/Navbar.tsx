@@ -31,6 +31,7 @@ import { buildMediaHref } from '../routing/seoUrls';
 import { DuckMark } from './DuckMark';
 import { Avatar } from './Avatar';
 import { useDebouncedValue } from './useDebouncedValue';
+import { useDismiss } from './useDismiss';
 
 const NotificationDropdown = lazy(() =>
   import('./NotificationDropdown').then(({ NotificationDropdown }) => ({ default: NotificationDropdown })),
@@ -45,14 +46,18 @@ interface Props {
 export function Navbar({ current, theme, onToggleTheme }: Props) {
   const location = useLocation();
   const pathname = location.pathname;
-  const [searchState, setSearchState] = useState<{ pathname: string; value: string }>({ pathname, value: '' });
-  const searchQ = searchState.pathname === pathname ? searchState.value : '';
-  const setSearchQ = (value: string) => setSearchState({ pathname, value });
+  const [searchQ, setSearchQ] = useState('');
+  const [searchPathname, setSearchPathname] = useState(pathname);
+  if (searchPathname !== pathname) {
+    setSearchPathname(pathname);
+    setSearchQ('');
+  }
 
   const trimmedSearchQ = searchQ.trim();
   const debouncedSearchQ = useDebouncedValue(trimmedSearchQ);
   const navigate = useNavigate();
   const searchQuery = useCatalogSearch(debouncedSearchQ);
+  const searching = searchQuery.isLoading || trimmedSearchQ !== debouncedSearchQ;
   const results = (searchQuery.data?.content ?? []).filter(isMediaSearchResult);
 
   const meQuery = useMe();
@@ -168,7 +173,8 @@ export function Navbar({ current, theme, onToggleTheme }: Props) {
           className="navbar-search navbar-search-header"
           searchQ={searchQ}
           trimmedSearchQ={trimmedSearchQ}
-          searchQuery={searchQuery}
+          searching={searching}
+          failed={searchQuery.isError}
           results={results}
           onSearchChange={setSearchQ}
           onOpenResult={handleSearchResultOpen}
@@ -239,6 +245,8 @@ export function Navbar({ current, theme, onToggleTheme }: Props) {
                     items={notificationItems}
                     canMarkAll={serverUnreadCount > 0}
                     loading={notifications.isLoading}
+                    failed={notifications.isLoadingError}
+                    onRetry={() => void notifications.refetch()}
                     onShowAll={() => setNotificationOpen(false)}
                     onMarkAll={() => markAllNotificationsRead.mutate()}
                     onOpen={(item) => {
@@ -247,16 +255,11 @@ export function Navbar({ current, theme, onToggleTheme }: Props) {
                         setVerificationDialogOpen(true);
                         return;
                       }
-                      const href = notificationHref(item);
-                      const afterRead = () => {
-                        setNotificationOpen(false);
-                        navigate(href);
-                      };
-                      if (item.readAt) {
-                        afterRead();
-                      } else {
-                        markNotificationRead.mutate(item.id, { onSettled: afterRead });
+                      if (!item.readAt) {
+                        markNotificationRead.mutate(item.id);
                       }
+                      setNotificationOpen(false);
+                      navigate(notificationHref(item));
                     }}
                   />
                 </Suspense>
@@ -349,7 +352,7 @@ export function Navbar({ current, theme, onToggleTheme }: Props) {
                     disabled={logoutMutation.isPending}
                     onClick={() => {
                       logoutMutation.mutate(undefined, {
-                        onSettled: () => {
+                        onSuccess: () => {
                           setMenuOpen(false);
                           navigate('/');
                         },
@@ -359,6 +362,11 @@ export function Navbar({ current, theme, onToggleTheme }: Props) {
                   >
                     {logoutMutation.isPending ? 'Logging out…' : 'Log out'}
                   </button>
+                  {logoutMutation.isError && (
+                    <div role="alert" style={{ padding: '4px 10px 8px', color: 'var(--danger)', fontSize: 12 }}>
+                      Could not log out. Please try again.
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -395,7 +403,8 @@ export function Navbar({ current, theme, onToggleTheme }: Props) {
               className="navbar-search navbar-drawer-search"
               searchQ={searchQ}
               trimmedSearchQ={trimmedSearchQ}
-              searchQuery={searchQuery}
+              searching={searching}
+              failed={searchQuery.isError}
               results={results}
               onSearchChange={setSearchQ}
               onOpenResult={handleSearchResultOpen}
@@ -457,7 +466,8 @@ function NavbarSearch({
   className,
   searchQ,
   trimmedSearchQ,
-  searchQuery,
+  searching,
+  failed,
   results,
   onSearchChange,
   onOpenResult,
@@ -466,16 +476,28 @@ function NavbarSearch({
   className: string;
   searchQ: string;
   trimmedSearchQ: string;
-  searchQuery: ReturnType<typeof useCatalogSearch>;
+  searching: boolean;
+  failed: boolean;
   results: MediaSearchResult[];
   onSearchChange: (value: string) => void;
   onOpenResult: (result: MediaSearchResult) => void;
   onShowAll: () => void;
 }) {
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+  useDismiss(containerRef, open, setOpen);
+  const hasQuery = trimmedSearchQ.length >= 2;
   const visibleResults = results.slice(0, MAX_DROPDOWN_RESULTS);
+
   return (
-    <div className={className}>
-      <div className="navbar-search-box">
+    <div ref={containerRef} className={className}>
+      <form
+        className="navbar-search-box"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (hasQuery) onShowAll();
+        }}
+      >
         <svg
           width="14"
           height="14"
@@ -492,11 +514,15 @@ function NavbarSearch({
           className="navbar-search-input"
           placeholder="Search shows and movies…"
           value={searchQ}
-          onChange={(e) => onSearchChange(e.target.value)}
+          onFocus={() => setOpen(true)}
+          onChange={(e) => {
+            setOpen(true);
+            onSearchChange(e.target.value);
+          }}
         />
-      </div>
+      </form>
 
-      {trimmedSearchQ.length >= 2 && (
+      {open && hasQuery && (
         <div
           style={{
             position: 'absolute',
@@ -511,17 +537,17 @@ function NavbarSearch({
             zIndex: 260,
           }}
         >
-          {searchQuery.isLoading && (
+          {searching && results.length === 0 && (
             <div style={{ padding: 10, fontSize: 12, color: 'var(--text-dim)' }}>Searching TMDB…</div>
           )}
 
-          {searchQuery.isError && (
+          {!searching && failed && (
             <div style={{ padding: 10, fontSize: 12, color: 'var(--text-dim)' }}>
               Search is live now, but this request failed.
             </div>
           )}
 
-          {!searchQuery.isLoading && !searchQuery.isError && results.length === 0 && (
+          {!searching && !failed && results.length === 0 && (
             <div style={{ padding: 10, fontSize: 12, color: 'var(--text-dim)' }}>No results yet.</div>
           )}
 
@@ -532,7 +558,8 @@ function NavbarSearch({
             return (
               <button
                 key={`${result.resultType}-${result.id}`}
-                onMouseDown={() => onOpenResult(result)}
+                type="button"
+                onClick={() => onOpenResult(result)}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -587,10 +614,10 @@ function NavbarSearch({
             );
           })}
 
-          {!searchQuery.isLoading && !searchQuery.isError && results.length > 0 && (
+          {results.length > 0 && (
             <button
               type="button"
-              onMouseDown={onShowAll}
+              onClick={onShowAll}
               style={{
                 display: 'block',
                 width: '100%',

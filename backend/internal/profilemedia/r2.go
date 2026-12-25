@@ -77,13 +77,14 @@ func NewR2Storage(config R2Config) (*R2Storage, error) {
 	}, nil
 }
 
-func (s *R2Storage) CreatePresignedUploadURL(objectKey string, contentType string, expiresIn time.Duration) (string, error) {
+func (s *R2Storage) CreatePresignedUploadURL(objectKey string, contentType string, contentLength int64, expiresIn time.Duration) (string, error) {
 	expiresSeconds := int64(expiresIn / time.Second)
 	now := s.now().UTC()
 	dateStamp := now.Format("20060102")
 	amzDate := now.Format("20060102T150405Z")
 	scope := s.credentialScope(dateStamp)
 	objectURL := s.objectURL(objectKey)
+	signedHeaders := "content-length;content-type;host"
 
 	query := objectURL.Query()
 	query.Set("X-Amz-Algorithm", "AWS4-HMAC-SHA256")
@@ -91,15 +92,16 @@ func (s *R2Storage) CreatePresignedUploadURL(objectKey string, contentType strin
 	query.Set("X-Amz-Credential", s.accessKeyID+"/"+scope)
 	query.Set("X-Amz-Date", amzDate)
 	query.Set("X-Amz-Expires", strconv.FormatInt(expiresSeconds, 10))
-	query.Set("X-Amz-SignedHeaders", "content-type;host")
+	query.Set("X-Amz-SignedHeaders", signedHeaders)
 
 	canonicalRequest := strings.Join([]string{
 		http.MethodPut,
 		objectURL.EscapedPath(),
 		query.Encode(),
-		"content-type:" + strings.TrimSpace(contentType) + "\n" +
+		"content-length:" + strconv.FormatInt(contentLength, 10) + "\n" +
+			"content-type:" + strings.TrimSpace(contentType) + "\n" +
 			"host:" + objectURL.Host + "\n",
-		"content-type;host",
+		signedHeaders,
 		unsignedPayload,
 	}, "\n")
 	signature := s.signature(dateStamp, amzDate, scope, canonicalRequest)

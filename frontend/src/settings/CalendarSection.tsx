@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch, apiUrl } from '../api/client';
+import { LoadError } from '../components/LoadError';
+import { copyShareUrl } from '../moderation/share';
 import { errorStyle, headingStyle, noteStyle, rowStyle, sectionStyle, textStyle } from './styles';
 
 const STATUS_KEY = ['calendar-feed'] as const;
@@ -13,7 +15,7 @@ interface FeedStatus {
 export function CalendarSection() {
   const queryClient = useQueryClient();
   const [feedUrl, setFeedUrl] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copyResult, setCopyResult] = useState<'copied' | 'failed' | null>(null);
   const status = useQuery({
     queryKey: STATUS_KEY,
     queryFn: () => apiFetch<FeedStatus>('/api/library/calendar-feed'),
@@ -22,7 +24,7 @@ export function CalendarSection() {
     mutationFn: () => apiFetch<{ path: string }>('/api/library/calendar-feed', { method: 'POST' }),
     onSuccess: ({ path }) => {
       setFeedUrl(new URL(apiUrl(path), window.location.origin).href);
-      setCopied(false);
+      setCopyResult(null);
       void queryClient.invalidateQueries({ queryKey: STATUS_KEY });
     },
   });
@@ -36,12 +38,11 @@ export function CalendarSection() {
 
   const copy = async () => {
     if (!feedUrl) return;
-    await navigator.clipboard.writeText(feedUrl);
-    setCopied(true);
+    setCopyResult((await copyShareUrl(feedUrl)) ? 'copied' : 'failed');
   };
 
   const enabled = status.data?.enabled ?? false;
-  const failure = create.error ?? disable.error ?? status.error;
+  const failure = create.error ?? disable.error;
 
   return (
     <section className="card" style={sectionStyle} aria-labelledby="calendar-heading">
@@ -53,6 +54,9 @@ export function CalendarSection() {
         </p>
       </div>
 
+      {status.isLoadingError && (
+        <LoadError message="Could not load your calendar link status." onRetry={() => void status.refetch()} />
+      )}
       {failure && <div role="alert" style={errorStyle}>{failure.message}</div>}
 
       {feedUrl && (
@@ -67,11 +71,14 @@ export function CalendarSection() {
             />
           </label>
           <div style={rowStyle}>
-            <button type="button" className="btn btn-primary" onClick={copy}>{copied ? 'Copied' : 'Copy link'}</button>
+            <button type="button" className="btn btn-primary" onClick={copy}>{copyResult === 'copied' ? 'Copied' : 'Copy link'}</button>
             <a href={feedUrl.replace(/^https?:/, 'webcal:')} className="btn btn-ghost" style={{ textDecoration: 'none' }}>
               Open in calendar app
             </a>
           </div>
+          {copyResult === 'failed' && (
+            <div role="alert" style={errorStyle}>Could not copy the link. Select it above and copy it yourself.</div>
+          )}
           <p style={noteStyle}>
             We only show this link once, so save it now. Anyone with it can see your upcoming episodes, so treat it
             like a password.
@@ -88,14 +95,25 @@ export function CalendarSection() {
           <button
             type="button"
             className={enabled ? 'btn btn-ghost' : 'btn btn-primary'}
-            onClick={() => create.mutate()}
-            disabled={create.isPending || status.isLoading}
+            onClick={() => {
+              disable.reset();
+              create.mutate();
+            }}
+            disabled={create.isPending || !status.data}
           >
             {enabled ? 'Replace link' : 'Create calendar link'}
           </button>
         )}
         {enabled && (
-          <button type="button" className="btn btn-ghost" onClick={() => disable.mutate()} disabled={disable.isPending}>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={() => {
+              create.reset();
+              disable.mutate();
+            }}
+            disabled={disable.isPending}
+          >
             Turn off
           </button>
         )}

@@ -256,6 +256,12 @@ func mediaSyncFingerprint(detail MediaDetail) string {
 	}
 	b.WriteByte('\x00')
 	b.WriteString(strings.Join(detail.Genres, ","))
+	b.WriteByte('\x00')
+	if detail.Runtime != nil {
+		b.WriteString(strconv.Itoa(*detail.Runtime))
+	}
+	b.WriteByte('\x00')
+	b.WriteString(strconv.FormatBool(detail.Adult))
 	return b.String()
 }
 

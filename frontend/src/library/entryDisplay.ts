@@ -1,5 +1,9 @@
 import type { LibraryEntryDetail } from './api';
 
+export function libraryEntryKey(entry: Pick<LibraryEntryDetail, 'mediaType' | 'mediaVariant' | 'tmdbId'>) {
+  return `${entry.mediaType}-${entry.tmdbId}-${entry.mediaVariant ?? 'main'}`;
+}
+
 type PosterButtonKind = 'tv-next' | 'movie-complete' | 'none';
 
 export function posterButtonKind(
@@ -27,8 +31,8 @@ export function completedSeasonRatioLabel(entry: LibraryEntryDetail) {
 
   const completed = seasons.filter((season) => season.completed || season.status === 'completed').length;
   if (completed === 0) return null;
-  const seasonCount = entry.airedSeasonCount ?? entry.seasonCount ?? seasons.length;
-  if (seasonCount <= 0) return null;
+  const seasonCount = entry.airedSeasonCount ?? entry.seasonCount;
+  if (!seasonCount) return null;
 
   return `${completed}/${seasonCount} ${seasonCount === 1 ? 'season' : 'seasons'}`;
 }

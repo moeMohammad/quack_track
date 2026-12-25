@@ -3,8 +3,9 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"quacktrack/backend/internal/recommendations"
-	"strconv"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -51,14 +52,25 @@ func (s *Store) FindAllRecommendationItems(ctx context.Context, userID string) (
 	return personal, social, rows.Err()
 }
 
+// LoadRecentRecommendationEvents caps only impressions: every Browse visit logs
+// a page of them, which would otherwise push out the user's rejections.
 func (s *Store) LoadRecentRecommendationEvents(ctx context.Context, userID string, since time.Time) ([]recommendations.RecommendationEventSignal, error) {
 	rows, err := s.pool.Query(ctx, `
 		select event_type, media_type::text as media_type, tmdb_id, created_at
 		from public.recommendation_events
 		where user_id = $1::uuid
 			and created_at >= $2
-		order by created_at desc, id desc
-		limit 500
+			and event_type <> 'impression'
+		union all
+		(
+			select event_type, media_type::text, tmdb_id, created_at
+			from public.recommendation_events
+			where user_id = $1::uuid
+				and created_at >= $2
+				and event_type = 'impression'
+			order by created_at desc, id desc
+			limit 500
+		)
 	`, userID, since)
 	return collect(rows, err, scanRecommendationEventSignal)
 }
@@ -167,32 +179,15 @@ func (s *Store) LoadRecommendationCollaborativeCandidates(ctx context.Context, s
 		join public.media m on m.id = rin.candidate_media_id
 		where m.media_variant = 'main'::public.media_variant
 			and m.is_adult = false
+			and m.media_type::text || ':' || m.tmdb_id <> all($4::text[])
 		group by m.id, m.media_type, m.tmdb_id, m.title, m.release_year,
 			m.poster_path, m.backdrop_path, m.genres, m.rating_10, m.vote_count
 		order by max(rin.similarity_score) desc,
 			max(rin.co_user_count) desc,
 			coalesce(m.vote_count, 0) desc
 		limit $3
-	`, mediaTypes, tmdbIDs, limit*4)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	candidates := []recommendations.CollaborativeCandidate{}
-	for rows.Next() {
-		candidate, err := scanRecommendationCollaborativeCandidate(rows)
-		if err != nil {
-			return nil, err
-		}
-		if excluded[recommendationMediaKey(candidate.Item.MediaType, candidate.Item.TMDBID)] {
-			continue
-		}
-		candidates = append(candidates, candidate)
-		if len(candidates) >= limit {
-			break
-		}
-	}
-	return candidates, rows.Err()
+	`, mediaTypes, tmdbIDs, limit, slices.AppendSeq([]string{}, maps.Keys(excluded)))
+	return collect(rows, err, scanRecommendationCollaborativeCandidate)
 }
 
 func (s *Store) RecommendationGlobalAverageRating(ctx context.Context) (float64, error) {
@@ -219,6 +214,7 @@ func (s *Store) LoadRecommendationSocialCandidates(ctx context.Context, userID s
 		join public.media m on m.id = le.media_id
 		where f.follower_id = $1::uuid
 			and u.is_active = true
+			and m.media_variant = 'main'::public.media_variant
 			and (
 				le.status = 'completed'::public.library_status
 				or le.is_favorite = true
@@ -290,11 +286,9 @@ func (s *Store) ReplaceRecommendationCache(ctx context.Context, userID string, g
 		_ = tx.Rollback(ctx)
 	}()
 
+	// The run row goes first so that concurrent rebuilds for one user wait here
+	// and then delete the items the earlier one saved.
 	var batch pgx.Batch
-	batch.Queue(`
-		delete from public.recommendation_cache_items
-		where user_id = $1::uuid
-	`, userID)
 	batch.Queue(`
 		insert into public.recommendation_cache_runs
 			(user_id, generated_at, expires_at, taste_fingerprint, follow_fingerprint)
@@ -305,6 +299,10 @@ func (s *Store) ReplaceRecommendationCache(ctx context.Context, userID string, g
 			taste_fingerprint = excluded.taste_fingerprint,
 			follow_fingerprint = excluded.follow_fingerprint
 	`, userID, generatedAt, expiresAt, tasteFingerprint, followFingerprint)
+	batch.Queue(`
+		delete from public.recommendation_cache_items
+		where user_id = $1::uuid
+	`, userID)
 
 	if len(items) > 0 {
 		sections := make([]string, len(items))
@@ -556,8 +554,4 @@ func scanRecommendationSocialCandidate(row pgx.Row) (recommendations.SocialCandi
 		candidate.Sources = append(candidate.Sources, recommendations.SocialSource{Username: username})
 	}
 	return candidate, nil
-}
-
-func recommendationMediaKey(mediaType string, tmdbID int64) string {
-	return mediaType + ":" + strconv.FormatInt(tmdbID, 10)
 }

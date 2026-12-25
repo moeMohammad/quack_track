@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"quacktrack/backend/internal/testutil"
+	"strings"
 	"testing"
 	"time"
 )
@@ -106,6 +107,7 @@ func TestCreateAnnouncementDefaultsAndNormalizesInput(t *testing.T) {
 		Body:       " New features are live ",
 		Placements: []string{" HOME ", "social", "home"},
 		Status:     " Scheduled ",
+		StartsAt:   new(now.Add(time.Hour)),
 	})
 	if err != nil {
 		t.Fatalf("Create returned error: %v", err)
@@ -179,6 +181,15 @@ func TestAnnouncementAdminValidation(t *testing.T) {
 
 	_, err = service.Create(context.Background(), "admin-id", Request{Title: "Title", Body: "Body", Placements: []string{"profile"}})
 	testutil.AssertHTTPError(t, err, http.StatusBadRequest, "Unsupported announcement placement")
+
+	_, err = service.Create(context.Background(), "admin-id", Request{Title: "Title", Body: "Body", Status: "scheduled"})
+	testutil.AssertHTTPError(t, err, http.StatusBadRequest, "Scheduled announcements need a start time")
+
+	_, err = service.Create(context.Background(), "admin-id", Request{Title: strings.Repeat("ب", 121), Body: "Body"})
+	testutil.AssertHTTPError(t, err, http.StatusBadRequest, "Title is too long")
+	if _, err = service.Create(context.Background(), "admin-id", Request{Title: strings.Repeat("ب", 120), Body: strings.Repeat("ب", 3000)}); err != nil {
+		t.Fatalf("Create() at the character limits error = %v", err)
+	}
 
 	startsAt := time.Date(2026, 5, 16, 12, 0, 0, 0, time.UTC)
 	expiresAt := startsAt

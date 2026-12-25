@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const maxReasonLength = 1000
@@ -15,11 +16,18 @@ const maxPreviewLength = 160
 type Store interface {
 	FindPostModerationTarget(context.Context, string) (Target, bool, error)
 	FindReviewModerationTarget(context.Context, string) (Target, bool, error)
+	// ModerationTx commits every write fn makes, or none if fn fails.
+	ModerationTx(ctx context.Context, fn func(Tx) error) error
+}
+
+type Tx interface {
 	DeletePost(context.Context, string, string, *string) (bool, error)
 	DeleteReview(context.Context, string, string, *string) (bool, error)
 	CreateDeletionNotification(context.Context, Notification) error
 	CreateModerationWarning(context.Context, Warning) (int, error)
-	SuspendUserForModeration(context.Context, Restriction) error
+	// SuspendUserForModeration reports false, changing nothing, when the user is
+	// already banned or suspended for longer.
+	SuspendUserForModeration(context.Context, Restriction) (bool, error)
 	BanUserForModeration(context.Context, Restriction) error
 	RevokeUserSessions(context.Context, string) error
 }
@@ -106,14 +114,7 @@ func (s *Service) DeletePost(ctx context.Context, actorID string, actorRole stri
 	if err != nil {
 		return err
 	}
-	deleted, err := s.store.DeletePost(ctx, actorID, postID, reason)
-	if err != nil {
-		return err
-	}
-	if !deleted {
-		return NewHTTPError(http.StatusNotFound, "Post not found")
-	}
-	return s.handleStaffDeletion(ctx, actorID, target, "post", &postID, nil, reason, request.WarnUser)
+	return s.deleteContent(ctx, actorID, target, "post", reason, request.WarnUser)
 }
 
 func (s *Service) DeleteReview(ctx context.Context, actorID string, actorRole string, reviewID string, request ActionRequest) error {
@@ -134,84 +135,99 @@ func (s *Service) DeleteReview(ctx context.Context, actorID string, actorRole st
 	if err != nil {
 		return err
 	}
-	deleted, err := s.store.DeleteReview(ctx, actorID, reviewID, reason)
-	if err != nil {
-		return err
-	}
-	if !deleted {
-		return NewHTTPError(http.StatusNotFound, "Review not found")
-	}
-	return s.handleStaffDeletion(ctx, actorID, target, "review", nil, &reviewID, reason, request.WarnUser)
+	return s.deleteContent(ctx, actorID, target, "review", reason, request.WarnUser)
 }
 
-func (s *Service) handleStaffDeletion(ctx context.Context, actorID string, target Target, sourceType string, postID *string, reviewID *string, reason *string, warnUser *bool) error {
-	if actorID == target.UserID {
-		return nil
-	}
-	notificationType := "review_deleted"
-	if sourceType == "post" {
-		notificationType = "post_deleted"
-	}
-	if err := s.store.CreateDeletionNotification(ctx, Notification{
-		RecipientID:      target.UserID,
-		NotificationType: notificationType,
-		PostID:           postID,
-		ReviewID:         reviewID,
-		Preview:          Preview(*reason),
-	}); err != nil {
-		return err
-	}
-	if warnUser == nil || !*warnUser {
-		return nil
-	}
-	warningCount, err := s.store.CreateModerationWarning(ctx, Warning{
-		UserID:         target.UserID,
-		IssuedBy:       actorID,
-		SourceType:     sourceType,
-		SourcePostID:   postID,
-		SourceReviewID: reviewID,
-		Reason:         *reason,
+func (s *Service) deleteContent(ctx context.Context, actorID string, target Target, sourceType string, reason *string, warnUser *bool) error {
+	var warningCount int
+	var until time.Time
+	var restrictionType string
+	var sendRestrictionEmail func(context.Context, string, string, string, time.Time, string) error
+	err := s.store.ModerationTx(ctx, func(tx Tx) error {
+		remove, notificationType, missing := tx.DeletePost, "post_deleted", "Post not found"
+		postID, reviewID := &target.ID, (*string)(nil)
+		if sourceType == "review" {
+			remove, notificationType, missing = tx.DeleteReview, "review_deleted", "Review not found"
+			postID, reviewID = nil, &target.ID
+		}
+		deleted, err := remove(ctx, actorID, target.ID, reason)
+		if err != nil {
+			return err
+		}
+		if !deleted {
+			return NewHTTPError(http.StatusNotFound, missing)
+		}
+		if actorID == target.UserID {
+			return nil
+		}
+		if err := tx.CreateDeletionNotification(ctx, Notification{
+			RecipientID:      target.UserID,
+			NotificationType: notificationType,
+			PostID:           postID,
+			ReviewID:         reviewID,
+			Preview:          Preview(*reason),
+		}); err != nil {
+			return err
+		}
+		if warnUser == nil || !*warnUser {
+			return nil
+		}
+		warningCount, err = tx.CreateModerationWarning(ctx, Warning{
+			UserID:         target.UserID,
+			IssuedBy:       actorID,
+			SourceType:     sourceType,
+			SourcePostID:   postID,
+			SourceReviewID: reviewID,
+			Reason:         *reason,
+		})
+		if err != nil || warningCount < 3 {
+			return err
+		}
+		restriction := Restriction{UserID: target.UserID, ActorID: actorID, Reason: *reason}
+		if warningCount >= 5 {
+			until = time.Now().UTC().AddDate(0, 0, s.banAppealDays)
+			restriction.Until = until
+			if err := tx.BanUserForModeration(ctx, restriction); err != nil {
+				return err
+			}
+			restrictionType, sendRestrictionEmail = "ban", s.emailSender.SendBanEmail
+		} else {
+			until = time.Now().UTC().AddDate(0, 0, s.suspensionDays)
+			restriction.Until = until
+			suspended, err := tx.SuspendUserForModeration(ctx, restriction)
+			if err != nil || !suspended {
+				return err
+			}
+			restrictionType, sendRestrictionEmail = "suspension", s.emailSender.SendSuspensionEmail
+		}
+		return tx.RevokeUserSessions(ctx, target.UserID)
 	})
 	if err != nil {
 		return err
 	}
-	sendWarningEmail := func() {
-		LogEmailError(s.emailSender.SendWarningEmail(ctx, target.Email, target.Username, *reason, warningCount))
-	}
-	if warningCount < 3 {
-		sendWarningEmail()
-		return nil
-	}
-	days, restrict, sendRestrictionEmail := s.suspensionDays, s.store.SuspendUserForModeration, s.emailSender.SendSuspensionEmail
-	if warningCount >= 5 {
-		days, restrict, sendRestrictionEmail = s.banAppealDays, s.store.BanUserForModeration, s.emailSender.SendBanEmail
-	}
-	until := time.Now().UTC().AddDate(0, 0, days)
-	if err := restrict(ctx, Restriction{
-		UserID:  target.UserID,
-		ActorID: actorID,
-		Reason:  *reason,
-		Until:   until,
-	}); err != nil {
-		return err
-	}
-	if err := s.store.RevokeUserSessions(ctx, target.UserID); err != nil {
-		return err
-	}
+	// The sanction is saved and can't be retried, so the user must hear about it
+	// even if the moderator has disconnected.
+	ctx = context.WithoutCancel(ctx)
 	var wg sync.WaitGroup
-	wg.Go(sendWarningEmail)
-	wg.Go(func() {
-		LogEmailError(sendRestrictionEmail(ctx, target.Email, target.Username, *reason, until, s.supportEmail))
-	})
+	if warningCount > 0 {
+		wg.Go(func() {
+			LogEmailError("warning", target.UserID, s.emailSender.SendWarningEmail(ctx, target.Email, target.Username, *reason, warningCount))
+		})
+	}
+	if sendRestrictionEmail != nil {
+		wg.Go(func() {
+			LogEmailError(restrictionType, target.UserID, sendRestrictionEmail(ctx, target.Email, target.Username, *reason, until, s.supportEmail))
+		})
+	}
 	wg.Wait()
 	return nil
 }
 
 // LogEmailError records a failed notice; delivery is best-effort, so it never
 // fails the action behind it.
-func LogEmailError(err error) {
+func LogEmailError(emailType string, userID string, err error) {
 	if err != nil {
-		slog.Warn("moderation notice not sent", "error", err)
+		slog.Warn("moderation email not sent", "type", emailType, "userId", userID, "error", err)
 	}
 }
 
@@ -265,18 +281,23 @@ func deletionReason(selfDelete bool, raw *string) (*string, error) {
 		return nil, nil
 	case reason == "":
 		return nil, NewHTTPError(http.StatusBadRequest, "Reason is required")
-	case len(reason) > maxReasonLength && !selfDelete:
+	case utf8.RuneCountInString(reason) > maxReasonLength:
 		return nil, NewHTTPError(http.StatusBadRequest, "Reason must be 1000 characters or fewer")
 	}
 	return &reason, nil
 }
 
 // Preview shortens text to the 160 characters public.notifications allows,
-// ellipsis included.
+// ellipsis included. A ||spoiler|| cut short is dropped, because without its
+// closing marker it would be shown.
 func Preview(value string) string {
 	compact := []rune(strings.Join(strings.Fields(value), " "))
 	if len(compact) <= maxPreviewLength {
 		return string(compact)
 	}
-	return strings.TrimSpace(string(compact[:maxPreviewLength-1])) + "…"
+	short := string(compact[:maxPreviewLength-1])
+	if strings.Count(short, "||")%2 == 1 {
+		short = short[:strings.LastIndex(short, "||")]
+	}
+	return strings.TrimSpace(short) + "…"
 }

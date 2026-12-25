@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Avatar } from '../components/Avatar';
+import { LoadError } from '../components/LoadError';
 import { MarkdownContent } from '../components/MarkdownContent';
 import { useMe } from '../auth/queryHooks';
 import { useNotifications, useMarkAllNotificationsRead, useMarkNotificationRead } from '../notifications/queryHooks';
@@ -27,14 +28,14 @@ export function NotificationsPage() {
     : (notifications.data?.content ?? []);
   const loading = meQuery.isLoading || notifications.isLoading;
 
-  const openNotification = async (item: DisplayNotificationItem) => {
+  const openNotification = (item: DisplayNotificationItem) => {
     if (isEmailVerificationNotification(item)) {
       setVerificationDialogOpen(true);
       return;
     }
 
     if (!item.readAt) {
-      await markRead.mutateAsync(item.id);
+      markRead.mutate(item.id);
     }
     navigate(notificationHref(item));
   };
@@ -64,17 +65,17 @@ export function NotificationsPage() {
         <div className="card" style={{ padding: 24, color: 'var(--text-dim)', textAlign: 'center', fontSize: 13 }}>
           Loading notifications…
         </div>
-      ) : items.length === 0 ? (
+      ) : items.length === 0 && !notifications.isError ? (
         <div className="card" style={{ padding: 24, color: 'var(--text-dim)', textAlign: 'center', fontSize: 13 }}>
           No notifications yet
         </div>
-      ) : (
+      ) : items.length > 0 ? (
         <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
           {items.map((item, index) => (
             <button
               key={item.id}
               type="button"
-              onClick={() => void openNotification(item)}
+              onClick={() => openNotification(item)}
               style={{
                 width: '100%',
                 display: 'flex',
@@ -105,6 +106,9 @@ export function NotificationsPage() {
             </button>
           ))}
         </div>
+      ) : null}
+      {notifications.isLoadingError && (
+        <LoadError message="Could not load notifications." onRetry={() => void notifications.refetch()} />
       )}
       {verificationDialogOpen && meQuery.data && (
         <VerificationEmailDialog

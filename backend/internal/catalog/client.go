@@ -22,9 +22,14 @@ func (e APIError) Error() string {
 	return fmt.Sprintf("TMDB request failed (%d): %s", e.StatusCode, e.Message)
 }
 
+// HTTPStatus blames the caller only for requests TMDB calls invalid. A rejected
+// token or a rate limit is this server's problem.
 func (e APIError) HTTPStatus() int {
-	if e.StatusCode == http.StatusNotFound {
+	switch e.StatusCode {
+	case http.StatusNotFound:
 		return http.StatusNotFound
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests:
+		return http.StatusBadGateway
 	}
 	if e.StatusCode >= 400 && e.StatusCode < 500 {
 		return http.StatusBadRequest
@@ -33,9 +38,28 @@ func (e APIError) HTTPStatus() int {
 }
 
 func (e APIError) HTTPMessage() string {
-	if e.StatusCode == http.StatusNotFound {
+	switch e.HTTPStatus() {
+	case http.StatusNotFound:
 		return "Catalog resource not found"
+	case http.StatusBadGateway:
+		return "The movie and TV catalog is unavailable right now"
 	}
+	return e.Message
+}
+
+type InvalidRequestError struct {
+	Message string
+}
+
+func (e InvalidRequestError) Error() string {
+	return e.Message
+}
+
+func (e InvalidRequestError) HTTPStatus() int {
+	return http.StatusBadRequest
+}
+
+func (e InvalidRequestError) HTTPMessage() string {
 	return e.Message
 }
 

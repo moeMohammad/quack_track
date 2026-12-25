@@ -1,3 +1,5 @@
+import { LoadError } from '../components/LoadError';
+import { LoadMoreReviews } from '../reviews/LoadMoreReviews';
 import { ReviewCard } from '../reviews/ReviewSection';
 import { useUserReviews } from '../reviews/queryHooks';
 import { ReviewsTabLoadingSkeleton } from './tabSkeletons';
@@ -10,12 +12,8 @@ export function ReviewsTab({ username }: { username: string | null }) {
     return <ReviewsTabLoadingSkeleton />;
   }
 
-  if (reviewsQuery.isError) {
-    return (
-      <div style={{ paddingBottom: 80, color: 'var(--text-dim)', fontSize: 14 }}>
-        Reviews could not be loaded right now.
-      </div>
-    );
+  if (reviewsQuery.isLoadingError) {
+    return <LoadError message="Could not load reviews." onRetry={() => void reviewsQuery.refetch()} />;
   }
 
   if (reviews.length === 0) {
@@ -31,6 +29,7 @@ export function ReviewsTab({ username }: { username: string | null }) {
       {reviews.map((review) => (
         <ReviewCard key={review.id} review={review} showMedia />
       ))}
+      <LoadMoreReviews query={reviewsQuery} />
     </div>
   );
 }

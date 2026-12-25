@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"quacktrack/backend/internal/testutil"
 	"strings"
 	"testing"
 	"time"
@@ -161,6 +162,24 @@ func TestTMDBClientAvoidsTransportGzipAndDecodesGzipResponses(t *testing.T) {
 	}
 	if !decoded["ok"] {
 		t.Fatalf("payload = %s, want ok true", string(payload))
+	}
+}
+
+func TestAPIErrorBlamesTheCallerOnlyForInvalidRequests(t *testing.T) {
+	unavailable := "The movie and TV catalog is unavailable right now"
+	for _, tc := range []struct {
+		status      int
+		wantStatus  int
+		wantMessage string
+	}{
+		{http.StatusUnprocessableEntity, http.StatusBadRequest, "raw"},
+		{http.StatusNotFound, http.StatusNotFound, "Catalog resource not found"},
+		{http.StatusUnauthorized, http.StatusBadGateway, unavailable},
+		{http.StatusForbidden, http.StatusBadGateway, unavailable},
+		{http.StatusTooManyRequests, http.StatusBadGateway, unavailable},
+		{http.StatusServiceUnavailable, http.StatusBadGateway, unavailable},
+	} {
+		testutil.AssertHTTPError(t, APIError{StatusCode: tc.status, Message: "raw"}, tc.wantStatus, tc.wantMessage)
 	}
 }
 

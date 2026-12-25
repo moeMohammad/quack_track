@@ -1,4 +1,4 @@
-import type { ReactNode, RefObject } from 'react';
+import { useState, type ReactNode, type RefObject } from 'react';
 
 interface Props {
   textareaRef: RefObject<HTMLTextAreaElement | null>;
@@ -127,16 +127,15 @@ const MARKDOWN_BUTTONS: MarkdownButton[] = [
 ];
 
 export function MarkdownToolbar({ textareaRef, value, onChange, maxLength }: Props) {
+  const [blockedValue, setBlockedValue] = useState<string | null>(null);
+
   const run = (mutate: MutationFn) => {
     const ta = textareaRef.current;
     if (!ta) return;
-    const result = mutate(ta, value);
-    let nextValue = result.value;
-    let { selStart, selEnd } = result;
+    const { value: nextValue, selStart, selEnd } = mutate(ta, value);
     if (maxLength && nextValue.length > maxLength) {
-      nextValue = nextValue.slice(0, maxLength);
-      selStart = Math.min(selStart, nextValue.length);
-      selEnd = Math.min(selEnd, nextValue.length);
+      setBlockedValue(value);
+      return;
     }
     onChange(nextValue);
     queueMicrotask(() => {
@@ -184,6 +183,11 @@ export function MarkdownToolbar({ textareaRef, value, onChange, maxLength }: Pro
           {b.render}
         </button>
       ))}
+      {blockedValue === value && (
+        <span role="alert" style={{ color: 'var(--danger)', fontSize: 11 }}>
+          Not enough characters left for this formatting.
+        </span>
+      )}
     </div>
   );
 }

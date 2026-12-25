@@ -44,7 +44,8 @@ func NewService(store Store) *Service {
 func (s *Service) ListFeed(ctx context.Context, viewerID *string, scope string, page int, size int, rawTypes string) (PagedResponse[FeedItemResponse], error) {
 	following := strings.EqualFold(scope, "following")
 	page, size = paging.Clamp(page, size, 20, 100)
-	if following && viewerID == nil {
+	types := parseFeedTypes(rawTypes)
+	if types == (FeedTypeSet{}) || (following && viewerID == nil) {
 		return PagedResponse[FeedItemResponse]{
 			Content:       []FeedItemResponse{},
 			Page:          page,
@@ -54,7 +55,7 @@ func (s *Service) ListFeed(ctx context.Context, viewerID *string, scope string, 
 			Last:          true,
 		}, nil
 	}
-	items, err := s.store.ListFeed(ctx, viewerID, following, parseFeedTypes(rawTypes), size, page*size)
+	items, err := s.store.ListFeed(ctx, viewerID, following, types, size, page*size)
 	if err != nil {
 		return PagedResponse[FeedItemResponse]{}, err
 	}
@@ -267,9 +268,6 @@ func cleanBody(raw string, maxLength int) (string, error) {
 }
 
 func parseFeedTypes(raw string) FeedTypeSet {
-	if raw == "" {
-		return allFeedTypes()
-	}
 	var parsed FeedTypeSet
 	for _, token := range strings.Split(raw, ",") {
 		switch strings.ToLower(strings.TrimSpace(token)) {

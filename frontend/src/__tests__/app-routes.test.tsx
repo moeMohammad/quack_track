@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { renderApp } from '../renderApp';
-import { emptyResponse, jsonResponse, requestUrl } from '../testUtils';
+import { emptyResponse, failRequests, jsonResponse, requestUrl } from '../testUtils';
 
 const fetchMock = vi.fn<typeof fetch>();
 const completedFixtureAt = '2026-01-18T22:05:00Z';
@@ -140,6 +140,60 @@ describe('catalog routes', () => {
     expect(callsTo('/api/media/discover')).toBeLessThanOrEqual(6);
   });
 
+  test('a failed account request offers a retry instead of redirecting a protected page', async () => {
+    mockApi({ authenticated: true });
+    const restore = failRequests(fetchMock, '/api/auth/me');
+    const user = userEvent.setup();
+
+    renderApp('/settings/account');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load your account.');
+    restore();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+
+    expect(await screen.findByRole('heading', { name: 'Account settings' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Log in' })).not.toBeInTheDocument();
+  });
+
+  test('account deletion sends the password exactly as typed', async () => {
+    mockApi({ authenticated: true });
+    failRequests(fetchMock, '/api/auth/me', 'DELETE', 400);
+    const user = userEvent.setup();
+
+    renderApp('/settings/account');
+    await user.type(await screen.findByLabelText('Current password'), ' secret pass ');
+    await user.click(screen.getByRole('button', { name: 'Delete account' }));
+
+    expect(await screen.findByText('Server is busy')).toBeInTheDocument();
+    const call = fetchMock.mock.calls.find(([, init]) => init?.method === 'DELETE');
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ password: ' secret pass ' });
+  });
+
+  test('a failed refresh keeps the loaded recommendations', async () => {
+    mockApi({ authenticated: true, recommendations: true });
+    const user = userEvent.setup();
+    renderApp('/browse');
+    expect(await screen.findByText('Friend Mystery')).toBeInTheDocument();
+    failRequests(fetchMock, '/api/recommendations/browse');
+    const recommendationCalls = () =>
+      fetchMock.mock.calls.filter(([input]) => requestPath(input) === '/api/recommendations/browse').length;
+    const callsBefore = recommendationCalls();
+
+    await user.click(screen.getByRole('button', { name: 'Not for me? New Drama' }));
+    await waitFor(() => expect(recommendationCalls()).toBeGreaterThan(callsBefore));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(screen.getByText('Friend Mystery')).toBeInTheDocument();
+  });
+
+  test('the genre filter shows a linked genre that no loaded title has', async () => {
+    mockApi();
+
+    renderApp('/browse?genre=Obscure');
+
+    expect(await screen.findByLabelText('Genres')).toHaveValue('Obscure');
+  });
+
   test('browse filters apply to personalized recommendation sections', async () => {
     mockApi({ authenticated: true, recommendations: true });
     const user = userEvent.setup();
@@ -269,6 +323,35 @@ describe('catalog routes', () => {
 
     expect(await screen.findByText('Page 2 of 3')).toBeInTheDocument();
     expect(await screen.findByText('Galaxy 9')).toBeInTheDocument();
+  });
+
+  test('search keeps its page controls on a page without titles', async () => {
+    mockApi();
+    const respond = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) =>
+      requestPath(input) === '/api/search/multi'
+        ? jsonResponse({ content: [], page: 2, size: 20, totalElements: 400, totalPages: 20, last: false })
+        : respond(input, init),
+    );
+
+    renderApp('/search?q=smith&page=2');
+
+    expect(await screen.findByText('No titles on this page.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled();
+  });
+
+  test('renders when browser storage is blocked', async () => {
+    mockApi();
+    const storage = vi.spyOn(window, 'localStorage', 'get').mockImplementation(() => {
+      throw new DOMException('Blocked', 'SecurityError');
+    });
+
+    try {
+      renderApp('/browse');
+      expect(await screen.findByText('The Quiet Hour')).toBeInTheDocument();
+    } finally {
+      storage.mockRestore();
+    }
   });
 
   test('media route renders detail and episodes from the backend', async () => {
@@ -909,6 +992,85 @@ describe('catalog routes', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Add Sherlock' })).toBeEnabled());
   });
 
+  test('a specials entry does not block adding the main show to a collection', async () => {
+    mockApi({ authenticated: true, specialsInCollection: true });
+    const user = userEvent.setup();
+
+    renderApp('/user/Duck%20Fan/collection/halloween');
+    await user.type(await screen.findByLabelText('Search titles to add'), 'sherlock');
+
+    expect(await screen.findByRole('button', { name: 'Add Sherlock' })).toBeEnabled();
+  });
+
+  test('a failed refresh keeps the collection and a failed change shows its error', async () => {
+    mockApi({ authenticated: true });
+    const user = userEvent.setup();
+    renderApp('/user/Duck%20Fan/collection/halloween');
+    await user.type(await screen.findByLabelText('Search titles to add'), 'sherlock');
+    failRequests(fetchMock, '/api/users/Duck%20Fan/collections/halloween');
+
+    await user.click(await screen.findByRole('button', { name: 'Add Sherlock' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Add Sherlock' })).toBeEnabled());
+
+    expect(screen.getByRole('heading', { name: 'Halloween' })).toBeInTheDocument();
+    expect(screen.queryByText('Collection not found.')).not.toBeInTheDocument();
+
+    failRequests(fetchMock, '/api/collections/collection-1/items/item-2', 'DELETE');
+    await user.click(screen.getByRole('button', { name: 'Remove Northwind' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Server is busy');
+  });
+
+  test.each([
+    [404, 'Collection not found.'],
+    [500, 'Could not load this collection.'],
+  ])('collection page answers a %s with "%s"', async (status, message) => {
+    mockApi();
+    failRequests(fetchMock, '/api/users/Duck%20Fan/collections/halloween', 'GET', status);
+
+    renderApp('/user/Duck%20Fan/collection/halloween');
+
+    expect(await screen.findByText(message)).toBeInTheDocument();
+  });
+
+  test('collection picker retries only the add step after it fails', async () => {
+    mockApi({ authenticated: true });
+    const restore = failRequests(fetchMock, '/api/collections/collection-2/items', 'POST');
+    const user = userEvent.setup();
+    renderApp('/media/movie/101');
+    await user.click(await screen.findByRole('button', { name: 'Collections' }));
+    await user.click(await screen.findByRole('button', { name: 'New collection' }));
+    await user.type(screen.getByLabelText('Collection name'), 'Halloween Night');
+    await user.click(screen.getByRole('button', { name: 'Create and add' }));
+    expect(await screen.findByText('Server is busy')).toBeInTheDocument();
+    restore();
+
+    await user.click(screen.getByRole('button', { name: 'Create and add' }));
+
+    await waitFor(() => expect(screen.queryByLabelText('Collection name')).not.toBeInTheDocument());
+    const creates = fetchMock.mock.calls.filter(
+      ([input, init]) => requestPath(input) === '/api/collections' && init?.method === 'POST',
+    );
+    expect(creates).toHaveLength(1);
+  });
+
+  test('collection picker reports a failed list and a failed add', async () => {
+    mockApi({ authenticated: true });
+    const restore = failRequests(fetchMock, '/api/collections');
+    const user = userEvent.setup();
+    renderApp('/media/movie/101');
+    await user.click(await screen.findByRole('button', { name: 'Collections' }));
+    expect(await screen.findByText('Could not load collections.')).toBeInTheDocument();
+    expect(screen.queryByText('No collections yet.')).not.toBeInTheDocument();
+    restore();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+
+    failRequests(fetchMock, '/api/collections/collection-1/items', 'POST');
+    await user.click(await screen.findByRole('button', { name: 'Add to Halloween' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Server is busy');
+  });
+
   test('collection detail uses horizontal item controls with distinct hover hooks', async () => {
     mockApi({ authenticated: true });
 
@@ -1063,6 +1225,10 @@ describe('catalog routes', () => {
     expect(screen.getByPlaceholderText('Title')).toHaveValue('Service update');
     expect(screen.getByPlaceholderText('Announcement body')).toHaveValue('Maintenance tonight');
     expect(screen.getByRole('button', { name: 'Create' })).toBeEnabled();
+
+    expect(screen.getByLabelText('Starts')).not.toBeRequired();
+    await user.selectOptions(screen.getByLabelText('Status'), 'scheduled');
+    expect(screen.getByLabelText('Starts')).toBeRequired();
   });
 
   test('admin audit log shows actor username', async () => {
@@ -1084,6 +1250,7 @@ function mockApi(options: {
   unairedEpisode?: boolean;
   pendingRecommendations?: boolean;
   recommendations?: boolean;
+  specialsInCollection?: boolean;
   adminAnnouncements?: boolean;
   movieNextMovie?: boolean;
   movieStatus?: 'completed' | 'planning';
@@ -1091,7 +1258,22 @@ function mockApi(options: {
   nextEpisodeSeason?: number;
 } = {}) {
   let tvLibraryCleared = false;
-  let addedCollectionItems: unknown[] = [];
+  let addedCollectionItems: unknown[] = options.specialsInCollection
+    ? [
+        {
+          id: 'item-specials',
+          mediaType: 'tv',
+          mediaVariant: 'specials',
+          tmdbId: 303,
+          title: 'Sherlock: Specials',
+          releaseYear: 2010,
+          posterPath: null,
+          backdropPath: null,
+          position: 2,
+          addedAt: '2026-05-01T00:00:00Z',
+        },
+      ]
+    : [];
   let collections = [
     {
       id: 'collection-1',

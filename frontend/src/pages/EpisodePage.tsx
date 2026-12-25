@@ -72,7 +72,7 @@ export function EpisodePage({ mediaTypeOverride, mediaVariantOverride = 'main' }
     return <PageState title="Loading episode…" />;
   }
 
-  if (mediaQuery.isError || episodeQuery.isError || !detail || !episode || !canonicalPath) {
+  if (!detail || !episode || !canonicalPath) {
     return <PageState title="We could not load that episode." robots="noindex,noarchive" />;
   }
 
@@ -199,6 +199,11 @@ export function EpisodePage({ mediaTypeOverride, mediaVariantOverride = 'main' }
               {loggedIn && setEpisodeWatched.error && (
                 <div role="alert" style={{ marginTop: 6, fontSize: 12, color: '#f2a4a4' }}>
                   Could not save your progress: {setEpisodeWatched.error.message}
+                </div>
+              )}
+              {loggedIn && setEpisodeWatched.rejectedEpisodeNumbers.includes(episodeNumber) && (
+                <div role="alert" style={{ marginTop: 6, fontSize: 12, color: '#f2a4a4' }}>
+                  Not saved because this episode has not aired yet.
                 </div>
               )}
             </div>

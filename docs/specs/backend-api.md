@@ -21,7 +21,7 @@ Authoritative specification for `backend/internal/httpapi/`: middleware pipeline
      `Cache-Control: public, max-age=60, s-maxage=300, stale-while-revalidate=600`, `Vary: Accept-Encoding`, `Expires: <+1m>`.
    - All other `/api/*` requests:
      `Cache-Control: no-cache, no-store, max-age=0, must-revalidate`, `Pragma: no-cache`, `Expires: 0`.
-   - Individual handlers override where needed (`/api/seo/render` adds `stale-while-revalidate=86400`, `/api/calendar/{file}` sets `private, max-age=3600` + `ETag`, non-`/api/` SEO routes, 429/403 responses).
+   - Individual handlers override where needed (`/api/seo/render` adds `stale-while-revalidate=86400`, `/api/calendar/{file}` sets `private, max-age=3600` + `ETag`, non-`/api/` SEO routes). Every error response replaces these with `Cache-Control: no-store` and no `Expires`.
 5. **CORS (`security.go`, `/api/*` only)**: Exact match of `Origin` against `CORSAllowedOrigins`. When matched, sets `Access-Control-Allow-Origin`, `Access-Control-Allow-Credentials: true`, and appends `Origin` to `Vary`. Matched `OPTIONS` preflights (`Access-Control-Request-Method` present) return `200 OK` immediately (before rate limiting and CSRF) with allowed methods `GET, POST, PUT, PATCH, DELETE, OPTIONS`, headers `Accept, Authorization, Content-Type, X-XSRF-TOKEN`, `Max-Age: 3600`.
 6. **Rate Limiting (`rate_limit.go`)**: Checked **before** CSRF so invalid-CSRF floods still consume permits. Short-circuits with `429`.
 7. **CSRF Verification (`csrf.go`)**: Checked on all non-safe `/api/*` requests. Short-circuits with `403`.
@@ -56,13 +56,15 @@ Authoritative specification for `backend/internal/httpapi/`: middleware pipeline
 ## 3. Rate Limiting (`backend/internal/httpapi/rate_limit.go`)
 
 - **Shared Redis backend**: `github.com/redis/go-redis/v9` connecting to `UPSTASH_REDIS_URL` (`rediss://`) with fail-fast timeouts (`Dial: 2s`, `Read: 1s`, `Write: 1s`, `MaxRetries: -1`). Uses an atomic fixed-window Lua script (`INCR` + `PEXPIRE` on 1st hit; re-arms `PEXPIRE` if `PTTL < 0` so keys can never wedge). Closed cleanly via `Server.Close()`.
-- **Circuit breaker & bounded fallback**: Three consecutive Redis errors trip a 20-second `redisCircuitBreaker` so requests skip failing Redis round trips during outages. Any startup URL parse failure, disabled flag, open circuit, or runtime Redis error transparently falls back to an in-memory mutex-guarded fixed-window map capped at `10,000` buckets (`rateLimiterMaxBuckets`), sweeping expired entries every `256` calls and evicting oldest windows under floods.
+- **Circuit breaker & bounded fallback**: Three consecutive Redis errors (not counting requests the client cancelled) trip a 20-second `redisCircuitBreaker` so requests skip failing Redis round trips during outages. Any startup URL parse failure, disabled flag, open circuit, or runtime Redis error transparently falls back to an in-memory mutex-guarded fixed-window map capped at `10,000` buckets (`rateLimiterMaxBuckets`), sweeping expired entries every `256` calls and evicting oldest windows under floods.
 - **Key format**: `qt:rate:<bucket>:<identity>`.
   - Session-keyed (`bySession: true`): `sess:<first 16 bytes of SHA-256(sessionCookie) as hex>` (avoids DB lookup while throttling; falls back to IP when signed out).
-  - IP-keyed: `ip:<clientIP>` (`client_ip.go`; the `RemoteAddr` host unless `TrustForwardedHeaders=true`). `X-Forwarded-For` is read from the right because clients can forge everything left of what the proxies append: the last entry is used, or the one before it when the last is a Cloudflare edge. The Cloudflare ranges are a constant copied from cloudflare.com/ips; update it if they change.
+  - IP-keyed: `ip:<clientIP>` (`client_ip.go`; the `RemoteAddr` host unless `TrustForwardedHeaders=true`). `X-Forwarded-For` is read from the right because clients can forge everything left of what the proxies append: the last entry is used, or the one before it when the last is a Cloudflare edge and the request has no `CF-Worker` header (which Cloudflare adds to requests made by a Worker). The Cloudflare ranges are a constant copied from cloudflare.com/ips; update it if they change.
 - **429 Contract**: Status `429`, `Retry-After: <ceil seconds, min 1>`, `Cache-Control: no-store`, standard JSON error envelope (`"Too many requests. Please try again later."`).
 
 ### Exact Bucket Table (Evaluated Top-to-Bottom in `rateLimitFor`)
+
+`HEAD` counts as `GET`, because `ServeMux` runs the same handler for both.
 
 | Order | Bucket | Identity | Default Limit | Matched Routes |
 |---|---|---|---|---|
@@ -87,7 +89,7 @@ Authoritative specification for `backend/internal/httpapi/`: middleware pipeline
   ```json
   {"status": 400, "error": "Bad Request", "message": "...", "timestamp": "2026-12-04T00:00:00.000000Z"}
   ```
-  Accepts `httpapi.HTTPError` or any domain error implementing `interface{ HTTPStatus() int; HTTPMessage() string }`. All other errors map to `500 "Unexpected server error"` and are logged via `logServerError` (4xx responses are never logged; `context.Canceled` logs at `INFO`).
+  Accepts `httpapi.HTTPError` or any domain error implementing `interface{ HTTPStatus() int; HTTPMessage() string }`. A malformed UUID in a path or body (Postgres `string_to_uuid` error) maps to `404 "Not found"`, and text Postgres cannot store, such as a NUL byte (`22021`), to `400 "Request contains invalid characters"`. All other errors map to `500 "Unexpected server error"` and are logged via `logServerError` (4xx responses are never logged; `context.Canceled` logs at `INFO`).
 - **Watch region resolution (`watch_region.go`)**: Used by `GET /api/media/{mediaType}/{tmdbID}/watch-providers`. Normalizes to uppercase `^[A-Z]{2}$` and rejects Cloudflare pseudo-codes `"XX"` and `"T1"`. Precedence:
   1. `?region=` query param (always takes precedence over IP headers — client-saved region overrides geo even when `TMDB_WATCH_REGION_OVERRIDE=false`).
   2. `CF-IPCountry` header (only when `TrustForwardedHeaders=true`).
@@ -121,7 +123,7 @@ Auth legend: **Public** | **Public (token)** | **Optional auth** | **Auth** | **
 | Method | Path | Auth | Query Params / Notes |
 |---|---|---|---|
 | `GET` | `/api/search/multi` | Public | `?q=&page=1` |
-| `GET` | `/api/media/trending` | Public | `?type=all` (`all`->`movie`), `window=week`, `page=1` |
+| `GET` | `/api/media/trending` | Public | `?type=all` (`all`->`movie`), `window=week` (`day` or `week`, else `400`), `page=1` |
 | `GET` | `/api/media/discover` | Public | `?type=&sort=popularity.desc&genre=&year=&page=1` |
 | `GET` | `/api/media/{mediaType}/{tmdbID}/watch-providers` | Public | `?region=` optional; validates `movie`\|`tv` |
 | `GET` | `/api/media/{mediaType}/{tmdbID}` | Public | Enriched with QuackTrack community ratings & movie `nextMovie` |
@@ -163,10 +165,10 @@ Auth legend: **Public** | **Public (token)** | **Optional auth** | **Auth** | **
 ### Reviews (`reviews.go`)
 | Method | Path | Auth | Notes |
 |---|---|---|---|
-| `GET` | `/api/media/{mediaType}/{tmdbID}/reviews` | Optional auth | `?variant=main&target=media&season=&episode=&sort=top&page=0&size=20` (`no-store`) |
+| `GET` | `/api/media/{mediaType}/{tmdbID}/reviews` | Optional auth | `?variant=main&target=media&season=&episode=&sort=top&page=0&size=20` (`no-store`); `mine=true` returns only the signed-in viewer's own review of the target, as a page of 0 or 1 |
 | `PUT` | `/api/media/{mediaType}/{tmdbID}/reviews` | Auth | Upsert own review (`?variant=main&target=media&season=&episode=`) |
 | `GET` | `/api/reviews/{reviewID}` | Optional auth | Single review detail |
-| `DELETE` | `/api/reviews/{reviewID}` | Author/Staff | `204`; optional JSON `{reason, warnUser}`; `403` when `warnUser` targets someone the actor does not outrank |
+| `DELETE` | `/api/reviews/{reviewID}` | Author/Staff | `204`; JSON body required, both fields of `{reason, warnUser}` optional (`{}` is enough); `403` when `warnUser` targets someone the actor does not outrank |
 | `PUT` | `/api/reviews/{reviewID}/vote` | Auth | `{vote: "upvote" \| "downvote"}` |
 | `DELETE` | `/api/reviews/{reviewID}/vote` | Auth | `204` |
 | `GET` | `/api/users/{username}/reviews` | Optional auth | `?page=0&size=20` |
@@ -180,11 +182,11 @@ Auth legend: **Public** | **Public (token)** | **Optional auth** | **Auth** | **
 | `GET` | `/api/users/{username}/followers` | Public | Up to 12 summaries |
 | `POST` | `/api/users/{username}/follow` | Auth | Idempotent |
 | `DELETE` | `/api/users/{username}/follow` | Auth | Idempotent |
-| `GET` | `/api/feed` | Optional auth | `?scope=following\|global&page=0&size=20&types=status,review,post` |
+| `GET` | `/api/feed` | Optional auth | `?scope=following\|global&page=0&size=20&types=status,review,post`; no `types` means all, an empty one means none |
 | `POST` | `/api/feed` | Auth | `201 Created`; manual post (`<= 280` runes) |
 | `GET` | `/api/posts/{postID}` | Optional auth | Single post |
-| `DELETE` | `/api/posts/{postID}` | Author/Staff | `204`; rejects generated activity posts |
-| `PUT` | `/api/posts/{postID}/like` | Auth | Idempotent; triggers `post_liked` notification once |
+| `DELETE` | `/api/posts/{postID}` | Author/Staff | `204`; same JSON body as review deletion; rejects generated activity posts |
+| `PUT` | `/api/posts/{postID}/like` | Auth | Idempotent; triggers one `post_liked` notification per user and post, even after unliking |
 | `DELETE` | `/api/posts/{postID}/like` | Auth | Idempotent |
 | `GET` | `/api/posts/{postID}/comments` | Public | `?page=0&size=20&sort=oldest\|recent` |
 | `POST` | `/api/posts/{postID}/comments` | Auth | `201 Created`; optional `parentCommentId` |
@@ -227,7 +229,7 @@ Auth legend: **Public** | **Public (token)** | **Optional auth** | **Auth** | **
 | `POST` | `/api/admin/users/{userID}/anonymize-after-ban` | Admin | `204`; banned accounts only |
 | `PATCH` | `/api/admin/users/{userID}/role` | **Owner** | `204`; target role `user`\|`moderator`\|`admin` |
 | `GET` | `/api/admin/announcements` | Admin | All statuses |
-| `POST` | `/api/admin/announcements` | Admin | `201 Created` |
+| `POST` | `/api/admin/announcements` | Admin | `201 Created`; `scheduled` requires `startsAt` |
 | `PATCH` | `/api/admin/announcements/{announcementID}` | Admin | Partial update |
 | `POST` | `/api/admin/announcements/{announcementID}/publish` | Admin | Sets `status=published`, clears `unpublishedAt` |
 | `POST` | `/api/admin/announcements/{announcementID}/unpublish` | Admin | Sets `status=unpublished` |

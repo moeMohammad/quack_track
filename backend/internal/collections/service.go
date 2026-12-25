@@ -3,6 +3,8 @@ package collections
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
 	"strings"
 	"time"
@@ -32,7 +34,7 @@ type Store interface {
 	FindCollectionItemByIDAndCollection(context.Context, string, string) (CollectionItem, bool, error)
 	NextCollectionItemPosition(context.Context, string) (int, error)
 	PersistCollectionItem(context.Context, CollectionItem) (CollectionItem, error)
-	PersistCollectionItems(context.Context, []CollectionItem) ([]CollectionItem, error)
+	PersistCollectionItems(context.Context, []CollectionItem) error
 	DeleteCollectionItem(context.Context, string) error
 	ListCollectionMediaByIDs(context.Context, []string) ([]Media, error)
 	FindCollectionMedia(context.Context, string, int64, string) (Media, bool, error)
@@ -191,9 +193,12 @@ func (s *Service) UpdateCollection(ctx context.Context, userID string, collectio
 	if err != nil {
 		return CollectionSummaryResponse{}, err
 	}
-	slug, err := slugify(name)
-	if err != nil {
-		return CollectionSummaryResponse{}, err
+	slug := collection.Slug
+	if name != collection.Name {
+		slug, err = slugify(name)
+		if err != nil {
+			return CollectionSummaryResponse{}, err
+		}
 	}
 	if slug != collection.Slug {
 		_, exists, err := s.store.FindCollectionByUserAndSlug(ctx, userID, slug)
@@ -312,8 +317,7 @@ func (s *Service) ReorderItems(ctx context.Context, userID string, collectionID 
 		item.Position = position
 		ordered = append(ordered, item)
 	}
-	ordered, err = s.store.PersistCollectionItems(ctx, ordered)
-	if err != nil {
+	if err := s.store.PersistCollectionItems(ctx, ordered); err != nil {
 		return CollectionDetailResponse{}, err
 	}
 	owner, ok, err := s.store.FindCollectionUserByID(ctx, userID)
@@ -363,9 +367,9 @@ func (s *Service) resolveOrCreateMedia(ctx context.Context, mediaType string, tm
 	var detail catalog.MediaDetail
 	var err error
 	if variant == "specials" {
-		parentMedia, err := s.resolveOrCreateMedia(ctx, mediaType, tmdbID, "main")
-		if err != nil {
-			return Media{}, err
+		parentMedia, parentErr := s.resolveOrCreateMedia(ctx, mediaType, tmdbID, "main")
+		if parentErr != nil {
+			return Media{}, parentErr
 		}
 		parent = &parentMedia
 		detail, err = s.catalog.SpecialsDetail(ctx, int(tmdbID))
@@ -376,14 +380,20 @@ func (s *Service) resolveOrCreateMedia(ctx context.Context, mediaType string, tm
 		return Media{}, err
 	}
 	media := Media{
-		ID:           uuid.NewV4().String(),
-		MediaType:    mediaType,
-		TMDBID:       tmdbID,
-		Title:        cmp.Or(detail.Title, "Untitled"),
-		ReleaseYear:  detail.ReleaseYear,
-		PosterPath:   detail.PosterPath,
-		BackdropPath: detail.BackdropPath,
-		Variant:      variant,
+		ID:             uuid.NewV4().String(),
+		MediaType:      mediaType,
+		TMDBID:         tmdbID,
+		Title:          cmp.Or(detail.Title, "Untitled"),
+		ReleaseYear:    detail.ReleaseYear,
+		PosterPath:     detail.PosterPath,
+		BackdropPath:   detail.BackdropPath,
+		Variant:        variant,
+		ReleaseDate:    detail.ReleaseDate,
+		Rating10:       detail.Rating10,
+		VoteCount:      detail.VoteCount,
+		RuntimeMinutes: detail.Runtime,
+		IsAdult:        detail.Adult,
+		Genres:         detail.Genres,
 	}
 	if parent != nil {
 		media.ParentMediaID = &parent.ID
@@ -546,29 +556,35 @@ func cleanDescription(raw *string) (*string, error) {
 	return &description, nil
 }
 
+// slugify drops everything but ASCII letters and digits. A name with no Latin
+// letters gets a hash of the full name, so "映画 2024" and "アニメ 2024" differ.
 func slugify(value string) (string, error) {
-	normalized := norm.NFD.String(value)
+	normalized := norm.NFD.String(strings.ToLower(value))
 	var builder strings.Builder
 	lastDash := false
+	hasLatin, droppedLetters := false, false
 	for _, r := range normalized {
 		if unicode.Is(unicode.Mn, r) {
 			continue
 		}
-		if 'A' <= r && r <= 'Z' {
-			r += 'a' - 'A'
-		}
-		isAlphaNum := ('a' <= r && r <= 'z') || ('0' <= r && r <= '9')
-		if isAlphaNum {
+		isLatin := 'a' <= r && r <= 'z'
+		if isLatin || ('0' <= r && r <= '9') {
+			hasLatin = hasLatin || isLatin
 			builder.WriteRune(r)
 			lastDash = false
 			continue
 		}
+		droppedLetters = droppedLetters || unicode.IsLetter(r) || unicode.IsNumber(r)
 		if builder.Len() > 0 && !lastDash {
 			builder.WriteByte('-')
 			lastDash = true
 		}
 	}
 	slug := strings.Trim(builder.String(), "-")
+	if droppedLetters && !hasLatin {
+		hash := sha256.Sum256([]byte(normalized))
+		slug = strings.TrimPrefix(slug+"-"+hex.EncodeToString(hash[:4]), "-")
+	}
 	if slug == "" {
 		return "", NewHTTPError(http.StatusBadRequest, "name must include letters or numbers")
 	}

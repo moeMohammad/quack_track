@@ -47,14 +47,14 @@ Google Cloud Run — Go 1.27 API (quacktrack-api, europe-west3, 512Mi / 1 CPU / 
    - **TMDB (`internal/catalog`)**: Always instantiated; missing `TMDB_READ_ACCESS_TOKEN` fails per-request at call time.
    - **Upstash Redis (`internal/httpapi`)**: Enabled iff `APP_REDIS_ENABLED=true` and `UPSTASH_REDIS_URL` is non-blank. Invalid URL or runtime outage logs an error and falls back to the in-memory limiter.
 6. **Service graph**:
-   - `profileMediaService` -> injected into `app.Service` (for R2 cleanup on self-delete/ban-purge) and `httpapi.Server`.
+   - `profileMediaService` -> injected into `app.Service` (for R2 cleanup on self-delete/ban-purge), `admin.Service` (R2 cleanup on anonymization) and `httpapi.Server`.
    - `catalogService` -> configured with `WithCommunityStats(store)` and `WithMediaCacheRefresher(store)`; injected into `library`, `reviews`, `collections`, `recommendations` (`NewCatalogCandidateProvider`), and `seo`.
    - `calendar.NewService(store, libraryService, cfg.SEOSiteURL)`.
    - `seoService` -> receives `Catalog`, `seoProfileProvider{service}`, `Reviews`, `Collections`.
 7. **HTTP server**: `apiServer := httpapi.NewServer(...)` (`defer apiServer.Close()` closes the Redis client on shutdown) wrapped in `&http.Server{Addr: cfg.Addr, Handler: apiServer, Protocols: h1+h2c, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 120 * time.Second}` using Go 1.27's native `http.Protocols` (`SetHTTP1(true)` + `SetUnencryptedHTTP2(true)` for Cloud Run `--use-http2`).
 8. **Background jobs**:
    - **Suspension expiry**: the same hourly run first calls `service.LiftExpiredSuspensions`, which reactivates accounts whose `suspended_until` has passed.
-   - **Expired-ban purge**: `go runPeriodically(ctx, time.Minute, time.Hour, ...)` calls `service.PurgeExpiredBans(ctx, time.Now().UTC())` with a `2 * time.Minute` timeout. Runs 1 minute after boot (designed for Cloud Run freeze/restart lifecycles) and hourly thereafter; overlapping runs across instances are safe because `DeleteBannedUser` rechecks `account_status = 'banned' AND ban_delete_after <= now`.
+   - **Expired-ban purge**: `go runPeriodically(ctx, time.Minute, time.Hour, ...)` calls `service.PurgeExpiredBans(ctx, time.Now().UTC())` with a `2 * time.Minute` timeout. Runs 1 minute after boot (designed for Cloud Run freeze/restart lifecycles) and hourly thereafter; overlapping runs across instances are safe because the purge (before deleting R2 media) and `DeleteBannedUser` recheck `account_status = 'banned' AND ban_delete_after <= now`.
    - **Stale media metadata refresh**: when `TMDB_READ_ACCESS_TOKEN` is configured, `go runPeriodically(ctx, 2*time.Minute, 30*time.Minute, ...)` calls `catalogService.RefreshStaleMedia(ctx, store, 7*24*time.Hour, 40)` with a `2 * time.Minute` timeout so posters and display metadata in `public.media` (and user libraries) stay current even for titles nobody opens directly.
 9. **Graceful shutdown**: On `SIGINT`/`SIGTERM`, runs `server.Shutdown` with a 10-second timeout, then closes `apiServer` (Redis) and the DB pool.
 
@@ -67,7 +67,7 @@ Google Cloud Run — Go 1.27 API (quacktrack-api, europe-west3, 512Mi / 1 CPU / 
 - `parseProperties` skips blank lines and `#` comments, splits on first `=`, trims whitespace, and does **not** strip quotes or `export ` prefixes.
 - `normalizeDatabaseURL` splits on the **last** `@` and re-escapes username/password via `url.UserPassword` so raw special characters work.
 - Legacy `SPRING_DATASOURCE_URL` (`jdbc:postgresql://...`) + `_USERNAME`/`_PASSWORD` fallback still exists if `DATABASE_URL` is empty.
-- No startup validation exists for production security flags — production deploys rely on `cloudbuild.yaml`.
+- A true/false or number setting that cannot be parsed stops startup with an error naming it; an empty one uses the default. Values themselves are not checked: production security flags rely on `cloudbuild.yaml`.
 
 ### Backend Environment Variables
 
@@ -138,7 +138,7 @@ Google Cloud Run — Go 1.27 API (quacktrack-api, europe-west3, 512Mi / 1 CPU / 
   - `backend` job (Go version from `backend/go.mod`, i.e., 1.27): restores the newest Go module/build cache saved by `main` (keyed per commit, since `setup-go`'s own cache only refreshes when `go.sum` changes) -> `go test -race ./...` -> `CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o dist/quacktrack ./cmd/quacktrack` -> uploads binary (7-day retention on `workflow_dispatch` only).
 - **Backend Docker (`backend/Dockerfile` & `backend/.dockerignore`)**: Multi-stage build from `golang:1.27-alpine` (`CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH}`) into `gcr.io/distroless/static-debian13:nonroot`, exposing port `8080`. `.dockerignore` excludes local `.env*`, `dist/`, tests, and IDE/OS junk from the build context.
 - **Cloud Build (`cloudbuild.yaml`)**: Builds the Docker image (no `--cache-from`: the pushed image holds only the final stage, so it cannot supply the Go build layers) tagged `:$COMMIT_SHA` and `:latest`, pushes `:$COMMIT_SHA` (`Push`) and `:latest` (`Push-Latest`, running in parallel with `Deploy` once `Push` completes) to `europe-west3-docker.pkg.dev/quacktrack-495916/cloud-run-source-deploy/$REPO_NAME/quacktrack-api`, then deploys to Cloud Run (`--memory=512Mi --cpu=1 --cpu-boost --concurrency=80 --timeout=150 --max-instances=3 --use-http2 --allow-unauthenticated`, `GOMEMLIMIT=400MiB`) with 7 GCP Secret Manager bindings.
-- **Root dev runner (`npm run backend`)**: Runs `go run ./cmd/quacktrack` inside `backend/`.
+- **Root dev runner (`npm run backend`)**: Builds `backend/dist/quacktrack` and runs it in place of the shell, so stop signals reach the server directly.
 - **Deploy trigger paths**: `ops/cloud-build/set-trigger-paths.sh` limits the trigger to pushes touching `backend/**` or `cloudbuild.yaml` (the filter is stored on the trigger in GCP, so it must be run once by a project admin). Skipped pushes do not deploy, so use "Run trigger" in Cloud Build to redeploy without a backend change, e.g. to pick up a rotated secret.
 
 ---

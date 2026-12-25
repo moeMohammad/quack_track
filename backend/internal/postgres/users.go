@@ -130,7 +130,7 @@ func (s *Store) UpsertCredential(ctx context.Context, credential app.Credential)
 	_, err := s.pool.Exec(ctx, `
 		insert into private.user_credentials (user_id, password_hash)
 		values ($1::uuid, $2)
-		on conflict (user_id) do update set password_hash = excluded.password_hash
+		on conflict (user_id) do update set password_hash = excluded.password_hash, password_updated_at = now()
 	`, credential.UserID, credential.PasswordHash)
 	return err
 }
@@ -195,6 +195,20 @@ func (s *Store) FindUsersPastBanDeadline(ctx context.Context, now time.Time, lim
 		limit $2
 	`, now, limit)
 	return scanUsers(rows, err)
+}
+
+func (s *Store) IsPastBanDeadline(ctx context.Context, userID string, now time.Time) (bool, error) {
+	var expired bool
+	err := s.pool.QueryRow(ctx, `
+		select exists (
+			select 1
+			from public.users
+			where id = $1::uuid
+				and account_status = 'banned'::public.account_status
+				and ban_delete_after <= $2
+		)
+	`, userID, now).Scan(&expired)
+	return expired, err
 }
 
 // DeleteBannedUser rechecks the ban so an appeal granted after the account was

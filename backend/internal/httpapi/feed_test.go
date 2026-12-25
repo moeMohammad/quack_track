@@ -142,3 +142,19 @@ func (f *fakeFeed) CreateComment(_ context.Context, userID string, postID string
 	f.commentRequest = request
 	return feed.PostCommentResponse{}, nil
 }
+
+func TestFeedTypesDefaultToAllOnlyWhenLeftOut(t *testing.T) {
+	feedApp := &fakeFeed{}
+	server := NewServer(ServerConfig{Feed: feedApp})
+
+	for target, want := range map[string]string{
+		"/api/feed":            "all",
+		"/api/feed?types=":     "",
+		"/api/feed?types=post": "post",
+	} {
+		serve(server, httptest.NewRequest(http.MethodGet, target, nil))
+		if feedApp.feedTypes != want {
+			t.Fatalf("GET %s types = %q, want %q", target, feedApp.feedTypes, want)
+		}
+	}
+}

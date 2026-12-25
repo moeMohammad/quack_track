@@ -6,6 +6,7 @@ import {
 import { notificationLabel, timeAgo } from '../notifications/utils';
 import { pathForPage } from '../routes';
 import { Avatar } from './Avatar';
+import { LoadError } from './LoadError';
 import { MarkdownContent } from './MarkdownContent';
 
 function EmailVerificationIcon() {
@@ -23,6 +24,8 @@ export function NotificationDropdown({
   items,
   canMarkAll,
   loading,
+  failed,
+  onRetry,
   onOpen,
   onShowAll,
   onMarkAll,
@@ -30,6 +33,8 @@ export function NotificationDropdown({
   items: DisplayNotificationItem[];
   canMarkAll: boolean;
   loading: boolean;
+  failed: boolean;
+  onRetry: () => void;
   onOpen: (item: DisplayNotificationItem) => void;
   onShowAll: () => void;
   onMarkAll: () => void;
@@ -75,7 +80,7 @@ export function NotificationDropdown({
 
       {loading ? (
         <div style={{ padding: 12, color: 'var(--text-dim)', fontSize: 12 }}>Loading notifications…</div>
-      ) : items.length === 0 ? (
+      ) : items.length === 0 && !failed ? (
         <div style={{ padding: 12, color: 'var(--text-dim)', fontSize: 12 }}>No notifications yet</div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
@@ -133,6 +138,7 @@ export function NotificationDropdown({
           ))}
         </div>
       )}
+      {failed && <LoadError message="Could not load notifications." onRetry={onRetry} />}
 
       <Link
         to={pathForPage('notifications')}

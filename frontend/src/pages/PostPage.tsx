@@ -1,5 +1,7 @@
 import { useLocation, useParams } from 'react-router-dom';
+import { isNotFoundError } from '../api/client';
 import { ActivityCard } from '../components/ActivityCard';
+import { LoadError } from '../components/LoadError';
 import { usePost } from '../posts/queryHooks';
 import { Seo } from '../seo/Seo';
 import { NOINDEX_ROBOTS } from '../seo/robots';
@@ -12,7 +14,8 @@ export function PostPage() {
   const highlightCommentId = location.hash.startsWith('#comment-')
     ? location.hash.replace('#comment-', '')
     : null;
-  const postData = post.data;
+  const notFound = isNotFoundError(post.error);
+  const postData = notFound ? undefined : post.data;
 
   return (
     <main className="container page-shell" style={{ maxWidth: 820 }}>
@@ -32,7 +35,7 @@ export function PostPage() {
         <div className="card" style={{ padding: 24, color: 'var(--text-dim)', textAlign: 'center', fontSize: 13 }}>
           Loading post…
         </div>
-      ) : post.isError ? (
+      ) : notFound ? (
         <>
           <Seo title="Post Not Found | QuackTrack" robots="noindex,noarchive" />
           <div className="card" style={{ padding: 24, color: 'var(--text-dim)', textAlign: 'center', fontSize: 13 }}>
@@ -53,6 +56,8 @@ export function PostPage() {
             fullThread
           />
         </>
+      ) : post.isError ? (
+        <LoadError message="Could not load this post." onRetry={() => void post.refetch()} />
       ) : null}
     </main>
   );

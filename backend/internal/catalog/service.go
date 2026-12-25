@@ -3,7 +3,6 @@ package catalog
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"math"
 	"strconv"
 	"strings"
@@ -127,9 +126,7 @@ func (s *Service) SearchMulti(ctx context.Context, query string, page int) (Page
 
 	queryForms := searchQueryForms(variants)
 	ranked := rankSearchItems(mergeSearchItems(primary.Results, extra, queryForms), queryForms)
-	if len(ranked) > searchPageSize {
-		ranked = ranked[:searchPageSize]
-	}
+	ranked = limitVariantItems(ranked, primary.Results)
 
 	pageNumber := primary.Page
 	if pageNumber == 0 {
@@ -151,6 +148,9 @@ func (s *Service) SearchMulti(ctx context.Context, query string, page int) (Page
 func (s *Service) Trending(ctx context.Context, mediaType string, window string, page int) (PagedResponse[MediaSummary], error) {
 	if err := validateMediaType(mediaType); err != nil {
 		return PagedResponse[MediaSummary]{}, err
+	}
+	if window != "day" && window != "week" {
+		return PagedResponse[MediaSummary]{}, InvalidRequestError{Message: "window must be day or week"}
 	}
 	cacheKey := "trending:" + mediaType + ":" + window + ":" + strconv.Itoa(page)
 	payload, err := s.pageCache.GetOrLoad(ctx, cacheKey, listPageCacheTTL, func(loadCtx context.Context) (json.RawMessage, error) {
@@ -357,7 +357,7 @@ func mapSpecialsDetail(root tmdbMediaDetail) (MediaDetail, bool) {
 		ReleaseDate:       special.AirDate,
 		ReleaseYear:       yearFromPointerDate(special.AirDate),
 		Genres:            names(root.Genres),
-		Runtime:           new(firstInt(root.EpisodeRunTime)),
+		Runtime:           new(episodeRuntime(root)),
 		SeasonCount:       new(1),
 		EpisodeCount:      new(special.EpisodeCount),
 		NetworkOrStudio:   stringPointer(firstName(root.Networks)),
@@ -368,6 +368,7 @@ func mapSpecialsDetail(root tmdbMediaDetail) (MediaDetail, bool) {
 		Rating10:          rating,
 		CommunityScore100: communityScore100(rating),
 		VoteCount:         root.VoteCount,
+		Adult:             root.Adult,
 		Cast:              mediaCast(root.Credits.Cast),
 		Tags:              mediaTags(root.Keywords, "tv"),
 		Seasons:           []MediaSeason{*special},
@@ -378,7 +379,7 @@ func mapSpecialsDetail(root tmdbMediaDetail) (MediaDetail, bool) {
 
 func (s *Service) SeasonEpisodes(ctx context.Context, mediaType string, tmdbID int, seasonNumber int) ([]SeasonEpisode, error) {
 	if mediaType != "tv" {
-		return nil, fmt.Errorf("episodes are only available for TV media")
+		return nil, InvalidRequestError{Message: "Episodes are only available for TV media"}
 	}
 	root, err := s.seasonDetail(ctx, tmdbID, seasonNumber)
 	if err != nil {
@@ -402,7 +403,7 @@ func (s *Service) SeasonEpisodes(ctx context.Context, mediaType string, tmdbID i
 
 func (s *Service) SeasonEpisode(ctx context.Context, mediaType string, tmdbID int, seasonNumber int, episodeNumber int) (EpisodeDetail, error) {
 	if mediaType != "tv" {
-		return EpisodeDetail{}, fmt.Errorf("episodes are only available for TV media")
+		return EpisodeDetail{}, InvalidRequestError{Message: "Episodes are only available for TV media"}
 	}
 	root, err := s.seasonDetail(ctx, tmdbID, seasonNumber)
 	if err != nil {
@@ -568,6 +569,7 @@ type tmdbMediaDetail struct {
 	BackdropPath        string     `json:"backdrop_path"`
 	VoteAverage         *float64   `json:"vote_average"`
 	VoteCount           *int       `json:"vote_count"`
+	Adult               bool       `json:"adult"`
 	ProductionCompanies []tmdbName `json:"production_companies"`
 	ProductionCountries []tmdbName `json:"production_countries"`
 	Networks            []tmdbName `json:"networks"`
@@ -585,6 +587,9 @@ type tmdbMediaDetail struct {
 		Keywords []tmdbName `json:"keywords"`
 		Results  []tmdbName `json:"results"`
 	} `json:"keywords"`
+	LastEpisodeToAir struct {
+		Runtime int `json:"runtime"`
+	} `json:"last_episode_to_air"`
 	NextEpisodeToAir    *tmdbNextEpisode `json:"next_episode_to_air"`
 	Seasons             []tmdbSeason     `json:"seasons"`
 	BelongsToCollection struct {
@@ -700,7 +705,7 @@ func mapMediaDetail(root tmdbMediaDetail, mediaType string) MediaDetail {
 	if mediaType == "tv" {
 		releaseDate = root.FirstAirDate
 		originalTitle = root.OriginalName
-		runtime = firstInt(root.EpisodeRunTime)
+		runtime = episodeRuntime(root)
 		seasonCount = root.NumberOfSeasons
 		episodeCount = root.NumberOfEpisodes
 		networkOrStudio = firstName(root.Networks)
@@ -728,6 +733,7 @@ func mapMediaDetail(root tmdbMediaDetail, mediaType string) MediaDetail {
 		Rating10:          root.VoteAverage,
 		CommunityScore100: communityScore100(root.VoteAverage),
 		VoteCount:         root.VoteCount,
+		Adult:             root.Adult,
 		Cast:              mediaCast(root.Credits.Cast),
 		Tags:              mediaTags(root.Keywords, mediaType),
 		Seasons:           mediaSeasons(root.Seasons),
@@ -970,11 +976,13 @@ func firstString(items []string) string {
 	return items[0]
 }
 
-func firstInt(items []int) int {
-	if len(items) == 0 {
-		return 0
+// episodeRuntime falls back to the latest episode because TMDB leaves
+// episode_run_time empty for most shows.
+func episodeRuntime(root tmdbMediaDetail) int {
+	if len(root.EpisodeRunTime) > 0 {
+		return root.EpisodeRunTime[0]
 	}
-	return items[0]
+	return root.LastEpisodeToAir.Runtime
 }
 
 func mediaItemTitle(item tmdbMediaItem, mediaType string) string {
@@ -1033,7 +1041,7 @@ func genreNames(ids []int, genres map[int]string) []string {
 
 func validateMediaType(mediaType string) error {
 	if mediaType != "movie" && mediaType != "tv" {
-		return fmt.Errorf("unsupported mediaType: %s", mediaType)
+		return InvalidRequestError{Message: "mediaType must be movie or tv"}
 	}
 	return nil
 }

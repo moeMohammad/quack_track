@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { LoadError } from '../components/LoadError';
 import { Skeleton } from '../components/Skeleton';
 import { useUserFollowers, useUserFollowing } from '../users/queryHooks';
 import type { UserSummary } from '../users/api';
@@ -81,6 +82,8 @@ export function SocialTab({ username, isSelf }: { username: string | null; isSel
       <div>
         {loading ? (
           <SocialPeopleSkeleton />
+        ) : activeQuery.isLoadingError ? (
+          <LoadError message={`Could not load ${active}.`} onRetry={() => void activeQuery.refetch()} />
         ) : people.length === 0 ? (
           <div style={{ color: 'var(--text-dim)', fontSize: 14 }}>
             {emptySocialMessage(active, username, isSelf)}

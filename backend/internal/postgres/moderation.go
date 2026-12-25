@@ -4,6 +4,8 @@ import (
 	"context"
 	"quacktrack/backend/internal/admin"
 	"quacktrack/backend/internal/moderation"
+
+	"github.com/jackc/pgx/v5"
 )
 
 func (s *Store) FindPostModerationTarget(ctx context.Context, postID string) (moderation.Target, bool, error) {
@@ -40,17 +42,27 @@ func (s *Store) FindReviewModerationTarget(ctx context.Context, reviewID string)
 	return found(target, err)
 }
 
-func (s *Store) DeletePost(ctx context.Context, actorID string, postID string, reason *string) (bool, error) {
-	return s.softDelete(ctx, "public.posts", actorID, postID, reason)
+func (s *Store) ModerationTx(ctx context.Context, fn func(moderation.Tx) error) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		return fn(moderationTx{tx})
+	})
 }
 
-func (s *Store) DeleteReview(ctx context.Context, actorID string, reviewID string, reason *string) (bool, error) {
-	return s.softDelete(ctx, "public.reviews", actorID, reviewID, reason)
+type moderationTx struct {
+	tx pgx.Tx
+}
+
+func (t moderationTx) DeletePost(ctx context.Context, actorID string, postID string, reason *string) (bool, error) {
+	return softDelete(ctx, t.tx, "public.posts", actorID, postID, reason)
+}
+
+func (t moderationTx) DeleteReview(ctx context.Context, actorID string, reviewID string, reason *string) (bool, error) {
+	return softDelete(ctx, t.tx, "public.reviews", actorID, reviewID, reason)
 }
 
 // softDelete concatenates table into the statement: pass only fixed names.
-func (s *Store) softDelete(ctx context.Context, table string, actorID string, id string, reason *string) (bool, error) {
-	tag, err := s.pool.Exec(ctx, `
+func softDelete(ctx context.Context, db querier, table string, actorID string, id string, reason *string) (bool, error) {
+	tag, err := db.Exec(ctx, `
 		update `+table+`
 		set deleted_at = now(),
 			deleted_by = $1::uuid,
@@ -64,8 +76,8 @@ func (s *Store) softDelete(ctx context.Context, table string, actorID string, id
 	return tag.RowsAffected() > 0, nil
 }
 
-func (s *Store) CreateDeletionNotification(ctx context.Context, notification moderation.Notification) error {
-	_, err := s.pool.Exec(ctx, `
+func (t moderationTx) CreateDeletionNotification(ctx context.Context, notification moderation.Notification) error {
+	_, err := t.tx.Exec(ctx, `
 		insert into public.notifications (
 			recipient_id, actor_id, notification_type, post_id, review_id, preview
 		)
@@ -74,9 +86,22 @@ func (s *Store) CreateDeletionNotification(ctx context.Context, notification mod
 	return err
 }
 
+func (t moderationTx) CreateModerationWarning(ctx context.Context, warning moderation.Warning) (int, error) {
+	// Warnings issued to the same user at once must each see the others, or the
+	// count misses a sanction.
+	if _, err := t.tx.Exec(ctx, `select 1 from public.users where id = $1::uuid for no key update`, warning.UserID); err != nil {
+		return 0, err
+	}
+	return createModerationWarning(ctx, t.tx, warning)
+}
+
 func (s *Store) CreateModerationWarning(ctx context.Context, warning moderation.Warning) (int, error) {
+	return createModerationWarning(ctx, s.pool, warning)
+}
+
+func createModerationWarning(ctx context.Context, db querier, warning moderation.Warning) (int, error) {
 	var count int
-	if err := s.pool.QueryRow(ctx, `
+	if err := db.QueryRow(ctx, `
 		with inserted as (
 			insert into private.moderation_warnings (
 				user_id, issued_by, source_type, source_post_id, source_review_id, reason
@@ -94,18 +119,25 @@ func (s *Store) CreateModerationWarning(ctx context.Context, warning moderation.
 	return count, nil
 }
 
-func (s *Store) SuspendUserForModeration(ctx context.Context, restriction moderation.Restriction) error {
-	_, err := s.SuspendAdminUser(ctx, admin.UserRestriction(restriction))
+func (t moderationTx) SuspendUserForModeration(ctx context.Context, restriction moderation.Restriction) (bool, error) {
+	return suspendUser(ctx, t.tx, admin.UserRestriction(restriction), true)
+}
+
+func (t moderationTx) BanUserForModeration(ctx context.Context, restriction moderation.Restriction) error {
+	_, err := banUser(ctx, t.tx, admin.UserRestriction(restriction))
 	return err
 }
 
-func (s *Store) BanUserForModeration(ctx context.Context, restriction moderation.Restriction) error {
-	_, err := s.BanAdminUser(ctx, admin.UserRestriction(restriction))
-	return err
+func (t moderationTx) RevokeUserSessions(ctx context.Context, userID string) error {
+	return revokeUserSessions(ctx, t.tx, userID)
 }
 
 func (s *Store) RevokeUserSessions(ctx context.Context, userID string) error {
-	_, err := s.pool.Exec(ctx, `
+	return revokeUserSessions(ctx, s.pool, userID)
+}
+
+func revokeUserSessions(ctx context.Context, db querier, userID string) error {
+	_, err := db.Exec(ctx, `
 		update private.user_sessions
 		set revoked_at = now()
 		where user_id = $1::uuid

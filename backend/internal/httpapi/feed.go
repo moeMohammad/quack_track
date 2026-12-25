@@ -18,13 +18,18 @@ type FeedApp interface {
 }
 
 func (s *Server) handleFeedList(w http.ResponseWriter, r *http.Request) {
+	// An empty types value means every filter is off; leaving it out means all.
+	types := "all"
+	if query := r.URL.Query(); query.Has("types") {
+		types = query.Get("types")
+	}
 	response, err := s.config.Feed.ListFeed(
 		r.Context(),
 		s.viewerIDOrNil(r),
 		queryString(r, "scope", "following"),
 		queryInt(r, "page", 0),
 		queryInt(r, "size", 20),
-		r.URL.Query().Get("types"),
+		types,
 	)
 	writeResult(w, http.StatusOK, response, err)
 }

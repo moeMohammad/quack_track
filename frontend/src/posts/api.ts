@@ -40,12 +40,13 @@ export function deletePost(postId: string, input: DeletePostInput) {
 
 export function listPostComments(
   postId: string,
+  page: number,
   size: number,
   sort: 'oldest' | 'recent',
   init?: RequestInit,
 ) {
   return apiFetch<PagedResponse<PostComment>>(
-    `/api/posts/${postId}/comments?page=0&size=${size}&sort=${sort}`,
+    `/api/posts/${postId}/comments?page=${page}&size=${size}&sort=${sort}`,
     init,
   );
 }

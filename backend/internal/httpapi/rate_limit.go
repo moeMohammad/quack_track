@@ -181,7 +181,6 @@ func (s *Server) checkRateLimit(w http.ResponseWriter, r *http.Request) bool {
 		return true
 	}
 	w.Header().Set("Retry-After", strconv.FormatInt(int64(retryAfter.Seconds()), 10))
-	w.Header().Set("Cache-Control", "no-store")
 	writeError(w, NewHTTPError(http.StatusTooManyRequests, "Too many requests. Please try again later."))
 	return false
 }
@@ -193,8 +192,10 @@ func (s *Server) acquireRateLimit(ctx context.Context, key string, permits int, 
 			s.redisCircuit.recordSuccess()
 			return allowed, retryAfter
 		}
-		s.redisCircuit.recordFailure(time.Now())
-		slog.Error("redis unavailable, falling back to in-memory rate limiter", "error", err)
+		if ctx.Err() == nil {
+			s.redisCircuit.recordFailure(time.Now())
+			slog.Error("redis unavailable, falling back to in-memory rate limiter", "error", err)
+		}
 	}
 	allowed, retryAfter, _ := s.limits.TryAcquire(ctx, key, permits, window)
 	return allowed, retryAfter
@@ -224,6 +225,10 @@ type requestRateLimit struct {
 func (s *Server) rateLimitFor(r *http.Request) (requestRateLimit, bool) {
 	path := r.URL.Path
 	method := r.Method
+	if method == http.MethodHead {
+		// ServeMux runs the GET handler for HEAD, at the same cost.
+		method = http.MethodGet
+	}
 	switch {
 	case method == http.MethodPost && path == "/api/auth/login":
 		return s.namedRateLimit("login", s.config.RateLimitLoginPermits, s.config.RateLimitLoginWindowSeconds, false), true
@@ -271,7 +276,7 @@ func ceilSeconds(value time.Duration) time.Duration {
 
 func (s *Server) clientIP(r *http.Request) string {
 	if s.config.TrustForwardedHeaders {
-		if ip, ok := forwardedClientIP(r.Header.Values("X-Forwarded-For")); ok {
+		if ip, ok := forwardedClientIP(r.Header); ok {
 			return ip
 		}
 	}

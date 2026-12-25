@@ -39,7 +39,7 @@ function useAdminMutation<TData, TVariables>(
 export function useAdminStats(period: AdminPeriod) {
   return useQuery({
     queryKey: ['admin', 'stats', period],
-    queryFn: () => getAdminStats(period),
+    queryFn: ({ signal }) => getAdminStats(period, { signal }),
     staleTime: 30_000,
   });
 }
@@ -52,7 +52,7 @@ export function useAdminReportGroups(filters: {
 }) {
   return useQuery({
     queryKey: ['admin', 'report-groups', filters],
-    queryFn: () => listReportGroups(filters),
+    queryFn: ({ signal }) => listReportGroups(filters, { signal }),
     staleTime: 15_000,
   });
 }
@@ -64,7 +64,7 @@ export function useActionReportGroup() {
 export function useAdminUserLookup(identifier: string | null) {
   return useQuery({
     queryKey: ['admin', 'user-lookup', identifier],
-    queryFn: () => lookupAdminUser(identifier ?? ''),
+    queryFn: ({ signal }) => lookupAdminUser(identifier ?? '', { signal }),
     enabled: Boolean(identifier),
     retry: false,
   });
@@ -88,7 +88,7 @@ export function useRoleChange() {
 export function useAdminAnnouncements() {
   return useQuery({
     queryKey: ['admin', 'announcements'],
-    queryFn: listAdminAnnouncements,
+    queryFn: ({ signal }) => listAdminAnnouncements({ signal }),
   });
 }
 
@@ -112,7 +112,7 @@ export function useAdminAuditLog(filters: {
 }) {
   return useQuery({
     queryKey: ['admin', 'audit-log', filters],
-    queryFn: () => listAuditLog(filters),
+    queryFn: ({ signal }) => listAuditLog(filters, { signal }),
     staleTime: 15_000,
   });
 }

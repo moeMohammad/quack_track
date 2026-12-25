@@ -12,11 +12,12 @@ type EntryWithMedia struct {
 }
 
 type BatchEntryEnrichment struct {
-	SeasonsByEntry       map[string][]SeasonProgress
-	WatchedCountsByEntry map[string]int
-	MovieRewatchesByEntry map[string]int
-	ActiveRewatchByEntry map[string]RewatchPass
-	RewatchEpisodesByPass map[string][]RewatchEpisodeProgress
+	SeasonsByEntry         map[string][]SeasonProgress
+	WatchedCountsByEntry   map[string]int
+	MovieRewatchesByEntry  map[string]int
+	SeasonRewatchesByEntry map[string]map[int]int
+	ActiveRewatchByEntry   map[string]RewatchPass
+	RewatchEpisodesByPass  map[string][]RewatchEpisodeProgress
 }
 
 type EpisodeBatchUpsertItem struct {
@@ -70,6 +71,9 @@ func (s *Service) enrichEntriesWithMedia(ctx context.Context, rows []EntryWithMe
 	jobs := make([]lookupJob, 0)
 	for i, row := range rows {
 		seasons := enriched.SeasonsByEntry[row.Entry.ID]
+		for i := range seasons {
+			seasons[i].Rewatches += enriched.SeasonRewatchesByEntry[row.Entry.ID][seasons[i].SeasonNumber]
+		}
 		watchedEpisodes := enriched.WatchedCountsByEntry[row.Entry.ID]
 		movieRewatches := enriched.MovieRewatchesByEntry[row.Entry.ID]
 		items[i] = detailResponse(row.Entry, row.Media, seasons, watchedEpisodes, movieRewatches)
@@ -126,6 +130,7 @@ func (s *Service) enrichEntriesWithMedia(ctx context.Context, rows []EntryWithMe
 						continue
 					}
 					items[job.index].HasUnwatchedAiredEpisode = &hasEpisode
+					items[job.index].AiredSeasonCount = s.airedSeasonCount(ctx, job.row.Media)
 				}
 				if job.activePass != nil {
 					summary := s.buildActiveRewatchSummary(ctx, int(job.row.Media.TMDBID), *job.activePass, job.seasons, job.rewatchRows)
@@ -142,6 +147,23 @@ func (s *Service) enrichEntriesWithMedia(ctx context.Context, rows []EntryWithMe
 		return nil, ctx.Err()
 	}
 	return items, nil
+}
+
+func (s *Service) airedSeasonCount(ctx context.Context, media Media) *int {
+	if media.Variant == "specials" {
+		return nil
+	}
+	detail, err := s.catalog.MediaMetadata(ctx, "tv", int(media.TMDBID))
+	if err != nil {
+		return nil
+	}
+	count := 0
+	for _, season := range detail.Seasons {
+		if season.SeasonNumber > 0 && isReleasedDate(season.AirDate) {
+			count++
+		}
+	}
+	return &count
 }
 
 func (s *Service) buildActiveRewatchSummary(ctx context.Context, tmdbID int, activePass RewatchPass, seasons []SeasonProgress, rows []RewatchEpisodeProgress) *ActiveRewatchSummary {

@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMe } from '../auth/queryHooks';
 import {
   followUser,
   getUserFollowers,
@@ -53,6 +54,7 @@ export function useUserFollowers(username: string | null | undefined) {
 
 export function useSetFollowing(username: string) {
   const qc = useQueryClient();
+  const viewerUsername = useMe().data?.username.toLowerCase();
   const key = profileKey(username);
   return useMutation({
     mutationFn: (follow: boolean) => (follow ? followUser(username) : unfollowUser(username)),
@@ -76,6 +78,9 @@ export function useSetFollowing(username: string) {
     onSuccess: (data) => {
       qc.setQueryData(key, data);
       qc.invalidateQueries({ queryKey: ['library-following'] });
+      qc.invalidateQueries({ queryKey: ['users', username.toLowerCase(), 'followers'] });
+      qc.invalidateQueries({ queryKey: ['users', viewerUsername, 'following'] });
+      qc.invalidateQueries({ queryKey: ['user-profile', viewerUsername] });
     },
   });
 }

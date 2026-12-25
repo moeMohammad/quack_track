@@ -33,7 +33,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &request) {
 		return
 	}
-	result, err := s.config.App.Register(r.Context(), request, requestInfo(r))
+	result, err := s.config.App.Register(r.Context(), request, s.requestInfo(r))
 	if err != nil {
 		writeError(w, err)
 		return
@@ -47,7 +47,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &request) {
 		return
 	}
-	result, err := s.config.App.Login(r.Context(), request, requestInfo(r))
+	result, err := s.config.App.Login(r.Context(), request, s.requestInfo(r))
 	if err != nil {
 		writeError(w, err)
 		return

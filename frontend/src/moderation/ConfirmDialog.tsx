@@ -4,6 +4,7 @@ interface Props {
   title: string;
   message: string;
   confirmLabel: string;
+  pendingLabel?: string;
   pending?: boolean;
   error?: string | null;
   onCancel: () => void;
@@ -14,6 +15,7 @@ export function ConfirmDialog({
   title,
   message,
   confirmLabel,
+  pendingLabel = 'Deleting...',
   pending = false,
   error = null,
   onCancel,
@@ -48,7 +50,7 @@ export function ConfirmDialog({
             Cancel
           </button>
           <button type="button" className="btn btn-primary" onClick={onConfirm} disabled={pending}>
-            {pending ? 'Deleting...' : confirmLabel}
+            {pending ? pendingLabel : confirmLabel}
           </button>
         </div>
       </div>

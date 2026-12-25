@@ -24,7 +24,7 @@ export function PrivacyPage() {
       <header style={headerStyle}>
         <p style={eyebrowStyle}>Legal</p>
         <h1 style={titleStyle}>Privacy Policy</h1>
-        <p style={effectiveStyle}>Effective date: May 10, 2026</p>
+        <p style={effectiveStyle}>Effective date: December 25, 2026</p>
         <p style={leadStyle}>
           This policy explains what QuackTrack collects, why it is used, how long it is kept,
           and the choices available to you. For account help, email <a href="mailto:support@quacktrack.tv" style={linkStyle}>support@quacktrack.tv</a>.
@@ -51,7 +51,7 @@ export function PrivacyPage() {
           'Moderation data: reports you submit, reported content references, report reasons, deletion reasons, warnings, restrictions, ban appeal timing, account action notices, and staff audit records.',
           'Recommendation data: generated recommendation cache entries and the signals needed to explain recommendations.',
           'Support communications: email or Discord messages, contact details, and related context you choose to send us.',
-          'Preferences: qt-theme in localStorage stores your light or dark theme preference, qt-profile-list-sort:* stores your own profile list sorting preferences, and qt-airing-soon-horizon stores your Airing soon range on Home.',
+          'Preferences: qt-theme in localStorage stores your light or dark theme preference, qt-profile-list-sort:* stores your own profile list sorting preferences, qt-airing-soon-horizon stores your Airing soon range on Home, and qt_watch_region stores the country you choose for where-to-watch listings. That country is sent to our API to look up providers; if you have not chosen one, the country is taken from your browser time zone or language.',
         ]} />
       </Section>
 
@@ -72,7 +72,8 @@ export function PrivacyPage() {
           QuackTrack uses <strong>qt_csrf</strong> as a necessary HTTP-only CSRF protection cookie for account and write
           actions. QuackTrack also stores <strong>qt-theme</strong> in localStorage so the site remembers your theme
           preference, <strong>qt-profile-list-sort:*</strong> so your own profile list sort preferences persist,
-          and <strong>qt-airing-soon-horizon</strong> so Home remembers your Airing soon range.
+          <strong>qt-airing-soon-horizon</strong> so Home remembers your Airing soon range, and{' '}
+          <strong>qt_watch_region</strong> so where-to-watch listings use the country you chose.
           We do not currently use advertising cookies, analytics cookies, tracking pixels, or non-essential
           tracking.
         </p>
@@ -97,6 +98,8 @@ export function PrivacyPage() {
       <Section title="Service Providers And Disclosures">
         <BulletList items={[
           'Supabase/Postgres stores QuackTrack database records.',
+          'Google Cloud runs the QuackTrack API on Cloud Run, so it processes every API request, including the account details, passwords, content, and IP addresses sent with it. Google Cloud also stores our server error logs and, in Cloud Storage, nightly backups of the full database, which are deleted after 30 days and can be recovered for up to 7 more days.',
+          'Upstash Redis counts requests for rate limiting. It receives your IP address or a hashed session identifier, which expires when the rate-limit window ends.',
           'Cloudflare Workers helps render and cache public SEO/social preview pages, and Cloudflare R2 stores managed profile media such as uploaded avatars and banners.',
           'Resend sends transactional service email such as password reset, email verification, moderation, restriction, and account messages.',
           'Bunny Fonts serves the Geist and Geist Mono fonts loaded by the frontend.',
