@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -559,5 +560,43 @@ func TestLocalPostgresSmoke(t *testing.T) {
 			has_table_privilege('quacktrack_app', 'private.calendar_feeds', 'SELECT,INSERT,UPDATE,DELETE')
 	`).Scan(&hasPolicy, &hasPriv); err != nil || !hasPolicy || !hasPriv {
 		t.Fatalf("calendar_feeds RLS/grants check: hasPolicy=%v hasPriv=%v err=%v", hasPolicy, hasPriv, err)
+	}
+
+	// 11. Suspensions end, and staff previews fit the notifications column.
+	if _, err := store.SuspendAdminUser(ctx, admin.UserRestriction{UserID: u1.ID, ActorID: u2.ID, Reason: "smoke", Until: now.Add(time.Hour)}); err != nil {
+		t.Fatalf("SuspendAdminUser: %v", err)
+	}
+	for _, step := range []struct {
+		now  time.Time
+		want string
+	}{{now, "suspended"}, {now.Add(time.Hour), "active"}} {
+		if _, err := store.LiftExpiredSuspensions(ctx, step.now); err != nil {
+			t.Fatalf("LiftExpiredSuspensions: %v", err)
+		}
+		if user, err := store.FindUserByID(ctx, u1.ID); err != nil || user.AccountStatus != step.want {
+			t.Fatalf("account status = %q err=%v, want %q", user.AccountStatus, err, step.want)
+		}
+	}
+	if err := store.CreateAdminAccountNotification(ctx, u1.ID, "account_warning", moderation.Preview(strings.Repeat("ب", 500))); err != nil {
+		t.Fatalf("CreateAdminAccountNotification with a long reason: %v", err)
+	}
+	if target, ok, err := store.FindReviewModerationTarget(ctx, rev.ID); err != nil || !ok || target.Role != "user" {
+		t.Fatalf("FindReviewModerationTarget: target=%+v ok=%v err=%v", target, ok, err)
+	}
+
+	// 12. A user can be deleted after someone else replied to their comment.
+	var postID, parentID, replyID string
+	if err := store.pool.QueryRow(ctx, `insert into public.posts (user_id, body) values ($1::uuid, 'smoke') returning id::text`, u2.ID).Scan(&postID); err != nil {
+		t.Fatalf("insert post: %v", err)
+	}
+	insertComment := `insert into public.comments (author_id, target_type, post_id, parent_comment_id, body) values ($1::uuid, 'post', $2::uuid, $3::uuid, 'smoke') returning id::text`
+	if err := store.pool.QueryRow(ctx, insertComment, u1.ID, postID, nil).Scan(&parentID); err != nil {
+		t.Fatalf("insert comment: %v", err)
+	}
+	if err := store.pool.QueryRow(ctx, insertComment, u2.ID, postID, parentID).Scan(&replyID); err != nil {
+		t.Fatalf("insert reply: %v", err)
+	}
+	if err := store.DeleteUser(ctx, u1.ID); err != nil {
+		t.Fatalf("DeleteUser with a reply from someone else: %v", err)
 	}
 }

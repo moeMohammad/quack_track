@@ -213,6 +213,7 @@ func main() {
 	}
 
 	go runPeriodically(ctx, banPurgeFirstRunDelay, banPurgeInterval, func(ctx context.Context) {
+		liftExpiredSuspensions(ctx, service)
 		purgeExpiredBans(ctx, service)
 	})
 	if cfg.TMDBReadAccessToken != "" {
@@ -233,6 +234,18 @@ func main() {
 	defer cancel()
 	if err := server.Shutdown(shutdownCtx); err != nil {
 		slog.Error("shutdown", "error", err)
+	}
+}
+
+func liftExpiredSuspensions(ctx context.Context, service *app.Service) {
+	ctx, cancel := context.WithTimeout(ctx, banPurgeTimeout)
+	defer cancel()
+	lifted, err := service.LiftExpiredSuspensions(ctx, time.Now().UTC())
+	if lifted > 0 {
+		slog.Info("lifted expired suspensions", "count", lifted)
+	}
+	if err != nil {
+		slog.Error("lift expired suspensions", "error", err)
 	}
 }
 

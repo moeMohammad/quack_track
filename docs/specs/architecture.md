@@ -53,6 +53,7 @@ Google Cloud Run — Go 1.27 API (quacktrack-api, europe-west3, 512Mi / 1 CPU / 
    - `seoService` -> receives `Catalog`, `seoProfileProvider{service}`, `Reviews`, `Collections`.
 7. **HTTP server**: `apiServer := httpapi.NewServer(...)` (`defer apiServer.Close()` closes the Redis client on shutdown) wrapped in `&http.Server{Addr: cfg.Addr, Handler: apiServer, Protocols: h1+h2c, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 120 * time.Second}` using Go 1.27's native `http.Protocols` (`SetHTTP1(true)` + `SetUnencryptedHTTP2(true)` for Cloud Run `--use-http2`).
 8. **Background jobs**:
+   - **Suspension expiry**: the same hourly run first calls `service.LiftExpiredSuspensions`, which reactivates accounts whose `suspended_until` has passed.
    - **Expired-ban purge**: `go runPeriodically(ctx, time.Minute, time.Hour, ...)` calls `service.PurgeExpiredBans(ctx, time.Now().UTC())` with a `2 * time.Minute` timeout. Runs 1 minute after boot (designed for Cloud Run freeze/restart lifecycles) and hourly thereafter; overlapping runs across instances are safe because `DeleteBannedUser` rechecks `account_status = 'banned' AND ban_delete_after <= now`.
    - **Stale media metadata refresh**: when `TMDB_READ_ACCESS_TOKEN` is configured, `go runPeriodically(ctx, 2*time.Minute, 30*time.Minute, ...)` calls `catalogService.RefreshStaleMedia(ctx, store, 7*24*time.Hour, 40)` with a `2 * time.Minute` timeout so posters and display metadata in `public.media` (and user libraries) stay current even for titles nobody opens directly.
 9. **Graceful shutdown**: On `SIGINT`/`SIGTERM`, runs `server.Shutdown` with a 10-second timeout, then closes `apiServer` (Redis) and the DB pool.
@@ -96,7 +97,7 @@ Google Cloud Run — Go 1.27 API (quacktrack-api, europe-west3, 512Mi / 1 CPU / 
 | `APP_RATE_LIMIT_ADMIN_{PERMITS,WINDOW_SECONDS}` | `120` / `60` | `120` / `60` | Session-keyed (IP fallback); all `/api/admin/*` methods |
 | `APP_REDIS_ENABLED` | `false` | `true` | Enables shared Redis rate limiter |
 | `UPSTASH_REDIS_URL` | `""` | Secret `upstash-redis-url` | `rediss://...` Redis protocol URL |
-| `APP_TRUST_FORWARDED_HEADERS` | `false` | `true` | Trusts `X-Forwarded-For`, `X-Real-IP`, `X-Forwarded-Proto`, `CF-IPCountry` |
+| `APP_TRUST_FORWARDED_HEADERS` | `false` | `true` | Trusts `X-Forwarded-For` (rightmost entries only), `X-Forwarded-Proto`, `CF-IPCountry` |
 | `APP_HSTS_ENABLED` / `APP_HSTS_MAX_AGE_SECONDS` | `false` / `31536000` | `true` / `31536000` | Emitted only on TLS or trusted `X-Forwarded-Proto: https` |
 | `APP_CONTENT_SECURITY_POLICY` | Restrictive self policy | Same | Applied to API responses |
 | `APP_PERMISSIONS_POLICY` | `camera=(), ...` | Same | Applied to API responses |

@@ -921,3 +921,52 @@ func (f failingEmailSender) SendPasswordResetEmail(context.Context, string, stri
 func (f failingEmailSender) SendVerificationEmail(context.Context, string, string) error {
 	return errEmailSendFailed
 }
+
+func TestLoginWorksOnceASuspensionHasEnded(t *testing.T) {
+	store := NewMemoryStore()
+	service := NewService(ServiceConfig{PasswordPepper: "test-pepper", SessionDays: 14}, store)
+	userID := registerUser(t, service, "duck").User.ID
+	login := func() error {
+		_, err := service.Login(context.Background(), httpapi.LoginRequest{Identifier: "duck", Password: "Strong1!"}, httpapi.RequestInfo{})
+		return err
+	}
+	suspendUser(store, userID, time.Now().Add(time.Hour))
+	assertHTTPError(t, login(), http.StatusUnauthorized, "Invalid credentials")
+
+	suspendUser(store, userID, time.Now().Add(-time.Minute))
+	if err := login(); err != nil {
+		t.Fatalf("Login() after the suspension ended error = %v", err)
+	}
+}
+
+func TestLiftExpiredSuspensionsLeavesBansAndRunningSuspensions(t *testing.T) {
+	store := NewMemoryStore()
+	service := NewService(ServiceConfig{PasswordPepper: "test-pepper", SessionDays: 14}, store)
+	now := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)
+	ended := registerUser(t, service, "ended").User.ID
+	running := registerUser(t, service, "running").User.ID
+	banned := registerUser(t, service, "banned").User.ID
+	suspendUser(store, ended, now)
+	suspendUser(store, running, now.Add(time.Minute))
+	banUser(store, banned, now.Add(-time.Minute), "https://cdn.example.com/banned.png")
+
+	lifted, err := service.LiftExpiredSuspensions(context.Background(), now)
+
+	if err != nil || lifted != 1 {
+		t.Fatalf("LiftExpiredSuspensions() = %d, %v, want 1, nil", lifted, err)
+	}
+	for userID, want := range map[string]string{ended: "active", running: "suspended", banned: "banned"} {
+		if got := store.users[userID].AccountStatus; got != want {
+			t.Fatalf("status of %s = %q, want %q", store.users[userID].Username, got, want)
+		}
+	}
+}
+
+func suspendUser(store *MemoryStore, userID string, end time.Time) {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	user := store.users[userID]
+	user.AccountStatus = "suspended"
+	store.users[userID] = user
+	store.suspensionEnds[userID] = end
+}

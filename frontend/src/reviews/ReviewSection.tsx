@@ -461,128 +461,131 @@ export function ReviewCard({
   };
 
   return (
-    <article
-      id={reviewAnchorId(review.id)}
-      className="card review-card"
-      role={navigatesToReview ? 'link' : undefined}
-      aria-label={`${review.author.username}'s review of ${review.media.title}`}
-      tabIndex={navigatesToReview ? 0 : undefined}
-      onClick={navigatesToReview ? openReview : undefined}
-      onKeyDown={navigatesToReview ? handleCardKeyDown : undefined}
-      style={{ padding: 18, scrollMarginTop: 80, cursor: navigatesToReview ? 'pointer' : 'default' }}
-    >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
-        <Link
-          to={buildUserHref(review.author.username)}
-          onClick={stopCardNavigation}
-          onKeyDown={stopCardNavigation}
-          style={{ display: 'inline-flex' }}
-        >
-          <Avatar
-            name={review.author.username}
-            imageUrl={review.author.avatarUrl}
-            hue={(review.author.username.length * 31) % 360}
-            size={32}
+    <>
+      <article
+        id={reviewAnchorId(review.id)}
+        className="card review-card"
+        role={navigatesToReview ? 'link' : undefined}
+        aria-label={`${review.author.username}'s review of ${review.media.title}`}
+        tabIndex={navigatesToReview ? 0 : undefined}
+        onClick={navigatesToReview ? openReview : undefined}
+        onKeyDown={navigatesToReview ? handleCardKeyDown : undefined}
+        style={{ padding: 18, scrollMarginTop: 80, cursor: navigatesToReview ? 'pointer' : 'default' }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+          <Link
+            to={buildUserHref(review.author.username)}
+            onClick={stopCardNavigation}
+            onKeyDown={stopCardNavigation}
+            style={{ display: 'inline-flex' }}
+          >
+            <Avatar
+              name={review.author.username}
+              imageUrl={review.author.avatarUrl}
+              hue={(review.author.username.length * 31) % 360}
+              size={32}
+            />
+          </Link>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div className="review-card-author-line">
+              <Link
+                to={buildUserHref(review.author.username)}
+                onClick={stopCardNavigation}
+                onKeyDown={stopCardNavigation}
+                style={{ color: 'var(--text)', textDecoration: 'none', fontSize: 13, fontWeight: 700 }}
+              >
+                {review.author.username}
+              </Link>
+              <UserRoleTag role={review.author.role} />
+            </div>
+            <div style={{ fontSize: 11, color: 'var(--text-mute)', marginTop: 2 }}>
+              {formatReviewDate(review.updatedAt)}
+            </div>
+          </div>
+          <div
+            className="review-card-header-actions"
+            aria-label="Review actions"
+            onClick={stopCardNavigation}
+            onKeyDown={stopCardNavigation}
+          >
+            <div className="review-card-action-strip">
+              <button
+                type="button"
+                className="activity-card-icon-action"
+                onClick={() => void handleShare()}
+                aria-label="Share review"
+                title="Share"
+              >
+                <ShareIcon />
+              </button>
+              {canDeleteReview ? (
+                <button
+                  type="button"
+                  className="activity-card-icon-action"
+                  onClick={openDeleteDialog}
+                  aria-label="Delete review"
+                  title="Delete"
+                >
+                  <TrashIcon />
+                </button>
+              ) : canReportReview ? (
+                <button
+                  type="button"
+                  className="activity-card-icon-action"
+                  onClick={openReportDialog}
+                  aria-label="Report review"
+                  title="Report"
+                >
+                  <FlagIcon />
+                </button>
+              ) : null}
+            </div>
+            {review.sentiment && <SentimentBadge sentiment={review.sentiment} />}
+          </div>
+        </div>
+
+        {showMedia && (
+          <Link
+            to={detailHref}
+            onClick={stopCardNavigation}
+            onKeyDown={stopCardNavigation}
+            style={{
+              display: 'inline-flex',
+              gap: 8,
+              color: 'var(--accent)',
+              textDecoration: 'none',
+              fontSize: 12,
+              fontWeight: 700,
+              marginBottom: 8,
+            }}
+          >
+            <span>{review.media.title}</span>
+            <span style={{ color: 'var(--text-mute)' }}>{reviewTargetLabel(review)}</span>
+          </Link>
+        )}
+
+        <MarkdownContent content={review.body} />
+
+        <div style={{ display: 'flex', gap: 14, marginTop: 12, alignItems: 'center', color: 'var(--text-mute)' }}>
+          <VoteButton
+            label="Upvote review"
+            active={review.viewerVote === 'upvote'}
+            count={review.upvoteCount}
+            onClick={() => toggleVote('upvote')}
+            disabled={review.ownedByViewer || voteReview.isPending || clearVote.isPending}
+            symbol="↑"
           />
-        </Link>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div className="review-card-author-line">
-            <Link
-              to={buildUserHref(review.author.username)}
-              onClick={stopCardNavigation}
-              onKeyDown={stopCardNavigation}
-              style={{ color: 'var(--text)', textDecoration: 'none', fontSize: 13, fontWeight: 700 }}
-            >
-              {review.author.username}
-            </Link>
-            <UserRoleTag role={review.author.role} />
-          </div>
-          <div style={{ fontSize: 11, color: 'var(--text-mute)', marginTop: 2 }}>
-            {formatReviewDate(review.updatedAt)}
-          </div>
+          <VoteButton
+            label="Downvote review"
+            active={review.viewerVote === 'downvote'}
+            count={review.downvoteCount}
+            onClick={() => toggleVote('downvote')}
+            disabled={review.ownedByViewer || voteReview.isPending || clearVote.isPending}
+            symbol="↓"
+          />
         </div>
-        <div
-          className="review-card-header-actions"
-          aria-label="Review actions"
-          onClick={stopCardNavigation}
-          onKeyDown={stopCardNavigation}
-        >
-          <div className="review-card-action-strip">
-            <button
-              type="button"
-              className="activity-card-icon-action"
-              onClick={() => void handleShare()}
-              aria-label="Share review"
-              title="Share"
-            >
-              <ShareIcon />
-            </button>
-            {canDeleteReview ? (
-              <button
-                type="button"
-                className="activity-card-icon-action"
-                onClick={openDeleteDialog}
-                aria-label="Delete review"
-                title="Delete"
-              >
-                <TrashIcon />
-              </button>
-            ) : canReportReview ? (
-              <button
-                type="button"
-                className="activity-card-icon-action"
-                onClick={openReportDialog}
-                aria-label="Report review"
-                title="Report"
-              >
-                <FlagIcon />
-              </button>
-            ) : null}
-          </div>
-          {review.sentiment && <SentimentBadge sentiment={review.sentiment} />}
-        </div>
-      </div>
-
-      {showMedia && (
-        <Link
-          to={detailHref}
-          onClick={stopCardNavigation}
-          onKeyDown={stopCardNavigation}
-          style={{
-            display: 'inline-flex',
-            gap: 8,
-            color: 'var(--accent)',
-            textDecoration: 'none',
-            fontSize: 12,
-            fontWeight: 700,
-            marginBottom: 8,
-          }}
-        >
-          <span>{review.media.title}</span>
-          <span style={{ color: 'var(--text-mute)' }}>{reviewTargetLabel(review)}</span>
-        </Link>
-      )}
-
-      <MarkdownContent content={review.body} />
-
-      <div style={{ display: 'flex', gap: 14, marginTop: 12, alignItems: 'center', color: 'var(--text-mute)' }}>
-        <VoteButton
-          label="Upvote review"
-          active={review.viewerVote === 'upvote'}
-          count={review.upvoteCount}
-          onClick={() => toggleVote('upvote')}
-          disabled={review.ownedByViewer || voteReview.isPending || clearVote.isPending}
-          symbol="↑"
-        />
-        <VoteButton
-          label="Downvote review"
-          active={review.viewerVote === 'downvote'}
-          count={review.downvoteCount}
-          onClick={() => toggleVote('downvote')}
-          disabled={review.ownedByViewer || voteReview.isPending || clearVote.isPending}
-          symbol="↓"
-        />
-      </div>
+      </article>
+      {/* Outside the card: its content-visibility clips fixed-position children. */}
       {reasonDialog && (
         <ReasonDialog
           title={reasonDialog === 'report' ? 'Report review' : 'Delete review'}
@@ -612,7 +615,7 @@ export function ReviewCard({
           onConfirm={confirmOwnReviewDelete}
         />
       )}
-    </article>
+    </>
   );
 }
 

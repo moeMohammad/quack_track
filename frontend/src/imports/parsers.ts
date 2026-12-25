@@ -195,14 +195,23 @@ function applyTraktEntry(item: ImportItem, entry: TraktEntry) {
   if (watchedAt && (!item.watchedAt || watchedAt > item.watchedAt)) {
     item.watchedAt = watchedAt;
   }
-  const isListedOnly = entry.listed_at !== undefined && entry.rated_at === undefined;
-  if (!isListedOnly) {
-    item.status = item.mediaType === 'tv' ? 'watching' : 'completed';
+  if (!isWatchedTraktEntry(entry)) {
+    return;
   }
+  item.status = item.mediaType === 'tv' ? 'watching' : 'completed';
   const episodes = traktEpisodes(entry);
   if (episodes.length > 0) {
     item.episodes = [...(item.episodes ?? []), ...episodes];
   }
+}
+
+/** Backups also list titles the user only collected or put on a list. */
+function isWatchedTraktEntry(entry: TraktEntry): boolean {
+  return (
+    (entry.last_watched_at ?? entry.watched_at ?? entry.rated_at) !== undefined ||
+    (entry.plays ?? 0) > 0 ||
+    (entry.rating !== undefined && entry.listed_at === undefined)
+  );
 }
 
 function traktEpisodes(entry: TraktEntry): ImportEpisode[] {

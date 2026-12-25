@@ -35,7 +35,7 @@ quack_track/
 ├── cloudbuild.yaml             # Cloud Build -> Artifact Registry -> Cloud Run deploy
 ├── .github/workflows/ci.yml    # CI: frontend lint/test/build + backend test/build
 ├── backend/                    # Go 1.27 stdlib HTTP API (module: quacktrack/backend)
-│   ├── cmd/quacktrack/         # Entrypoint, DI wiring, hourly expired-ban purge loop
+│   ├── cmd/quacktrack/         # Entrypoint, DI wiring, hourly suspension-expiry and expired-ban purge loop
 │   ├── internal/
 │   │   ├── config/             # .env + os.Environ loader (`DATABASE_URL` normalization)
 │   │   ├── httpapi/            # HTTP server, middleware, 109 routes, gzip, Redis/mem rate limiter
@@ -65,7 +65,7 @@ quack_track/
 │   └── src/                    # Feature-modular SPA (`api/`, `pages/`, `components/`, domain dirs)
 ├── supabase/
 │   ├── config.toml             # Local Supabase CLI config (PostgreSQL 17, port 54322)
-│   └── migrations/             # 42 sequential SQL migrations (source of truth for DB schema)
+│   └── migrations/             # 43 sequential SQL migrations (source of truth for DB schema)
 ├── ops/cloud-build/            # Path filter for the production Cloud Build trigger
 ├── ops/db-backup/              # Nightly Cloud Run Job `pg_dump` to GCS, atomic restore, alert script
 └── docs/

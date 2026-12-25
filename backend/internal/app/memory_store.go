@@ -16,6 +16,7 @@ var errNotFound = errors.New("not found")
 
 type MemoryStore struct {
 	banDeadlines            map[string]time.Time
+	suspensionEnds          map[string]time.Time
 	mu                      sync.Mutex
 	users                   map[string]User
 	credentials             map[string]Credential
@@ -27,11 +28,12 @@ type MemoryStore struct {
 
 func NewMemoryStore() *MemoryStore {
 	return &MemoryStore{
-		users:        map[string]User{},
-		credentials:  map[string]Credential{},
-		sessions:     map[string]Session{},
-		follows:      map[string]time.Time{},
-		banDeadlines: map[string]time.Time{},
+		users:          map[string]User{},
+		credentials:    map[string]Credential{},
+		sessions:       map[string]Session{},
+		follows:        map[string]time.Time{},
+		banDeadlines:   map[string]time.Time{},
+		suspensionEnds: map[string]time.Time{},
 	}
 }
 
@@ -196,6 +198,21 @@ func (s *MemoryStore) DeleteBannedUser(ctx context.Context, userID string, now t
 		return false, nil
 	}
 	return true, s.DeleteUser(ctx, userID)
+}
+
+func (s *MemoryStore) LiftExpiredSuspensions(_ context.Context, now time.Time) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var lifted int64
+	for userID, end := range s.suspensionEnds {
+		user, ok := s.users[userID]
+		if ok && user.AccountStatus == "suspended" && !end.After(now) {
+			user.AccountStatus = "active"
+			s.users[userID] = user
+			lifted++
+		}
+	}
+	return lifted, nil
 }
 
 func (s *MemoryStore) DeleteUser(_ context.Context, userID string) error {

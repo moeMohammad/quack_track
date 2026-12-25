@@ -89,6 +89,7 @@ type Store interface {
 	ExportUserData(ctx context.Context, userID string) (map[string]json.RawMessage, error)
 	FindUsersPastBanDeadline(ctx context.Context, now time.Time, limit int) ([]User, error)
 	DeleteBannedUser(ctx context.Context, userID string, now time.Time) (bool, error)
+	LiftExpiredSuspensions(ctx context.Context, now time.Time) (int64, error)
 	CreateSession(ctx context.Context, session Session) error
 	TouchSession(ctx context.Context, sessionHash string, now time.Time, expiresAt time.Time) error
 	RevokeSession(ctx context.Context, sessionHash string, now time.Time) error
@@ -250,6 +251,11 @@ func (s *Service) Login(ctx context.Context, request httpapi.LoginRequest, info 
 	}
 	if err != nil {
 		return httpapi.SessionAuthResult{}, fmt.Errorf("find user for login: %w", err)
+	}
+	if user.AccountStatus == "suspended" {
+		if user, err = s.liftSuspensionIfExpired(ctx, user); err != nil {
+			return httpapi.SessionAuthResult{}, err
+		}
 	}
 	if !user.IsActive || user.AccountStatus != "active" {
 		return httpapi.SessionAuthResult{}, httpapi.NewHTTPError(401, "Invalid credentials")
@@ -427,6 +433,24 @@ func (s *Service) DeleteMe(ctx context.Context, token string, password string) e
 		return s.store.RevokeSession(ctx, hashToken(token), time.Now().UTC())
 	}
 	return nil
+}
+
+// LiftExpiredSuspensions reactivates accounts whose suspension has ended.
+func (s *Service) LiftExpiredSuspensions(ctx context.Context, now time.Time) (int64, error) {
+	return s.store.LiftExpiredSuspensions(ctx, now)
+}
+
+// liftSuspensionIfExpired lets a user log in as soon as their suspension ends
+// instead of waiting for the next hourly run.
+func (s *Service) liftSuspensionIfExpired(ctx context.Context, user User) (User, error) {
+	if _, err := s.store.LiftExpiredSuspensions(ctx, time.Now().UTC()); err != nil {
+		return User{}, fmt.Errorf("lift expired suspensions: %w", err)
+	}
+	refreshed, err := s.store.FindUserByID(ctx, user.ID)
+	if err != nil {
+		return User{}, fmt.Errorf("reload user after suspension check: %w", err)
+	}
+	return refreshed, nil
 }
 
 // PurgeExpiredBans permanently deletes banned accounts whose appeal deadline

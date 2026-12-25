@@ -178,6 +178,24 @@ describe('Trakt', () => {
     expect(skipped).toBe(2);
   });
 
+  test('imports collected titles as planned, without marking episodes watched', () => {
+    const { items } = parseImportFiles([
+      csvFile('collection-movies.json', JSON.stringify([{ collected_at: '2021-01-01T00:00:00.000Z', movie }])),
+      csvFile(
+        'collection-shows.json',
+        JSON.stringify([
+          { last_collected_at: '2021-01-01T00:00:00.000Z', show, seasons: [{ number: 1, episodes: [{ number: 1 }] }] },
+        ]),
+      ),
+    ]);
+
+    expect(items).toMatchObject([
+      { tmdbId: 550, status: 'planning' },
+      { tmdbId: 1396, status: 'planning' },
+    ]);
+    expect(items[1].episodes).toBeUndefined();
+  });
+
   test('keeps the watchlist as planned, unless the title was also watched', () => {
     const { items } = parseImportFiles([
       csvFile(

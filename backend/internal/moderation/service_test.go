@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestSelfPostDeletionAllowsMissingReason(t *testing.T) {
@@ -185,4 +186,47 @@ func (f *fakeModerationEmailSender) SendSuspensionEmail(context.Context, string,
 
 func (f *fakeModerationEmailSender) SendBanEmail(context.Context, string, string, string, time.Time, string) error {
 	return nil
+}
+
+func TestStaffCannotWarnUsersTheyDoNotOutrank(t *testing.T) {
+	warn, reason := true, "Off-topic"
+	for _, test := range []struct{ actorRole, targetRole string }{
+		{"moderator", "moderator"},
+		{"moderator", "admin"},
+		{"moderator", "owner"},
+		{"admin", "owner"},
+	} {
+		t.Run(test.actorRole+" warns "+test.targetRole, func(t *testing.T) {
+			store := NewMemoryStore()
+			store.SavePostTarget(Target{ID: "post-id", UserID: "target-id", Role: test.targetRole})
+			store.SaveReviewTarget(Target{ID: "review-id", UserID: "target-id", Role: test.targetRole})
+			service := NewService(store)
+			request := ActionRequest{Reason: &reason, WarnUser: &warn}
+
+			assertHTTPError(t, service.DeletePost(context.Background(), "staff-id", test.actorRole, "post-id", request), http.StatusForbidden, "You cannot warn this user")
+			assertHTTPError(t, service.DeleteReview(context.Background(), "staff-id", test.actorRole, "review-id", request), http.StatusForbidden, "You cannot warn this user")
+
+			request.WarnUser = nil
+			if err := service.DeletePost(context.Background(), "staff-id", test.actorRole, "post-id", request); err != nil {
+				t.Fatalf("DeletePost() without a warning error = %v, want the post still there to delete", err)
+			}
+		})
+	}
+}
+
+func TestPreviewFitsTheNotificationColumn(t *testing.T) {
+	for name, value := range map[string]string{
+		"latin":     strings.Repeat("a", 161),
+		"multibyte": strings.Repeat("ب", 500),
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := Preview(value)
+			if utf8.RuneCountInString(got) != 160 || !utf8.ValidString(got) || !strings.HasSuffix(got, "…") {
+				t.Fatalf("Preview() = %q (%d characters), want 160 ending in an ellipsis", got, utf8.RuneCountInString(got))
+			}
+		})
+	}
+	if exact := strings.Repeat("ب", 160); Preview(exact) != exact {
+		t.Fatal("Preview() shortened a reason that already fits")
+	}
 }

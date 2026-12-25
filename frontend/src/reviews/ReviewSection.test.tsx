@@ -58,6 +58,8 @@ describe('ReviewCard moderation actions', () => {
     await user.click(screen.getByRole('button', { name: 'Delete review' }));
 
     const dialog = screen.getByRole('dialog', { name: 'Delete review' });
+    // .review-card clips its children, dialogs included.
+    expect(dialog.closest('.review-card')).toBeNull();
     expect(within(dialog).getByText('Are you sure want to delete this review')).toBeInTheDocument();
     expect(within(dialog).queryByRole('textbox')).not.toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalled();

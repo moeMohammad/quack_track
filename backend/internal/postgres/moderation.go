@@ -10,7 +10,7 @@ import (
 
 func (s *Store) FindPostModerationTarget(ctx context.Context, postID string) (moderation.Target, bool, error) {
 	row := s.pool.QueryRow(ctx, `
-		select u.id::text, u.email, u.username,
+		select u.id::text, u.email, u.username, u.role::text,
 			exists (
 				select 1
 				from public.activity_events ae
@@ -23,7 +23,7 @@ func (s *Store) FindPostModerationTarget(ctx context.Context, postID string) (mo
 			and p.deleted_at is null
 	`, postID)
 	var target moderation.Target
-	if err := row.Scan(&target.UserID, &target.Email, &target.Username, &target.Generated); errors.Is(err, pgx.ErrNoRows) {
+	if err := row.Scan(&target.UserID, &target.Email, &target.Username, &target.Role, &target.Generated); errors.Is(err, pgx.ErrNoRows) {
 		return moderation.Target{}, false, nil
 	} else if err != nil {
 		return moderation.Target{}, false, err
@@ -34,14 +34,14 @@ func (s *Store) FindPostModerationTarget(ctx context.Context, postID string) (mo
 
 func (s *Store) FindReviewModerationTarget(ctx context.Context, reviewID string) (moderation.Target, bool, error) {
 	row := s.pool.QueryRow(ctx, `
-		select u.id::text, u.email, u.username
+		select u.id::text, u.email, u.username, u.role::text
 		from public.reviews r
 		join public.users u on u.id = r.user_id
 		where r.id = $1::uuid
 			and r.deleted_at is null
 	`, reviewID)
 	var target moderation.Target
-	if err := row.Scan(&target.UserID, &target.Email, &target.Username); errors.Is(err, pgx.ErrNoRows) {
+	if err := row.Scan(&target.UserID, &target.Email, &target.Username, &target.Role); errors.Is(err, pgx.ErrNoRows) {
 		return moderation.Target{}, false, nil
 	} else if err != nil {
 		return moderation.Target{}, false, err

@@ -71,6 +71,20 @@ describe('recoverFromExpiredClearance', () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
+  test('keeps the page when a draft is left behind by clicking Submit', async () => {
+    stubProbe(challenged);
+    const reload = vi.fn();
+    const draft = document.createElement('textarea');
+    draft.value = 'Finished review';
+    const submit = document.createElement('button');
+    document.body.append(draft, submit);
+    submit.focus();
+
+    await expect(recoverFromExpiredClearance(reload)).resolves.toBe(true);
+
+    expect(reload).not.toHaveBeenCalled();
+  });
+
   test('shares one probe between concurrent failures', async () => {
     const fetchMock = stubProbe(challenged);
     const reload = vi.fn();

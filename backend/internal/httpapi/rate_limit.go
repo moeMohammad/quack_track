@@ -306,14 +306,8 @@ func ceilSeconds(value time.Duration) time.Duration {
 
 func (s *Server) clientIP(r *http.Request) string {
 	if s.config.TrustForwardedHeaders {
-		if forwarded := r.Header.Get("X-Forwarded-For"); forwarded != "" {
-			ip, _, _ := strings.Cut(forwarded, ",")
-			if trimmed := strings.TrimSpace(ip); trimmed != "" {
-				return trimmed
-			}
-		}
-		if realIP := strings.TrimSpace(r.Header.Get("X-Real-IP")); realIP != "" {
-			return realIP
+		if ip, ok := forwardedClientIP(r.Header.Values("X-Forwarded-For")); ok {
+			return ip
 		}
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)

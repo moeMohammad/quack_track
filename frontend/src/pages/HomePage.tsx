@@ -641,21 +641,24 @@ function InProgressCard({
   const posterDimensions = tmdbImageDimensions('w185', 'poster');
   const hue = entry.mediaType === 'movie' ? 24 : 210;
   const activeRewatch = mode === 'rewatch' ? entry.activeRewatch : null;
-  const markNext = useMarkNextEpisode(entry.mediaType, entry.tmdbId);
+  const markNext = useMarkNextEpisode(entry.mediaType, entry.tmdbId, entry.mediaVariant);
   const markRewatchNext = useSetRewatchEpisodeWatched(
     entry.mediaType,
     entry.tmdbId,
     activeRewatch?.seasonNumber ?? 0,
+    entry.mediaVariant,
   );
   const startNextRewatch = useStartSeasonRewatch(
     entry.mediaType,
     entry.tmdbId,
     continuationSeasonNumber ?? 0,
+    entry.mediaVariant,
   );
   const nextEpisode = useNextAiredEpisode(
     entry.mediaType,
     entry.tmdbId,
     entry.mediaType === 'tv' && !activeRewatch && (hovered || touchControlsVisible),
+    entry.mediaVariant,
   );
   const lastWatched = nextEpisode.data?.lastWatched ?? null;
   const currentLabel = lastWatched

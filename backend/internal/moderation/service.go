@@ -98,6 +98,9 @@ func (s *Service) DeletePost(ctx context.Context, actorID string, actorRole stri
 	if err := ensureCanDelete(actorID, actorRole, target); err != nil {
 		return err
 	}
+	if err := ensureCanWarn(actorID, actorRole, target, request.WarnUser); err != nil {
+		return err
+	}
 	reason, err := deletionReason(actorID == target.UserID, request.Reason)
 	if err != nil {
 		return err
@@ -123,6 +126,9 @@ func (s *Service) DeleteReview(ctx context.Context, actorID string, actorRole st
 	if err := ensureCanDelete(actorID, actorRole, target); err != nil {
 		return err
 	}
+	if err := ensureCanWarn(actorID, actorRole, target, request.WarnUser); err != nil {
+		return err
+	}
 	reason, err := deletionReason(actorID == target.UserID, request.Reason)
 	if err != nil {
 		return err
@@ -143,7 +149,7 @@ func (s *Service) handleStaffDeletion(ctx context.Context, actorID string, actor
 	}
 	previewText := ""
 	if reason != nil {
-		previewText = preview(*reason)
+		previewText = Preview(*reason)
 	}
 	notificationType := "review_deleted"
 	if sourceType == "post" {
@@ -253,12 +259,33 @@ func ensureCanDelete(actorID string, actorRole string, target Target) error {
 	return nil
 }
 
+// ensureCanWarn runs before anything is deleted: warnings add up to suspensions
+// and bans, so staff may only warn users they outrank.
+func ensureCanWarn(actorID string, actorRole string, target Target, warnUser *bool) error {
+	if warnUser == nil || !*warnUser || actorID == target.UserID {
+		return nil
+	}
+	if RoleRank(actorRole) <= RoleRank(target.Role) {
+		return NewHTTPError(http.StatusForbidden, "You cannot warn this user")
+	}
+	return nil
+}
+
 func isStaff(role string) bool {
+	return RoleRank(role) > 0
+}
+
+// RoleRank orders roles so staff can only act on users below them.
+func RoleRank(role string) int {
 	switch strings.ToLower(strings.TrimSpace(role)) {
-	case "moderator", "admin", "owner":
-		return true
+	case "owner":
+		return 3
+	case "admin":
+		return 2
+	case "moderator":
+		return 1
 	default:
-		return false
+		return 0
 	}
 }
 
@@ -294,12 +321,14 @@ func normalizeReason(raw *string) string {
 	return strings.TrimSpace(*raw)
 }
 
-func preview(value string) string {
-	compact := strings.Join(strings.Fields(value), " ")
+// Preview shortens a reason to the 160 characters public.notifications allows,
+// ellipsis included.
+func Preview(value string) string {
+	compact := []rune(strings.Join(strings.Fields(value), " "))
 	if len(compact) <= maxPreviewLength {
-		return compact
+		return string(compact)
 	}
-	return strings.TrimSpace(compact[:maxPreviewLength-1]) + "..."
+	return strings.TrimSpace(string(compact[:maxPreviewLength-1])) + "…"
 }
 
 func pointerStringValue(value *string) string {

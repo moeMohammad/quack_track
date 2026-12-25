@@ -675,8 +675,8 @@ function LibraryListRow({
     (sum, s) => sum + (s.totalEpisodeCount ?? 0),
     0,
   );
-  const markNext = useMarkNextEpisode(entry.mediaType, entry.tmdbId);
-  const upsert = useUpsertLibraryItem(entry.mediaType, entry.tmdbId);
+  const markNext = useMarkNextEpisode(entry.mediaType, entry.tmdbId, entry.mediaVariant);
+  const upsert = useUpsertLibraryItem(entry.mediaType, entry.tmdbId, entry.mediaVariant);
   const kind = posterButtonKind(entry, canMarkNext);
   const showMarkButton = kind !== 'none';
   const showRemoveFromPlanning = canMarkNext && entry.status === 'planning';
@@ -689,6 +689,7 @@ function LibraryListRow({
     entry.mediaType,
     entry.tmdbId,
     showMarkButton && !movieKnownReleased,
+    entry.mediaVariant,
   );
   const canAdvance = movieKnownReleased ? true : nextAired.data?.canAdvance === true;
   const lastWatched = nextAired.data?.lastWatched ?? null;

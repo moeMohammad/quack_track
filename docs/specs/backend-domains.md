@@ -107,7 +107,7 @@ Authoritative reference for the 18 Go packages under `backend/internal/` outside
 - **Moderation (`moderation/service.go`)**:
   - Handles post & review soft-deletions (`DELETE /api/posts/{id}`, `DELETE /api/reviews/{id}`). Generated posts cannot be deleted.
   - **Self-delete**: reason optional, no notification, no warning/escalation.
-  - **Staff delete** (`moderator`, `admin`, `owner`): reason required (`1..1000` bytes); always creates `post_deleted`/`review_deleted` notification; if `warnUser == true`, records warning, best-effort emails user, and **auto-escalates**:
+  - **Staff delete** (`moderator`, `admin`, `owner`): `warnUser` requires outranking the author (`RoleRank`), checked before anything is deleted; reason required (`1..1000` bytes); always creates `post_deleted`/`review_deleted` notification; if `warnUser == true`, records warning, best-effort emails user, and **auto-escalates**:
     - `>= 3` warnings -> suspend for `ModerationSuspensionDays` (default 7d) + revoke sessions + email.
     - `>= 5` warnings -> ban with `ModerationBanAppealDays` (default 30d) deletion deadline + revoke sessions + email.
 - **Admin (`admin/service.go`)**:

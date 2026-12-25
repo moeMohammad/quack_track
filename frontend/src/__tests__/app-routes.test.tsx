@@ -483,6 +483,7 @@ describe('catalog routes', () => {
     expect(screen.queryByRole('button', { name: 'Open Movie watched date calendar' })).not.toBeInTheDocument();
 
     fireEvent.change(input, { target: { value: '2026-01-10' } });
+    fireEvent.blur(input);
 
     await waitFor(() => {
       const body = lastJsonBodyFor('/api/library/movie/101', 'PUT');
@@ -693,6 +694,32 @@ describe('catalog routes', () => {
     expect(screen.queryByLabelText('Show started date')).not.toBeInTheDocument();
   });
 
+  test('typing a date saves it once, when the field is left', async () => {
+    mockApi({ authenticated: true });
+    renderAt('/media/movie/101');
+    const input = await screen.findByLabelText('Movie watched date');
+
+    fireEvent.change(input, { target: { value: '0002-01-10' } });
+    fireEvent.blur(input);
+    expect(input).toHaveValue(formatLocalDateInputValue(completedFixtureAt));
+
+    fireEvent.change(input, { target: { value: '2026-01-01' } });
+    fireEvent.change(input, { target: { value: '2026-01-12' } });
+    expect(input).toHaveValue('2026-01-12');
+    expect(lastJsonBodyFor('/api/library/movie/101', 'PUT')).toBeNull();
+
+    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.blur(input);
+
+    await waitFor(() => {
+      expectLocalDate(lastJsonBodyFor('/api/library/movie/101', 'PUT')?.completedAt, 2026, 1, 12);
+    });
+    const saves = vi.mocked(fetch).mock.calls.filter(
+      ([url, init]) => String(url).endsWith('/api/library/movie/101') && init?.method === 'PUT',
+    );
+    expect(saves).toHaveLength(1);
+  });
+
   test('completed tv media route edits completed date', async () => {
     mockApi({ authenticated: true, completedShow: true });
 
@@ -704,6 +731,7 @@ describe('catalog routes', () => {
     expect(completedInput).toBeVisible();
 
     fireEvent.change(completedInput, { target: { value: '2026-01-10' } });
+    fireEvent.blur(completedInput);
 
     await waitFor(() => {
       const body = lastJsonBodyFor('/api/library/tv/202', 'PUT');
@@ -736,6 +764,7 @@ describe('catalog routes', () => {
     expect(screen.queryByLabelText('Season started date')).not.toBeInTheDocument();
 
     fireEvent.change(completedInput, { target: { value: '2026-02-05' } });
+    fireEvent.blur(completedInput);
 
     await waitFor(() => {
       const body = lastJsonBodyFor('/api/library/tv/202/seasons/1', 'PUT');

@@ -242,6 +242,24 @@ func (s *Store) DeleteBannedUser(ctx context.Context, userID string, now time.Ti
 	return tag.RowsAffected() > 0, nil
 }
 
+func (s *Store) LiftExpiredSuspensions(ctx context.Context, now time.Time) (int64, error) {
+	tag, err := s.pool.Exec(ctx, `
+		update public.users
+		set account_status = 'active'::public.account_status,
+			suspended_until = null,
+			moderation_reason = null,
+			restriction_started_at = null,
+			restriction_actioned_by = null,
+			updated_at = now()
+		where account_status = 'suspended'::public.account_status
+			and suspended_until <= $1
+	`, now)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
 func scanUser(row rowScanner) (app.User, error) {
 	var user app.User
 	var emailVerifiedAt pgtype.Timestamptz

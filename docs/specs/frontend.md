@@ -68,7 +68,7 @@ Authoritative specification for `frontend/`: React 19 / TypeScript 6 / Vite 8 SP
 - Prepends `VITE_API_BASE_URL` for relative paths; always passes `credentials: 'include'` and `Accept: 'application/json'`; auto-sets `Content-Type: application/json` for string bodies.
 - **CSRF**: Attached on non-safe `/api/*` requests when `MODE !== 'test' || VITE_TEST_ENABLE_CSRF === 'true'`. Caches `{ headerName, token }` from `GET /api/auth/csrf` (deduplicated promise). On a `403` whose JSON `message` includes `'csrf'`, clears the cache and **retries once** (`attempt === 0`).
 - **Errors & 429**: Throws `ApiError(message, status, retryAfter?)`, parsing JSON `message`/`error` and `Retry-After` integer seconds. Supports custom `parseError` (used in `auth/api.ts` for legacy `AccountRestrictionError`).
-- **Cloudflare clearance recovery (`frontend/src/api/challengeRecovery.ts`)**: When `fetch()` rejects with a `TypeError` (expired `cf_clearance` causes CORS-less challenge failures), sends a deduplicated same-origin `HEAD /favicon.svg` (`cache: 'no-store'`). If `cf-mitigated === 'challenge'`, reloads the page **only** when no non-empty input/textarea/contentEditable is focused (`!hasUnsavedInput()`) and outside a 60s `sessionStorage['challenge-reload-at']` cooldown, then throws `ApiError(..., 403)`.
+- **Cloudflare clearance recovery (`frontend/src/api/challengeRecovery.ts`)**: When `fetch()` rejects with a `TypeError` (expired `cf_clearance` causes CORS-less challenge failures), sends a deduplicated same-origin `HEAD /favicon.svg` (`cache: 'no-store'`). If `cf-mitigated === 'challenge'`, reloads the page **only** when no text field on the page has content (`!hasUnsavedInput()`) and outside a 60s `sessionStorage['challenge-reload-at']` cooldown, then throws `ApiError(..., 403)`.
 
 ### `useMe` Anti-Loop Invariant (`frontend/src/auth/queryHooks.ts`)
 - `getMe()` maps HTTP `401` to `null` and lets 5xx/network errors propagate.
@@ -103,6 +103,7 @@ Authoritative specification for `frontend/`: React 19 / TypeScript 6 / Vite 8 SP
   - `StatsTab.tsx`: client-side top-8 genre bars, 1–10 score histogram, and 17-week (`119`-day) activity heatmap.
 - **`src/imports/` & `src/settings/`**:
   - Client-side archive/file parser (`readFiles.ts` dynamically imports `fflate` for `.zip`, ignoring `deleted/`, `orphaned/`, `likes/`, `lists/`; `csv.ts` handles BOM, quotes, embedded newlines).
+  - Trakt entries count as watched only with a watch date, play count, or rating; collected and listed titles import as `planning` without episodes.
   - Auto-detects **Trakt** (`.json`), **IMDb** (CSV with `const`), and **Letterboxd** (CSV with `name`+`year`, ordered `watchlist -> watched -> ratings -> diary`, multiplying 5-star scores ×2).
   - `imports/api.ts` splits payloads into batches of `<= 25` items / `<= 3000` episodes (splitting long shows across batches), honors `429 Retry-After` indefinitely without burning retry attempts, and uses linear backoff (`MAX_ATTEMPTS = 3`) on other errors.
   - `settings/`: `ImportSection`, `CalendarSection` (`.ics` + `webcal:` link), `ExportSection` (JSON blob download).

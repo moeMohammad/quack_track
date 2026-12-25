@@ -1,6 +1,6 @@
 # Database Schema, Security & Migration Spec
 
-Authoritative specification of QuackTrack's **PostgreSQL 17** database (`supabase/config.toml` `major_version = 17`), reconstructed from all **42** migrations in `supabase/migrations/` (`20260419234300` through `20261213094515`).
+Authoritative specification of QuackTrack's **PostgreSQL 17** database (`supabase/config.toml` `major_version = 17`), reconstructed from all **43** migrations in `supabase/migrations/` (`20260419234300` through `20261225120000`).
 
 ---
 
@@ -90,7 +90,7 @@ Authoritative specification of QuackTrack's **PostgreSQL 17** database (`supabas
 
 ### Triggers (25 total)
 - **15 `BEFORE UPDATE` `set_updated_at` triggers**: `users`, `user_credentials`, `media` (guarded by a `WHEN` clause on content/metadata columns so `metadata_synced_at`-only check marks do not churn `updated_at` or sitemap `<lastmod>`), `tags`, `library_entries`, `episode_progress`, `season_progress`, `reviews`, `posts`, `comments`, `rewatch_passes`, `rewatch_episode_progress`, `collections`, `reports`, `announcements`.
-- **10 domain integrity triggers**: `episode_progress_tv_only`, `season_progress_tv_only`, `season_progress_sync_completion`, `episode_progress_refresh_season_progress_insert`, `episode_progress_refresh_season_progress_update`, `episode_progress_refresh_season_progress_delete` (all 3 `FOR EACH STATEMENT` with transition tables), `activity_events_validate_context`, `comments_validate_reply_depth`, `rewatch_passes_validate_context`, `rewatch_episode_progress_validate_context`.
+- **10 domain integrity triggers**: `episode_progress_tv_only`, `season_progress_tv_only`, `season_progress_sync_completion`, `episode_progress_refresh_season_progress_insert`, `episode_progress_refresh_season_progress_update`, `episode_progress_refresh_season_progress_delete` (all 3 `FOR EACH STATEMENT` with transition tables), `activity_events_validate_context`, `comments_validate_reply_depth` (on insert, or update of the parent/target columns only, so user deletion can null `reply_to_user_id`), `rewatch_passes_validate_context`, `rewatch_episode_progress_validate_context`.
 
 ### Performance Index Strategy (`20261204071239`, `20261204074843`)
 - **`20261204071239_additive_performance_indexes_and_calendar_rls.sql`** added 14 targeted indexes covering foreign keys and hot read paths:

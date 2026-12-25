@@ -1011,6 +1011,30 @@ describe('ProfilePage media editing', () => {
     expectTitleOrder(sectionForHeading(/watching/i) as HTMLElement, ['Goose Older Show', 'Goose Newer Show']);
   });
 
+  test.each(['poster', 'list'])('quick actions on a specials entry leave the main show alone in %s view', async (view) => {
+    const user = userEvent.setup();
+    mockProfileApi({
+      library: [
+        showLibraryEntry({ tmdbId: 303, title: 'Sky Harbor: Specials', mediaVariant: 'specials', status: 'planning' }),
+      ],
+    });
+    renderProfilePage({ tab: 'shows' });
+
+    if (view === 'list') {
+      await user.click(await screen.findByRole('button', { name: 'List view' }));
+    } else {
+      await user.hover(await screen.findByText('Sky Harbor: Specials'));
+    }
+    await user.click(await screen.findByRole('button', { name: 'Remove Sky Harbor: Specials from planning' }));
+
+    const libraryCalls = () =>
+      fetchMock.mock.calls
+        .map(([input]) => new URL(input instanceof Request ? input.url : String(input), 'http://localhost'))
+        .filter((url) => url.pathname.startsWith('/api/library/tv/303'));
+    await waitFor(() => expect(libraryCalls()).not.toHaveLength(0));
+    expect(libraryCalls().map((url) => url.searchParams.get('variant'))).toEqual(libraryCalls().map(() => 'specials'));
+  });
+
   test('removes planning shows from your shows list', async () => {
     const user = userEvent.setup();
     mockProfileApi({

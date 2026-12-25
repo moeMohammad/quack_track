@@ -42,7 +42,7 @@ export function RemoveFromPlanningButton({
   variant?: 'list' | 'poster';
   compact?: boolean;
 }) {
-  const remove = useRemoveLibraryItem(entry.mediaType, entry.tmdbId);
+  const remove = useRemoveLibraryItem(entry.mediaType, entry.tmdbId, entry.mediaVariant);
   const isPoster = variant === 'poster';
   const controlSize = isPoster ? (compact ? 34 : 26) : 22;
   const iconSize = isPoster ? (compact ? 14 : 12) : 10;
@@ -150,8 +150,8 @@ function LibraryPoster({
   const hue = entry.mediaType === 'movie' ? 24 : 210;
   const [hovered, setHovered] = useState(false);
   const compactTouchControls = touchControlsVisible;
-  const markNext = useMarkNextEpisode(entry.mediaType, entry.tmdbId);
-  const upsert = useUpsertLibraryItem(entry.mediaType, entry.tmdbId);
+  const markNext = useMarkNextEpisode(entry.mediaType, entry.tmdbId, entry.mediaVariant);
+  const upsert = useUpsertLibraryItem(entry.mediaType, entry.tmdbId, entry.mediaVariant);
   const kind = posterButtonKind(entry, canMarkNext);
   const showMarkButton = kind !== 'none';
   const showRemoveFromPlanning = canMarkNext && entry.status === 'planning';
@@ -166,6 +166,7 @@ function LibraryPoster({
     entry.mediaType,
     entry.tmdbId,
     showMarkButton && !movieKnownReleased && (hovered || touchControlsVisible),
+    entry.mediaVariant,
   );
   const lastWatched = nextAired.data?.lastWatched ?? null;
   const currentLabel = lastWatched

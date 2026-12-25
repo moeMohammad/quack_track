@@ -16,8 +16,8 @@ export async function recoverFromExpiredClearance(
   if (!(await isClearanceExpired())) {
     return false;
   }
-  // Reloading would discard a draft the visitor is still typing; the caller
-  // surfaces an error asking them to reload instead.
+  // Reloading would discard a draft; the caller surfaces an error asking the
+  // visitor to reload instead.
   if (!hasUnsavedInput() && markReload()) {
     reload();
   }
@@ -36,12 +36,13 @@ function isClearanceExpired(): Promise<boolean> {
   return probePromise;
 }
 
+// Checks every text field, not just the focused one: clicking Submit moves
+// focus to the button while the draft is still in its field.
 function hasUnsavedInput(): boolean {
-  const active = document.activeElement;
-  if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) {
-    return active.value.trim() !== '';
-  }
-  return active instanceof HTMLElement && active.isContentEditable && (active.textContent ?? '').trim() !== '';
+  const fields = document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+    'textarea, input:not([type]), input:is([type="text"], [type="search"], [type="email"], [type="password"], [type="url"])',
+  );
+  return Array.from(fields).some((field) => field.value.trim() !== '');
 }
 
 // The sessionStorage stamp prevents a reload loop when reloading does not

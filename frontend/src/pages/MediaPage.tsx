@@ -1682,6 +1682,16 @@ function EditableDateStat({
   inputLabel: string;
   onChange: (value: string) => void;
 }) {
+  // A date input reports a complete date after every digit typed, so keep a
+  // draft and only save once the user has finished.
+  const [draft, setDraft] = useState<string | null>(null);
+  const savedValue = formatDateInputValue(value);
+  const saveDraft = (input: HTMLInputElement) => {
+    if (draft && draft !== savedValue && input.validity.valid) {
+      onChange(draft);
+    }
+    setDraft(null);
+  };
   return (
     <div>
       <StatLabel>{label}</StatLabel>
@@ -1689,10 +1699,13 @@ function EditableDateStat({
         <input
           aria-label={inputLabel}
           type="date"
-          value={formatDateInputValue(value)}
-          onChange={(event) => {
-            if (event.target.value) {
-              onChange(event.target.value);
+          min="1900-01-01"
+          value={draft ?? savedValue}
+          onChange={(event) => setDraft(event.target.value)}
+          onBlur={(event) => saveDraft(event.currentTarget)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              saveDraft(event.currentTarget);
             }
           }}
           style={{

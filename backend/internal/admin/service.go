@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"quacktrack/backend/internal/moderation"
 )
 
 type Store interface {
@@ -209,7 +211,7 @@ func (s *Service) WarnUser(ctx context.Context, actorID string, actorRole string
 	}); err != nil {
 		return err
 	}
-	if err := s.store.CreateAdminAccountNotification(ctx, target.ID, "account_warning", preview(reason)); err != nil {
+	if err := s.store.CreateAdminAccountNotification(ctx, target.ID, "account_warning", moderation.Preview(reason)); err != nil {
 		return err
 	}
 	s.trySendWarningEmail(ctx, target, reason)
@@ -245,7 +247,7 @@ func (s *Service) SuspendUser(ctx context.Context, actorID string, actorRole str
 	if err := s.store.RevokeAdminUserSessions(ctx, target.ID); err != nil {
 		return err
 	}
-	if err := s.store.CreateAdminAccountNotification(ctx, target.ID, "account_suspended", preview(reason)); err != nil {
+	if err := s.store.CreateAdminAccountNotification(ctx, target.ID, "account_suspended", moderation.Preview(reason)); err != nil {
 		return err
 	}
 	s.trySendSuspensionEmail(ctx, target, reason, until)
@@ -275,7 +277,7 @@ func (s *Service) BanUser(ctx context.Context, actorID string, actorRole string,
 	if err := s.store.RevokeAdminUserSessions(ctx, target.ID); err != nil {
 		return err
 	}
-	if err := s.store.CreateAdminAccountNotification(ctx, target.ID, "account_banned", preview(reason)); err != nil {
+	if err := s.store.CreateAdminAccountNotification(ctx, target.ID, "account_banned", moderation.Preview(reason)); err != nil {
 		return err
 	}
 	s.trySendBanEmail(ctx, target, reason, deleteAfter)
@@ -301,7 +303,7 @@ func (s *Service) ClearRestriction(ctx context.Context, actorID string, actorRol
 	if !updated {
 		return NewHTTPError(http.StatusNotFound, "User not found")
 	}
-	if err := s.store.CreateAdminAccountNotification(ctx, target.ID, "account_reinstated", preview(reason)); err != nil {
+	if err := s.store.CreateAdminAccountNotification(ctx, target.ID, "account_reinstated", moderation.Preview(reason)); err != nil {
 		return err
 	}
 	return s.recordAudit(ctx, actorID, actorRole, "clear_restriction", "user", target.ID, reason, map[string]string{})
@@ -617,30 +619,17 @@ func (s *Service) requireTargetUser(ctx context.Context, targetID string) (Targe
 }
 
 func requireAdminRole(role string) error {
-	if roleRank(role) < 2 {
+	if moderation.RoleRank(role) < 2 {
 		return NewHTTPError(http.StatusForbidden, "Admin role is required")
 	}
 	return nil
 }
 
 func ensureCanAct(actorRole string, targetRole string) error {
-	if roleRank(actorRole) <= roleRank(targetRole) {
+	if moderation.RoleRank(actorRole) <= moderation.RoleRank(targetRole) {
 		return NewHTTPError(http.StatusForbidden, "You cannot act on this user")
 	}
 	return nil
-}
-
-func roleRank(role string) int {
-	switch normalizeRole(role) {
-	case "owner":
-		return 3
-	case "admin":
-		return 2
-	case "moderator":
-		return 1
-	default:
-		return 0
-	}
 }
 
 func normalizeRole(role string) string {
@@ -748,14 +737,6 @@ func (s *Service) recordAudit(ctx context.Context, actorID string, actorRole str
 		Reason:     reason,
 		Metadata:   metadata,
 	})
-}
-
-func preview(value string) string {
-	compact := strings.Join(strings.Fields(value), " ")
-	if len(compact) <= 160 {
-		return compact
-	}
-	return strings.TrimSpace(compact[:159]) + "..."
 }
 
 func mapReportTarget(target *ReportTarget) *ReportTargetResponse {
