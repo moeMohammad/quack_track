@@ -9,6 +9,8 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
 func (s *Store) SearchActiveUsers(ctx context.Context, query string, limit int) ([]app.User, error) {
 	rows, err := s.pool.Query(ctx, `
 		select `+userColumns+`
@@ -17,8 +19,12 @@ func (s *Store) SearchActiveUsers(ctx context.Context, query string, limit int) 
 			and lower(username) like lower($1)
 		order by lower(username) asc
 		limit $2
-	`, "%"+strings.TrimSpace(query)+"%", limit)
-	return scanUsers(rows, err)
+	`, "%"+likeEscaper.Replace(strings.TrimSpace(query))+"%", limit)
+	users, err := scanUsers(rows, err)
+	if isUserLookupMiss(err) {
+		return nil, nil
+	}
+	return users, err
 }
 
 func (s *Store) ListFollowingUsers(ctx context.Context, userID string, limit int) ([]app.User, error) {

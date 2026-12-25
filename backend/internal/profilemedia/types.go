@@ -19,7 +19,7 @@ type Store interface {
 }
 
 type StorageClient interface {
-	CreatePresignedUploadURL(objectKey string, contentType string, expiresIn time.Duration) (string, error)
+	CreatePresignedUploadURL(objectKey string, contentType string, contentLength int64, expiresIn time.Duration) (string, error)
 	ObjectMetadata(ctx context.Context, objectKey string) (ObjectMetadata, bool, error)
 	DeleteObject(ctx context.Context, objectKey string) error
 }

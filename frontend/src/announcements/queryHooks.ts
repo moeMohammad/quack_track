@@ -4,7 +4,7 @@ import { listActiveAnnouncements, type AnnouncementPlacement } from './api';
 export function useActiveAnnouncements(placement: AnnouncementPlacement) {
   return useQuery({
     queryKey: ['announcements', 'active', placement],
-    queryFn: () => listActiveAnnouncements(placement),
+    queryFn: ({ signal }) => listActiveAnnouncements(placement, { signal }),
     staleTime: 60_000,
   });
 }

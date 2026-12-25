@@ -93,6 +93,41 @@ describe('SocialPage', () => {
     });
   });
 
+  test('offers a retry when the feed fails to load', async () => {
+    mockSocialApi();
+    const respond = fetchMock.getMockImplementation()!;
+    let failing = true;
+    fetchMock.mockImplementation(async (input, init) =>
+      failing && requestUrl(input).pathname === '/api/feed' ? jsonResponse({}, 500) : respond(input, init),
+    );
+    renderSocialPage();
+
+    const retry = await screen.findByRole('button', { name: 'Try again' });
+    expect(screen.queryByText('No posts yet')).not.toBeInTheDocument();
+    failing = false;
+    await userEvent.click(retry);
+
+    expect(await screen.findByText('hello social')).toBeInTheDocument();
+  });
+
+  test('shows the sign-up card only once the visitor is known to be signed out', async () => {
+    mockSocialApi();
+    const respond = fetchMock.getMockImplementation()!;
+    let answerMe: (response: Response) => void = () => {};
+    fetchMock.mockImplementation((input, init) =>
+      requestUrl(input).pathname === '/api/auth/me'
+        ? new Promise((resolve) => { answerMe = resolve; })
+        : respond(input, init),
+    );
+    renderSocialPage();
+
+    await screen.findByText('hello social');
+    expect(screen.queryByRole('button', { name: 'Sign up' })).not.toBeInTheDocument();
+
+    answerMe(jsonResponse({}, 401));
+    expect(await screen.findByRole('button', { name: 'Sign up' })).toBeInTheDocument();
+  });
+
   test('keeps the phone feed filter popover right-anchored on the social page', () => {
     expect(indexCss).not.toMatch(
       /@media \(max-width: 640px\)[\s\S]*(?:^|\n)\s*\.feed-filter-popover\s*\{[^}]*right:\s*auto;[^}]*left:\s*0;/,

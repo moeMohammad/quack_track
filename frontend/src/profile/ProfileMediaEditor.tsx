@@ -21,6 +21,7 @@ export function ProfileMediaEditor({ slot, sourceUrl, saving, error, onCancel, o
   const [positionX, setPositionX] = useState(50);
   const [positionY, setPositionY] = useState(50);
   const [naturalSize, setNaturalSize] = useState<{ width: number; height: number } | null>(null);
+  const [imageError, setImageError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const [dragging, setDragging] = useState(false);
   const dragStartRef = useRef<{
@@ -72,8 +73,10 @@ export function ProfileMediaEditor({ slot, sourceUrl, saving, error, onCancel, o
 
     const overflowX = Math.max(0, previewSpec.drawWidth - config.previewWidth);
     const overflowY = Math.max(0, previewSpec.drawHeight - config.previewHeight);
-    const deltaX = event.clientX - drag.clientX;
-    const deltaY = event.clientY - drag.clientY;
+    // Pointer distances include the page zoom, the preview sizes do not.
+    const pageZoom = event.currentTarget.getBoundingClientRect().height / config.previewHeight;
+    const deltaX = (event.clientX - drag.clientX) / pageZoom;
+    const deltaY = (event.clientY - drag.clientY) / pageZoom;
 
     setPositionX(clampPercent(drag.positionX - (overflowX > 0 ? (deltaX / overflowX) * 100 : 0)));
     setPositionY(clampPercent(drag.positionY - (overflowY > 0 ? (deltaY / overflowY) * 100 : 0)));
@@ -89,6 +92,7 @@ export function ProfileMediaEditor({ slot, sourceUrl, saving, error, onCancel, o
 
   const save = async () => {
     setExporting(true);
+    setImageError(null);
     try {
       const blob = await renderProfileMediaBlob({
         imageUrl: sourceUrl,
@@ -98,6 +102,8 @@ export function ProfileMediaEditor({ slot, sourceUrl, saving, error, onCancel, o
         positionY,
       });
       await onSave(slot, blob);
+    } catch (err) {
+      setImageError(err instanceof Error ? err.message : 'Could not crop this image.');
     } finally {
       setExporting(false);
     }
@@ -191,6 +197,7 @@ export function ProfileMediaEditor({ slot, sourceUrl, saving, error, onCancel, o
                   height: event.currentTarget.naturalHeight,
                 })
               }
+              onError={() => setImageError('This image could not be read. Choose a different file.')}
               style={{
                 position: 'absolute',
                 left: previewSpec ? previewSpec.offsetX : 0,
@@ -255,9 +262,9 @@ export function ProfileMediaEditor({ slot, sourceUrl, saving, error, onCancel, o
           </button>
         </div>
 
-        {error && (
-          <div style={{ fontSize: 13, color: 'salmon' }}>
-            {error}
+        {(imageError ?? error) && (
+          <div role="alert" style={{ fontSize: 13, color: 'var(--danger)' }}>
+            {imageError ?? error}
           </div>
         )}
 
@@ -269,7 +276,7 @@ export function ProfileMediaEditor({ slot, sourceUrl, saving, error, onCancel, o
             type="button"
             className="btn btn-primary"
             onClick={save}
-            disabled={saving || exporting}
+            disabled={!naturalSize || saving || exporting}
           >
             {saving ? 'Uploading…' : exporting ? 'Rendering…' : 'Apply'}
           </button>

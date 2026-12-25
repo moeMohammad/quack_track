@@ -20,10 +20,7 @@ export function useQuickMark(entry: LibraryEntryDetail, canMarkNext: boolean, en
   const lastWatched = nextAired.data?.lastWatched ?? null;
   const canAdvance = movieKnownReleased || nextAired.data?.canAdvance === true;
   const checking = !movieKnownReleased && nextAired.isLoading;
-  const disabled =
-    kind === 'tv-next'
-      ? markNext.isPending || checking || (lastWatched != null && !canAdvance)
-      : upsert.isPending || checking || !canAdvance;
+  const disabled = markNext.isPending || upsert.isPending || checking || !canAdvance;
 
   const onMark = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -35,7 +32,7 @@ export function useQuickMark(entry: LibraryEntryDetail, canMarkNext: boolean, en
       );
       return;
     }
-    markNext.mutate();
+    markNext.mutate(undefined, { onError: alertError('Could not mark the next episode') });
   };
 
   return { kind, lastWatched, canAdvance, checking, disabled, onMark };

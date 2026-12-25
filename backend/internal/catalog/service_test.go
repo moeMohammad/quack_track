@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"quacktrack/backend/internal/testutil"
 	"slices"
 	"strconv"
 	"sync"
@@ -772,4 +774,20 @@ func (f fakeCommunityStats) SeasonCommunityStats(_ context.Context, mediaType st
 
 func communityStatsKey(mediaType string, tmdbID int64, variant string) string {
 	return mediaType + ":" + strconv.FormatInt(tmdbID, 10) + ":" + variant
+}
+
+func TestInvalidCatalogParametersAreBadRequests(t *testing.T) {
+	service := NewService(&stubGateway{})
+	ctx := context.Background()
+
+	_, err := service.Discover(ctx, "", "popularity.desc", nil, nil, 1)
+	testutil.AssertHTTPError(t, err, http.StatusBadRequest, "mediaType must be movie or tv")
+	_, err = service.MediaDetail(ctx, "foo", 1)
+	testutil.AssertHTTPError(t, err, http.StatusBadRequest, "mediaType must be movie or tv")
+	_, err = service.SeasonEpisodes(ctx, "movie", 1, 1)
+	testutil.AssertHTTPError(t, err, http.StatusBadRequest, "Episodes are only available for TV media")
+	_, err = service.SeasonEpisode(ctx, "movie", 1, 1, 1)
+	testutil.AssertHTTPError(t, err, http.StatusBadRequest, "Episodes are only available for TV media")
+	_, err = service.Trending(ctx, "movie", "month", 1)
+	testutil.AssertHTTPError(t, err, http.StatusBadRequest, "window must be day or week")
 }

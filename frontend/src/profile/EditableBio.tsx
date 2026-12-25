@@ -5,6 +5,10 @@ import { useUpdateMe } from '../auth/queryHooks';
 
 const BIO_MAX_LENGTH = 280;
 
+function isInsideLink(target: EventTarget) {
+  return target instanceof Element && target.closest('a') !== null;
+}
+
 export function EditableBio({ bio }: { bio: string | null }) {
   const [isEditing, setIsEditing] = useState(false);
   const [draft, setDraft] = useState(bio ?? '');
@@ -32,10 +36,13 @@ export function EditableBio({ bio }: { bio: string | null }) {
   if (!isEditing) {
     return (
       <div
-        onClick={startEdit}
+        onClick={(e) => {
+          if (!isInsideLink(e.target)) startEdit();
+        }}
         role="button"
         tabIndex={0}
         onKeyDown={(e) => {
+          if (isInsideLink(e.target)) return;
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
             startEdit();
@@ -84,7 +91,7 @@ export function EditableBio({ bio }: { bio: string | null }) {
         style={{
           padding: '8px 10px',
           background: 'var(--bg-card)',
-          border: `1px solid ${overLimit ? 'salmon' : 'var(--border)'}`,
+          border: `1px solid ${overLimit ? 'var(--danger)' : 'var(--border)'}`,
           borderRadius: 8,
           color: 'var(--text)',
           fontSize: 14,
@@ -96,7 +103,7 @@ export function EditableBio({ bio }: { bio: string | null }) {
         }}
       />
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-        <span style={{ fontSize: 12, color: overLimit ? 'salmon' : 'var(--text-mute)' }}>
+        <span style={{ fontSize: 12, color: overLimit ? 'var(--danger)' : 'var(--text-mute)' }}>
           {draft.length} / {BIO_MAX_LENGTH}
         </span>
         <div style={{ display: 'flex', gap: 8 }}>
@@ -119,7 +126,7 @@ export function EditableBio({ bio }: { bio: string | null }) {
         </div>
       </div>
       {updateMe.isError && (
-        <div style={{ fontSize: 12, color: 'salmon' }}>
+        <div style={{ fontSize: 12, color: 'var(--danger)' }}>
           {updateMe.error instanceof Error ? updateMe.error.message : 'Failed to save'}
         </div>
       )}

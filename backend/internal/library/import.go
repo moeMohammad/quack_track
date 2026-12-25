@@ -3,7 +3,6 @@ package library
 import (
 	"context"
 	"log/slog"
-	"math"
 	"sync"
 	"time"
 
@@ -141,20 +140,22 @@ func (s *Service) importResolvedItem(ctx context.Context, userID string, item Im
 	if err != nil {
 		return result, err
 	}
+	now := time.Now().UTC()
+	watchedAt := importWatchDate(item.WatchedAt, now)
 	if exists {
 		result.Outcome = ImportOutcomeExists
 		// Episodes only ever add history, and this lets a failed import resume.
 		if existing.Status != "completed" {
-			return result, s.importEpisodes(ctx, existing, tmdbID, item.Episodes)
+			return result, s.importEpisodes(ctx, existing, tmdbID, item.Episodes, watchedAt)
 		}
 		return result, nil
 	}
-	saved, err := s.store.SaveEntry(ctx, newImportEntry(userID, media, item, time.Now().UTC()))
+	saved, err := s.store.SaveEntry(ctx, newImportEntry(userID, media, item, watchedAt, now))
 	if err != nil {
 		return result, err
 	}
 	result.Outcome = ImportOutcomeImported
-	return result, s.importEpisodes(ctx, saved, tmdbID, item.Episodes)
+	return result, s.importEpisodes(ctx, saved, tmdbID, item.Episodes, watchedAt)
 }
 
 func (s *Service) resolveImportTarget(ctx context.Context, item ImportItem) (string, int64, bool, error) {
@@ -177,26 +178,22 @@ func (s *Service) resolveImportTarget(ctx context.Context, item ImportItem) (str
 	return mediaType, int64(tmdbID), found, err
 }
 
-func newImportEntry(userID string, media Media, item ImportItem, now time.Time) Entry {
-	watchedAt := parseImportDate(item.WatchedAt, now)
-	interactedAt := now
-	if watchedAt != nil {
-		interactedAt = *watchedAt
-	}
+func newImportEntry(userID string, media Media, item ImportItem, watchedAt time.Time, now time.Time) Entry {
 	entry := Entry{
 		UserID:           userID,
 		MediaID:          media.ID,
 		Status:           importStatus(media, item, now),
-		LastInteractedAt: interactedAt,
+		LastInteractedAt: watchedAt,
 	}
 	if entry.Status == "planning" {
 		return entry
 	}
-	entry.Score = importScore(item.Score)
+	// A score that can't be stored is dropped rather than failing the title.
+	entry.Score, _ = normalizeScore(item.Score)
 	if entry.Status == "completed" {
-		entry.CompletedAt = &interactedAt
+		entry.CompletedAt = &watchedAt
 	}
-	entry.StartedAt = &interactedAt
+	entry.StartedAt = &watchedAt
 	return entry
 }
 
@@ -212,30 +209,19 @@ func importStatus(media Media, item ImportItem, now time.Time) string {
 	return "watching"
 }
 
-func importScore(score *float64) *float64 {
-	if score == nil || *score < 0 || *score > 10 {
-		return nil
-	}
-	rounded := math.Round(*score*10) / 10
-	return &rounded
-}
-
-func parseImportDate(value *string, now time.Time) *time.Time {
-	if value == nil {
-		return nil
-	}
+// importWatchDate falls back to now when the date is missing or unusable.
+func importWatchDate(value *string, now time.Time) time.Time {
 	parsed := parseTimePointer(value)
 	if parsed == nil {
 		parsed = parseCatalogDate(value)
 	}
 	if parsed == nil || parsed.After(now) {
-		return nil
+		return now
 	}
-	utc := parsed.UTC()
-	return &utc
+	return parsed.UTC()
 }
 
-func (s *Service) importEpisodes(ctx context.Context, entry Entry, tmdbID int64, episodes []ImportEpisode) error {
+func (s *Service) importEpisodes(ctx context.Context, entry Entry, tmdbID int64, episodes []ImportEpisode, watchedAt time.Time) error {
 	seasons := map[int]bool{}
 	batchItems := make([]EpisodeBatchUpsertItem, 0, len(episodes))
 	for _, episode := range episodes {
@@ -253,7 +239,7 @@ func (s *Service) importEpisodes(ctx context.Context, entry Entry, tmdbID int64,
 	if len(batchItems) == 0 {
 		return nil
 	}
-	if _, err := s.store.SaveEpisodeProgressBatch(ctx, entry.ID, batchItems, time.Now().UTC()); err != nil {
+	if _, err := s.store.SaveEpisodeProgressBatch(ctx, entry.ID, batchItems, watchedAt); err != nil {
 		return err
 	}
 	for seasonNumber := range seasons {
@@ -261,13 +247,13 @@ func (s *Service) importEpisodes(ctx context.Context, entry Entry, tmdbID int64,
 			return err
 		}
 	}
-	return s.completeImportedSeasons(ctx, entry, tmdbID)
+	return s.completeImportedSeasons(ctx, entry, tmdbID, watchedAt)
 }
 
 // completeImportedSeasons marks fully watched seasons as complete, and finishes
 // the show once it has ended and every season is done. Without this, finished
 // shows would stay in "watching" and fill Airing soon with nothing to air.
-func (s *Service) completeImportedSeasons(ctx context.Context, entry Entry, tmdbID int64) error {
+func (s *Service) completeImportedSeasons(ctx context.Context, entry Entry, tmdbID int64, watchedAt time.Time) error {
 	detail, err := s.catalog.MediaMetadata(ctx, "tv", int(tmdbID))
 	if err != nil {
 		return err
@@ -293,14 +279,9 @@ func (s *Service) completeImportedSeasons(ctx context.Context, entry Entry, tmdb
 			return err
 		}
 	}
-	if !everySeasonDone || !isTVEnded(detail.Status) {
+	// A show the user paused, dropped or planned stays that way.
+	if !everySeasonDone || !isTVEnded(detail.Status) || entry.Status != "watching" {
 		return nil
 	}
-	// The date comes from the imported history, so a show finished years ago
-	// doesn't read as finished today.
-	completedAt := entry.LastInteractedAt
-	entry.Status = "completed"
-	entry.CompletedAt = &completedAt
-	_, err = s.store.SaveEntry(ctx, entry)
-	return err
+	return s.store.CompleteEntry(ctx, entry.ID, watchedAt)
 }

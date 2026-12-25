@@ -45,15 +45,19 @@ func TestStaffPostDeletionRequiresReason(t *testing.T) {
 	}
 }
 
-func TestStaffPostDeletionRejectsTooLongReason(t *testing.T) {
+func TestPostDeletionLimitsReasonByCharacters(t *testing.T) {
 	store := NewMemoryStore()
 	store.SavePostTarget(Target{ID: "post-id", UserID: "author-id", Email: "duck@example.com", Username: "Duck Fan"})
 	service := NewService(store)
-	tooLong := strings.Repeat("a", 1001)
+	tooLong := strings.Repeat("ب", 1001)
 
-	err := service.DeletePost(context.Background(), "moderator-id", "moderator", "post-id", ActionRequest{Reason: &tooLong})
-
-	testutil.AssertHTTPError(t, err, http.StatusBadRequest, "Reason must be 1000 characters or fewer")
+	for _, actor := range []struct{ id, role string }{{"moderator-id", "moderator"}, {"author-id", "user"}} {
+		err := service.DeletePost(context.Background(), actor.id, actor.role, "post-id", ActionRequest{Reason: &tooLong})
+		testutil.AssertHTTPError(t, err, http.StatusBadRequest, "Reason must be 1000 characters or fewer")
+	}
+	if err := service.DeletePost(context.Background(), "moderator-id", "moderator", "post-id", ActionRequest{Reason: new(strings.Repeat("ب", 1000))}); err != nil {
+		t.Fatalf("DeletePost() with 1000 characters error = %v", err)
+	}
 }
 
 func TestNonStaffCannotDeleteAnotherUsersPost(t *testing.T) {
@@ -211,6 +215,33 @@ func TestWarningsEscalateToSuspensionThenBan(t *testing.T) {
 	}
 }
 
+func TestAutomaticSuspensionKeepsStricterRestrictions(t *testing.T) {
+	longer := Restriction{UserID: "author-id", Until: time.Now().AddDate(0, 0, 60)}
+	for name, restrict := range map[string]func(*MemoryStore){
+		"ban":               func(store *MemoryStore) { store.bans = []Restriction{longer} },
+		"longer suspension": func(store *MemoryStore) { store.suspensions = []Restriction{longer} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := NewMemoryStore()
+			store.SavePostTarget(Target{ID: "post-id", UserID: "author-id"})
+			store.warnings = []Warning{{UserID: "author-id"}, {UserID: "author-id"}}
+			restrict(store)
+			emailSender := &fakeModerationEmailSender{}
+			service := NewService(store, Config{EmailSender: emailSender})
+
+			if err := service.DeletePost(context.Background(), "admin-id", "admin", "post-id", ActionRequest{Reason: new("Spam"), WarnUser: new(true)}); err != nil {
+				t.Fatalf("DeletePost() error = %v", err)
+			}
+			if len(store.bans)+len(store.suspensions) != 1 || len(emailSender.suspensionEmails) != 0 {
+				t.Fatalf("bans=%#v suspensions=%#v emails=%#v, want only the existing restriction", store.bans, store.suspensions, emailSender.suspensionEmails)
+			}
+			if len(emailSender.warningEmails) != 1 || emailSender.warningEmails[0].warningCount != 3 {
+				t.Fatalf("warningEmails = %#v, want the third warning", emailSender.warningEmails)
+			}
+		})
+	}
+}
+
 func TestStaffCannotWarnUsersTheyDoNotOutrank(t *testing.T) {
 	warn, reason := true, "Off-topic"
 	for _, test := range []struct{ actorRole, targetRole string }{
@@ -234,6 +265,19 @@ func TestStaffCannotWarnUsersTheyDoNotOutrank(t *testing.T) {
 				t.Fatalf("DeletePost() without a warning error = %v, want the post still there to delete", err)
 			}
 		})
+	}
+}
+
+func TestPreviewDropsASpoilerItCutsShort(t *testing.T) {
+	filler := strings.Repeat("a", 120)
+	for value, want := range map[string]string{
+		filler + " ||" + strings.Repeat("secret ", 20) + "||": filler + "…",
+		"||" + strings.Repeat("s", 157) + "|| after":          "…",
+		"||short|| " + strings.Repeat("b", 200):               "||short|| " + strings.Repeat("b", 149) + "…",
+	} {
+		if got := Preview(value); got != want {
+			t.Fatalf("Preview(%q) = %q, want %q", value, got, want)
+		}
 	}
 }
 

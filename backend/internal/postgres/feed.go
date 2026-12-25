@@ -296,12 +296,23 @@ func (s *Store) PersistComment(ctx context.Context, comment feed.Comment) (feed.
 	return saved, nil
 }
 
+// CreateNotification does nothing when the same notification already exists, so
+// liking a post again doesn't notify its author twice.
 func (s *Store) CreateNotification(ctx context.Context, notification feed.Notification) error {
 	_, err := s.pool.Exec(ctx, `
 		insert into public.notifications (
 			recipient_id, actor_id, notification_type, post_id, comment_id, preview
 		)
-		values ($1::uuid, $2::uuid, $3::public.notification_type, $4::uuid, $5::uuid, $6)
+		select $1::uuid, $2::uuid, $3::public.notification_type, $4::uuid, $5::uuid, $6::text
+		where not exists (
+			select 1
+			from public.notifications
+			where recipient_id = $1::uuid
+				and actor_id = $2::uuid
+				and notification_type = $3::public.notification_type
+				and post_id = $4::uuid
+				and comment_id is not distinct from $5::uuid
+		)
 	`, notification.RecipientID, notification.ActorID, notification.NotificationType, notification.PostID, notification.CommentID, notification.Preview)
 	return err
 }

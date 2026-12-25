@@ -4,6 +4,7 @@ import type { NavFn } from '../types';
 import { PosterImage } from '../components/PosterImage';
 import { Skeleton } from '../components/Skeleton';
 import { EmptyState } from '../components/EmptyState';
+import { LoadError } from '../components/LoadError';
 import { useDismiss } from '../components/useDismiss';
 import { useMediaQuery } from '../components/useMediaQuery';
 import {
@@ -18,7 +19,7 @@ import type {
   ProfileLibrarySortField,
   SortDirection,
 } from './api';
-import { formatRewatchCount } from './entryDisplay';
+import { formatRewatchCount, libraryEntryKey } from './entryDisplay';
 import { PosterGrid, RemoveFromPlanningButton } from './PosterGrid';
 import { QuickMarkButton } from './QuickMarkButton';
 import { useQuickMark } from './useQuickMark';
@@ -159,11 +160,20 @@ export function ShowListTab({
     return <ShowListTabSkeleton moviesOnly={moviesOnly} />;
   }
 
+  if (countsQuery.isLoadingError) {
+    return (
+      <LoadError
+        message={moviesOnly ? "Couldn't load this movie list." : "Couldn't load this show list."}
+        onRetry={() => void countsQuery.refetch()}
+      />
+    );
+  }
+
   if (countFor('all') === 0) {
     return (
       <EmptyState
-        label={moviesOnly ? "No movies in your list yet" : "No shows in your list yet"}
-        onNav={onNav}
+        label={`No ${listKind} in ${isSelf ? 'your' : 'this'} list yet`}
+        onNav={isSelf ? onNav : undefined}
       />
     );
   }
@@ -325,6 +335,8 @@ function LibraryStatusSection({
         ) : (
           <LibraryListSkeleton showsSeasons={showsSeasons} />
         )
+      ) : query.isLoadingError ? (
+        <LoadError message="Couldn't load these titles." onRetry={() => void query.refetch()} />
       ) : effectiveView === 'grid' ? (
         <PosterGrid entries={entries} canMarkNext={canMarkNext} />
       ) : (
@@ -548,7 +560,7 @@ function LibraryListView({
         <tbody>
           {entries.map((entry) => (
             <LibraryListRow
-              key={`${entry.mediaType}-${entry.tmdbId}`}
+              key={libraryEntryKey(entry)}
               entry={entry}
               showsSeasons={showsSeasons}
               canMarkNext={canMarkNext}

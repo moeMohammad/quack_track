@@ -33,7 +33,7 @@ describe('legal pages and account controls', () => {
 
     renderApp('/privacy');
     expect(await screen.findByRole('heading', { name: 'Privacy Policy' })).toBeInTheDocument();
-    expect(screen.getByText('Effective date: May 10, 2026')).toBeInTheDocument();
+    expect(screen.getByText('Effective date: December 25, 2026')).toBeInTheDocument();
     expect(screen.getByText(/Account deletion is immediate and does not have a waiting period/)).toBeInTheDocument();
     expect(screen.getAllByText(/qt_csrf/).length).toBeGreaterThan(0);
     expect(screen.getByText(/Cloudflare Workers helps render and cache public SEO\/social preview pages/)).toBeInTheDocument();
@@ -46,7 +46,7 @@ describe('legal pages and account controls', () => {
 
     renderApp('/terms');
     expect(await screen.findByRole('heading', { name: 'Terms of Service' })).toBeInTheDocument();
-    expect(screen.getByText('Effective date: May 10, 2026')).toBeInTheDocument();
+    expect(screen.getByText('Effective date: December 25, 2026')).toBeInTheDocument();
     expect(screen.getByText(/Account deletion is immediate and does not have a waiting period/)).toBeInTheDocument();
     expect(screen.getByText(/Cloudflare Workers for edge rendering/)).toBeInTheDocument();
     expect(screen.getByText(/Discord as an optional community\/support channel/)).toBeInTheDocument();

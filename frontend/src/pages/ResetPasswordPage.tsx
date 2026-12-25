@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Field } from '../auth/Field';
 import { errorStyle } from '../auth/formStyles';
+import { isStrongPassword, PASSWORD_RULE } from '../auth/password';
 import { useResetPassword } from '../auth/queryHooks';
 import { PasswordInput } from '../components/PasswordInput';
 import { Seo } from '../seo/Seo';
@@ -24,8 +25,8 @@ export function ResetPasswordPage() {
       return;
     }
 
-    if (newPassword.length < 8 || newPassword.length > 120) {
-      setClientError('Password must be 8-120 characters.');
+    if (!isStrongPassword(newPassword)) {
+      setClientError(`Password must be ${PASSWORD_RULE}.`);
       return;
     }
 
@@ -57,7 +58,7 @@ export function ResetPasswordPage() {
         Choose a new password
       </h1>
       <p style={{ margin: 0, marginBottom: 28, color: 'var(--text-dim)', fontSize: 13 }}>
-        Use a password with at least 8 characters.
+        Use {PASSWORD_RULE}.
       </p>
 
       <form onSubmit={handleSubmit} className="card" style={{ padding: 24, display: 'grid', gap: 16 }}>

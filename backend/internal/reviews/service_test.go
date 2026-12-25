@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -99,6 +100,14 @@ func TestUpsertListGetAndVoteReview(t *testing.T) {
 	}
 }
 
+func TestReviewLengthIsCountedInCharacters(t *testing.T) {
+	if _, err := normalizeBody(strings.Repeat("ب", 5000)); err != nil {
+		t.Fatalf("normalizeBody() with 5000 characters error = %v", err)
+	}
+	_, err := normalizeBody(strings.Repeat("ب", 5001))
+	testutil.AssertHTTPError(t, err, 400, "body must be 5000 characters or fewer")
+}
+
 func TestReviewTargetsAndUserReviewListing(t *testing.T) {
 	store := NewMemoryStore()
 	store.SaveUser(User{ID: "author-id", Username: "author", Role: "user", IsActive: true})
@@ -137,6 +146,16 @@ func TestReviewTargetsAndUserReviewListing(t *testing.T) {
 	}
 	if episode.TargetType != "episode" || episode.EpisodeNumber == nil || *episode.EpisodeNumber != 2 {
 		t.Fatalf("episode = %#v, want episode target", episode)
+	}
+
+	for userID, want := range map[string]int{"author-id": 1, "reader-id": 0} {
+		own, err := service.ListOwnReview(context.Background(), userID, "tv", 202, "main", "season", new(1), nil)
+		if err != nil || len(own.Content) != want || own.TotalElements != int64(want) {
+			t.Fatalf("own review for %s = %#v err=%v, want %d", userID, own, err, want)
+		}
+		if want == 1 && (own.Content[0].ID != season.ID || !own.Content[0].OwnedByViewer) {
+			t.Fatalf("own review = %#v, want %s owned by viewer", own.Content[0], season.ID)
+		}
 	}
 
 	page, err := service.ListUserReviews(context.Background(), nil, "author", 0, 20)

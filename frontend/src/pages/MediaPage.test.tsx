@@ -1,9 +1,10 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { MediaPage } from './MediaPage';
-import { createTestQueryClient } from '../testUtils';
+import { createTestQueryClient, jsonResponse, requestUrl } from '../testUtils';
 
 const fetchMock = vi.fn<typeof fetch>();
 
@@ -11,9 +12,11 @@ describe('MediaPage library status release gates', () => {
   afterEach(() => {
     fetchMock.mockReset();
     vi.unstubAllGlobals();
+    localStorage.clear();
   });
 
   test('shows watch availability country and streaming providers', async () => {
+    localStorage.setItem('qt_watch_region', 'US');
     mockWatchProvidersMovieApi();
 
     renderAt('/movie/101-quiet-hour');
@@ -80,12 +83,91 @@ describe('MediaPage library status release gates', () => {
     expect(screen.queryByRole('option', { name: 'Completed' })).not.toBeInTheDocument();
     expect(screen.getAllByText('This movie has not been released yet.').length).toBeGreaterThan(0);
   });
+
+  test('keeps showing completed when it is no longer offered', async () => {
+    mockWatchProvidersMovieApi([], { title: 'Future Film', releaseDate: '2099-01-10' });
+    overrideResponse('/api/library/movie/101', () => jsonResponse(completedItem));
+
+    renderAt('/movie/101-future-film');
+
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Library status' })).toHaveValue('completed'));
+  });
+
+  test('keeps the page when a background refresh fails', async () => {
+    mockWatchProvidersMovieApi();
+    const queryClient = renderAt('/movie/101-quiet-hour');
+    expect(await screen.findByRole('heading', { name: 'The Quiet Hour' })).toBeInTheDocument();
+    overrideResponse('/api/media/movie/101', () => jsonResponse({ message: 'Nope' }, 500));
+
+    await queryClient.invalidateQueries({ queryKey: ['catalog', 'detail'] });
+
+    await waitFor(() =>
+      expect(queryClient.getQueryState(['catalog', 'detail', 'movie', 101])?.status).toBe('error'),
+    );
+    expect(screen.getByRole('heading', { name: 'The Quiet Hour' })).toBeInTheDocument();
+  });
+
+  test('reports a failed watched date change', async () => {
+    const alert = vi.fn();
+    vi.stubGlobal('alert', alert);
+    mockWatchProvidersMovieApi();
+    overrideResponse('/api/library/movie/101', (init) =>
+      init?.method === 'PUT' ? jsonResponse({ message: 'Slow down.' }, 429) : jsonResponse(completedItem),
+    );
+    renderAt('/movie/101-quiet-hour');
+
+    const input = await screen.findByLabelText('Movie watched date');
+    fireEvent.change(input, { target: { value: '2026-02-03' } });
+    fireEvent.blur(input);
+
+    await waitFor(() => expect(alert).toHaveBeenCalledWith('Slow down.'));
+  });
+
+  test('switches the watch country at once and requests it one time', async () => {
+    const user = userEvent.setup();
+    localStorage.setItem('qt_watch_region', 'US');
+    mockWatchProvidersMovieApi();
+    renderAt('/movie/101-quiet-hour');
+    const select = await screen.findByRole('combobox', { name: 'Your country for streaming availability' });
+    expect(await screen.findByText('Netflix')).toBeInTheDocument();
+    const requestedRegions = () =>
+      fetchMock.mock.calls
+        .map(([input]) => requestUrl(input))
+        .filter((url) => url.pathname.endsWith('/watch-providers'))
+        .map((url) => url.searchParams.get('region'));
+
+    await user.selectOptions(select, 'DE');
+    expect(select).toHaveValue('DE');
+    expect(await screen.findByText('Netflix')).toBeInTheDocument();
+
+    await user.selectOptions(select, 'US');
+    expect(screen.getByText('Netflix')).toBeInTheDocument();
+    expect(requestedRegions()).toEqual(['US', 'DE']);
+  });
 });
+
+const completedItem = {
+  mediaType: 'movie',
+  tmdbId: 101,
+  status: 'completed',
+  favorite: false,
+  score: null,
+  startedAt: null,
+  completedAt: '2026-01-18T12:00:00Z',
+  rewatches: 0,
+};
+
+function overrideResponse(pathname: string, respond: (init?: RequestInit) => Response) {
+  const base = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (input, init) =>
+    requestUrl(input).pathname === pathname ? respond(init) : base(input, init),
+  );
+}
 
 function renderAt(route: string) {
   const queryClient = createTestQueryClient();
 
-  return render(
+  render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[route]}>
         <Routes>
@@ -94,6 +176,7 @@ function renderAt(route: string) {
       </MemoryRouter>
     </QueryClientProvider>,
   );
+  return queryClient;
 }
 
 function mockWatchProvidersMovieApi(

@@ -1,5 +1,6 @@
 import type { NavFn } from '../types';
 import { EmptyState } from '../components/EmptyState';
+import { LoadError } from '../components/LoadError';
 import { EMPTY_LIBRARY_ENTRIES, useUserLibrary } from '../library/queryHooks';
 import { PosterGrid } from '../library/PosterGrid';
 import { OverviewTabSkeleton } from './tabSkeletons';
@@ -27,8 +28,16 @@ export function OverviewTab({
     return <OverviewTabSkeleton />;
   }
 
-  if (entries.length === 0) {
-    return <EmptyState label="Nothing in your overview yet" onNav={onNav} />;
+  if (query.isLoadingError) {
+    return <LoadError message="Could not load this library." onRetry={() => void query.refetch()} />;
+  }
+
+  if ([favoriteShows, favoriteMovies, activeRewatches, watching, recentlyCompleted].every((list) => list.length === 0)) {
+    return isSelf ? (
+      <EmptyState label="Nothing in your overview yet" onNav={onNav} />
+    ) : (
+      <EmptyState label="Nothing to show here yet" />
+    );
   }
 
   return (

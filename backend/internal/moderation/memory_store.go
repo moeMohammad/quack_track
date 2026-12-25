@@ -55,6 +55,10 @@ func (s *MemoryStore) FindReviewModerationTarget(_ context.Context, reviewID str
 	return target, ok, nil
 }
 
+func (s *MemoryStore) ModerationTx(_ context.Context, fn func(Tx) error) error {
+	return fn(s)
+}
+
 func (s *MemoryStore) DeletePost(_ context.Context, _ string, postID string, reason *string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -95,11 +99,21 @@ func (s *MemoryStore) CreateModerationWarning(_ context.Context, warning Warning
 	return count, nil
 }
 
-func (s *MemoryStore) SuspendUserForModeration(_ context.Context, restriction Restriction) error {
+func (s *MemoryStore) SuspendUserForModeration(_ context.Context, restriction Restriction) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	for _, ban := range s.bans {
+		if ban.UserID == restriction.UserID {
+			return false, nil
+		}
+	}
+	for _, suspension := range s.suspensions {
+		if suspension.UserID == restriction.UserID && suspension.Until.After(restriction.Until) {
+			return false, nil
+		}
+	}
 	s.suspensions = append(s.suspensions, restriction)
-	return nil
+	return true, nil
 }
 
 func (s *MemoryStore) BanUserForModeration(_ context.Context, restriction Restriction) error {

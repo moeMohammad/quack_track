@@ -70,7 +70,7 @@ describe('ReviewCard moderation actions', () => {
     const dialog = screen.getByRole('dialog', { name: 'Delete review' });
     // .review-card clips its children, dialogs included.
     expect(dialog.closest('.review-card')).toBeNull();
-    expect(within(dialog).getByText('Are you sure want to delete this review')).toBeInTheDocument();
+    expect(within(dialog).getByText('Are you sure you want to delete this review?')).toBeInTheDocument();
     expect(within(dialog).queryByRole('textbox')).not.toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalled();
 
@@ -246,6 +246,76 @@ describe('ReviewSection composer', () => {
   });
 });
 
+describe('ReviewSection with more than one page', () => {
+  const otherReview = (number: number) =>
+    review({ id: `other-${number}`, body: `Other take ${number}`, author: { id: 'other', username: 'other', avatarUrl: null, role: 'user' } });
+  const ownReview = review({ id: 'own-1', body: 'My saved take', ownedByViewer: true });
+  let currentViewer: typeof viewer | null = viewer;
+
+  beforeEach(() => {
+    currentViewer = viewer;
+    vi.stubGlobal('fetch', fetchMock);
+    fetchMock.mockImplementation(async (input) => {
+      const url = requestUrl(input);
+      const page = (content: MediaReview[], number = 0, last = true) =>
+        jsonResponse({ content, page: number, size: 20, totalElements: 2, totalPages: 2, last });
+      if (url.pathname === '/api/auth/me') return currentViewer ? jsonResponse(currentViewer) : jsonResponse({}, 401);
+      if (url.pathname === '/api/reviews/other-2') return jsonResponse(otherReview(2));
+      if (url.searchParams.get('mine')) return page([ownReview]);
+      return url.searchParams.get('page') === '1' ? page([otherReview(2)], 1) : page([otherReview(1)], 0, false);
+    });
+  });
+
+  afterEach(() => {
+    fetchMock.mockReset();
+  });
+
+  test('loads the own review into the composer, keeps its draft while sorting, and pages through the rest', async () => {
+    const user = userEvent.setup();
+    renderReviewSection();
+
+    const textarea = await screen.findByPlaceholderText('Update your review…');
+    expect(textarea).toHaveValue('My saved take');
+    await user.type(textarea, ' edited');
+    await user.click(screen.getByRole('tab', { name: 'recent' }));
+    expect(await screen.findByText('Other take 1')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Update your review…')).toHaveValue('My saved take edited');
+
+    expect(screen.queryByText('Other take 2')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Load more' }));
+    expect(await screen.findByText('Other take 2')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument();
+  });
+
+  test('shows a linked review from a later page and scrolls to it once', async () => {
+    const user = userEvent.setup();
+    const scrollIntoView = vi.spyOn(Element.prototype, 'scrollIntoView');
+    renderReviewSection({}, '/tv/202#review-other-2');
+
+    expect(await screen.findByText('Other take 2')).toBeInTheDocument();
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalledOnce());
+    await user.click(screen.getByRole('tab', { name: 'recent' }));
+    await user.click(await screen.findByRole('button', { name: 'Load more' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument());
+
+    expect(screen.getAllByText('Other take 2')).toHaveLength(1);
+    expect(scrollIntoView).toHaveBeenCalledOnce();
+    scrollIntoView.mockRestore();
+  });
+
+  test('sends a signed-out voter to the login page', async () => {
+    currentViewer = null;
+    const user = userEvent.setup();
+    renderReviewSection();
+    await screen.findByText('to write a review.', { exact: false });
+
+    await user.click(await screen.findByRole('button', { name: 'Upvote review' }));
+
+    expect(screen.getByTestId('location')).toHaveTextContent('/login');
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(false);
+  });
+});
+
 function LocationProbe() {
   return <span data-testid="location">{useLocation().pathname}</span>;
 }
@@ -267,12 +337,13 @@ function renderReviewCard(
   );
 }
 
-function renderReviewSection(props: Partial<ComponentProps<typeof ReviewSection>> = {}) {
+function renderReviewSection(props: Partial<ComponentProps<typeof ReviewSection>> = {}, route = '/') {
   const queryClient = createTestQueryClient();
 
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[route]}>
+        <LocationProbe />
         <ReviewSection
           mediaType="tv"
           tmdbId={202}

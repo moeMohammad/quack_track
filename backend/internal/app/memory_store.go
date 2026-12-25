@@ -183,13 +183,16 @@ func (s *MemoryStore) FindUsersPastBanDeadline(_ context.Context, now time.Time,
 	return users, nil
 }
 
-func (s *MemoryStore) DeleteBannedUser(ctx context.Context, userID string, now time.Time) (bool, error) {
+func (s *MemoryStore) IsPastBanDeadline(_ context.Context, userID string, now time.Time) (bool, error) {
 	s.mu.Lock()
-	user, ok := s.users[userID]
+	defer s.mu.Unlock()
 	deadline, banned := s.banDeadlines[userID]
-	s.mu.Unlock()
-	if !ok || !banned || user.AccountStatus != "banned" || deadline.After(now) {
-		return false, nil
+	return banned && s.users[userID].AccountStatus == "banned" && !deadline.After(now), nil
+}
+
+func (s *MemoryStore) DeleteBannedUser(ctx context.Context, userID string, now time.Time) (bool, error) {
+	if expired, err := s.IsPastBanDeadline(ctx, userID, now); err != nil || !expired {
+		return false, err
 	}
 	return true, s.DeleteUser(ctx, userID)
 }

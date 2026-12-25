@@ -114,73 +114,78 @@ func Load(paths ...string) (Config, error) {
 		}
 	}
 	port := cmp.Or(values["PORT"], values["SERVER_PORT"], "8080")
-	return Config{
+	settings := settingReader{values: values}
+	cfg := Config{
 		Addr:                           ":" + port,
 		DatabaseURL:                    databaseURL,
-		DatabaseMaxConns:               intValue(values["APP_DB_MAX_CONNS"], 10),
+		DatabaseMaxConns:               settings.int("APP_DB_MAX_CONNS", 10),
 		PasswordPepper:                 values["APP_AUTH_PASSWORD_PEPPER"],
 		SessionCookieName:              cmp.Or(values["APP_AUTH_COOKIE_NAME"], "qt_session"),
-		SessionCookieSecure:            boolValue(values["APP_AUTH_COOKIE_SECURE"], false),
+		SessionCookieSecure:            settings.bool("APP_AUTH_COOKIE_SECURE", false),
 		SessionSameSite:                cmp.Or(values["APP_AUTH_COOKIE_SAME_SITE"], "Lax"),
-		SessionDays:                    intValue(values["APP_AUTH_SESSION_DAYS"], 7),
+		SessionDays:                    settings.int("APP_AUTH_SESSION_DAYS", 7),
 		CSRFCookieName:                 cmp.Or(values["APP_CSRF_COOKIE_NAME"], "qt_csrf"),
-		CSRFEnabled:                    boolValue(values["APP_CSRF_ENABLED"], true),
-		CSRFCookieSecure:               boolValue(values["APP_CSRF_COOKIE_SECURE"], false),
+		CSRFEnabled:                    settings.bool("APP_CSRF_ENABLED", true),
+		CSRFCookieSecure:               settings.bool("APP_CSRF_COOKIE_SECURE", false),
 		CSRFSameSite:                   cmp.Or(values["APP_CSRF_COOKIE_SAME_SITE"], "Lax"),
 		CSRFHeaderName:                 cmp.Or(values["APP_CSRF_HEADER_NAME"], "X-XSRF-TOKEN"),
 		TMDBReadAccessToken:            cmp.Or(values["TMDB_READ_ACCESS_TOKEN"], values["TMDB_API_KEY"]),
 		TMDBBaseURL:                    cmp.Or(values["TMDB_BASE_URL"], "https://api.themoviedb.org/3"),
 		TMDBLanguage:                   cmp.Or(values["TMDB_LANGUAGE"], "en-US"),
 		TMDBWatchRegion:                cmp.Or(values["TMDB_WATCH_REGION"], "US"),
-		TMDBWatchRegionOverride:        boolValue(values["TMDB_WATCH_REGION_OVERRIDE"], false),
-		TrustForwardedHeaders:          boolValue(values["APP_TRUST_FORWARDED_HEADERS"], false),
-		HSTSEnabled:                    boolValue(values["APP_HSTS_ENABLED"], false),
-		HSTSMaxAgeSeconds:              int64(intValue(values["APP_HSTS_MAX_AGE_SECONDS"], 31536000)),
+		TMDBWatchRegionOverride:        settings.bool("TMDB_WATCH_REGION_OVERRIDE", false),
+		TrustForwardedHeaders:          settings.bool("APP_TRUST_FORWARDED_HEADERS", false),
+		HSTSEnabled:                    settings.bool("APP_HSTS_ENABLED", false),
+		HSTSMaxAgeSeconds:              int64(settings.int("APP_HSTS_MAX_AGE_SECONDS", 31536000)),
 		ContentSecurityPolicy:          cmp.Or(values["APP_CONTENT_SECURITY_POLICY"], "default-src 'self'; base-uri 'self'; frame-ancestors 'none'; object-src 'none'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https:; form-action 'self'"),
 		PermissionsPolicy:              cmp.Or(values["APP_PERMISSIONS_POLICY"], "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()"),
 		CORSAllowedOrigins:             stringList(cmp.Or(values["APP_CORS_ALLOWED_ORIGINS"], "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173")),
-		RateLimitEnabled:               boolValue(values["APP_RATE_LIMIT_ENABLED"], true),
-		RateLimitLoginPermits:          intValue(values["APP_RATE_LIMIT_LOGIN_PERMITS"], 10),
-		RateLimitLoginWindowSeconds:    intValue(values["APP_RATE_LIMIT_LOGIN_WINDOW_SECONDS"], 300),
-		RateLimitRegisterPermits:       intValue(values["APP_RATE_LIMIT_REGISTER_PERMITS"], 5),
-		RateLimitRegisterWindowSeconds: intValue(values["APP_RATE_LIMIT_REGISTER_WINDOW_SECONDS"], 300),
-		RateLimitPasswordPermits:       intValue(values["APP_RATE_LIMIT_PASSWORD_PERMITS"], 5),
-		RateLimitPasswordWindowSeconds: intValue(values["APP_RATE_LIMIT_PASSWORD_WINDOW_SECONDS"], 900),
+		RateLimitEnabled:               settings.bool("APP_RATE_LIMIT_ENABLED", true),
+		RateLimitLoginPermits:          settings.int("APP_RATE_LIMIT_LOGIN_PERMITS", 10),
+		RateLimitLoginWindowSeconds:    settings.int("APP_RATE_LIMIT_LOGIN_WINDOW_SECONDS", 300),
+		RateLimitRegisterPermits:       settings.int("APP_RATE_LIMIT_REGISTER_PERMITS", 5),
+		RateLimitRegisterWindowSeconds: settings.int("APP_RATE_LIMIT_REGISTER_WINDOW_SECONDS", 300),
+		RateLimitPasswordPermits:       settings.int("APP_RATE_LIMIT_PASSWORD_PERMITS", 5),
+		RateLimitPasswordWindowSeconds: settings.int("APP_RATE_LIMIT_PASSWORD_WINDOW_SECONDS", 900),
 
-		RateLimitResendVerificationPermits:       intValue(values["APP_RATE_LIMIT_RESEND_VERIFICATION_PERMITS"], 3),
-		RateLimitResendVerificationWindowSeconds: intValue(values["APP_RATE_LIMIT_RESEND_VERIFICATION_WINDOW_SECONDS"], 900),
+		RateLimitResendVerificationPermits:       settings.int("APP_RATE_LIMIT_RESEND_VERIFICATION_PERMITS", 3),
+		RateLimitResendVerificationWindowSeconds: settings.int("APP_RATE_LIMIT_RESEND_VERIFICATION_WINDOW_SECONDS", 900),
 
-		RateLimitWritePermits:               intValue(values["APP_RATE_LIMIT_WRITE_PERMITS"], 60),
-		RateLimitWriteWindowSeconds:         intValue(values["APP_RATE_LIMIT_WRITE_WINDOW_SECONDS"], 60),
-		RateLimitProfileUploadPermits:       intValue(values["APP_RATE_LIMIT_PROFILE_UPLOAD_PERMITS"], 10),
-		RateLimitProfileUploadWindowSeconds: intValue(values["APP_RATE_LIMIT_PROFILE_UPLOAD_WINDOW_SECONDS"], 300),
-		RateLimitAdminPermits:               intValue(values["APP_RATE_LIMIT_ADMIN_PERMITS"], 120),
-		RateLimitAdminWindowSeconds:         intValue(values["APP_RATE_LIMIT_ADMIN_WINDOW_SECONDS"], 60),
-		RedisEnabled:                        boolValue(values["APP_REDIS_ENABLED"], false),
+		RateLimitWritePermits:               settings.int("APP_RATE_LIMIT_WRITE_PERMITS", 60),
+		RateLimitWriteWindowSeconds:         settings.int("APP_RATE_LIMIT_WRITE_WINDOW_SECONDS", 60),
+		RateLimitProfileUploadPermits:       settings.int("APP_RATE_LIMIT_PROFILE_UPLOAD_PERMITS", 10),
+		RateLimitProfileUploadWindowSeconds: settings.int("APP_RATE_LIMIT_PROFILE_UPLOAD_WINDOW_SECONDS", 300),
+		RateLimitAdminPermits:               settings.int("APP_RATE_LIMIT_ADMIN_PERMITS", 120),
+		RateLimitAdminWindowSeconds:         settings.int("APP_RATE_LIMIT_ADMIN_WINDOW_SECONDS", 60),
+		RedisEnabled:                        settings.bool("APP_REDIS_ENABLED", false),
 		RedisURL:                            values["UPSTASH_REDIS_URL"],
 		PasswordResetFrontendBaseURL:        cmp.Or(values["APP_PASSWORD_RESET_FRONTEND_BASE_URL"], "http://localhost:5173"),
-		PasswordResetTokenMinutes:           intValue(values["APP_PASSWORD_RESET_TOKEN_MINUTES"], 30),
+		PasswordResetTokenMinutes:           settings.int("APP_PASSWORD_RESET_TOKEN_MINUTES", 30),
 		EmailVerificationFrontendBaseURL:    cmp.Or(values["APP_EMAIL_VERIFICATION_FRONTEND_BASE_URL"], "http://localhost:5173"),
 		EmailVerificationBackendBaseURL:     cmp.Or(values["APP_EMAIL_VERIFICATION_BACKEND_BASE_URL"], "http://localhost:8080"),
-		EmailVerificationTokenMinutes:       intValue(values["APP_EMAIL_VERIFICATION_TOKEN_MINUTES"], 60),
+		EmailVerificationTokenMinutes:       settings.int("APP_EMAIL_VERIFICATION_TOKEN_MINUTES", 60),
 		ResendAPIKey:                        values["RESEND_API_KEY"],
 		ResendFromEmail:                     values["RESEND_FROM_EMAIL"],
 		SEOSiteURL:                          cmp.Or(values["APP_PUBLIC_SITE_URL"], "http://localhost:5173"),
-		SEOSitemapPageSize:                  intValue(values["APP_SEO_SITEMAP_PAGE_SIZE"], 5000),
-		SEOCacheSeconds:                     int64(intValue(values["APP_SEO_CACHE_SECONDS"], 3600)),
+		SEOSitemapPageSize:                  settings.int("APP_SEO_SITEMAP_PAGE_SIZE", 5000),
+		SEOCacheSeconds:                     int64(settings.int("APP_SEO_CACHE_SECONDS", 3600)),
 		ProfileMediaPublicBaseURL:           values["PROFILE_MEDIA_PUBLIC_BASE_URL"],
 		ProfileMediaR2Endpoint:              values["PROFILE_MEDIA_R2_ENDPOINT"],
 		ProfileMediaR2Region:                cmp.Or(values["PROFILE_MEDIA_R2_REGION"], "auto"),
 		ProfileMediaR2Bucket:                values["PROFILE_MEDIA_R2_BUCKET"],
 		ProfileMediaR2AccessKeyID:           values["PROFILE_MEDIA_R2_ACCESS_KEY_ID"],
 		ProfileMediaR2SecretAccessKey:       values["PROFILE_MEDIA_R2_SECRET_ACCESS_KEY"],
-		ProfileMediaUploadExpirySeconds:     int64(intValue(values["PROFILE_MEDIA_UPLOAD_EXPIRY_SECONDS"], 600)),
-		ProfileMediaAvatarMaxBytes:          int64(intValue(values["PROFILE_MEDIA_AVATAR_MAX_BYTES"], 2*1024*1024)),
-		ProfileMediaBannerMaxBytes:          int64(intValue(values["PROFILE_MEDIA_BANNER_MAX_BYTES"], 5*1024*1024)),
-		ModerationSuspensionDays:            intValue(values["APP_MODERATION_SUSPENSION_DAYS"], 7),
-		ModerationBanAppealDays:             intValue(values["APP_MODERATION_BAN_APPEAL_DAYS"], 30),
+		ProfileMediaUploadExpirySeconds:     int64(settings.int("PROFILE_MEDIA_UPLOAD_EXPIRY_SECONDS", 600)),
+		ProfileMediaAvatarMaxBytes:          int64(settings.int("PROFILE_MEDIA_AVATAR_MAX_BYTES", 2*1024*1024)),
+		ProfileMediaBannerMaxBytes:          int64(settings.int("PROFILE_MEDIA_BANNER_MAX_BYTES", 5*1024*1024)),
+		ModerationSuspensionDays:            settings.int("APP_MODERATION_SUSPENSION_DAYS", 7),
+		ModerationBanAppealDays:             settings.int("APP_MODERATION_BAN_APPEAL_DAYS", 30),
 		ModerationSupportEmail:              cmp.Or(values["APP_MODERATION_SUPPORT_EMAIL"], "support@quacktrack.tv"),
-	}, nil
+	}
+	if len(settings.invalid) > 0 {
+		return Config{}, fmt.Errorf("settings must be true/false or a whole number: %s", strings.Join(settings.invalid, ", "))
+	}
+	return cfg, nil
 }
 
 func PostgresURLFromSpring(jdbcURL string, username string, password string) (string, error) {
@@ -263,24 +268,28 @@ func stringList(value string) []string {
 	return values
 }
 
-func boolValue(value string, fallback bool) bool {
-	if value == "" {
-		return fallback
-	}
-	parsed, err := strconv.ParseBool(value)
-	if err != nil {
-		return fallback
-	}
-	return parsed
+// settingReader collects the names of settings it can't parse, so startup can
+// stop instead of running on a default nobody chose.
+type settingReader struct {
+	values  map[string]string
+	invalid []string
 }
 
-func intValue(value string, fallback int) int {
-	if value == "" {
+func (r *settingReader) bool(key string, fallback bool) bool {
+	return readSetting(r, key, fallback, strconv.ParseBool)
+}
+
+func (r *settingReader) int(key string, fallback int) int {
+	return readSetting(r, key, fallback, strconv.Atoi)
+}
+
+func readSetting[T any](r *settingReader, key string, fallback T, parse func(string) (T, error)) T {
+	if r.values[key] == "" {
 		return fallback
 	}
-	parsed, err := strconv.Atoi(value)
+	parsed, err := parse(r.values[key])
 	if err != nil {
-		return fallback
+		r.invalid = append(r.invalid, key)
 	}
 	return parsed
 }

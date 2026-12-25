@@ -513,6 +513,11 @@ describe('HomePage status composer', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Mark next rewatch episode' }));
 
     expect(await screen.findByText('Start S2 rewatch?')).toBeInTheDocument();
+    // The show is completed and has no active pass left, so it leaves the list.
+    const libraryRequests = () =>
+      fetchMock.mock.calls.filter(([input]) => requestUrl(input).pathname === '/api/users/duckfan/library');
+    await waitFor(() => expect(libraryRequests()).toHaveLength(2));
+    expect(await screen.findByText('Start S2 rewatch?')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Dismiss next season rewatch' })).toBeInTheDocument();
     fireEvent.click(await screen.findByRole('button', { name: 'Start next season rewatch' }));
 
@@ -584,6 +589,136 @@ describe('HomePage status composer', () => {
       expect(screen.getAllByText('Start S2 rewatch?')).toHaveLength(1);
     });
   });
+
+  test('keeps a rewatch prompt off the specials of the same show', async () => {
+    const user = userEvent.setup();
+    const consoleError = vi.spyOn(console, 'error');
+    const completedSeason = {
+      seasonNumber: 2,
+      status: 'completed',
+      score: null,
+      completed: true,
+      watchedEpisodeCount: 12,
+      totalEpisodeCount: 12,
+      rewatches: 0,
+      startedAt: null,
+      completedAt: null,
+    };
+    mockHomeApi({
+      library: [
+        showLibraryEntry({
+          status: 'completed',
+          activeRewatch: {
+            seasonNumber: 1,
+            nextEpisodeNumber: 2,
+            watchedEpisodeCount: 1,
+            totalEpisodeCount: 2,
+            startedAt: '2026-04-27T12:00:00Z',
+          },
+          seasons: [completedSeason],
+        }),
+        showLibraryEntry({
+          title: 'Northwind: Specials',
+          mediaVariant: 'specials',
+          hasUnwatchedAiredEpisode: true,
+        }),
+      ],
+      completedRewatchEpisode: 2,
+    });
+
+    renderHomePage();
+
+    await user.hover(await screen.findByAltText('Northwind TV Poster'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark next rewatch episode' }));
+
+    expect(await screen.findAllByText('Start S2 rewatch?')).toHaveLength(1);
+    expect(screen.getAllByAltText('Northwind: Specials TV Poster')).toHaveLength(1);
+    expect(consoleError).not.toHaveBeenCalled();
+    consoleError.mockRestore();
+  });
+
+  test('shows errors with a retry when the home requests fail', async () => {
+    const user = userEvent.setup();
+    mockHomeApi({ library: [showLibraryEntry({ hasUnwatchedAiredEpisode: true })] });
+    const workingApi = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) =>
+      ['/api/feed', '/api/library/airing-soon', '/api/users/duckfan/library'].includes(requestUrl(input).pathname)
+        ? jsonResponse({ message: 'Nope' }, 500)
+        : workingApi(input, init),
+    );
+
+    renderHomePage();
+
+    expect(await screen.findByText("Couldn't load activity.")).toBeInTheDocument();
+    expect(await screen.findByText("Couldn't load upcoming episodes.")).toBeInTheDocument();
+    expect(await screen.findByText("Couldn't load what you have in progress.")).toBeInTheDocument();
+
+    fetchMock.mockImplementation(workingApi);
+    for (const button of screen.getAllByRole('button', { name: 'Try again' })) {
+      await user.click(button);
+    }
+
+    expect(await screen.findByText('No activity from people you follow')).toBeInTheDocument();
+    expect(await screen.findByText('Track shows to see upcoming episodes here.')).toBeInTheDocument();
+    expect(await screen.findByAltText('Northwind TV Poster')).toBeInTheDocument();
+  });
+
+  test('says when upcoming episodes are outside the selected range', async () => {
+    mockHomeApi({
+      airingSoon: [
+        {
+          mediaType: 'tv',
+          tmdbId: 101,
+          title: 'Northwind',
+          posterPath: null,
+          seasonNumber: 1,
+          episodeNumber: 2,
+          airDate: localDateOnly(45),
+        },
+      ],
+    });
+
+    renderHomePage();
+
+    expect(await screen.findByText(/Nothing airs in this range/)).toBeInTheDocument();
+  });
+
+  test('blocks the next-episode action when nothing has aired yet', async () => {
+    vi.stubGlobal('matchMedia', createMatchMedia(true));
+    mockHomeApi({ library: [showLibraryEntry({ hasUnwatchedAiredEpisode: true })] });
+    const workingApi = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) =>
+      requestUrl(input).pathname.endsWith('/next-episode')
+        ? jsonResponse({ canAdvance: false, lastWatched: null })
+        : workingApi(input, init),
+    );
+
+    renderHomePage();
+
+    expect(await screen.findByTitle('No new episodes aired yet')).toBeDisabled();
+  });
+
+  test('reports a failed next-episode save', async () => {
+    const user = userEvent.setup();
+    const alert = vi.fn();
+    vi.stubGlobal('alert', alert);
+    vi.stubGlobal('matchMedia', createMatchMedia(true));
+    mockHomeApi({ library: [showLibraryEntry({ hasUnwatchedAiredEpisode: true })] });
+    const workingApi = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) =>
+      requestUrl(input).pathname.endsWith('/mark-next-episode')
+        ? jsonResponse({ message: 'Slow down.' }, 429)
+        : workingApi(input, init),
+    );
+
+    renderHomePage();
+
+    const markNextButton = await screen.findByRole('button', { name: 'Mark next episode' });
+    await waitFor(() => expect(markNextButton).not.toBeDisabled());
+    await user.click(markNextButton);
+
+    await waitFor(() => expect(alert).toHaveBeenCalledWith('Slow down.'));
+  });
 });
 
 function renderHomePage() {
@@ -618,6 +753,7 @@ function mockHomeApi(options: {
   airingSoon?: AiringSoonItem[];
 } = {}) {
   let feedItems = [...(options.feedItems ?? [])];
+  let library = options.library ?? [];
 
   fetchMock.mockImplementation(async (input, init) => {
     const url = requestUrl(input);
@@ -725,6 +861,9 @@ function mockHomeApi(options: {
       const body = String(init.body ?? '');
       const episodeNumber = body.includes('"episodeNumber":2') ? 2 : 1;
       const passCompleted = episodeNumber === 2 && options.completedRewatchEpisode === 2;
+      if (passCompleted) {
+        library = (library as Array<{ status: string }>).filter((entry) => entry.status === 'watching');
+      }
       return jsonResponse({
         mediaType: 'tv',
         tmdbId: 202,
@@ -761,7 +900,7 @@ function mockHomeApi(options: {
     }
 
     if (url.pathname === '/api/users/duckfan/library') {
-      return jsonResponse(options.library ?? []);
+      return jsonResponse(library);
     }
 
     throw new Error(`Unhandled request: ${url.pathname}${url.search}`);

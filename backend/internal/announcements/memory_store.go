@@ -69,6 +69,9 @@ func (s *MemoryStore) CreateAnnouncement(_ context.Context, _ string, input Inpu
 		CreatedAt:  now,
 		UpdatedAt:  now,
 	}
+	if announcement.Status == "published" {
+		announcement.PublishedAt = &now
+	}
 	s.nextID = ""
 	s.announcements = append(s.announcements, announcement)
 	return announcement, nil
@@ -92,8 +95,16 @@ func (s *MemoryStore) UpdateAnnouncement(_ context.Context, _ string, id string,
 		}
 		if input.Status != nil {
 			s.announcements[index].Status = *input.Status
+			if *input.Status == "published" && s.announcements[index].PublishedAt == nil {
+				s.announcements[index].PublishedAt = new(s.now)
+			}
+			if *input.Status == "published" || *input.Status == "scheduled" {
+				s.announcements[index].UnpublishedAt = nil
+			}
 		}
-		s.announcements[index].StartsAt = input.StartsAt
+		if input.StartsAt != nil || s.announcements[index].Status != "scheduled" {
+			s.announcements[index].StartsAt = input.StartsAt
+		}
 		s.announcements[index].ExpiresAt = input.ExpiresAt
 		s.announcements[index].UpdatedAt = s.now
 		return s.announcements[index], true, nil

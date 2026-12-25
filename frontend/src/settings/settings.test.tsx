@@ -149,6 +149,37 @@ describe('CalendarSection', () => {
     expect(screen.getByRole('button', { name: 'Replace link' })).toBeInTheDocument();
   });
 
+  test('does not offer a new link until the status is known', async () => {
+    mockApi(() => json({ message: 'Down' }, 500));
+    renderWithClient(<CalendarSection />);
+
+    expect(await screen.findByText('Could not load your calendar link status.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create calendar link' })).toBeDisabled();
+
+    mockFeed(true);
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+
+    expect(await screen.findByRole('button', { name: 'Replace link' })).toBeEnabled();
+  });
+
+  test('replacing the link clears an earlier turn off error, and a blocked copy says so', async () => {
+    mockApi((_path, init) => {
+      if (init?.method === 'DELETE') return json({ message: 'Could not turn off' }, 500);
+      if (init?.method === 'POST') return json({ path: '/api/calendar/secret.ics' });
+      return json({ enabled: true, createdAt: null });
+    });
+    renderWithClient(<CalendarSection />);
+    const user = userEvent.setup();
+    vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('denied'));
+
+    await user.click(await screen.findByRole('button', { name: 'Turn off' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not turn off');
+    await user.click(screen.getByRole('button', { name: 'Replace link' }));
+
+    await user.click(await screen.findByRole('button', { name: 'Copy link' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not copy the link.');
+  });
+
   test('turns the feed off', async () => {
     mockFeed(true);
     renderWithClient(<CalendarSection />);

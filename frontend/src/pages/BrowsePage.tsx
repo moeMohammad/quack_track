@@ -75,7 +75,7 @@ export function BrowsePage() {
     [hiddenRecommendations, recommendationsQuery.data?.peopleYouFollowWatched],
   );
   const showRecommendedForYou =
-    recommendationsQuery.isLoading || recommendationsQuery.isError || recommendedForYou.length > 0;
+    recommendationsQuery.isLoading || recommendationsQuery.isLoadingError || recommendedForYou.length > 0;
   const trending = trendingQuery.data?.content ?? [];
   const topRated = uniqueMedia(topRatedQuery.data?.content ?? [], trending);
   const recentlyAdded = uniqueMedia(recentlyAddedQuery.data?.content ?? [], [...trending, ...topRated]);
@@ -84,7 +84,7 @@ export function BrowsePage() {
     [...trending, ...topRated, ...recentlyAdded],
   );
   const allSections = [...recommendedForYou, ...peopleYouFollowWatched, ...trending, ...topRated, ...recentlyAdded, ...seasonal];
-  const genreOptions = uniqueGenres(allSections);
+  const genreOptions = uniqueGenres(allSections, genreValue);
   const yearOptions = uniqueYears(allSections);
   const hasActiveFilters =
     searchValue.trim().length > 0 || genreValue !== 'all' || yearValue !== 'all' || formatValue !== 'all';
@@ -199,7 +199,7 @@ export function BrowsePage() {
           moreLabel="Live from TMDB"
           items={filteredLiveSearchResults}
           isLoading={searchQuery.isLoading || trimmedSearchText !== debouncedSearchText}
-          isError={searchQuery.isError}
+          isError={searchQuery.isLoadingError}
           loadingLabel="Searching live titles..."
           errorLabel="Live search failed."
           emptyLabel="No titles found for this search."
@@ -216,7 +216,7 @@ export function BrowsePage() {
               onRecommendationOpen={handleRecommendationOpen}
               onNotInterested={handleNotInterested}
               isLoading={recommendationsQuery.isLoading}
-              isError={recommendationsQuery.isError}
+              isError={recommendationsQuery.isLoadingError}
               loadingLabel="Loading personalized recommendations..."
               errorLabel="Personalized recommendations failed to load."
               emptyLabel="No recommended titles match the current filters."
@@ -233,7 +233,7 @@ export function BrowsePage() {
               onRecommendationOpen={handleRecommendationOpen}
               onNotInterested={handleNotInterested}
               isLoading={recommendationsQuery.isLoading}
-              isError={recommendationsQuery.isError}
+              isError={recommendationsQuery.isLoadingError}
               emptyLabel="No followed-user titles match the current filters."
             />
           )}
@@ -243,7 +243,7 @@ export function BrowsePage() {
             moreLabel="Live from TMDB"
             items={filteredTrending}
             isLoading={trendingQuery.isLoading}
-            isError={trendingQuery.isError}
+            isError={trendingQuery.isLoadingError}
             emptyLabel="No trending titles match the current filters."
             ranked
             priorityFirstRow={!showRecommendedForYou && peopleYouFollowWatched.length === 0}
@@ -254,7 +254,7 @@ export function BrowsePage() {
             moreLabel="Fan favorites"
             items={filteredTopRated}
             isLoading={topRatedQuery.isLoading}
-            isError={topRatedQuery.isError}
+            isError={topRatedQuery.isLoadingError}
             emptyLabel="No top-rated titles match the current filters."
           />
 
@@ -263,7 +263,7 @@ export function BrowsePage() {
             moreLabel="Latest releases"
             items={filteredRecentlyAdded}
             isLoading={recentlyAddedQuery.isLoading}
-            isError={recentlyAddedQuery.isError}
+            isError={recentlyAddedQuery.isLoadingError}
             emptyLabel="No recent releases match the current filters."
           />
 
@@ -272,7 +272,7 @@ export function BrowsePage() {
             moreLabel="TV spotlight"
             items={filteredSeasonal}
             isLoading={seasonalQuery.isLoading}
-            isError={seasonalQuery.isError}
+            isError={seasonalQuery.isLoadingError}
             emptyLabel="No seasonal titles match the current filters."
           />
         </>
@@ -505,8 +505,10 @@ function uniqueMedia(items: MediaSummary[], seenItems: MediaSummary[]) {
   return items.filter((item) => !seen.has(`${item.mediaType}-${item.id}`));
 }
 
-function uniqueGenres(items: BrowseMediaItem[]) {
-  return [...new Set(items.flatMap((item) => item.genreNames ?? []))].sort((left, right) => left.localeCompare(right));
+function uniqueGenres(items: BrowseMediaItem[], activeGenre: string) {
+  const genres = new Set(items.flatMap((item) => item.genreNames ?? []));
+  if (activeGenre !== 'all') genres.add(activeGenre);
+  return [...genres].sort((left, right) => left.localeCompare(right));
 }
 
 function uniqueYears(items: BrowseMediaItem[]) {
@@ -553,7 +555,7 @@ function recommendationEvent(
   item: BrowseMediaItem,
   section: RecommendationSectionKey,
   rank: number,
-  requestId: string,
+  requestId: string | undefined,
 ): RecommendationEventRequest {
   return {
     eventType,
@@ -567,10 +569,7 @@ function recommendationEvent(
 }
 
 function randomRequestId() {
-  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
-    return crypto.randomUUID();
-  }
-  return `recommendation-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  return 'randomUUID' in crypto ? crypto.randomUUID() : undefined;
 }
 
 const selectStyle: React.CSSProperties = {

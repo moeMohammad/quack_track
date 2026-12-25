@@ -47,6 +47,18 @@ func (s *Store) SaveEntry(ctx context.Context, entry library.Entry) (library.Ent
 	return scanLibraryEntry(row)
 }
 
+func (s *Store) CompleteEntry(ctx context.Context, entryID string, completedAt time.Time) error {
+	_, err := s.pool.Exec(ctx, `
+		update public.library_entries
+		set status = 'completed'::public.library_status,
+			started_at = case when started_at > $2 then $2 else started_at end,
+			completed_at = $2,
+			last_interacted_at = greatest(last_interacted_at, $2)
+		where id = $1::uuid
+	`, entryID, completedAt)
+	return err
+}
+
 func (s *Store) DeleteEntry(ctx context.Context, userID string, mediaID string) error {
 	_, err := s.pool.Exec(ctx, `
 		delete from public.library_entries

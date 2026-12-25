@@ -279,6 +279,12 @@ func TestImportCompletesAnEndedShowOnlyWhenFullyWatched(t *testing.T) {
 	if want := time.Date(2021, 5, 5, 0, 0, 0, 0, time.UTC); finishedEntry.CompletedAt == nil || !finishedEntry.CompletedAt.Equal(want) {
 		t.Fatalf("CompletedAt = %v, want the imported date %v", finishedEntry.CompletedAt, want)
 	}
+	season, _, _ := store.FindSeasonProgress(context.Background(), finishedEntry.ID, 1)
+	for _, date := range []*time.Time{effectiveSeasonStartedAt(season), effectiveSeasonCompletedAt(season)} {
+		if date == nil || !date.Equal(*finishedEntry.CompletedAt) {
+			t.Fatalf("season = %+v, want started and completed on the imported date", season)
+		}
+	}
 	if got := importedEntry(t, store, "user-1", "tv", 101).Status; got != "watching" {
 		t.Fatalf("running show status = %q, want watching", got)
 	}
@@ -305,6 +311,33 @@ func TestImportAddsEpisodesToAnExistingShowWithoutOtherChanges(t *testing.T) {
 	enriched, _ := store.BatchEnrichEntries(context.Background(), []string{entry.ID}, nil)
 	if count := enriched.WatchedCountsByEntry[entry.ID]; count != 1 {
 		t.Fatalf("watched episodes = %d, want 1", count)
+	}
+}
+
+func TestImportCompletesAnExistingShowOnlyWhenWatching(t *testing.T) {
+	for status, want := range map[string]string{"watching": "completed", "paused": "paused", "dropped": "dropped", "planning": "planning"} {
+		t.Run(status, func(t *testing.T) {
+			store := NewMemoryStore()
+			service := NewService(store, &fakeCatalog{details: map[string]catalog.MediaDetail{
+				"tv:100": {ID: 100, MediaType: "tv", Title: "Finished", Status: new("Ended"), Seasons: []catalog.MediaSeason{{SeasonNumber: 1, EpisodeCount: 1}}},
+			}})
+			if _, err := service.UpsertItem(context.Background(), "user-1", "tv", 100, "main", UpsertItemRequest{Status: &status}); err != nil {
+				t.Fatalf("UpsertItem() error = %v", err)
+			}
+			item := importByID("tv", 100, "watching")
+			item.Episodes = []ImportEpisode{{Season: 1, Episode: 1}}
+			item.WatchedAt = new("2021-05-05")
+
+			runImport(t, service, "user-1", item)
+
+			entry := importedEntry(t, store, "user-1", "tv", 100)
+			if entry.Status != want {
+				t.Fatalf("status = %q, want %q", entry.Status, want)
+			}
+			if want == "completed" && entry.CompletedAt.Format(time.DateOnly) != "2021-05-05" {
+				t.Fatalf("CompletedAt = %v, want the imported date", entry.CompletedAt)
+			}
+		})
 	}
 }
 

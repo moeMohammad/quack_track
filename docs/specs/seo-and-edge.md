@@ -16,7 +16,7 @@ Authoritative specification for QuackTrack's edge middleware (`frontend/function
 ```
 - All favicons, OG default image (`/assets/og-default.png`), and PWA assets live under `/assets/` so Cloudflare challenges and Functions middleware do not interfere with them.
 - Root `/favicon.svg` stays excluded from Functions so `frontend/src/api/challengeRecovery.ts` can probe `HEAD /favicon.svg` directly against Cloudflare's edge for `cf-mitigated: challenge`.
-- `frontend/public/_headers` sets non-overlapping static caching headers: `public, max-age=31536000, immutable` on `/assets/*.js` and `/assets/*.css`, and `public, max-age=86400, stale-while-revalidate=604800` on `/assets/*.png`, `/assets/*.svg`, `/assets/*.ico`, and `/assets/pwa/*` (all with `X-Content-Type-Options: nosniff`).
+- `frontend/public/_headers` sets non-overlapping static caching headers: `public, max-age=31536000, immutable` on `/assets/*.js` and `/assets/*.css`, and `public, max-age=86400, stale-while-revalidate=604800` on `/assets/*.png`, `/assets/*.svg`, `/assets/*.ico`, and `/assets/pwa/manifest.webmanifest` (all with `X-Content-Type-Options: nosniff`).
 
 ### Middleware Request Pipeline (`frontend/functions/_middleware.js`)
 Every matched request runs `withSecurityHeaders(await routeRequest(context))`. Upstream API origin resolves from `context.env?.SEO_BACKEND_ORIGIN || 'https://api.quacktrack.tv'`, with an `8000ms` `AbortSignal.timeout` on upstream fetches.
@@ -94,6 +94,7 @@ Indexing rules **must stay identical** across:
 ### Additional SEO Invariants
 - **Canonical redirects**: Backend `RenderForPath` populates `RedirectPath` (emitting HTTP `301` at edge) for legacy paths (`/media/:type/:id`, `/media/tv/:id/seasons/:s/episodes/:e`, `/u/:username`, `/u/:username/:tab`, `/u/:username/collections/:slug`), mismatched/missing slugs, and non-root trailing slashes.
 - **No media-row bloat on crawls**: `store.SyncMedia` updates existing `public.media` rows only and **never inserts** new rows when crawlers visit untracked titles.
+- **No degraded snapshots**: if reviews, popular titles, or collection links cannot be loaded, `RenderForPath` returns the error, so crawlers get an uncached `503` instead of a cached `noindex` or empty page.
 - **Internal link equity**: `/` links top 12 popular reviewed movies & TV shows + 6 recent indexable reviews; `/browse` links up to 100 reviewed movies & TV shows (`browseMediaLimit = 100`).
 - **JSON-LD (`backend/internal/seo/service.go`, `frontend/src/seo/jsonLd.ts`)**:
   - `Movie` / `TVSeries` `aggregateRating` uses **only** QuackTrack's `CommunityRating10` / `CommunityRatingCount` (never TMDB averages).

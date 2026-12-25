@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"quacktrack/backend/internal/testutil"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -23,8 +24,8 @@ func TestCreateUploadValidatesAndBuildsPresignedResponse(t *testing.T) {
 	if response.ObjectKey != "users/user-id/profile/avatar/123e4567-e89b-12d3-a456-426614174000.png" || response.UploadHeaders["Content-Type"] != "image/png" {
 		t.Fatalf("response = %#v, want normalized upload response", response)
 	}
-	if storage.objectKey != response.ObjectKey || storage.contentType != "image/png" || storage.expiresIn != 600*time.Second {
-		t.Fatalf("storage args key=%q contentType=%q expires=%s", storage.objectKey, storage.contentType, storage.expiresIn)
+	if storage.objectKey != response.ObjectKey || storage.contentType != "image/png" || storage.contentLength != 99 || storage.expiresIn != 600*time.Second {
+		t.Fatalf("storage args key=%q contentType=%q contentLength=%d expires=%s", storage.objectKey, storage.contentType, storage.contentLength, storage.expiresIn)
 	}
 }
 
@@ -34,7 +35,10 @@ func TestCompleteUploadUpdatesUserAndDeletesPreviousManagedObject(t *testing.T) 
 	storage := &fakeStorage{metadata: ObjectMetadata{ContentType: "image/webp", ContentLength: 42}, metadataFound: true}
 	service := NewService(Config{PublicBaseURL: "https://cdn.example.com", AvatarMaxBytes: 100}, store, storage)
 
-	user, err := service.CompleteUpload(context.Background(), "user-id", CompleteUploadRequest{Slot: "avatar", ObjectKey: "users/user-id/profile/avatar/123e4567-e89b-12d3-a456-426614174000.webp"})
+	// The fake store ignores the context, as if the client left right after the update.
+	ctx, disconnect := context.WithCancel(context.Background())
+	disconnect()
+	user, err := service.CompleteUpload(ctx, "user-id", CompleteUploadRequest{Slot: "avatar", ObjectKey: "users/user-id/profile/avatar/123e4567-e89b-12d3-a456-426614174000.webp"})
 	if err != nil {
 		t.Fatalf("CompleteUpload returned error: %v", err)
 	}
@@ -43,6 +47,19 @@ func TestCompleteUploadUpdatesUserAndDeletesPreviousManagedObject(t *testing.T) 
 	}
 	if len(storage.deletedKeys) != 1 || storage.deletedKeys[0] != "users/user-id/profile/avatar/123e4567-e89b-12d3-a456-426614174001.png" {
 		t.Fatalf("deletedKeys = %v, want previous managed object deleted", storage.deletedKeys)
+	}
+}
+
+func TestCompleteUploadDeletesARejectedObject(t *testing.T) {
+	storage := &fakeStorage{metadata: ObjectMetadata{ContentType: "image/webp", ContentLength: 101}, metadataFound: true}
+	service := NewService(Config{PublicBaseURL: "https://cdn.example.com", AvatarMaxBytes: 100}, &fakeStore{found: true}, storage)
+	objectKey := "users/user-id/profile/avatar/123e4567-e89b-12d3-a456-426614174000.webp"
+
+	_, err := service.CompleteUpload(context.Background(), "user-id", CompleteUploadRequest{Slot: "avatar", ObjectKey: objectKey})
+
+	testutil.AssertHTTPError(t, err, http.StatusBadRequest, "Uploaded profile media metadata is invalid")
+	if !slices.Equal(storage.deletedKeys, []string{objectKey}) {
+		t.Fatalf("deletedKeys = %v, want the rejected upload", storage.deletedKeys)
 	}
 }
 
@@ -82,14 +99,16 @@ type fakeStorage struct {
 	uploadURL     string
 	objectKey     string
 	contentType   string
+	contentLength int64
 	expiresIn     time.Duration
 	metadata      ObjectMetadata
 	metadataFound bool
 }
 
-func (f *fakeStorage) CreatePresignedUploadURL(objectKey string, contentType string, expiresIn time.Duration) (string, error) {
+func (f *fakeStorage) CreatePresignedUploadURL(objectKey string, contentType string, contentLength int64, expiresIn time.Duration) (string, error) {
 	f.objectKey = objectKey
 	f.contentType = contentType
+	f.contentLength = contentLength
 	f.expiresIn = expiresIn
 	return f.uploadURL, nil
 }
@@ -98,7 +117,10 @@ func (f *fakeStorage) ObjectMetadata(context.Context, string) (ObjectMetadata, b
 	return f.metadata, f.metadataFound, nil
 }
 
-func (f *fakeStorage) DeleteObject(_ context.Context, objectKey string) error {
+func (f *fakeStorage) DeleteObject(ctx context.Context, objectKey string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.deletedKeys = append(f.deletedKeys, objectKey)

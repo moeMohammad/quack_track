@@ -6,11 +6,11 @@ import { timeAgo } from '../notifications/utils';
 import { useCreatePostComment, usePostComments } from '../posts/queryHooks';
 import type { PostComment } from '../posts/api';
 import { Avatar } from './Avatar';
+import { LoadError } from './LoadError';
 import { MarkdownContent } from './MarkdownContent';
 import { MarkdownToolbar } from './MarkdownToolbar';
 
 const COMMENT_MAX_LEN = 1000;
-const EMPTY_COMMENTS: PostComment[] = [];
 
 interface Props {
   postId: string;
@@ -34,17 +34,29 @@ export function PostCommentsPanel({
   const [replyTarget, setReplyTarget] = useState<PostComment | null>(null);
   const [error, setError] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const comments = commentsQuery.data?.content ?? EMPTY_COMMENTS;
-  const total = commentsQuery.data?.totalElements ?? comments.length;
+  const scrolledToRef = useRef<string | null>(null);
+  const [postedCommentId, setPostedCommentId] = useState<string | null>(null);
+  const { data, hasNextPage, isFetching, isError, fetchNextPage } = commentsQuery;
+  const comments = useMemo(() => data?.pages.flatMap((page) => page.content) ?? [], [data]);
   const showRenderedDraft = draft.trim().length > 0 && hasMarkdownSyntax(draft);
 
   useEffect(() => {
-    if (!highlightCommentId || commentsQuery.isLoading) return;
+    if (!highlightCommentId || scrolledToRef.current === highlightCommentId) return;
     const node = document.getElementById(`comment-${highlightCommentId}`);
     if (node) {
       node.scrollIntoView({ block: 'center' });
+      scrolledToRef.current = highlightCommentId;
     }
-  }, [commentsQuery.isLoading, highlightCommentId, comments.length]);
+  }, [highlightCommentId, comments]);
+
+  // The full thread is oldest first, so a linked or just posted comment can be on a later page.
+  const wantedCommentId = postedCommentId ?? highlightCommentId;
+  useEffect(() => {
+    if (!fullThread || !wantedCommentId || !hasNextPage || isFetching || isError) return;
+    if (!comments.some((comment) => comment.id === wantedCommentId)) {
+      void fetchNextPage();
+    }
+  }, [fullThread, wantedCommentId, comments, hasNextPage, isFetching, isError, fetchNextPage]);
 
   const orderedComments = useMemo(() => {
     if (sort !== 'recent') return comments;
@@ -57,11 +69,12 @@ export function PostCommentsPanel({
     if (!body) return;
     setError(null);
     try {
-      await createComment.mutateAsync({
+      const comment = await createComment.mutateAsync({
         postId,
         body,
         parentCommentId: replyTarget?.id ?? null,
       });
+      setPostedCommentId(comment.id);
       setDraft('');
       setReplyTarget(null);
     } catch (err) {
@@ -73,6 +86,8 @@ export function PostCommentsPanel({
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       {commentsQuery.isLoading ? (
         <div style={{ color: 'var(--text-dim)', fontSize: 12 }}>Loading comments…</div>
+      ) : commentsQuery.isLoadingError ? (
+        <LoadError message="Could not load comments." onRetry={() => void commentsQuery.refetch()} />
       ) : orderedComments.length === 0 ? (
         <div style={{ color: 'var(--text-dim)', fontSize: 12 }}>No comments yet</div>
       ) : (
@@ -88,7 +103,19 @@ export function PostCommentsPanel({
         </div>
       )}
 
-      {!fullThread && total > comments.length && (
+      {hasNextPage && fullThread && (
+        <button
+          type="button"
+          className="btn"
+          onClick={() => void fetchNextPage()}
+          disabled={commentsQuery.isFetchingNextPage}
+          style={{ alignSelf: 'center' }}
+        >
+          {commentsQuery.isFetchingNextPage ? 'Loading…' : 'Load more comments'}
+        </button>
+      )}
+
+      {hasNextPage && !fullThread && (
         <Link
           to={`/posts/${postId}`}
           style={{ color: 'var(--accent)', fontSize: 12, fontWeight: 600, textDecoration: 'none', alignSelf: 'flex-start' }}

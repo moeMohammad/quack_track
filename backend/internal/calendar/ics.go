@@ -19,7 +19,8 @@ const (
 
 // BuildICS renders an RFC 5545 calendar. TMDB gives air dates without times, so
 // episodes are all-day events, and they're marked transparent so they don't show
-// as busy. UIDs stay stable so a refresh updates an event instead of adding one.
+// as busy. UIDs stay stable so a refresh updates an event instead of adding one,
+// and DTSTAMP holds only the day so an unchanged feed keeps its ETag.
 func BuildICS(episodes []library.AiringSoonResponse, siteURL string, now time.Time) string {
 	var builder strings.Builder
 	writeLine := func(line string) {
@@ -34,7 +35,7 @@ func BuildICS(episodes []library.AiringSoonResponse, siteURL string, now time.Ti
 	writeLine("X-WR-CALNAME:QuackTrack airing soon")
 	writeLine("REFRESH-INTERVAL;VALUE=DURATION:PT6H")
 	writeLine("X-PUBLISHED-TTL:PT6H")
-	dtStamp := now.UTC().Format(dateTimeUTC)
+	dtStamp := now.UTC().Truncate(24 * time.Hour).Format(dateTimeUTC)
 	for _, episode := range episodes {
 		date, ok := parseAirDate(episode.AirDate)
 		if !ok {

@@ -4,7 +4,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { readFileSync } from 'node:fs';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { Navbar } from './Navbar';
 import { createTestQueryClient, requestUrl } from '../testUtils';
@@ -174,6 +174,78 @@ describe('Navbar', () => {
     expect(onToggleTheme).not.toHaveBeenCalled();
   });
 
+  test('opens search results from the keyboard and clears the search on the way back', async () => {
+    const user = userEvent.setup();
+    mockSearchApi();
+    renderNavbar();
+    const input = screen.getByPlaceholderText('Search shows and movies…');
+
+    await user.type(input, 'batman');
+    expect(screen.getByText('Searching TMDB…')).toBeInTheDocument();
+    expect(screen.queryByText('No results yet.')).not.toBeInTheDocument();
+    (await screen.findByRole('button', { name: /Batman/ })).focus();
+    await user.keyboard('{Enter}');
+    expect(await screen.findByText('route /movie/268-batman')).toBeInTheDocument();
+
+    await user.type(input, 'batman{Enter}');
+    expect(await screen.findByText('route /search?q=batman')).toBeInTheDocument();
+
+    await user.click(screen.getByText('route /search?q=batman'));
+    expect(input).toHaveValue('');
+  });
+
+  test('closes the search dropdown on Escape and on outside clicks', async () => {
+    const user = userEvent.setup();
+    mockSearchApi();
+    renderNavbar();
+    const input = screen.getByPlaceholderText('Search shows and movies…');
+
+    await user.type(input, 'batman');
+    await screen.findByRole('button', { name: /Batman/ });
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('button', { name: /Batman/ })).not.toBeInTheDocument();
+
+    await user.type(input, 's');
+    await screen.findByRole('button', { name: /Batman/ });
+    await user.click(document.body);
+    expect(screen.queryByRole('button', { name: /Batman/ })).not.toBeInTheDocument();
+  });
+
+  test('stays signed in and says so when logging out fails', async () => {
+    const user = userEvent.setup();
+    mockSignedInNavbarApi();
+    const respond = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) =>
+      requestUrl(input).pathname === '/api/auth/logout'
+        ? Response.json({ message: 'nope' }, { status: 500 })
+        : respond(input, init),
+    );
+    renderNavbar();
+
+    await user.click(await screen.findByText('DU'));
+    await user.click(screen.getByRole('menuitem', { name: 'Log out' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not log out');
+    expect(screen.getByRole('menuitem', { name: 'Log out' })).toBeInTheDocument();
+  });
+
+  test('offers a retry when notifications fail to load', async () => {
+    const user = userEvent.setup();
+    mockSignedInNavbarApi();
+    const respond = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) =>
+      requestUrl(input).pathname === '/api/notifications'
+        ? Response.json({ message: 'nope' }, { status: 500 })
+        : respond(input, init),
+    );
+    renderNavbar();
+
+    await user.click(await screen.findByRole('button', { name: 'Notifications' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load notifications.');
+    expect(screen.queryByText('No notifications yet')).not.toBeInTheDocument();
+  });
+
   test('keeps focus outline on the search shell instead of the inner input', () => {
     expect(indexCss).toMatch(/\.navbar-search-input:focus-visible\s*\{[^}]*outline:\s*none;/);
   });
@@ -234,9 +306,34 @@ function renderNavbar({
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>
         <Navbar current="home" theme="dark" onToggleTheme={onToggleTheme} />
+        <CurrentRoute />
       </MemoryRouter>
     </QueryClientProvider>,
   );
+}
+
+function CurrentRoute() {
+  const { pathname, search } = useLocation();
+  const navigate = useNavigate();
+  return (
+    <button type="button" onClick={() => navigate(-1)}>
+      route {pathname}
+      {search}
+    </button>
+  );
+}
+
+function mockSearchApi() {
+  fetchMock.mockImplementation(async (input) => {
+    const url = requestUrl(input);
+    if (url.pathname === '/api/auth/me') return Response.json({}, { status: 401 });
+    return Response.json({
+      content: [{ resultType: 'media', id: 268, mediaType: 'movie', title: 'Batman', posterPath: null }],
+      page: 1,
+      totalPages: 1,
+      totalElements: 1,
+    });
+  });
 }
 
 function mockSignedInNavbarApi(

@@ -57,6 +57,9 @@ func TestRateLimitForRoutesBuckets(t *testing.T) {
 		{http.MethodPost, "/api/auth/forgot-password", "password", false, true},
 		{http.MethodPost, "/api/auth/reset-password", "password", false, true},
 		{http.MethodGet, "/api/auth/verify-email", "password", false, true},
+		{http.MethodHead, "/api/auth/verify-email", "password", false, true},
+		{http.MethodHead, "/api/auth/me/export", "export", true, true},
+		{http.MethodHead, "/api/calendar/token.ics", "calendar", false, true},
 		{http.MethodPost, "/api/auth/resend-verification-email", "resend_verification", false, true},
 		{http.MethodPost, "/api/profile-media/upload", "profile_upload", true, true},
 		{http.MethodPost, "/api/profile-media/complete", "profile_upload", true, true},
@@ -181,5 +184,25 @@ func TestRateLimitFallsBackToMemoryWhenRedisIsUnreachable(t *testing.T) {
 	server.ServeHTTP(second, httptest.NewRequest(http.MethodPost, "/api/auth/login", strings.NewReader(`{"identifier":"duck","password":"Strong1!"}`)))
 	if second.Code != http.StatusTooManyRequests {
 		t.Fatalf("second login status = %d, want %d (memory fallback)", second.Code, http.StatusTooManyRequests)
+	}
+}
+
+func TestCancelledRequestsDoNotOpenTheRedisCircuit(t *testing.T) {
+	server := NewServer(ServerConfig{RateLimitEnabled: true, RedisEnabled: true, RedisURL: "redis://127.0.0.1:1"})
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	for range redisCircuitFailureThreshold {
+		server.acquireRateLimit(cancelled, "qt:rate:test", 10, time.Minute)
+	}
+	if !server.redisCircuit.allow(time.Now()) {
+		t.Fatal("cancelled requests opened the circuit")
+	}
+
+	for range redisCircuitFailureThreshold {
+		server.acquireRateLimit(context.Background(), "qt:rate:test", 10, time.Minute)
+	}
+	if server.redisCircuit.allow(time.Now()) {
+		t.Fatal("real Redis failures left the circuit closed")
 	}
 }

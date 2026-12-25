@@ -2,13 +2,16 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"quacktrack/backend/internal/admin"
+	"quacktrack/backend/internal/announcements"
 	"quacktrack/backend/internal/app"
 	"quacktrack/backend/internal/catalog"
 	"quacktrack/backend/internal/collections"
@@ -17,6 +20,8 @@ import (
 	"quacktrack/backend/internal/moderation"
 	"quacktrack/backend/internal/recommendations"
 	"quacktrack/backend/internal/reviews"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestLocalPostgresSmoke(t *testing.T) {
@@ -33,7 +38,7 @@ func TestLocalPostgresSmoke(t *testing.T) {
 	t.Cleanup(func() { pool.Close() })
 	store := New(pool)
 	_, _ = store.pool.Exec(ctx, `delete from public.users where email in ('smoke1@example.com', 'smoke2@example.com')`)
-	_, _ = store.pool.Exec(ctx, `delete from public.media where tmdb_id in (990001, 990002)`)
+	_, _ = store.pool.Exec(ctx, `delete from public.media where tmdb_id between 990001 and 990004`)
 
 	now := time.Now().UTC().Truncate(time.Second)
 
@@ -111,20 +116,22 @@ func TestLocalPostgresSmoke(t *testing.T) {
 		t.Fatalf("SaveMedia tv: %v", err)
 	}
 	movieMedia, err := store.SaveMedia(ctx, library.Media{
-		MediaType:   "movie",
-		Variant:     "main",
-		TMDBID:      990002,
-		Title:       "Smoke Movie",
-		ReleaseYear: &relYear,
-		ReleaseDate: &relTime,
-		Rating10:    &rating,
-		Genres:      []string{"Action", "Drama"},
+		MediaType:      "movie",
+		Variant:        "main",
+		TMDBID:         990002,
+		Title:          "Smoke Movie",
+		ReleaseYear:    &relYear,
+		ReleaseDate:    &relTime,
+		Rating10:       &rating,
+		VoteCount:      &votes,
+		RuntimeMinutes: new(144),
+		Genres:         []string{"Action", "Drama"},
 	})
 	if err != nil {
 		t.Fatalf("SaveMedia movie: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = store.pool.Exec(context.Background(), `delete from public.media where id in ($1::uuid, $2::uuid)`, tvMedia.ID, movieMedia.ID)
+		_, _ = store.pool.Exec(context.Background(), `delete from public.media where tmdb_id between 990001 and 990004`)
 	})
 
 	newPoster := "/smoke-new.jpg"
@@ -180,6 +187,72 @@ func TestLocalPostgresSmoke(t *testing.T) {
 	}
 	if syncedAt == nil {
 		t.Fatalf("SyncMediaAndMarkChecked left metadata_synced_at null")
+	}
+
+	// Votes, runtime, and the adult flag: rows without them are stale once, and
+	// small vote changes neither rewrite the row nor bump updated_at.
+	storedMetadata := func() (votes *int, runtime *int, adult bool, updatedAt time.Time) {
+		t.Helper()
+		if err := store.pool.QueryRow(ctx, `select vote_count, runtime_minutes, is_adult, updated_at from public.media where id = $1::uuid`, tvMedia.ID).Scan(&votes, &runtime, &adult, &updatedAt); err != nil {
+			t.Fatalf("read stored metadata: %v", err)
+		}
+		return votes, runtime, adult, updatedAt
+	}
+	isStale := func() bool {
+		t.Helper()
+		refs, err := store.ListStaleMedia(ctx, now.Add(-time.Hour), 1000)
+		if err != nil {
+			t.Fatalf("ListStaleMedia: %v", err)
+		}
+		return slices.ContainsFunc(refs, func(ref catalog.StaleMediaRef) bool { return ref.TMDBID == 990001 })
+	}
+	clearVotes := func() {
+		t.Helper()
+		if _, err := store.pool.Exec(ctx, `update public.media set vote_count = null where id = $1::uuid`, tvMedia.ID); err != nil {
+			t.Fatalf("clear vote_count: %v", err)
+		}
+	}
+	clearVotes()
+	if !isStale() {
+		t.Fatalf("a row without vote_count is not listed as stale")
+	}
+	if err := store.MarkMediaMetadataSynced(ctx, "tv", 990001, "main"); err != nil || isStale() {
+		t.Fatalf("a title missing from TMDB is still stale after its check, err=%v", err)
+	}
+	clearVotes()
+	unknown := detail
+	unknown.Runtime = new(0)
+	unknown.VoteCount = nil
+	if err := store.SyncMediaAndMarkChecked(ctx, "tv", 990001, "main", unknown); err != nil {
+		t.Fatalf("SyncMediaAndMarkChecked without runtime: %v", err)
+	}
+	if votes, runtime, _, _ := storedMetadata(); isStale() || votes == nil || runtime != nil {
+		t.Fatalf("a title without runtime is still stale or stored wrongly: votes=%v runtime=%v", votes, runtime)
+	}
+	full := detail
+	full.Runtime = new(47)
+	full.Adult = true
+	if err := store.SyncMedia(ctx, "tv", 990001, "main", full); err != nil {
+		t.Fatalf("SyncMedia with runtime: %v", err)
+	}
+	_, runtime47, adult, bumped := storedMetadata()
+	if runtime47 == nil || *runtime47 != 47 || !adult {
+		t.Fatalf("SyncMedia stored runtime=%v adult=%v, want 47 and true", runtime47, adult)
+	}
+	full.VoteCount = new(votes + 50)
+	if err := store.SyncMediaAndMarkChecked(ctx, "tv", 990001, "main", full); err != nil {
+		t.Fatalf("SyncMediaAndMarkChecked with a few more votes: %v", err)
+	}
+	if got, _, _, updatedAt := storedMetadata(); *got != votes || !updatedAt.Equal(bumped) {
+		t.Fatalf("a few new votes changed the row: votes=%d updated_at %v -> %v", *got, bumped, updatedAt)
+	}
+	full.VoteCount = new(votes * 2)
+	full.Adult = false
+	if err := store.SyncMediaAndMarkChecked(ctx, "tv", 990001, "main", full); err != nil {
+		t.Fatalf("SyncMediaAndMarkChecked with many more votes: %v", err)
+	}
+	if got, _, adult, _ := storedMetadata(); *got != votes*2 || adult {
+		t.Fatalf("stored votes=%d adult=%v, want %d and false", *got, adult, votes*2)
 	}
 
 	batchPoster := "/smoke-batch.jpg"
@@ -251,6 +324,15 @@ func TestLocalPostgresSmoke(t *testing.T) {
 		t.Fatalf("expected watched_episode_count=3 after insert trigger, got %d", watchedCount)
 	}
 	if _, err := store.SaveEpisodeProgressBatch(ctx, tvEntry.ID, []library.EpisodeBatchUpsertItem{
+		{SeasonNumber: 1, EpisodeNumber: 1, Watched: true},
+	}, now.Add(time.Hour)); err != nil {
+		t.Fatalf("SaveEpisodeProgressBatch repeat: %v", err)
+	}
+	repeated, _, err := store.FindEpisodeProgressEntry(ctx, tvEntry.ID, 1, 1)
+	if err != nil || repeated.LastWatchedAt == nil || !repeated.LastWatchedAt.Equal(now) || repeated.WatchCount != 1 {
+		t.Fatalf("already watched episode = %+v err=%v, want its original date and count", repeated, err)
+	}
+	if _, err := store.SaveEpisodeProgressBatch(ctx, tvEntry.ID, []library.EpisodeBatchUpsertItem{
 		{SeasonNumber: 1, EpisodeNumber: 3, Watched: false},
 	}, now.Add(time.Minute)); err != nil {
 		t.Fatalf("SaveEpisodeProgressBatch update: %v", err)
@@ -308,8 +390,13 @@ func TestLocalPostgresSmoke(t *testing.T) {
 			}
 		}
 	}
+	pass.Status = "completed"
+	pass.CompletedAt = &now
+	if _, err := store.SaveRewatchPass(ctx, pass); err != nil {
+		t.Fatalf("SaveRewatchPass complete: %v", err)
+	}
 	enrich, err := store.BatchEnrichEntries(ctx, []string{tvEntry.ID}, []string{movieEntry.ID})
-	if err != nil || len(enrich.SeasonsByEntry[tvEntry.ID]) != 1 {
+	if err != nil || len(enrich.SeasonsByEntry[tvEntry.ID]) != 1 || enrich.SeasonRewatchesByEntry[tvEntry.ID][1] != 1 {
 		t.Fatalf("BatchEnrichEntries: %+v err=%v", enrich, err)
 	}
 	if _, err := store.ListWatchingTVMedia(ctx, u1.ID); err != nil {
@@ -328,6 +415,16 @@ func TestLocalPostgresSmoke(t *testing.T) {
 		CreatedAt:      now,
 	}); err != nil {
 		t.Fatalf("CreateLibraryActivity: %v", err)
+	}
+
+	earlier := now.AddDate(-1, 0, 0)
+	if err := store.CompleteEntry(ctx, tvEntry.ID, earlier); err != nil {
+		t.Fatalf("CompleteEntry: %v", err)
+	}
+	completedTV, _, err := store.FindEntry(ctx, u1.ID, tvMedia.ID)
+	if err != nil || completedTV.Status != "completed" || !completedTV.Favorite || completedTV.Score == nil ||
+		completedTV.CompletedAt == nil || !completedTV.CompletedAt.Equal(earlier) || !completedTV.StartedAt.Equal(earlier) || !completedTV.LastInteractedAt.Equal(now) {
+		t.Fatalf("entry after CompleteEntry = %+v err=%v", completedTV, err)
 	}
 
 	// 3. Reviews + SQL Wilson pagination + atomic SetReviewVote
@@ -399,11 +496,28 @@ func TestLocalPostgresSmoke(t *testing.T) {
 	if err != nil || len(colMedia) != 2 {
 		t.Fatalf("ListCollectionMediaByIDs: len=%d err=%v", len(colMedia), err)
 	}
+	addedMedia, err := store.PersistCollectionMedia(ctx, collections.Media{
+		ID: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb4", MediaType: "movie", TMDBID: 990003, Variant: "main", Title: "Smoke Added",
+		ReleaseDate: &relDate, Rating10: &rating, VoteCount: &votes, RuntimeMinutes: new(0), IsAdult: true, Genres: []string{"Drama"},
+	})
+	if err != nil {
+		t.Fatalf("PersistCollectionMedia: %v", err)
+	}
+	var addedComplete bool
+	if err := store.pool.QueryRow(ctx, `
+		select release_date = $2::date and rating_10 = 8.5 and vote_count = $3 and runtime_minutes is null and is_adult and genres = '{Drama}'
+		from public.media where id = $1::uuid
+	`, addedMedia.ID, relDate, votes).Scan(&addedComplete); err != nil || !addedComplete {
+		t.Fatalf("PersistCollectionMedia metadata complete=%v err=%v", addedComplete, err)
+	}
 	ci1.Position = 1
 	ci2.Position = 0
-	reordered, err := store.PersistCollectionItems(ctx, []collections.CollectionItem{ci2, ci1})
+	if err := store.PersistCollectionItems(ctx, []collections.CollectionItem{ci2, ci1}); err != nil {
+		t.Fatalf("PersistCollectionItems: %v", err)
+	}
+	reordered, err := store.ListCollectionItemsByCollectionIDs(ctx, []string{col.ID})
 	if err != nil || len(reordered) != 2 || reordered[0].ID != ci2.ID {
-		t.Fatalf("PersistCollectionItems: %+v err=%v", reordered, err)
+		t.Fatalf("items after PersistCollectionItems: %+v err=%v", reordered, err)
 	}
 	if err := store.CreateCollectionActivity(ctx, collections.CollectionActivity{
 		ActorID:        u1.ID,
@@ -428,9 +542,46 @@ func TestLocalPostgresSmoke(t *testing.T) {
 		t.Fatalf("ListFeed following filtered: %v", err)
 	}
 
+	post, err := store.PersistPost(ctx, feed.Post{ID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaab1", UserID: u1.ID, Body: "smoke post", CreatedAt: now})
+	if err != nil {
+		t.Fatalf("PersistPost: %v", err)
+	}
+	comment, err := store.PersistComment(ctx, feed.Comment{ID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaab2", PostID: post.ID, Author: feed.Actor{ID: u2.ID}, Body: "smoke comment", CreatedAt: now})
+	if err != nil {
+		t.Fatalf("PersistComment: %v", err)
+	}
+	for range 2 {
+		for _, notification := range []feed.Notification{
+			{NotificationType: "post_liked", PostID: &post.ID},
+			{NotificationType: "post_commented", PostID: &post.ID, CommentID: &comment.ID, Preview: &comment.Body},
+		} {
+			notification.RecipientID, notification.ActorID = u1.ID, u2.ID
+			if err := store.CreateNotification(ctx, notification); err != nil {
+				t.Fatalf("CreateNotification %s: %v", notification.NotificationType, err)
+			}
+		}
+	}
+	if total, _, err := store.NotificationCounts(ctx, u1.ID); err != nil || total != 2 {
+		t.Fatalf("notifications = %d, %v, want one like and one comment", total, err)
+	}
+
+	for query, want := range map[string]int{"smoke_": 2, "SMOKE_ONE": 1, "smoke%": 0, "e__n": 0, `\`: 0, "\x00\x00": 0} {
+		if found, err := store.SearchActiveUsers(ctx, query, 12); err != nil || len(found) != want {
+			t.Fatalf("SearchActiveUsers(%q) = %d users, %v, want %d", query, len(found), err, want)
+		}
+	}
+	if _, ok, err := store.FindCollectionUserByUsername(ctx, "\x00"); ok || err != nil {
+		t.Fatalf("FindCollectionUserByUsername with a NUL byte = %v, %v, want no user", ok, err)
+	}
+	// httpapi answers 404 for a malformed ID by recognizing this error.
+	var invalidID *pgconn.PgError
+	if _, _, err := store.GetPost(ctx, nil, "abc"); !errors.As(err, &invalidID) || invalidID.Routine != "string_to_uuid" {
+		t.Fatalf("GetPost with a malformed ID error = %v, want one from string_to_uuid", err)
+	}
+
 	// 6. ProfileStats, NotificationCounts, ExportUserData
 	stats, err := store.ProfileStats(ctx, u1.ID)
-	if err != nil || stats.TotalShows != 1 || stats.TotalMovies != 1 || stats.ReviewsWritten != 1 {
+	if err != nil || stats.TotalShows != 1 || stats.TotalMovies != 1 || stats.ReviewsWritten != 1 || stats.DaysWatched != float64(144+47)/1440 {
 		t.Fatalf("ProfileStats: %+v err=%v", stats, err)
 	}
 	if _, _, err := store.NotificationCounts(ctx, u1.ID); err != nil {
@@ -455,8 +606,39 @@ func TestLocalPostgresSmoke(t *testing.T) {
 	if err != nil || nCount < 2 {
 		t.Fatalf("RefreshRecommendationItemNeighbors: count=%d err=%v", nCount, err)
 	}
-	if _, err := store.LoadRecommendationCollaborativeCandidates(ctx, []recommendations.MediaKey{{MediaType: "tv", TMDBID: 990001}}, map[string]bool{}, 20); err != nil {
-		t.Fatalf("LoadRecommendationCollaborativeCandidates: %v", err)
+	for _, tc := range []struct {
+		excluded map[string]bool
+		want     int
+	}{{map[string]bool{}, 1}, {map[string]bool{"tv:990002": true}, 1}, {map[string]bool{"movie:990002": true}, 0}} {
+		neighbors, err := store.LoadRecommendationCollaborativeCandidates(ctx, []recommendations.MediaKey{{MediaType: "tv", TMDBID: 990001}}, tc.excluded, 20)
+		if err != nil || len(neighbors) != tc.want {
+			t.Fatalf("LoadRecommendationCollaborativeCandidates without %v: %+v err=%v, want %d", tc.excluded, neighbors, err, tc.want)
+		}
+	}
+	specialsMedia, err := store.SaveMedia(ctx, library.Media{MediaType: "tv", Variant: "specials", TMDBID: 990001, ParentMediaID: &tvMedia.ID, VariantSeasonNumber: new(0), Title: "Smoke TV Show: Specials"})
+	if err != nil {
+		t.Fatalf("SaveMedia specials: %v", err)
+	}
+	if _, err := store.SaveEntry(ctx, library.Entry{UserID: u2.ID, MediaID: specialsMedia.ID, Status: "completed", LastInteractedAt: now}); err != nil {
+		t.Fatalf("SaveEntry u2 specials: %v", err)
+	}
+	socialCandidates, err := store.LoadRecommendationSocialCandidates(ctx, u1.ID)
+	if err != nil || len(socialCandidates) != 2 {
+		t.Fatalf("LoadRecommendationSocialCandidates: %+v err=%v, want the main show and the movie", socialCandidates, err)
+	}
+	if _, err := store.pool.Exec(ctx, `
+		insert into public.recommendation_events (user_id, event_type, media_type, tmdb_id, created_at)
+		select $1::uuid, 'not_interested', 'movie'::public.media_type, 990004, $2::timestamptz - interval '1 day'
+		union all
+		select $1::uuid, 'impression', 'movie'::public.media_type, 990002, $2::timestamptz from generate_series(1, 600)
+	`, u1.ID, now); err != nil {
+		t.Fatalf("insert recommendation events: %v", err)
+	}
+	signals, err := store.LoadRecentRecommendationEvents(ctx, u1.ID, now.Add(-48*time.Hour))
+	if err != nil || len(signals) != 501 || !slices.ContainsFunc(signals, func(signal recommendations.RecommendationEventSignal) bool {
+		return signal.EventType == "not_interested"
+	}) {
+		t.Fatalf("LoadRecentRecommendationEvents: %d events err=%v, want the rejection and 500 impressions", len(signals), err)
 	}
 	if _, err := store.RecommendationFollowFingerprint(ctx, u1.ID); err != nil {
 		t.Fatalf("RecommendationFollowFingerprint: %v", err)
@@ -469,7 +651,7 @@ func TestLocalPostgresSmoke(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("SaveRecommendationEventsBatch: %v", err)
 	}
-	if err := store.ReplaceRecommendationCache(ctx, u1.ID, now, now.Add(time.Hour), "tf", "ff", []recommendations.CacheItem{
+	cacheItems := []recommendations.CacheItem{
 		{
 			Section:     "personal",
 			Rank:        1,
@@ -483,9 +665,18 @@ func TestLocalPostgresSmoke(t *testing.T) {
 				Reason:     "Matches your taste",
 			},
 		},
-	}); err != nil {
-		t.Fatalf("ReplaceRecommendationCache: %v", err)
 	}
+	var rebuilds sync.WaitGroup
+	for range 4 {
+		rebuilds.Go(func() {
+			for range 10 {
+				if err := store.ReplaceRecommendationCache(ctx, u1.ID, now, now.Add(time.Hour), "tf", "ff", cacheItems); err != nil {
+					t.Errorf("concurrent ReplaceRecommendationCache: %v", err)
+				}
+			}
+		})
+	}
+	rebuilds.Wait()
 	pItems, fItems, err := store.FindAllRecommendationItems(ctx, u1.ID)
 	if err != nil || len(pItems) != 1 || len(fItems) != 0 {
 		t.Fatalf("FindAllRecommendationItems: p=%d f=%d err=%v", len(pItems), len(fItems), err)
@@ -526,8 +717,37 @@ func TestLocalPostgresSmoke(t *testing.T) {
 	if _, err := store.BatchListReportEntries(ctx, []admin.ReportGroup{{TargetType: "review", TargetID: rev.ID}}); err != nil {
 		t.Fatalf("BatchListReportEntries for a review: %v", err)
 	}
-	if err := store.UpdateReportGroupStatus(ctx, "review", rev.ID, "dismissed"); err != nil {
-		t.Fatalf("UpdateReportGroupStatus: %v", err)
+	if _, err := store.pool.Exec(ctx, `
+		insert into private.reports (reporter_id, target_type, review_id, reason, status)
+		values ($1::uuid, 'review', $3::uuid, 'smoke', 'actioned'), ($2::uuid, 'review', $3::uuid, 'smoke', 'open')
+	`, u1.ID, u2.ID, rev.ID); err != nil {
+		t.Fatalf("insert reports: %v", err)
+	}
+	for _, step := range []struct{ groupStatus, newStatus, reports string }{
+		{"open", "reviewed", "actioned,reviewed"},
+		{"actioned", "dismissed", "dismissed,dismissed"},
+	} {
+		groups, _, err := store.ListReportGroupsWithCount(ctx, nil, new("review"), 20, 0)
+		index := slices.IndexFunc(groups, func(group admin.ReportGroup) bool { return group.TargetID == rev.ID })
+		if err != nil || index < 0 || groups[index].Status != step.groupStatus {
+			t.Fatalf("ListReportGroupsWithCount: %+v err=%v, want the review group %q", groups, err, step.groupStatus)
+		}
+		if err := store.UpdateReportGroupStatus(ctx, "review", rev.ID, step.newStatus); err != nil {
+			t.Fatalf("UpdateReportGroupStatus: %v", err)
+		}
+		var statuses string
+		if err := store.pool.QueryRow(ctx, `select string_agg(status, ',' order by status) from private.reports where review_id = $1::uuid`, rev.ID).Scan(&statuses); err != nil || statuses != step.reports {
+			t.Fatalf("report statuses = %q err=%v, want %q", statuses, err, step.reports)
+		}
+	}
+	if err := store.RecordAdminAudit(ctx, admin.AuditEvent{ActorID: u2.ID, ActorRole: "admin", ActionType: "smoke", TargetType: "system", Reason: "smoke", Metadata: map[string]string{}}); err != nil {
+		t.Fatalf("RecordAdminAudit without a target: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = store.pool.Exec(context.Background(), `delete from private.admin_audit_log where action_type = 'smoke'`)
+	})
+	if target, err := store.ResolveReportTarget(ctx, "review", rev.ID); err != nil || target.Media.MediaVariant != "main" {
+		t.Fatalf("ResolveReportTarget: %+v err=%v", target, err)
 	}
 	wCount, err := store.CreateModerationWarning(ctx, moderation.Warning{
 		UserID:         u1.ID,
@@ -577,6 +797,72 @@ func TestLocalPostgresSmoke(t *testing.T) {
 		t.Fatalf("FindReviewModerationTarget: target=%+v ok=%v err=%v", target, ok, err)
 	}
 
+	// A staff deletion is saved whole or not at all, and an automatic suspension
+	// never softens a stricter restriction.
+	smokeErr := errors.New("smoke")
+	staffDelete := func(fail error) error {
+		return store.ModerationTx(ctx, func(tx moderation.Tx) error {
+			if deleted, err := tx.DeleteReview(ctx, u2.ID, rev.ID, new("smoke")); err != nil || !deleted {
+				t.Fatalf("DeleteReview: deleted=%v err=%v", deleted, err)
+			}
+			if err := tx.CreateDeletionNotification(ctx, moderation.Notification{RecipientID: u1.ID, NotificationType: "review_deleted", ReviewID: &rev.ID, Preview: "smoke"}); err != nil {
+				t.Fatalf("CreateDeletionNotification: %v", err)
+			}
+			if count, err := tx.CreateModerationWarning(ctx, moderation.Warning{UserID: u1.ID, IssuedBy: u2.ID, SourceType: "review", SourceReviewID: &rev.ID, Reason: "smoke"}); err != nil || count != 2 {
+				t.Fatalf("CreateModerationWarning: count=%d err=%v", count, err)
+			}
+			return fail
+		})
+	}
+	if err := staffDelete(smokeErr); !errors.Is(err, smokeErr) {
+		t.Fatalf("ModerationTx error = %v, want the callback's", err)
+	}
+	if err := staffDelete(nil); err != nil {
+		t.Fatalf("ModerationTx after a rollback: %v", err)
+	}
+	restriction := admin.UserRestriction{UserID: u1.ID, ActorID: u2.ID, Reason: "smoke", Until: now.Add(48 * time.Hour)}
+	autoSuspend := func(until time.Time, want bool) {
+		t.Helper()
+		if err := store.ModerationTx(ctx, func(tx moderation.Tx) error {
+			suspended, err := tx.SuspendUserForModeration(ctx, moderation.Restriction{UserID: u1.ID, ActorID: u2.ID, Reason: "auto", Until: until})
+			if err == nil && suspended != want {
+				t.Fatalf("SuspendUserForModeration(%v) = %v, want %v", until, suspended, want)
+			}
+			return err
+		}); err != nil {
+			t.Fatalf("SuspendUserForModeration: %v", err)
+		}
+	}
+	autoSuspend(now.Add(24*time.Hour), true)
+	if _, err := store.SuspendAdminUser(ctx, restriction); err != nil {
+		t.Fatalf("SuspendAdminUser: %v", err)
+	}
+	autoSuspend(now.Add(24*time.Hour), false)
+	autoSuspend(now.Add(72*time.Hour), true)
+	if _, err := store.BanAdminUser(ctx, restriction); err != nil {
+		t.Fatalf("BanAdminUser: %v", err)
+	}
+	autoSuspend(now.Add(72*time.Hour), false)
+	for deadline, want := range map[time.Time]bool{now: false, restriction.Until: true} {
+		if expired, err := store.IsPastBanDeadline(ctx, u1.ID, deadline); err != nil || expired != want {
+			t.Fatalf("IsPastBanDeadline(%v) = %v, %v, want %v", deadline, expired, err, want)
+		}
+	}
+	if target, ok, err := store.FindAdminTargetUser(ctx, u1.ID); err != nil || !ok || target.AccountStatus != "banned" {
+		t.Fatalf("FindAdminTargetUser: %+v ok=%v err=%v", target, ok, err)
+	}
+
+	var passwordDated bool
+	if _, err := store.pool.Exec(ctx, `update private.user_credentials set password_updated_at = now() - interval '1 day' where user_id = $1::uuid`, u1.ID); err != nil {
+		t.Fatalf("backdate password: %v", err)
+	}
+	if err := store.UpsertCredential(ctx, app.Credential{UserID: u1.ID, PasswordHash: "{qt-sha256-bcrypt}$2a$10$dummyhash2"}); err != nil {
+		t.Fatalf("UpsertCredential: %v", err)
+	}
+	if err := store.pool.QueryRow(ctx, `select password_updated_at > now() - interval '1 hour' from private.user_credentials where user_id = $1::uuid`, u1.ID).Scan(&passwordDated); err != nil || !passwordDated {
+		t.Fatalf("password_updated_at moved = %v err=%v, want true", passwordDated, err)
+	}
+
 	// 12. A user can be deleted after someone else replied to their comment.
 	var postID, parentID, replyID string
 	if err := store.pool.QueryRow(ctx, `insert into public.posts (user_id, body) values ($1::uuid, 'smoke') returning id::text`, u2.ID).Scan(&postID); err != nil {
@@ -588,6 +874,14 @@ func TestLocalPostgresSmoke(t *testing.T) {
 	}
 	if err := store.pool.QueryRow(ctx, insertComment, u2.ID, postID, parentID).Scan(&replyID); err != nil {
 		t.Fatalf("insert reply: %v", err)
+	}
+	if _, err := store.pool.Exec(ctx, `update public.posts set media_id = $2::uuid where id = $1::uuid`, postID, specialsMedia.ID); err != nil {
+		t.Fatalf("attach specials to post: %v", err)
+	}
+	for targetType, targetID := range map[string]string{"post": postID, "comment": replyID} {
+		if target, err := store.ResolveReportTarget(ctx, targetType, targetID); err != nil || target.Media == nil || target.Media.MediaVariant != "specials" {
+			t.Fatalf("ResolveReportTarget(%s): %+v err=%v, want specials media", targetType, target, err)
+		}
 	}
 	if err := store.DeleteUser(ctx, u1.ID); err != nil {
 		t.Fatalf("DeleteUser with a reply from someone else: %v", err)
@@ -606,7 +900,10 @@ func TestLocalPostgresSmoke(t *testing.T) {
 			('smoke-future', 'b', '{home}', 'published', $1::timestamptz + interval '1 hour', null, $1::timestamptz, null),
 			('smoke-expired', 'b', '{home}', 'published', null, $1::timestamptz, $1::timestamptz, null),
 			('smoke-unpublished', 'b', '{home}', 'published', null, null, $1::timestamptz, $1::timestamptz),
-			('smoke-social', 'b', '{social}', 'published', null, null, $1::timestamptz, null)
+			('smoke-social', 'b', '{social}', 'published', null, null, $1::timestamptz, null),
+			('smoke-scheduled-due', 'b', '{home}', 'scheduled', $1::timestamptz - interval '90 minutes', null, null, null),
+			('smoke-scheduled-later', 'b', '{home}', 'scheduled', $1::timestamptz + interval '1 hour', null, null, null),
+			('smoke-scheduled-undated', 'b', '{home}', 'scheduled', null, null, null, null)
 	`, now); err != nil {
 		t.Fatalf("insert announcements: %v", err)
 	}
@@ -620,7 +917,25 @@ func TestLocalPostgresSmoke(t *testing.T) {
 			titles = append(titles, item.Title)
 		}
 	}
-	if !slices.Equal(titles, []string{"smoke-newer", "smoke-older"}) {
-		t.Fatalf("active announcements = %v, want smoke-newer then smoke-older", titles)
+	if want := []string{"smoke-newer", "smoke-scheduled-due", "smoke-older"}; !slices.Equal(titles, want) {
+		t.Fatalf("active announcements = %v, want %v", titles, want)
+	}
+
+	// 14. Choosing a status while creating or editing sets the same dates as the buttons.
+	created, err := store.CreateAnnouncement(ctx, u2.ID, announcements.Input{Title: new("smoke-created"), Body: new("b"), Placements: []string{"home"}, Status: new("published")})
+	if err != nil || created.PublishedAt == nil {
+		t.Fatalf("CreateAnnouncement: %+v err=%v, want a publish date", created, err)
+	}
+	for _, status := range []string{"published", "scheduled"} {
+		if _, _, err := store.UpdateAnnouncementStatus(ctx, u2.ID, created.ID, "unpublished", now); err != nil {
+			t.Fatalf("UpdateAnnouncementStatus: %v", err)
+		}
+		edited, _, err := store.UpdateAnnouncement(ctx, u2.ID, created.ID, announcements.Input{Status: &status, StartsAt: &now})
+		if err != nil || edited.Status != status || edited.PublishedAt == nil || edited.UnpublishedAt != nil {
+			t.Fatalf("UpdateAnnouncement(%s): %+v err=%v", status, edited, err)
+		}
+	}
+	if edited, _, err := store.UpdateAnnouncement(ctx, u2.ID, created.ID, announcements.Input{Title: new("smoke-renamed")}); err != nil || edited.StartsAt == nil {
+		t.Fatalf("UpdateAnnouncement of a scheduled one: %+v err=%v, want its start time kept", edited, err)
 	}
 }

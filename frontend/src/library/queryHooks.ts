@@ -89,6 +89,22 @@ function invalidateUserDerived(qc: QueryClient, username: string | null | undefi
     qc.invalidateQueries({ queryKey: ['user-library'] });
   }
   qc.invalidateQueries({ queryKey: ['feed'] });
+  // Rebuilding this list is slow on the server, so wait for the next Home visit.
+  qc.invalidateQueries({ queryKey: ['airing-soon'], refetchType: 'none' });
+}
+
+function invalidateShowProgress(qc: QueryClient, mediaType: MediaType, tmdbId: number, mediaVariant: MediaVariant) {
+  qc.invalidateQueries({ queryKey: ['library-episodes', mediaType, tmdbId] });
+  qc.invalidateQueries({ queryKey: ['library-season', mediaType, tmdbId] });
+  qc.invalidateQueries({ queryKey: nextEpisodeKey(mediaType, tmdbId, mediaVariant) });
+}
+
+function rollBackQuery(qc: QueryClient, queryKey: QueryKey, previous: unknown) {
+  if (previous === undefined) {
+    void qc.resetQueries({ queryKey, exact: true });
+  } else {
+    qc.setQueryData(queryKey, previous);
+  }
 }
 
 function nextEpisodeKey(mediaType: MediaType, tmdbId: number, mediaVariant: MediaVariant = 'main') {
@@ -108,10 +124,15 @@ type EpisodeBatchTarget = {
   mediaVariant: MediaVariant;
 };
 
+type EpisodeBatchCallbacks<TResult> = {
+  onSuccess: (data: TResult) => void;
+  onError: (error: Error) => void;
+};
+
 type PendingEpisodeBatch<TProgress, TResult> = EpisodeBatchTarget & {
   changes: Map<number, boolean>;
   previous: TProgress | undefined;
-  callbacks: Array<(data: TResult) => void>;
+  callbacks: Array<EpisodeBatchCallbacks<TResult>>;
 };
 
 type EpisodeBatchConfig<TProgress, TResult> = {
@@ -123,12 +144,7 @@ type EpisodeBatchConfig<TProgress, TResult> = {
     changes: EpisodeProgressChange[],
     mediaVariant: MediaVariant,
   ) => Promise<TResult>;
-  patch: (
-    current: TProgress | undefined,
-    changes: EpisodeProgressChange[],
-    target: EpisodeBatchTarget,
-  ) => TProgress | undefined;
-  mergeResult: (current: TProgress | undefined, data: TResult, target: EpisodeBatchTarget) => TProgress | undefined;
+  mergeResult?: (current: TProgress, data: TResult) => TProgress;
   changesNextEpisode: boolean;
 };
 
@@ -148,18 +164,15 @@ function isBeforeIso(left: string | null | undefined, right: string | null | und
   return !Number.isNaN(leftTime) && !Number.isNaN(rightTime) && leftTime < rightTime;
 }
 
-function mergeEpisodeItems<T extends { episodeNumber: number; watched: boolean }>(
-  current: EpisodeProgressItem[],
-  changes: T[],
-) {
-  const byEpisode = new Map(current.map((episode) => [episode.episodeNumber, episode]));
-  changes.forEach((change) => {
-    byEpisode.set(change.episodeNumber, {
-      episodeNumber: change.episodeNumber,
-      watched: change.watched,
-    });
+function mergeEpisodes<T extends { episodes: EpisodeProgressItem[] }>(progress: T, changes: EpisodeProgressChange[]): T {
+  const byEpisode = new Map(progress.episodes.map((episode) => [episode.episodeNumber, episode]));
+  changes.forEach(({ episodeNumber, watched }) => {
+    byEpisode.set(episodeNumber, { episodeNumber, watched });
   });
-  return Array.from(byEpisode.values()).sort((a, b) => a.episodeNumber - b.episodeNumber);
+  return {
+    ...progress,
+    episodes: Array.from(byEpisode.values()).sort((a, b) => a.episodeNumber - b.episodeNumber),
+  };
 }
 
 export function useNextAiredEpisode(
@@ -326,15 +339,14 @@ export function useUpsertLibraryItem(mediaType: MediaType, tmdbId: number, media
       qc.setQueryData(key, next);
       return { previous };
     },
-    onError: (_err, _vars, ctx) => {
-      if (ctx?.previous) {
-        qc.setQueryData(key, ctx.previous);
-      }
-    },
+    onError: (_err, _vars, ctx) => rollBackQuery(qc, key, ctx?.previous),
     onSuccess: (data, variables) => {
       qc.setQueryData(key, data);
       if (variables.score !== undefined) {
         qc.invalidateQueries({ queryKey: ['catalog', 'detail', mediaType, tmdbId] });
+      }
+      if (variables.status === 'completed' && mediaType === 'tv') {
+        invalidateShowProgress(qc, mediaType, tmdbId, mediaVariant);
       }
       invalidateUserDerived(qc, me.data?.username ?? null);
     },
@@ -363,10 +375,8 @@ export function useRemoveLibraryItem(mediaType: MediaType, tmdbId: number, media
         });
       }
       qc.invalidateQueries({ queryKey: ['catalog', 'detail', mediaType, tmdbId] });
-      qc.invalidateQueries({ queryKey: ['library-episodes', mediaType, tmdbId] });
-      qc.invalidateQueries({ queryKey: ['library-season', mediaType, tmdbId] });
+      invalidateShowProgress(qc, mediaType, tmdbId, mediaVariant);
       qc.invalidateQueries({ queryKey: ['library-season-rewatch', mediaType, tmdbId] });
-      qc.invalidateQueries({ queryKey: nextEpisodeKey(mediaType, tmdbId, mediaVariant) });
       invalidateUserDerived(qc, me.data?.username ?? null);
     },
   });
@@ -386,11 +396,7 @@ export function useToggleFavorite(mediaType: MediaType, tmdbId: number, mediaVar
       }
       return { previous };
     },
-    onError: (_err, _vars, ctx) => {
-      if (ctx?.previous) {
-        qc.setQueryData(key, ctx.previous);
-      }
-    },
+    onError: (_err, _vars, ctx) => rollBackQuery(qc, key, ctx?.previous),
     onSuccess: (data) => {
       const previous = qc.getQueryData<LibraryItem>(key);
       if (previous) {
@@ -475,7 +481,10 @@ export function useStartSeasonRewatch(mediaType: MediaType, tmdbId: number, seas
   });
 }
 
-function useEpisodeBatch<TProgress, TResult>(
+function useEpisodeBatch<
+  TProgress extends { episodes: EpisodeProgressItem[] },
+  TResult extends { accepted: EpisodeProgressChange[]; rejectedEpisodeNumbers: number[] },
+>(
   config: EpisodeBatchConfig<TProgress, TResult>,
   target: EpisodeBatchTarget,
 ) {
@@ -491,14 +500,21 @@ function useEpisodeBatch<TProgress, TResult>(
       const changes = Array.from(batch.changes, ([episodeNumber, watched]) => ({ episodeNumber, watched }));
       return config.send(batch.mediaType, batch.tmdbId, batch.season, changes, batch.mediaVariant);
     },
-    onError: (_error, batch) => {
-      if (batch.previous) {
-        qc.setQueryData<TProgress>(batchKey(batch), batch.previous);
-      }
+    onError: (error, batch) => {
+      rollBackQuery(qc, batchKey(batch), batch.previous);
+      batch.callbacks.forEach(({ onError }) => onError(error));
     },
     onSuccess: (data, batch) => {
-      qc.setQueryData<TProgress>(batchKey(batch), (current) => config.mergeResult(current, data, batch));
-      batch.callbacks.forEach((onSuccess) => onSuccess(data));
+      const key = batchKey(batch);
+      const current = qc.getQueryData<TProgress>(key);
+      if (current) {
+        const rejected = data.rejectedEpisodeNumbers.map((episodeNumber) => ({ episodeNumber, watched: false }));
+        const merged = mergeEpisodes(current, [...data.accepted, ...rejected]);
+        qc.setQueryData<TProgress>(key, config.mergeResult?.(merged, data) ?? merged);
+      } else {
+        qc.invalidateQueries({ queryKey: key });
+      }
+      batch.callbacks.forEach(({ onSuccess }) => onSuccess(data));
       qc.invalidateQueries({ queryKey: libraryKey(batch.mediaType, batch.tmdbId, batch.mediaVariant) });
       qc.invalidateQueries({ queryKey: ['library-season', batch.mediaType, batch.tmdbId, batch.season, batch.mediaVariant] });
       if (config.changesNextEpisode) {
@@ -529,7 +545,7 @@ function useEpisodeBatch<TProgress, TResult>(
   // Flush instead of dropping queued toggles when the page unmounts.
   useEffect(() => () => flushRef.current(), []);
 
-  const mutate = (change: EpisodeProgressChange, options?: { onSuccess?: (data: TResult) => void }) => {
+  const mutate = (change: EpisodeProgressChange, callbacks?: EpisodeBatchCallbacks<TResult>) => {
     const key = batchKey(target);
     void qc.cancelQueries({ queryKey: key });
     if (pendingRef.current && !sameBatchTarget(pendingRef.current, target)) {
@@ -543,11 +559,11 @@ function useEpisodeBatch<TProgress, TResult>(
         callbacks: [],
       };
     }
-    qc.setQueryData<TProgress>(key, (current) => config.patch(current, [change], target));
+    qc.setQueryData<TProgress>(key, (current) => current && mergeEpisodes(current, [change]));
     pendingRef.current.changes.set(change.episodeNumber, change.watched);
     setQueuedCount(pendingRef.current.changes.size);
-    if (options?.onSuccess) {
-      pendingRef.current.callbacks.push(options.onSuccess);
+    if (callbacks) {
+      pendingRef.current.callbacks.push(callbacks);
       flush();
       return;
     }
@@ -557,20 +573,23 @@ function useEpisodeBatch<TProgress, TResult>(
     timerRef.current = window.setTimeout(flush, EPISODE_BATCH_DELAY_MS);
   };
 
-  return { ...mutation, mutate, isPending: mutation.isPending || queuedCount > 0 };
+  const lastSaveWasHere = mutation.variables !== undefined && sameBatchTarget(mutation.variables, target);
+  return {
+    mutate,
+    isPending: mutation.isPending || queuedCount > 0,
+    error: lastSaveWasHere ? mutation.error : null,
+    rejectedEpisodeNumbers: lastSaveWasHere ? mutation.data?.rejectedEpisodeNumbers ?? [] : [],
+  };
 }
 
 const rewatchEpisodeBatch: EpisodeBatchConfig<RewatchProgress, RewatchEpisodeProgressBatchResult> = {
   keyFor: seasonRewatchKey,
   send: setRewatchEpisodeWatchedBatch,
-  patch: (current, changes) => current && { ...current, episodes: mergeEpisodeItems(current.episodes, changes) },
-  mergeResult: (current, data) =>
-    current && {
-      ...current,
-      status: data.passCompleted ? 'completed' : current.status,
-      seasonRewatches: data.seasonRewatches,
-      episodes: mergeEpisodeItems(current.episodes, data.accepted),
-    },
+  mergeResult: (current, data) => ({
+    ...current,
+    status: data.passCompleted ? 'completed' : current.status,
+    seasonRewatches: data.seasonRewatches,
+  }),
   changesNextEpisode: false,
 };
 
@@ -582,6 +601,7 @@ export function useUpsertSeasonEntry(mediaType: MediaType, tmdbId: number, seaso
   const qc = useQueryClient();
   const me = useMe();
   const key = ['library-season', mediaType, tmdbId, seasonNumber, mediaVariant] as const;
+  const episodeKey = episodeProgressKey(mediaType, tmdbId, seasonNumber, mediaVariant);
   return useMutation({
     mutationFn: (input: SeasonEntryInput) =>
       upsertSeasonEntry(mediaType, tmdbId, seasonNumber, input, mediaVariant),
@@ -620,26 +640,25 @@ export function useUpsertSeasonEntry(mediaType: MediaType, tmdbId: number, seaso
       // When the user marks the season completed, optimistically flip every
       // known episode to watched so the checklist updates instantly. The
       // server does the authoritative backfill; we revalidate below.
-      if (input.status === 'completed') {
-        const episodeKey = episodeProgressKey(mediaType, tmdbId, seasonNumber, mediaVariant);
-        const currentProgress = qc.getQueryData<EpisodeProgress>(episodeKey);
-        if (currentProgress) {
-          qc.setQueryData<EpisodeProgress>(episodeKey, {
-            ...currentProgress,
-            episodes: currentProgress.episodes.map((e) => ({ ...e, watched: true })),
-          });
-        }
+      const previousProgress = qc.getQueryData<EpisodeProgress>(episodeKey);
+      if (input.status === 'completed' && previousProgress) {
+        qc.setQueryData<EpisodeProgress>(episodeKey, {
+          ...previousProgress,
+          episodes: previousProgress.episodes.map((e) => ({ ...e, watched: true })),
+        });
       }
-      return { previous };
+      return { previous, previousProgress };
     },
-    onError: (_err, _vars, ctx) => {
-      if (ctx?.previous) {
-        qc.setQueryData(key, ctx.previous);
+    onError: (_err, variables, ctx) => {
+      rollBackQuery(qc, key, ctx?.previous);
+      if (variables.status === 'completed') {
+        rollBackQuery(qc, episodeKey, ctx?.previousProgress);
       }
     },
     onSuccess: (data, variables) => {
       qc.setQueryData(key, data);
-      qc.invalidateQueries({ queryKey: episodeProgressKey(mediaType, tmdbId, seasonNumber, mediaVariant) });
+      qc.invalidateQueries({ queryKey: episodeKey });
+      qc.invalidateQueries({ queryKey: nextEpisodeKey(mediaType, tmdbId, mediaVariant) });
       qc.invalidateQueries({ queryKey: libraryKey(mediaType, tmdbId, mediaVariant) });
       if (variables.score !== undefined) {
         qc.invalidateQueries({ queryKey: ['catalog', 'detail', mediaType, tmdbId] });
@@ -649,25 +668,9 @@ export function useUpsertSeasonEntry(mediaType: MediaType, tmdbId: number, seaso
   });
 }
 
-function patchEpisodeProgress(
-  current: EpisodeProgress | undefined,
-  changes: EpisodeProgressChange[],
-  { mediaType, mediaVariant, tmdbId, season }: EpisodeBatchTarget,
-): EpisodeProgress {
-  return {
-    mediaType,
-    mediaVariant,
-    tmdbId,
-    seasonNumber: season,
-    episodes: mergeEpisodeItems(current?.episodes ?? [], changes),
-  };
-}
-
 const watchedEpisodeBatch: EpisodeBatchConfig<EpisodeProgress, EpisodeProgressBatchResult> = {
   keyFor: episodeProgressKey,
   send: setEpisodeWatchedBatch,
-  patch: patchEpisodeProgress,
-  mergeResult: (current, data, target) => patchEpisodeProgress(current, data.accepted, target),
   changesNextEpisode: true,
 };
 

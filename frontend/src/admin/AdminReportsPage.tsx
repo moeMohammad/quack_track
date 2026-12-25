@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link } from 'react-router-dom';
+import { Pager } from '../components/Pager';
 import { useActionReportGroup, useAdminReportGroups } from './queryHooks';
 import type { AdminReportAction, AdminReportGroup, AdminReportTargetType } from './types';
 
@@ -16,7 +17,13 @@ const actions: Array<{ id: AdminReportAction; label: string }> = [
 export function AdminReportsPage() {
   const [status, setStatus] = useState('open');
   const [targetType, setTargetType] = useState<AdminReportTargetType | ''>('');
-  const groups = useAdminReportGroups({ status, targetType, page: 0, size: 20 });
+  const [page, setPage] = useState(0);
+  const groups = useAdminReportGroups({ status, targetType, page, size: 20 });
+
+  // Handling the last group on a page can leave that page empty.
+  if (page > 0 && groups.data?.content.length === 0) {
+    setPage(page - 1);
+  }
 
   return (
     <div className="admin-page">
@@ -30,7 +37,7 @@ export function AdminReportsPage() {
       <div className="admin-toolbar">
         <label>
           <span>Status</span>
-          <select value={status} onChange={(event) => setStatus(event.currentTarget.value)}>
+          <select value={status} onChange={(event) => { setStatus(event.currentTarget.value); setPage(0); }}>
             <option value="open">Open</option>
             <option value="reviewed">Reviewed</option>
             <option value="dismissed">Dismissed</option>
@@ -42,7 +49,10 @@ export function AdminReportsPage() {
           <span>Target</span>
           <select
             value={targetType}
-            onChange={(event) => setTargetType(event.currentTarget.value as AdminReportTargetType | '')}
+            onChange={(event) => {
+              setTargetType(event.currentTarget.value as AdminReportTargetType | '');
+              setPage(0);
+            }}
           >
             <option value="">All targets</option>
             <option value="post">Posts</option>
@@ -60,17 +70,34 @@ export function AdminReportsPage() {
       ) : groups.data.content.length === 0 ? (
         <div className="admin-panel admin-empty">No report groups match these filters.</div>
       ) : (
-        <div className="admin-report-list">
-          {groups.data.content.map((group) => (
-            <ReportGroupCard key={`${group.targetType}-${group.targetId}`} group={group} />
-          ))}
-        </div>
+        <>
+          <p className="admin-total">
+            {groups.data.totalElements} reported {groups.data.totalElements === 1 ? 'target' : 'targets'}
+          </p>
+          <div className="admin-report-list">
+            {groups.data.content.map((group) => (
+              <ReportGroupCard
+                key={`${group.targetType}-${group.targetId}`}
+                group={group}
+                openOnly={status === 'open'}
+              />
+            ))}
+          </div>
+          <div className="admin-pager">
+            <Pager
+              label="Report queue pages"
+              page={page + 1}
+              totalPages={groups.data.totalPages}
+              onPageChange={(next) => setPage(next - 1)}
+            />
+          </div>
+        </>
       )}
     </div>
   );
 }
 
-function ReportGroupCard({ group }: { group: AdminReportGroup }) {
+function ReportGroupCard({ group, openOnly }: { group: AdminReportGroup; openOnly: boolean }) {
   const [action, setAction] = useState<AdminReportAction>('dismiss');
   const [reason, setReason] = useState('');
   const [suspendedUntil, setSuspendedUntil] = useState('');
@@ -84,7 +111,7 @@ function ReportGroupCard({ group }: { group: AdminReportGroup }) {
       targetId: group.targetId,
       action,
       reason,
-      suspendedUntil: requiresSuspension && suspendedUntil ? new Date(suspendedUntil).toISOString() : null,
+      suspendedUntil: requiresSuspension ? new Date(suspendedUntil).toISOString() : null,
     });
   };
 
@@ -93,7 +120,7 @@ function ReportGroupCard({ group }: { group: AdminReportGroup }) {
       <div className="admin-report-head">
         <div>
           <h2>{group.targetType} report</h2>
-          <p>{group.reportCount} open reporter{group.reportCount === 1 ? '' : 's'} · newest {new Date(group.latestReportedAt).toLocaleString()}</p>
+          <p>{group.reportCount} {openOnly ? 'open ' : ''}report{group.reportCount === 1 ? '' : 's'} · newest {new Date(group.latestReportedAt).toLocaleString()}</p>
         </div>
         <span className="admin-status-pill">{group.status}</span>
       </div>
@@ -126,7 +153,7 @@ function ReportGroupCard({ group }: { group: AdminReportGroup }) {
         {requiresSuspension && (
           <label>
             <span>Until</span>
-            <input type="datetime-local" value={suspendedUntil} onChange={(event) => setSuspendedUntil(event.currentTarget.value)} />
+            <input type="datetime-local" required value={suspendedUntil} onChange={(event) => setSuspendedUntil(event.currentTarget.value)} />
           </label>
         )}
         <label className="admin-grow">

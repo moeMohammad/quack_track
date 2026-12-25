@@ -23,6 +23,9 @@ test.each([
   const saved = { ...before, isFollowing: follow, followersCount: 9 };
   const client = createTestQueryClient();
   client.setQueryData(key, before);
+  client.setQueryData(['auth', 'me'], { username: 'Viewer' });
+  const refreshed = [['users', 'modfan', 'followers'], ['users', 'viewer', 'following'], ['user-profile', 'viewer']];
+  refreshed.forEach((queryKey) => client.setQueryData(queryKey, []));
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
@@ -38,4 +41,5 @@ test.each([
 
   await waitFor(() => expect(result.current.isPending).toBe(false));
   expect(client.getQueryData(key)).toEqual(status === 200 ? saved : before);
+  refreshed.forEach((queryKey) => expect(client.getQueryState(queryKey)?.isInvalidated).toBe(status === 200));
 });

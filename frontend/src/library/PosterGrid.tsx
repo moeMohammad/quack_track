@@ -4,7 +4,7 @@ import { PosterFrame } from '../components/PosterFrame';
 import { useMediaQuery } from '../components/useMediaQuery';
 import { useRemoveLibraryItem } from './queryHooks';
 import type { LibraryEntryDetail } from './api';
-import { completedSeasonRatioLabel, formatRewatchCount } from './entryDisplay';
+import { completedSeasonRatioLabel, formatRewatchCount, libraryEntryKey } from './entryDisplay';
 import { QuickMarkButton } from './QuickMarkButton';
 import { useQuickMark } from './useQuickMark';
 import { buildEntryHref } from '../routing/seoUrls';
@@ -99,7 +99,7 @@ export function PosterGrid({
     <div className={`poster-grid${compact ? ' poster-grid-compact' : ''}`}>
       {entries.map((entry) => (
         <LibraryPoster
-          key={`${entry.mediaType}-${entry.tmdbId}`}
+          key={libraryEntryKey(entry)}
           entry={entry}
           canMarkNext={canMarkNext}
           touchControlsVisible={touchControlsVisible}

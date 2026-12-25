@@ -11,6 +11,7 @@
   --text: #e8edf3;
   --text-dim: #8a96a8;
   --text-mute: #5a6578;
+  --danger: #fca5a5;
   --shadow: 0 4px 24px rgba(0, 0, 0, 0.35);
 
   --radius: 10px;
@@ -37,6 +38,7 @@
   --text: #1a1d22;
   --text-dim: #6a7280;
   --text-mute: #9aa2b0;
+  --danger: #b91c1c;
   --shadow: 0 2px 16px rgba(20, 24, 30, 0.06);
   color-scheme: light;
 }
@@ -783,7 +785,7 @@ img {
 
 .profile-split-layout {
   display: grid;
-  grid-template-columns: 220px 1fr;
+  grid-template-columns: 220px minmax(0, 1fr);
   gap: 28px;
   padding-bottom: 80px;
 }
@@ -836,7 +838,7 @@ img {
   padding-bottom: 80px;
 }
 
-.table-scroll {
+.card.table-scroll {
   overflow-x: auto;
 }
 
@@ -1049,7 +1051,7 @@ img {
 }
 
 .verification-dialog-error {
-  color: #fca5a5 !important;
+  color: var(--danger) !important;
 }
 
 .reason-dialog {
@@ -1095,7 +1097,7 @@ img {
 }
 
 .reason-dialog-error {
-  color: #fca5a5;
+  color: var(--danger);
   font-size: 12px;
   line-height: 1.4;
 }
@@ -1247,7 +1249,7 @@ img {
   border-radius: 999px;
   background: rgba(13, 17, 23, 0.9);
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.24);
-  color: var(--text);
+  color: #e8edf3;
   font-size: 12px;
   font-weight: 700;
   line-height: 1;
@@ -1607,9 +1609,9 @@ img {
 
 .admin-rail {
   position: sticky;
-  top: 0;
+  top: 61px;
   align-self: start;
-  height: calc(100vh - 68px);
+  height: calc(100vh - 61px);
   padding: 22px 14px;
   border-right: 1px solid var(--border-soft);
   background: var(--bg-card);
@@ -1798,12 +1800,22 @@ img {
 
 .admin-error,
 .admin-error-text {
-  color: #ff8a8a;
+  color: var(--danger);
 }
 
 .admin-error-text {
   margin-top: 8px;
   font-size: 12px;
+}
+
+.admin-total {
+  margin: 0 0 10px;
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+.admin-pager {
+  margin-top: 18px;
 }
 
 .admin-toolbar,
@@ -2089,6 +2101,10 @@ img {
   }
 }
 
+.status-dot {
+  border-radius: 50%;
+}
+
 .status-watching {
   background: #4ade80;
 }
@@ -2201,6 +2217,10 @@ img {
   user-select: none;
   transition: background 0.12s ease, color 0.12s ease;
 }
+.spoiler:not(.spoiler--revealed) * {
+  color: transparent;
+  background: transparent;
+}
 .spoiler--revealed {
   background: var(--bg-hover);
   color: inherit;
@@ -2229,7 +2249,7 @@ img {
     display: none;
   }
 
-  .navbar-search {
+  .navbar-search-header {
     max-width: 420px;
   }
 
@@ -2238,7 +2258,7 @@ img {
   .media-detail-layout,
   .person-layout,
   .episode-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .profile-split-layout > aside {

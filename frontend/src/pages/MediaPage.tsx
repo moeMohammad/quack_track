@@ -120,7 +120,11 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
   const [clearError, setClearError] = useState<string | null>(null);
 
   const mainDetailQuery = useMediaDetail(isSpecialsPage ? null : mediaType, tmdbId);
-  const watchProvidersQuery = useWatchProviders(mediaType, tmdbId);
+  const {
+    query: watchProvidersQuery,
+    region: watchRegion,
+    changeRegion: changeWatchRegion,
+  } = useWatchProviders(mediaType, tmdbId);
   const specialsDetailQuery = useSpecialsDetail(isSpecialsPage ? tmdbId : null);
   const detailQuery = isSpecialsPage ? specialsDetailQuery : mainDetailQuery;
   const detail = detailQuery.data;
@@ -287,7 +291,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
     return <PageState title="Loading title page…" description="Pulling the latest catalog details from TMDB." />;
   }
 
-  if (detailQuery.isError || !detail || !detail.title || !canonicalPath) {
+  if (!detail || !detail.title || !canonicalPath) {
     return (
       <PageState
         title="We couldn't load that title."
@@ -368,9 +372,8 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
       : 'This season has not premiered yet.';
   const mediaRatingDisabledReason = isSpecialsPage ? seasonUnavailableReason : mediaUnavailableReason;
   const seasonRatingDisabledReason = seasonUnavailableReason;
-  const episodeSaveError =
-    (episodeMode === 'rewatch' ? setRewatchEpisodeWatched.error : setEpisodeWatched.error)?.message ?? null;
-
+  const { error: episodeSaveError, rejectedEpisodeNumbers } =
+    episodeMode === 'rewatch' ? setRewatchEpisodeWatched : setEpisodeWatched;
 
   const handleShowStatusChange = (value: string) => {
     if (!value) return;
@@ -390,13 +393,13 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
   const handleShowStartedDateChange = (value: string) => {
     const startedAt = dateInputValueToIso(value);
     if (!startedAt) return;
-    upsertLibrary.mutate({ startedAt });
+    upsertLibrary.mutate({ startedAt }, { onError: alertError('Could not save the started date') });
   };
 
   const handleShowCompletedDateChange = (value: string) => {
     const completedAt = dateInputValueToIso(value);
     if (!completedAt) return;
-    upsertLibrary.mutate({ completedAt });
+    upsertLibrary.mutate({ completedAt }, { onError: alertError('Could not save the completed date') });
   };
 
   const handleLogMovieRewatch = () => {
@@ -423,14 +426,14 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
     if (!isTv || selectedSeason === null) return;
     const startedAt = dateInputValueToIso(value);
     if (!startedAt) return;
-    upsertSeason.mutate({ startedAt });
+    upsertSeason.mutate({ startedAt }, { onError: alertError('Could not save the season started date') });
   };
 
   const handleSeasonCompletedDateChange = (value: string) => {
     if (!isTv || selectedSeason === null || !seasonDateIsCompleted) return;
     const completedAt = dateInputValueToIso(value);
     if (!completedAt) return;
-    upsertSeason.mutate({ completedAt });
+    upsertSeason.mutate({ completedAt }, { onError: alertError('Could not save the season completed date') });
   };
 
   const handleShare = async () => {
@@ -603,8 +606,11 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
                   >
                     {!showStatus && <option value="">+ Add to list…</option>}
                     {STATUS_OPTIONS
-                      .filter((opt) => isTv || opt.value !== 'watching')
-                      .filter((opt) => opt.value !== 'completed' || showCanBeCompleted)
+                      .filter(
+                        (opt) =>
+                          opt.value === showStatus ||
+                          ((isTv || opt.value !== 'watching') && (opt.value !== 'completed' || showCanBeCompleted)),
+                      )
                       .map((opt) => (
                         <option key={opt.value} value={opt.value}>
                           {opt.label}
@@ -625,7 +631,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
                 {loggedIn && (
                   <button
                     className="btn"
-                    onClick={() => favoriteMutation.mutate()}
+                    onClick={() => favoriteMutation.mutate(undefined, { onError: alertError('Could not update favorite') })}
                     style={{
                       minWidth: 0,
                       justifyContent: 'center',
@@ -722,10 +728,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
               <div style={{ display: 'grid', gap: 10, fontSize: 12.5 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}>
                   <span style={{ color: 'var(--text-mute)' }}>Your country</span>
-                  <WatchRegionSelect
-                    region={watchProvidersQuery.data?.region}
-                    isLoading={watchProvidersQuery.isLoading}
-                  />
+                  <WatchRegionSelect region={watchRegion} onChange={changeWatchRegion} />
                 </div>
                 <p style={{ margin: 0, fontSize: 11, color: 'var(--text-mute)', lineHeight: 1.45 }}>
                   Pick your country if streaming options look wrong. We remember your choice on this device.
@@ -736,7 +739,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
                 <div style={{ color: 'var(--text-mute)', fontSize: 12, marginBottom: 10 }}>Where to watch</div>
                 {watchProvidersQuery.isLoading ? (
                   <p style={{ margin: 0, fontSize: 12, color: 'var(--text-mute)' }}>Loading availability…</p>
-                ) : watchProvidersQuery.isError ? (
+                ) : watchProvidersQuery.isLoadingError ? (
                   <p style={{ margin: 0, fontSize: 12, color: 'var(--text-mute)' }}>
                     Streaming availability is unavailable right now.
                   </p>
@@ -761,7 +764,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
                               height={28}
                               loading="lazy"
                               decoding="async"
-                              style={{ borderRadius: 6, objectFit: 'contain', background: 'var(--bg-soft)', flexShrink: 0 }}
+                              style={{ borderRadius: 6, objectFit: 'contain', background: 'var(--bg-hover)', flexShrink: 0 }}
                             />
                           ) : null}
                           <span style={{ fontWeight: 600, fontSize: 12.5 }}>{provider.name}</span>
@@ -1107,7 +1110,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
                       >
                         {!seasonStatus && <option value="">+ Add this season…</option>}
                         {STATUS_OPTIONS
-                          .filter((opt) => opt.value !== 'completed' || seasonCanBeCompleted)
+                          .filter((opt) => opt.value === seasonStatus || opt.value !== 'completed' || seasonCanBeCompleted)
                           .map((opt) => (
                             <option key={opt.value} value={opt.value}>
                               {opt.label}
@@ -1245,7 +1248,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
                         {!activeSeasonRewatch && (
                           <button
                             className="btn btn-primary"
-                            onClick={() => startRewatch.mutate()}
+                            onClick={() => startRewatch.mutate(undefined, { onError: alertError('Could not start the rewatch') })}
                             disabled={startRewatch.isPending}
                           >
                             Start rewatch
@@ -1262,7 +1265,13 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
 
                 {loggedIn && episodeSaveError && (
                   <div role="alert" style={{ marginBottom: 12, fontSize: 12.5, color: '#f2a4a4' }}>
-                    Could not save your episode progress, so the checkboxes were reverted: {episodeSaveError}
+                    Could not save your episode progress, so the checkboxes were reverted: {episodeSaveError.message}
+                  </div>
+                )}
+
+                {loggedIn && rejectedEpisodeNumbers.length > 0 && (
+                  <div role="alert" style={{ marginBottom: 12, fontSize: 12.5, color: '#f2a4a4' }}>
+                    Not saved because it has not aired yet: episode {rejectedEpisodeNumbers.join(', ')}
                   </div>
                 )}
 
@@ -1271,7 +1280,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
                     <div style={{ padding: 18, color: 'var(--text-dim)' }}>Loading season episodes…</div>
                   )}
 
-                  {episodesQuery.isError && (
+                  {episodesQuery.isLoadingError && (
                     <div style={{ padding: 18, color: 'var(--text-dim)' }}>
                       Episodes are available in TMDB, but this season request failed.
                     </div>
@@ -1284,7 +1293,8 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
                       : watchedSet.has(episode.episodeNumber);
                     const unaired = isEpisodeUnaired(episode.airDate, now);
                     const episodeHref = buildTvEpisodeHref(tmdbId, detail.title, selectedSeason as number, episode.episodeNumber, episode.title);
-                    const interactive = loggedIn && !unaired && (!rewatchMode || activeSeasonRewatch);
+                    const interactive =
+                      loggedIn && !unaired && (rewatchMode ? activeSeasonRewatch : !progressQuery.isLoading);
                     return (
                       <div
                         key={episode.id}
@@ -1524,6 +1534,7 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
           title="Clear from list"
           message={clearConfirmMessage}
           confirmLabel="Clear"
+          pendingLabel="Clearing..."
           pending={clearLibraryMutation.isPending}
           error={clearError}
           onCancel={closeClearConfirm}
@@ -1599,7 +1610,6 @@ function EditableDateStat({
             borderRadius: 6,
             background: 'var(--bg-card)',
             color: 'var(--text)',
-            colorScheme: 'dark',
             fontFamily: 'var(--font-mono)',
             fontSize: 14,
             padding: '4px 6px',

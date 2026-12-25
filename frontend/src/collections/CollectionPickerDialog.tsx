@@ -1,6 +1,8 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { LoadError } from '../components/LoadError';
 import type { MediaType, MediaVariant } from '../types';
-import type { CollectionSummary } from './api';
+import { ActionError } from './ActionError';
+import type { AddCollectionItemInput, CollectionSummary } from './api';
 import { CollectionForm } from './CollectionForm';
 import { FolderPlusIcon } from './FolderPlusIcon';
 import {
@@ -24,8 +26,9 @@ export function CollectionPickerDialog({ open, mediaType, mediaVariant = 'main',
   const collections = query.data ?? [];
   const create = useCreateCollection();
   const add = useAddCollectionItem();
-  const removeCurrent = useRemoveCurrentMediaFromCollection(mediaType, tmdbId, mediaVariant);
   const [creating, setCreating] = useState(false);
+  const createdRef = useRef<CollectionSummary | null>(null);
+  const item = { mediaType, tmdbId, mediaVariant };
 
   if (!open) {
     return null;
@@ -95,8 +98,12 @@ export function CollectionPickerDialog({ open, mediaType, mediaVariant = 'main',
               border: '1px solid var(--border-soft)',
             }}
             onSubmit={async (input) => {
-              const collection = await create.mutateAsync(input);
-              await add.mutateAsync({ collectionId: collection.id, item: { mediaType, tmdbId, mediaVariant } });
+              // A retry after a failed add must not create the same collection twice.
+              if (createdRef.current?.name !== input.name.trim()) {
+                createdRef.current = await create.mutateAsync(input);
+              }
+              await add.mutateAsync({ collectionId: createdRef.current.id, item });
+              createdRef.current = null;
               setCreating(false);
             }}
             onCancel={() => setCreating(false)}
@@ -109,7 +116,13 @@ export function CollectionPickerDialog({ open, mediaType, mediaVariant = 'main',
           </div>
         )}
 
-        {!query.isLoading && collections.length === 0 && (
+        {query.isLoadingError && (
+          <div style={{ marginTop: 14 }}>
+            <LoadError message="Could not load collections." onRetry={() => void query.refetch()} />
+          </div>
+        )}
+
+        {query.data?.length === 0 && (
           <div style={{ padding: '22px 0', color: 'var(--text-dim)', fontSize: 14 }}>
             No collections yet.
           </div>
@@ -121,9 +134,7 @@ export function CollectionPickerDialog({ open, mediaType, mediaVariant = 'main',
               <CollectionPickerRow
                 key={collection.id}
                 collection={collection}
-                pending={add.isPending || removeCurrent.isPending}
-                onAdd={() => add.mutate({ collectionId: collection.id, item: { mediaType, tmdbId, mediaVariant } })}
-                onRemove={() => removeCurrent.mutate(collection)}
+                item={item}
               />
             ))}
           </div>
@@ -135,15 +146,13 @@ export function CollectionPickerDialog({ open, mediaType, mediaVariant = 'main',
 
 function CollectionPickerRow({
   collection,
-  pending,
-  onAdd,
-  onRemove,
+  item,
 }: {
   collection: CollectionSummary;
-  pending: boolean;
-  onAdd: () => void;
-  onRemove: () => void;
+  item: AddCollectionItemInput;
 }) {
+  const add = useAddCollectionItem();
+  const remove = useRemoveCurrentMediaFromCollection(item.mediaType, item.tmdbId, item.mediaVariant);
   const included = collection.containsRequestedMedia === true;
   return (
     <div
@@ -170,12 +179,15 @@ function CollectionPickerRow({
         <div style={{ color: 'var(--text-mute)', fontSize: 12, marginTop: 3 }}>
           {collection.itemCount.toLocaleString()} {collection.itemCount === 1 ? 'title' : 'titles'}
         </div>
+        <ActionError error={included ? remove.error : add.error} />
       </div>
       <button
         className={included ? 'btn' : 'btn btn-primary'}
         type="button"
-        onClick={included ? onRemove : onAdd}
-        disabled={pending}
+        onClick={() =>
+          included ? remove.mutate(collection) : add.mutate({ collectionId: collection.id, item })
+        }
+        disabled={add.isPending || remove.isPending}
       >
         {included ? `Remove from ${collection.name}` : `Add to ${collection.name}`}
       </button>

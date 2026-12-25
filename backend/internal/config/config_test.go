@@ -221,6 +221,43 @@ func TestLoadRedisDisabledByDefault(t *testing.T) {
 	}
 }
 
+func TestLoadNamesEverySettingItCannotRead(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".env")
+	contents := "APP_AUTH_COOKIE_SECURE=yes\nAPP_AUTH_SESSION_DAYS=7d\nAPP_HSTS_ENABLED=true\n"
+	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+		t.Fatalf("write env: %v", err)
+	}
+
+	_, err := Load(path)
+
+	if err == nil || !strings.HasSuffix(err.Error(), ": APP_AUTH_COOKIE_SECURE, APP_AUTH_SESSION_DAYS") {
+		t.Fatalf("Load() error = %v, want it to name the two bad settings", err)
+	}
+}
+
+func TestLoadAcceptsTheDeployedAndExampleSettings(t *testing.T) {
+	for _, name := range []string{".env.example", ".env.development.example", ".env.production.example"} {
+		contents, err := os.ReadFile(filepath.Join("..", "..", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		loadEnv(t, string(contents))
+	}
+
+	build, err := os.ReadFile(filepath.Join("..", "..", "..", "cloudbuild.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, settings, ok := strings.Cut(string(build), "--update-env-vars=^|^")
+	if !ok {
+		t.Fatal("cloudbuild.yaml has no --update-env-vars list")
+	}
+	settings, _, _ = strings.Cut(settings, "\n")
+	if cfg := loadEnv(t, strings.ReplaceAll(settings, "|", "\n")); !cfg.SessionCookieSecure || cfg.SessionDays != 7 {
+		t.Fatalf("deployed session settings = secure %v, %d days, want true, 7", cfg.SessionCookieSecure, cfg.SessionDays)
+	}
+}
+
 func loadEnv(t *testing.T, contents string) Config {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), ".env")

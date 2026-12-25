@@ -1,4 +1,4 @@
-// Package ttlcache provides the in-memory cache shared by catalog and seo.
+// Package ttlcache provides the in-memory cache shared by catalog, recommendations and seo.
 package ttlcache
 
 import (
@@ -22,6 +22,9 @@ type inflightCall[V any] struct {
 // It keeps memory strictly capped for small Cloud Run containers while ensuring
 // concurrent identical lookups share a single upstream call.
 type Cache[V any] struct {
+	// LoadTimeout bounds one loader call. Set it before first use.
+	LoadTimeout time.Duration
+
 	mu         sync.Mutex
 	maxEntries int
 	entries    map[string]cacheEntry[V]
@@ -30,9 +33,10 @@ type Cache[V any] struct {
 
 func New[V any](maxEntries int) *Cache[V] {
 	return &Cache[V]{
-		maxEntries: maxEntries,
-		entries:    make(map[string]cacheEntry[V]),
-		inflight:   make(map[string]*inflightCall[V]),
+		LoadTimeout: 15 * time.Second,
+		maxEntries:  maxEntries,
+		entries:     make(map[string]cacheEntry[V]),
+		inflight:    make(map[string]*inflightCall[V]),
 	}
 }
 
@@ -81,6 +85,8 @@ func (c *Cache[V]) putLocked(key string, value V, now time.Time, expiresAt time.
 	c.entries[key] = cacheEntry[V]{value: value, expiresAt: expiresAt}
 }
 
+// GetOrLoad returns the cached value or loads it, sharing one load between
+// concurrent callers. A ttl of 0 shares the load without keeping the result.
 func (c *Cache[V]) GetOrLoad(ctx context.Context, key string, ttl time.Duration, loader func(context.Context) (V, error)) (V, error) {
 	var zero V
 	if err := ctx.Err(); err != nil {
@@ -111,7 +117,7 @@ func (c *Cache[V]) GetOrLoad(ctx context.Context, key string, ttl time.Duration,
 
 	// Decouple the leader load from a single caller's cancellation so coalesced
 	// peers don't fail if the first tab closes, while bounding total time.
-	loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.LoadTimeout)
 	go func() {
 		defer cancel()
 		value, err := loader(loadCtx)
@@ -119,7 +125,7 @@ func (c *Cache[V]) GetOrLoad(ctx context.Context, key string, ttl time.Duration,
 		c.mu.Lock()
 		call.value = value
 		call.err = err
-		if err == nil {
+		if err == nil && ttl > 0 {
 			c.putLocked(key, value, finishedAt, finishedAt.Add(ttl))
 		}
 		delete(c.inflight, key)

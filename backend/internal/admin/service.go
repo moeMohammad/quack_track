@@ -2,11 +2,13 @@ package admin
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"quacktrack/backend/internal/moderation"
 	"quacktrack/backend/internal/paging"
@@ -17,7 +19,7 @@ type Store interface {
 	AdminStats(context.Context, StatsWindow) (StatsData, error)
 	LookupAdminUser(context.Context, string) (*UserDetail, error)
 	FindAdminTargetUser(context.Context, string) (TargetUser, bool, error)
-	CreateAdminModerationWarning(context.Context, ModerationWarning) error
+	CreateModerationWarning(context.Context, moderation.Warning) (int, error)
 	CreateAdminAccountNotification(context.Context, string, string, string) error
 	SuspendAdminUser(context.Context, UserRestriction) (bool, error)
 	BanAdminUser(context.Context, UserRestriction) (bool, error)
@@ -37,9 +39,21 @@ type Store interface {
 	RefreshRecommendationItemNeighbors(context.Context) (int, error)
 }
 
+// ProfileMediaDeleter removes a user's stored avatar and banner objects.
+type ProfileMediaDeleter interface {
+	DeleteUserMedia(ctx context.Context, avatarURL *string, bannerURL *string) error
+}
+
+type noProfileMedia struct{}
+
+func (noProfileMedia) DeleteUserMedia(context.Context, *string, *string) error {
+	return nil
+}
+
 type Config struct {
 	EmailSender  moderation.EmailSender
 	SupportEmail string
+	ProfileMedia ProfileMediaDeleter
 }
 
 type Service struct {
@@ -47,6 +61,7 @@ type Service struct {
 	now          func() time.Time
 	emailSender  moderation.EmailSender
 	supportEmail string
+	profileMedia ProfileMediaDeleter
 }
 
 func NewService(store Store, configs ...Config) *Service {
@@ -60,11 +75,15 @@ func NewService(store Store, configs ...Config) *Service {
 	if strings.TrimSpace(config.SupportEmail) == "" {
 		config.SupportEmail = "support@quacktrack.tv"
 	}
+	if config.ProfileMedia == nil {
+		config.ProfileMedia = noProfileMedia{}
+	}
 	return &Service{
 		store:        store,
 		now:          time.Now,
 		emailSender:  config.EmailSender,
 		supportEmail: config.SupportEmail,
+		profileMedia: config.ProfileMedia,
 	}
 }
 
@@ -163,18 +182,19 @@ func (s *Service) WarnUser(ctx context.Context, actorID string, actorRole string
 	if err != nil {
 		return err
 	}
-	if err := s.store.CreateAdminModerationWarning(ctx, ModerationWarning{
+	warningCount, err := s.store.CreateModerationWarning(ctx, moderation.Warning{
 		UserID:     target.ID,
-		ActorID:    actorID,
+		IssuedBy:   actorID,
 		SourceType: "user",
 		Reason:     reason,
-	}); err != nil {
+	})
+	if err != nil {
 		return err
 	}
 	if err := s.store.CreateAdminAccountNotification(ctx, target.ID, "account_warning", moderation.Preview(reason)); err != nil {
 		return err
 	}
-	moderation.LogEmailError(s.emailSender.SendWarningEmail(ctx, target.Email, target.Username, reason, 1))
+	moderation.LogEmailError("warning", target.ID, s.emailSender.SendWarningEmail(ctx, target.Email, target.Username, reason, warningCount))
 	return s.recordAudit(ctx, actorID, actorRole, "warn_user", "user", target.ID, reason, map[string]string{})
 }
 
@@ -203,7 +223,7 @@ func (s *Service) SuspendUser(ctx context.Context, actorID string, actorRole str
 	if err := s.store.CreateAdminAccountNotification(ctx, target.ID, "account_suspended", moderation.Preview(reason)); err != nil {
 		return err
 	}
-	moderation.LogEmailError(s.emailSender.SendSuspensionEmail(ctx, target.Email, target.Username, reason, until, s.supportEmail))
+	moderation.LogEmailError("suspension", target.ID, s.emailSender.SendSuspensionEmail(ctx, target.Email, target.Username, reason, until, s.supportEmail))
 	return s.recordAudit(ctx, actorID, actorRole, "suspend_user", "user", target.ID, reason, map[string]string{"suspendedUntil": until.Format(time.RFC3339)})
 }
 
@@ -226,7 +246,7 @@ func (s *Service) BanUser(ctx context.Context, actorID string, actorRole string,
 	if err := s.store.CreateAdminAccountNotification(ctx, target.ID, "account_banned", moderation.Preview(reason)); err != nil {
 		return err
 	}
-	moderation.LogEmailError(s.emailSender.SendBanEmail(ctx, target.Email, target.Username, reason, deleteAfter, s.supportEmail))
+	moderation.LogEmailError("ban", target.ID, s.emailSender.SendBanEmail(ctx, target.Email, target.Username, reason, deleteAfter, s.supportEmail))
 	return s.recordAudit(ctx, actorID, actorRole, "ban_user", "user", target.ID, reason, map[string]string{"banDeleteAfter": deleteAfter.Format(time.RFC3339)})
 }
 
@@ -256,6 +276,10 @@ func (s *Service) AnonymizeAfterBan(ctx context.Context, actorID string, actorRo
 	if target.AccountStatus != "banned" {
 		return NewHTTPError(http.StatusBadRequest, "Only banned users can be anonymized")
 	}
+	// Media goes first: anonymizing clears the only record of the object keys.
+	if err := s.profileMedia.DeleteUserMedia(ctx, target.AvatarURL, target.BannerURL); err != nil {
+		return fmt.Errorf("delete profile media: %w", err)
+	}
 	updated, err := s.store.AnonymizeAdminUser(ctx, target.ID)
 	if err != nil {
 		return err
@@ -273,7 +297,10 @@ func (s *Service) ChangeRole(ctx context.Context, actorID string, actorRole stri
 	if normalizeRole(actorRole) != "owner" {
 		return NewHTTPError(http.StatusForbidden, "Owner role is required")
 	}
-	newRole := normalizeRole(rawRole)
+	newRole := strings.ToLower(strings.TrimSpace(rawRole))
+	if newRole == "" {
+		return NewHTTPError(http.StatusBadRequest, "Role is required")
+	}
 	if newRole != "user" && newRole != "moderator" && newRole != "admin" {
 		return NewHTTPError(http.StatusBadRequest, "Unsupported role")
 	}
@@ -345,7 +372,7 @@ func (s *Service) RefreshRecommendationNeighbors(ctx context.Context, actorID st
 	if err != nil {
 		return RecommendationNeighborsRefreshResponse{}, err
 	}
-	if err := s.recordAudit(ctx, actorID, actorRole, "refresh_recommendation_neighbors", "system", "recommendation_item_neighbors", "Manual recommendation neighbors refresh", map[string]string{
+	if err := s.recordAudit(ctx, actorID, actorRole, "refresh_recommendation_neighbors", "system", "", "Manual recommendation neighbors refresh", map[string]string{
 		"neighborCount": strconv.Itoa(count),
 	}); err != nil {
 		return RecommendationNeighborsRefreshResponse{}, err
@@ -410,7 +437,7 @@ func normalizeReason(rawReason string) (string, error) {
 	if reason == "" {
 		return "", NewHTTPError(http.StatusBadRequest, "Reason is required")
 	}
-	if len(reason) > 1000 {
+	if utf8.RuneCountInString(reason) > 1000 {
 		return "", NewHTTPError(http.StatusBadRequest, "Reason must be 1000 characters or fewer")
 	}
 	return reason, nil

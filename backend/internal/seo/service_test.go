@@ -107,6 +107,9 @@ func TestBrowseRender(t *testing.T) {
 
 	_, err := service.RenderForPath(context.Background(), "/unknown")
 	testutil.AssertHTTPError(t, err, http.StatusNotFound, "SEO payload not available for this route")
+
+	_, err = service.RenderForPath(context.Background(), "/reviews/zzzzzzzz-e89b-12d3-a456-426614174000")
+	testutil.AssertHTTPError(t, err, http.StatusNotFound, "Invalid review route")
 }
 
 func TestMediaRenderUsesCatalogAndCanonicalSlug(t *testing.T) {
@@ -306,6 +309,7 @@ type fakeStore struct {
 	collectionCount int64
 	media           []SitemapMedia
 	popularMedia    []SitemapMedia
+	popularErr      error
 	users           []SitemapUser
 	reviews         []SitemapReview
 	collections     []SitemapCollection
@@ -412,7 +416,7 @@ func (f *fakeStore) ListPopularMedia(_ context.Context, mediaType string, limit 
 			items = append(items, item)
 		}
 	}
-	return items, nil
+	return items, f.popularErr
 }
 
 func (f *fakeStore) ListSitemapReviewsCtx(context.Context, int, int) ([]SitemapReview, error) {
@@ -540,18 +544,25 @@ func TestMediaSchemaOmitsThirdPartyRatings(t *testing.T) {
 	}
 }
 
-func TestMediaRenderSurvivesReviewLookupFailure(t *testing.T) {
+func TestRenderFailsWhenCommunityContentCannotBeLoaded(t *testing.T) {
 	service := NewService(Config{}, &fakeStore{}, Dependencies{
 		Catalog: &fakeCatalog{media: catalog.MediaDetail{ID: 101, MediaType: "movie", Title: "Duck & Cover"}},
 		Reviews: &fakeReviews{listErr: NewHTTPError(http.StatusInternalServerError, "boom")},
 	})
 
-	response := render(t, service, "/movie/101-duck-and-cover")
-	if len(response.Snapshot.Reviews) != 0 {
-		t.Fatalf("Reviews = %#v, want none when the lookup fails", response.Snapshot.Reviews)
+	for _, path := range []string{
+		"/movie/101-duck-and-cover",
+		"/tv/101-duck-and-cover/specials",
+		"/tv/101-duck-and-cover/season/1/episode/1-pilot",
+	} {
+		_, err := service.RenderForPath(context.Background(), path)
+		testutil.AssertHTTPError(t, err, http.StatusInternalServerError, "boom")
 	}
-	if response.Robots != "noindex,follow" {
-		t.Fatalf("Robots = %q, want noindex when no reviews could be shown", response.Robots)
+
+	service = NewService(Config{}, &fakeStore{popularErr: NewHTTPError(http.StatusInternalServerError, "boom")})
+	for _, path := range []string{"/", "/browse"} {
+		_, err := service.RenderForPath(context.Background(), path)
+		testutil.AssertHTTPError(t, err, http.StatusInternalServerError, "boom")
 	}
 }
 
@@ -815,7 +826,7 @@ func TestReviewRenderSchemaUsesEpisodeTypeAndMetadata(t *testing.T) {
 	service := NewService(Config{}, &fakeStore{}, Dependencies{Reviews: &fakeReviews{review: reviews.ReviewResponse{
 		ID:         "123e4567-e89b-12d3-a456-426614174000",
 		Body:       strings.Repeat("A **great** episode with sharp writing. ", 4),
-		TargetType: "episode",
+		TargetType: "episode", SeasonNumber: new(1), EpisodeNumber: new(2),
 		Author:     reviews.ActorSummary{Username: "Duck Fan"},
 		Media:      reviews.MediaSummary{MediaType: "tv", TMDBID: 22, Title: "Pond Show", PosterPath: &poster, MediaVariant: "main"},
 		CreatedAt:  "2026-09-01T10:00:00Z",
@@ -826,8 +837,12 @@ func TestReviewRenderSchemaUsesEpisodeTypeAndMetadata(t *testing.T) {
 	resp := render(t, service, "/reviews/123e4567-e89b-12d3-a456-426614174000")
 	schema := resp.StructuredData[0]
 	itemReviewed := schema["itemReviewed"].(map[string]any)
-	if itemReviewed["@type"] != "TVEpisode" || itemReviewed["url"] != "/tv/22-pond-show" {
-		t.Fatalf("itemReviewed = %#v, want TVEpisode with url", itemReviewed)
+	series, _ := itemReviewed["partOfSeries"].(map[string]any)
+	if itemReviewed["@type"] != "TVEpisode" || itemReviewed["name"] != "Pond Show S1 E2" || itemReviewed["url"] != nil || series["url"] != "/tv/22-pond-show" {
+		t.Fatalf("itemReviewed = %#v, want the episode as part of its series", itemReviewed)
+	}
+	if resp.Title != "Duck Fan's Review of Pond Show S1 E2 | QuackTrack" || resp.Snapshot.Title != "Duck Fan on Pond Show S1 E2" {
+		t.Fatalf("title = %q, heading = %q, want the episode named", resp.Title, resp.Snapshot.Title)
 	}
 	if schema["dateModified"] != "2026-09-02T10:00:00Z" {
 		t.Fatalf("dateModified = %v, want updatedAt", schema["dateModified"])
@@ -859,4 +874,23 @@ func snapshotHasParagraph(snapshot Snapshot, heading string, prefix string) bool
 		}
 	}
 	return false
+}
+
+func TestReviewSubject(t *testing.T) {
+	show := reviews.MediaSummary{MediaType: "tv", Title: "Pond Show", MediaVariant: "main"}
+	specials := reviews.MediaSummary{MediaType: "tv", Title: "Pond Show: Specials", MediaVariant: "specials"}
+	for _, tc := range []struct {
+		review reviews.ReviewResponse
+		want   string
+	}{
+		{reviews.ReviewResponse{Media: show}, "Pond Show"},
+		{reviews.ReviewResponse{Media: show, SeasonNumber: new(2)}, "Pond Show Season 2"},
+		{reviews.ReviewResponse{Media: show, SeasonNumber: new(2), EpisodeNumber: new(3)}, "Pond Show S2 E3"},
+		{reviews.ReviewResponse{Media: specials, SeasonNumber: new(0)}, "Pond Show: Specials"},
+		{reviews.ReviewResponse{Media: specials, SeasonNumber: new(0), EpisodeNumber: new(3)}, "Pond Show: Specials Episode 3"},
+	} {
+		if got := reviewSubject(tc.review); got != tc.want {
+			t.Errorf("reviewSubject = %q, want %q", got, tc.want)
+		}
+	}
 }

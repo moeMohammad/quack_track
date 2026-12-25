@@ -2,7 +2,9 @@ import { useDeferredValue, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { NavFn } from '../types';
 import { Avatar } from '../components/Avatar';
+import { CatalogState } from '../components/CatalogState';
 import { FeedFilterMenu } from '../components/FeedFilterMenu';
+import { LoadError } from '../components/LoadError';
 import { MarkdownContent } from '../components/MarkdownContent';
 import { MarkdownToolbar } from '../components/MarkdownToolbar';
 import { ActivityCard } from '../components/ActivityCard';
@@ -32,10 +34,12 @@ import {
   writeStoredAiringHorizon,
   type AiringHorizon,
 } from '../library/airDates';
+import { libraryEntryKey } from '../library/entryDisplay';
 import { buildEntryHref } from '../routing/seoUrls';
 import { JsonLd } from '../seo/JsonLdScript';
 import { buildOrganizationJsonLd, buildWebsiteJsonLd } from '../seo/jsonLd';
 import { Seo } from '../seo/Seo';
+import { alertError } from '../utils';
 
 interface Props {
   onNav: NavFn;
@@ -44,6 +48,11 @@ interface Props {
 const MAX_LEN = 280;
 
 type InProgressMode = 'watch' | 'rewatch';
+
+interface ContinuationPrompt {
+  entry: LibraryEntryDetail;
+  seasonNumber: number;
+}
 
 interface InProgressItem {
   key: string;
@@ -167,6 +176,10 @@ function FeedList({
     );
   }
 
+  if (feed.isLoadingError) {
+    return <LoadError message="Couldn't load activity." onRetry={() => void feed.refetch()} />;
+  }
+
   if (items.length === 0) {
     const following = tab === 'following';
     const title = filtersActive
@@ -231,8 +244,9 @@ function FeedList({
 function InProgressSection({ username, onNav }: { username: string; onNav: NavFn }) {
   const query = useUserLibrary(username || null, { inProgress: true });
   const touchControlsVisible = useMediaQuery('(max-width: 640px), (hover: none), (pointer: coarse)');
-  const [continuationPrompts, setContinuationPrompts] = useState<Record<string, number>>({});
-  const items = (query.data ?? [])
+  const [continuationPrompts, setContinuationPrompts] = useState<Record<string, ContinuationPrompt>>({});
+  const entries = query.data ?? [];
+  const items = entries
     .flatMap((entry): InProgressItem[] => {
       const key = libraryEntryKey(entry);
       const out: InProgressItem[] = [];
@@ -247,11 +261,19 @@ function InProgressSection({ username, onNav }: { username: string; onNav: NavFn
       }
       return out;
     });
+  // A completed show leaves the in-progress list when its rewatch pass ends, so
+  // its prompt keeps the card on screen.
+  const listedKeys = new Set(entries.map(libraryEntryKey));
+  for (const [key, { entry }] of Object.entries(continuationPrompts)) {
+    if (!listedKeys.has(key)) {
+      items.push({ key: `${key}-rewatch`, entry, mode: 'rewatch' });
+    }
+  }
 
   const setContinuationPrompt = (entry: LibraryEntryDetail, seasonNumber: number) => {
     setContinuationPrompts((prev) => ({
       ...prev,
-      [libraryEntryKey(entry)]: seasonNumber,
+      [libraryEntryKey(entry)]: { entry: { ...entry, activeRewatch: null }, seasonNumber },
     }));
   };
 
@@ -270,7 +292,11 @@ function InProgressSection({ username, onNav }: { username: string; onNav: NavFn
       <div className="section-head">
         <h2>In progress</h2>
       </div>
-      {items.length === 0 ? (
+      {query.isPending ? (
+        <CatalogState label="Loading your shows and movies…" />
+      ) : query.isLoadingError ? (
+        <LoadError message="Couldn't load what you have in progress." onRetry={() => void query.refetch()} />
+      ) : items.length === 0 ? (
         <div
           className="card"
           style={{
@@ -310,7 +336,7 @@ function InProgressSection({ username, onNav }: { username: string; onNav: NavFn
               touchControlsVisible={touchControlsVisible}
               continuationSeasonNumber={
                 item.mode === 'rewatch'
-                  ? continuationPrompts[libraryEntryKey(item.entry)] ?? null
+                  ? continuationPrompts[libraryEntryKey(item.entry)]?.seasonNumber ?? null
                   : null
               }
               onContinuationPrompt={(seasonNumber) => setContinuationPrompt(item.entry, seasonNumber)}
@@ -349,7 +375,9 @@ function AiringSoonSection({ username }: { username: string }) {
           <option value="all">All</option>
         </select>
       </div>
-      {items.length === 0 ? (
+      {query.isLoadingError ? (
+        <LoadError message="Couldn't load upcoming episodes." onRetry={() => void query.refetch()} />
+      ) : items.length === 0 ? (
         <div
           className="card"
           style={{
@@ -360,7 +388,11 @@ function AiringSoonSection({ username }: { username: string }) {
             lineHeight: 1.5,
           }}
         >
-          {query.isLoading ? 'Checking TMDB for upcoming episodes…' : 'Track shows to see upcoming episodes here.'}
+          {query.isLoading
+            ? 'Checking TMDB for upcoming episodes…'
+            : query.data?.length
+              ? 'Nothing airs in this range. Pick a longer one to see later episodes.'
+              : 'Track shows to see upcoming episodes here.'}
         </div>
       ) : (
         <div className="card side-card-grid">
@@ -544,10 +576,6 @@ function StatusComposer({ username, avatarUrl }: { username: string; avatarUrl: 
   );
 }
 
-function libraryEntryKey(entry: Pick<LibraryEntryDetail, 'mediaType' | 'tmdbId'>) {
-  return `${entry.mediaType}-${entry.tmdbId}`;
-}
-
 function nextRewatchableSeasonNumber(entry: LibraryEntryDetail, currentSeasonNumber: number) {
   const nextSeason = entry.seasons
     .filter((season) => (
@@ -605,13 +633,13 @@ function InProgressCard({
   const canAdvance = nextEpisode.data?.canAdvance === true;
   const checking = nextEpisode.isLoading;
   const nextRewatchEpisodeNumber = activeRewatch?.nextEpisodeNumber ?? null;
-  const buttonDisabled =
-    activeRewatch
-      ? markRewatchNext.isPending
-      : markNext.isPending || checking || (lastWatched != null && !canAdvance);
+  const blocked = !activeRewatch && !checking && !canAdvance;
+  const buttonDisabled = activeRewatch
+    ? markRewatchNext.isPending
+    : markNext.isPending || checking || blocked;
   const markButtonTitle = activeRewatch
     ? 'Mark next rewatch episode'
-    : !canAdvance && !checking && lastWatched != null
+    : blocked
       ? 'No new episodes aired yet'
       : 'Mark next episode';
   const markButtonAriaLabel = activeRewatch
@@ -640,11 +668,12 @@ function InProgressCard({
               onContinuationPrompt(nextSeason);
             }
           },
+          onError: alertError('Could not mark the next rewatch episode'),
         },
       );
       return;
     }
-    markNext.mutate();
+    markNext.mutate(undefined, { onError: alertError('Could not mark the next episode') });
   };
 
   const onStartNextRewatch = (e: React.MouseEvent) => {
@@ -653,6 +682,7 @@ function InProgressCard({
     if (continuationSeasonNumber == null) return;
     startNextRewatch.mutate(undefined, {
       onSuccess: onDismissContinuation,
+      onError: alertError('Could not start the rewatch'),
     });
   };
 
@@ -754,9 +784,7 @@ function InProgressCard({
                   title={markButtonTitle}
                   label={markButtonAriaLabel}
                   disabled={buttonDisabled}
-                  disabledCursor={
-                    activeRewatch || (!canAdvance && !checking && lastWatched != null) ? 'not-allowed' : 'wait'
-                  }
+                  disabledCursor={activeRewatch || blocked ? 'not-allowed' : 'wait'}
                   onClick={onMark}
                 />
               )}

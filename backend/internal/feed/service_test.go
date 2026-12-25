@@ -72,12 +72,14 @@ func TestListFeedFollowingSignedOutAndTypeFilters(t *testing.T) {
 		t.Fatalf("post-filtered feed = %#v", onlyPosts.Content)
 	}
 
-	none, err := service.ListFeed(context.Background(), nil, "global", 0, 20, "unknown")
-	if err != nil {
-		t.Fatalf("ListFeed returned error: %v", err)
-	}
-	if len(none.Content) != 0 {
-		t.Fatalf("unknown type filter returned %#v", none.Content)
+	for _, types := range []string{"unknown", ""} {
+		none, err := service.ListFeed(context.Background(), nil, "global", 0, 20, types)
+		if err != nil {
+			t.Fatalf("ListFeed returned error: %v", err)
+		}
+		if len(none.Content) != 0 || !none.Last {
+			t.Fatalf("type filter %q returned %#v, want an empty last page", types, none)
+		}
 	}
 }
 
@@ -116,6 +118,13 @@ func TestLikePostIsIdempotentAndCreatesNotificationForFirstNonSelfLike(t *testin
 	}
 	if unliked.LikeCount != 0 || unliked.LikedByViewer {
 		t.Fatalf("unliked response = %#v", unliked)
+	}
+
+	if _, err := service.LikePost(context.Background(), "viewer", post.ID); err != nil {
+		t.Fatalf("LikePost after unlike returned error: %v", err)
+	}
+	if got := store.Notifications(); len(got) != 1 {
+		t.Fatalf("notifications after liking again = %#v, want only the first", got)
 	}
 }
 

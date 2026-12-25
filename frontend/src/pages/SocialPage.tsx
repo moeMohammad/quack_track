@@ -6,6 +6,7 @@ import type { NavFn } from '../types';
 import { ActivityCard } from '../components/ActivityCard';
 import { Avatar } from '../components/Avatar';
 import { FeedFilterMenu } from '../components/FeedFilterMenu';
+import { LoadError } from '../components/LoadError';
 import { useDebouncedValue } from '../components/useDebouncedValue';
 import { AnnouncementBanner } from '../announcements/AnnouncementBanner';
 import { useMe } from '../auth/queryHooks';
@@ -22,7 +23,6 @@ interface Props {
 
 export function SocialPage({ onNav }: Props) {
   const me = useMe();
-  const loggedIn = Boolean(me.data);
   const [peopleQuery, setPeopleQuery] = useState('');
   const feedFilters = useFeedFilters();
   const trimmedPeopleQuery = peopleQuery.trim();
@@ -78,7 +78,7 @@ export function SocialPage({ onNav }: Props) {
         </div>
       </section>
 
-      {!loggedIn && (
+      {!me.isPending && !me.data && (
         <div
           className="card"
           style={{
@@ -119,6 +119,8 @@ export function SocialPage({ onNav }: Props) {
           <div className="card" style={{ padding: 24, color: 'var(--text-dim)', textAlign: 'center', fontSize: 13 }}>
             Loading posts…
           </div>
+        ) : feed.isLoadingError ? (
+          <LoadError message="Could not load posts." onRetry={() => void feed.refetch()} />
         ) : posts.length === 0 && feedFilters.active ? (
           <div className="card" style={{ padding: 24, textAlign: 'center' }}>
             <h3 style={{ margin: 0, fontSize: 16, fontWeight: 600, letterSpacing: '-0.02em' }}>

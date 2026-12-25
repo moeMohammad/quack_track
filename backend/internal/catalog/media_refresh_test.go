@@ -89,6 +89,10 @@ func TestRefreshStaleMediaUpdatesPostersMarksMissingAndHandlesErrors(t *testing.
 				"poster_path": "/silo-current.jpg",
 				"backdrop_path": "/silo-bg.jpg",
 				"vote_average": 8.2,
+				"vote_count": 900,
+				"adult": true,
+				"episode_run_time": [],
+				"last_episode_to_air": {"runtime": 47},
 				"genres": [{"id": 18, "name": "Drama"}],
 				"seasons": [
 					{
@@ -129,6 +133,11 @@ func TestRefreshStaleMediaUpdatesPostersMarksMissingAndHandlesErrors(t *testing.
 	}
 	if got := store.synced["tv:specials"].PosterPath; got == nil || *got != "/silo-specials-new.jpg" {
 		t.Fatalf("synced specials poster = %#v, want /silo-specials-new.jpg", got)
+	}
+	for _, key := range []string{"tv:main", "tv:specials"} {
+		if got := store.synced[key]; *got.Runtime != 47 || *got.VoteCount != 900 || !got.Adult {
+			t.Fatalf("synced %s runtime=%d votes=%d adult=%v, want 47, 900, true", key, *got.Runtime, *got.VoteCount, got.Adult)
+		}
 	}
 	if len(store.marked) != 1 || store.marked[0] != "movie:main" {
 		t.Fatalf("marked missing = %#v, want [movie:main]", store.marked)

@@ -47,6 +47,15 @@ func TestReviewRoutesDelegateAndEncodeResponses(t *testing.T) {
 		t.Fatalf("list args media=%q tmdb=%d sort=%q", reviewApp.mediaType, reviewApp.tmdbID, reviewApp.sort)
 	}
 
+	serve(server, httptest.NewRequest(http.MethodGet, "/api/media/movie/101/reviews?mine=true", nil))
+	if reviewApp.ownReviewUserID != "" {
+		t.Fatalf("signed-out mine=true asked for the own review of %q", reviewApp.ownReviewUserID)
+	}
+	ownResponse := serve(server, signedIn(http.MethodGet, "/api/media/movie/101/reviews?mine=true", ""))
+	if ownResponse.Code != http.StatusOK || reviewApp.ownReviewUserID != "viewer-id" {
+		t.Fatalf("own review status=%d user=%q", ownResponse.Code, reviewApp.ownReviewUserID)
+	}
+
 	upsertResponse := serve(server, signedIn(http.MethodPut, "/api/media/movie/101/reviews", `{"body":"Great pacing.","sentiment":"good"}`))
 	if upsertResponse.Code != http.StatusOK || reviewApp.upsertBody != "Great pacing." || reviewApp.userID != "viewer-id" {
 		t.Fatalf("upsert status=%d bodyArg=%q user=%q response=%s", upsertResponse.Code, reviewApp.upsertBody, reviewApp.userID, upsertResponse.Body.String())
@@ -86,6 +95,7 @@ type fakeReviews struct {
 	page            reviews.PagedResponse[reviews.ReviewResponse]
 	review          reviews.ReviewResponse
 	userID          string
+	ownReviewUserID string
 	mediaType       string
 	tmdbID          int64
 	sort            string
@@ -99,6 +109,11 @@ func (f *fakeReviews) ListReviews(_ context.Context, viewerID *string, mediaType
 	f.mediaType = mediaType
 	f.tmdbID = tmdbID
 	f.sort = sort
+	return f.page, nil
+}
+
+func (f *fakeReviews) ListOwnReview(_ context.Context, userID string, mediaType string, tmdbID int64, variant string, targetType string, seasonNumber *int, episodeNumber *int) (reviews.PagedResponse[reviews.ReviewResponse], error) {
+	f.ownReviewUserID = userID
 	return f.page, nil
 }
 

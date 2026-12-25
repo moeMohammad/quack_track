@@ -1,8 +1,16 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type InfiniteData,
+  type QueryClient,
+} from '@tanstack/react-query';
 import type { MediaReview, PagedResponse, ReviewVote } from '../types';
 import {
   clearReviewVote,
   deleteReview,
+  getOwnReview,
   getReview,
   listReviews,
   listUserReviews,
@@ -13,24 +21,41 @@ import {
   type ReviewTargetParams,
 } from './api';
 
-function targetKey(target: ReviewTargetParams, sort: 'top' | 'recent') {
+type ReviewPages = InfiniteData<PagedResponse<MediaReview>>;
+
+function targetKey(target: ReviewTargetParams) {
   return [
-    'reviews',
     target.mediaType,
     target.tmdbId,
     target.targetType,
     target.seasonNumber ?? null,
     target.episodeNumber ?? null,
     target.mediaVariant ?? 'main',
-    sort,
   ] as const;
 }
 
+const nextReviewPage = (page: PagedResponse<MediaReview>) => (page.last ? undefined : page.page + 1);
+
+const flattenReviewPages = ({ pages }: ReviewPages) => ({ content: pages.flatMap((page) => page.content) });
+
 export function useReviews(target: ReviewTargetParams | null, sort: 'top' | 'recent' = 'top') {
-  return useQuery<PagedResponse<MediaReview>>({
-    queryKey: target ? targetKey(target, sort) : ['reviews', 'none'],
-    queryFn: ({ signal }) => listReviews({ ...(target as ReviewTargetParams), sort }, { signal }),
+  return useInfiniteQuery({
+    queryKey: target ? ['reviews', ...targetKey(target), sort] : ['reviews', 'none'],
+    initialPageParam: 0,
+    queryFn: ({ pageParam, signal }) =>
+      listReviews({ ...(target as ReviewTargetParams), sort }, pageParam, { signal }),
+    getNextPageParam: nextReviewPage,
+    select: flattenReviewPages,
     enabled: Boolean(target),
+    staleTime: 15_000,
+  });
+}
+
+export function useOwnReview(target: ReviewTargetParams, viewerId: string | undefined) {
+  return useQuery({
+    queryKey: ['review', 'mine', viewerId, ...targetKey(target)],
+    queryFn: ({ signal }) => getOwnReview(target, { signal }),
+    enabled: Boolean(viewerId),
     staleTime: 15_000,
   });
 }
@@ -45,9 +70,12 @@ export function useReview(reviewId: string | null | undefined) {
 }
 
 export function useUserReviews(username: string | null | undefined) {
-  return useQuery<PagedResponse<MediaReview>>({
+  return useInfiniteQuery({
     queryKey: username ? ['user-reviews', username.toLowerCase()] : ['user-reviews', 'none'],
-    queryFn: ({ signal }) => listUserReviews(username as string, 0, 20, { signal }),
+    initialPageParam: 0,
+    queryFn: ({ pageParam, signal }) => listUserReviews(username as string, pageParam, { signal }),
+    getNextPageParam: nextReviewPage,
+    select: flattenReviewPages,
     enabled: Boolean(username),
     staleTime: 15_000,
   });
@@ -95,24 +123,19 @@ export function useClearReviewVote() {
   });
 }
 
-function updateReviewCaches(
-  qc: ReturnType<typeof useQueryClient>,
-  reviewId: string,
-  update: (review: MediaReview) => MediaReview,
-) {
+function updateReviewCaches(qc: QueryClient, reviewId: string, update: (review: MediaReview) => MediaReview) {
   qc.setQueryData<MediaReview>(['review', reviewId], (current) => (current ? update(current) : current));
-  const updatePage = (current: PagedResponse<MediaReview> | undefined) =>
-    current
-      ? {
-          ...current,
-          content: current.content.map((review) => (review.id === reviewId ? update(review) : review)),
-        }
-      : current;
-  qc.setQueriesData<PagedResponse<MediaReview>>({ queryKey: ['reviews'] }, updatePage);
-  qc.setQueriesData<PagedResponse<MediaReview>>({ queryKey: ['user-reviews'] }, updatePage);
+  updateReviewPages(qc, (review) => (review.id === reviewId ? update(review) : review));
 }
 
-function invalidateReviewData(qc: ReturnType<typeof useQueryClient>) {
+export function updateReviewPages(qc: QueryClient, update: (review: MediaReview) => MediaReview) {
+  const updatePages = (data: ReviewPages | undefined) =>
+    data && { ...data, pages: data.pages.map((page) => ({ ...page, content: page.content.map(update) })) };
+  qc.setQueriesData<ReviewPages>({ queryKey: ['reviews'] }, updatePages);
+  qc.setQueriesData<ReviewPages>({ queryKey: ['user-reviews'] }, updatePages);
+}
+
+function invalidateReviewData(qc: QueryClient) {
   qc.invalidateQueries({ queryKey: ['review'] });
   qc.invalidateQueries({ queryKey: ['reviews'] });
   qc.invalidateQueries({ queryKey: ['user-reviews'] });

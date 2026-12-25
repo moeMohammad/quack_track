@@ -2,8 +2,12 @@ package admin
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"quacktrack/backend/internal/moderation"
 	"quacktrack/backend/internal/testutil"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -239,7 +243,7 @@ func TestRefreshRecommendationNeighborsRefreshesAndAudits(t *testing.T) {
 	if response.NeighborCount != 37 || response.RefreshedAt == "" {
 		t.Fatalf("response = %#v, want 37 neighbors with timestamp", response)
 	}
-	if len(store.auditEvents) != 1 || store.auditEvents[0].ActionType != "refresh_recommendation_neighbors" || store.auditEvents[0].Metadata["neighborCount"] != "37" {
+	if len(store.auditEvents) != 1 || store.auditEvents[0].ActionType != "refresh_recommendation_neighbors" || store.auditEvents[0].Metadata["neighborCount"] != "37" || store.auditEvents[0].TargetID != "" {
 		t.Fatalf("auditEvents = %#v, want refresh audit with count", store.auditEvents)
 	}
 }
@@ -259,6 +263,12 @@ func TestWarnUserCreatesWarningNotificationAndAudit(t *testing.T) {
 	store := NewMemoryStore()
 	store.SaveTargetUser(TargetUser{ID: "target-id", Email: "user@example.com", Username: "target", Role: "user", AccountStatus: "active"})
 	service := NewService(store)
+
+	testutil.AssertHTTPError(t, service.WarnUser(context.Background(), "admin-id", "admin", "target-id", strings.Repeat("ب", 1001)), http.StatusBadRequest, "Reason must be 1000 characters or fewer")
+	if err := service.WarnUser(context.Background(), "admin-id", "admin", "target-id", strings.Repeat("ب", 1000)); err != nil {
+		t.Fatalf("WarnUser() with 1000 characters error = %v", err)
+	}
+	store.warnings, store.notifications, store.auditEvents = nil, nil, nil
 
 	err := service.WarnUser(context.Background(), "admin-id", "admin", "target-id", "  Repeated abuse  ")
 	if err != nil {
@@ -285,6 +295,7 @@ func TestWarnUserSendsWarningEmail(t *testing.T) {
 	store.SaveTargetUser(TargetUser{ID: "target-id", Email: "user@example.com", Username: "target", Role: "user", AccountStatus: "active"})
 	emailSender := &fakeAdminEmailSender{}
 	service := NewService(store, Config{EmailSender: emailSender})
+	store.warnings = []moderation.Warning{{UserID: "target-id"}, {UserID: "someone-else"}, {UserID: "target-id"}}
 
 	err := service.WarnUser(context.Background(), "admin-id", "admin", "target-id", "Repeated abuse")
 	if err != nil {
@@ -295,7 +306,7 @@ func TestWarnUserSendsWarningEmail(t *testing.T) {
 		t.Fatalf("warningEmails = %#v, want one warning email", emailSender.warningEmails)
 	}
 	email := emailSender.warningEmails[0]
-	if email.to != "user@example.com" || email.username != "target" || email.reason != "Repeated abuse" || email.warningCount != 1 {
+	if email.to != "user@example.com" || email.username != "target" || email.reason != "Repeated abuse" || email.warningCount != 3 {
 		t.Fatalf("email = %#v, want target warning email", email)
 	}
 }
@@ -383,8 +394,34 @@ func TestSuspendBanClearAnonymizeAndRoleActions(t *testing.T) {
 	if err := service.ChangeRole(context.Background(), "owner-id", "owner", "target-id", "moderator", "promotion"); err != nil {
 		t.Fatalf("ChangeRole returned error: %v", err)
 	}
+	testutil.AssertHTTPError(t, service.ChangeRole(context.Background(), "owner-id", "owner", "target-id", " ", "promotion"), http.StatusBadRequest, "Role is required")
 	if store.roleChanges["target-id"] != "moderator" {
 		t.Fatalf("roleChanges=%#v, want target moderator", store.roleChanges)
+	}
+}
+
+type fakeProfileMedia struct {
+	deleted []*string
+	err     error
+}
+
+func (f *fakeProfileMedia) DeleteUserMedia(_ context.Context, avatarURL *string, bannerURL *string) error {
+	f.deleted = append(f.deleted, avatarURL, bannerURL)
+	return f.err
+}
+
+func TestAnonymizeAfterBanDeletesProfileMediaFirst(t *testing.T) {
+	avatar, banner := new("https://cdn.example.com/avatar.png"), new("https://cdn.example.com/banner.png")
+	store := NewMemoryStore()
+	store.SaveTargetUser(TargetUser{ID: "banned-id", Role: "user", AccountStatus: "banned", AvatarURL: avatar, BannerURL: banner})
+	media := &fakeProfileMedia{err: errors.New("r2 unavailable")}
+	service := NewService(store, Config{ProfileMedia: media})
+
+	if err := service.AnonymizeAfterBan(context.Background(), "admin-id", "admin", "banned-id", "cleanup"); !errors.Is(err, media.err) {
+		t.Fatalf("AnonymizeAfterBan() error = %v, want the media failure", err)
+	}
+	if len(store.anonymizedUsers) != 0 || !slices.Equal(media.deleted, []*string{avatar, banner}) {
+		t.Fatalf("anonymized=%v deleted=%v, want the account kept until its media is gone", store.anonymizedUsers, media.deleted)
 	}
 }
 

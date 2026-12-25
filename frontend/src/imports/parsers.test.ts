@@ -105,6 +105,17 @@ describe('IMDb', () => {
     expect(items[0].watchedAt).toBeUndefined();
   });
 
+  test('keeps the rating whichever file comes first', () => {
+    const watchlist = csvFile('watchlist.csv', 'Position,Const,Created,Title\n1,tt1,2019-01-01,Heat\n');
+    const ratings = csvFile('ratings.csv', 'Const,Your Rating,Date Rated,Title\ntt1,7,2020-01-02,Heat\n');
+
+    for (const files of [[watchlist, ratings], [ratings, watchlist]]) {
+      const { items } = parseImportFiles(files);
+      expect(items).toHaveLength(1);
+      expect(items[0]).toMatchObject({ imdbId: 'tt1', status: 'completed', score: 7, watchedAt: '2020-01-02' });
+    }
+  });
+
   test('marks series and skips episodes', () => {
     const { items, skipped } = parseImportFiles([
       csvFile(

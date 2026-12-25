@@ -103,7 +103,7 @@ fi
 
 if [ -n "${ALERT_EMAIL:-}" ]; then
   echo "==> alert when backups stop succeeding"
-  PROJECT_ID="$PROJECT_ID" JOB_NAME="$JOB_NAME" ALERT_EMAIL="$ALERT_EMAIL" "${here}/setup_alert.py"
+  PROJECT_ID="$PROJECT_ID" REGION="$REGION" JOB_NAME="$JOB_NAME" ALERT_EMAIL="$ALERT_EMAIL" "${here}/setup_alert.py"
 else
   echo "==> ALERT_EMAIL not set; leaving the backup alert as it is"
 fi

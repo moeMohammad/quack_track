@@ -156,11 +156,12 @@ func (s *Store) PageEntriesWithMedia(ctx context.Context, userID string, mediaTy
 
 func (s *Store) BatchEnrichEntries(ctx context.Context, tvEntryIDs []string, movieEntryIDs []string) (library.BatchEntryEnrichment, error) {
 	result := library.BatchEntryEnrichment{
-		SeasonsByEntry:        map[string][]library.SeasonProgress{},
-		WatchedCountsByEntry:  map[string]int{},
-		MovieRewatchesByEntry: map[string]int{},
-		ActiveRewatchByEntry:  map[string]library.RewatchPass{},
-		RewatchEpisodesByPass: map[string][]library.RewatchEpisodeProgress{},
+		SeasonsByEntry:         map[string][]library.SeasonProgress{},
+		SeasonRewatchesByEntry: map[string]map[int]int{},
+		WatchedCountsByEntry:   map[string]int{},
+		MovieRewatchesByEntry:  map[string]int{},
+		ActiveRewatchByEntry:   map[string]library.RewatchPass{},
+		RewatchEpisodesByPass:  map[string][]library.RewatchEpisodeProgress{},
 	}
 
 	var batch pgx.Batch
@@ -215,6 +216,27 @@ func (s *Store) BatchEnrichEntries(ctx context.Context, tvEntryIDs []string, mov
 				}
 				result.ActiveRewatchByEntry[pass.LibraryEntryID] = pass
 				activePassIDs = append(activePassIDs, pass.ID)
+			}
+			return rows.Err()
+		})
+		batch.Queue(`
+			select library_entry_id::text, season_number, count(*)::int
+			from public.rewatch_passes
+			where library_entry_id = any($1::uuid[])
+				and scope = 'season'::public.rewatch_scope
+				and status = 'completed'::public.rewatch_status
+			group by library_entry_id, season_number
+		`, tvEntryIDs).Query(func(rows pgx.Rows) error {
+			for rows.Next() {
+				var entryID string
+				var seasonNumber, count int
+				if err := rows.Scan(&entryID, &seasonNumber, &count); err != nil {
+					return err
+				}
+				if result.SeasonRewatchesByEntry[entryID] == nil {
+					result.SeasonRewatchesByEntry[entryID] = map[int]int{}
+				}
+				result.SeasonRewatchesByEntry[entryID][seasonNumber] = count
 			}
 			return rows.Err()
 		})
@@ -366,7 +388,7 @@ func (s *Store) SaveEpisodeProgressBatch(ctx context.Context, libraryEntryID str
 					else public.episode_progress.first_watched_at
 				end,
 				last_watched_at = case
-					when excluded.watched
+					when excluded.watched and not public.episode_progress.watched
 					then excluded.last_watched_at
 					else public.episode_progress.last_watched_at
 				end

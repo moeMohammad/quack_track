@@ -11,6 +11,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // testRoute has two segments so it avoids the GET /{seoFile} catch-all.
@@ -92,6 +94,31 @@ func TestClientErrorsAreNotLogged(t *testing.T) {
 	}
 	if logs.Len() != 0 {
 		t.Fatalf("logged a client error: %s", logs.String())
+	}
+}
+
+func TestInvalidRequestTextIsAClientError(t *testing.T) {
+	for name, test := range map[string]struct {
+		err    pgconn.PgError
+		status int
+	}{
+		"malformed id":      {pgconn.PgError{Code: "22P02", Routine: "string_to_uuid"}, http.StatusNotFound},
+		"NUL byte":          {pgconn.PgError{Code: "22021"}, http.StatusBadRequest},
+		"unknown enum name": {pgconn.PgError{Code: "22P02", Routine: "enum_in"}, http.StatusInternalServerError},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs := captureLogs(t)
+			response := httptest.NewRecorder()
+
+			writeError(response, fmt.Errorf("query: %w", &test.err))
+
+			if response.Code != test.status {
+				t.Fatalf("status = %d, want %d", response.Code, test.status)
+			}
+			if logged := logs.Len() > 0; logged != (test.status == http.StatusInternalServerError) {
+				t.Fatalf("logs = %q, want an entry only for a 500", logs.String())
+			}
+		})
 	}
 }
 

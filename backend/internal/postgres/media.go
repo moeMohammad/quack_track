@@ -38,11 +38,11 @@ func (s *Store) SaveMedia(ctx context.Context, media library.Media) (library.Med
 		insert into public.media (
 			media_type, tmdb_id, media_variant, parent_media_id, variant_season_number,
 			title, release_date, release_year, poster_path, backdrop_path, rating_10, genres,
-			metadata_synced_at
+			vote_count, runtime_minutes, is_adult, metadata_synced_at
 		)
 		values (
 			$1::public.media_type, $2, $3::public.media_variant, $4::uuid, $5, $6, $7::date, $8, $9, $10, $11, $12,
-			now()
+			$13, nullif($14::integer, 0), $15, now()
 		)
 		on conflict (media_type, tmdb_id, media_variant)
 		do update set
@@ -55,10 +55,14 @@ func (s *Store) SaveMedia(ctx context.Context, media library.Media) (library.Med
 			backdrop_path = excluded.backdrop_path,
 			rating_10 = excluded.rating_10,
 			genres = excluded.genres,
+			vote_count = excluded.vote_count,
+			runtime_minutes = excluded.runtime_minutes,
+			is_adult = excluded.is_adult,
 			metadata_synced_at = now(),
 			updated_at = now()
 		returning `+mediaColumns+`
-	`, media.MediaType, media.TMDBID, media.Variant, media.ParentMediaID, media.VariantSeasonNumber, media.Title, releaseDate, media.ReleaseYear, media.PosterPath, media.BackdropPath, media.Rating10, nonNilStrings(media.Genres))
+	`, media.MediaType, media.TMDBID, media.Variant, media.ParentMediaID, media.VariantSeasonNumber, media.Title, releaseDate, media.ReleaseYear, media.PosterPath, media.BackdropPath, media.Rating10, nonNilStrings(media.Genres),
+		media.VoteCount, media.RuntimeMinutes, media.IsAdult)
 	return scanLibraryMedia(row)
 }
 
@@ -77,6 +81,9 @@ func (s *Store) SyncMedia(ctx context.Context, mediaType string, tmdbID int64, v
 				or backdrop_path is distinct from $8
 				or rating_10 is distinct from $9::numeric(3,1)
 				or genres is distinct from $10
+				or vote_count is null
+				or runtime_minutes is distinct from coalesce(nullif($12::integer, 0), runtime_minutes)
+				or is_adult is distinct from $13
 			)`)
 }
 
@@ -89,12 +96,19 @@ func (s *Store) SyncMediaAndMarkChecked(ctx context.Context, mediaType string, t
 }
 
 // syncMedia ends the update with filter, which narrows its where clause.
+// vote_count always ends up set, because null marks rows that still need a
+// refresh, and drifts of up to 10% are ignored so new votes alone do not bump
+// updated_at and sitemap <lastmod>.
 func (s *Store) syncMedia(ctx context.Context, mediaType string, tmdbID int64, variant string, detail catalog.MediaDetail, filter string) error {
 	expectedTitle := defaultString(strings.TrimSpace(detail.Title), "Untitled")
 	releaseDate := parseDateOnlyPointer(detail.ReleaseDate)
 	releaseYear := validReleaseYear(detail.ReleaseYear)
 	rating10 := validRating10(detail.Rating10)
 	genres := nonNilStrings(detail.Genres)
+	voteCount := 0
+	if detail.VoteCount != nil {
+		voteCount = *detail.VoteCount
+	}
 	_, err := s.pool.Exec(ctx, `
 		update public.media
 		set title = $4,
@@ -104,17 +118,23 @@ func (s *Store) syncMedia(ctx context.Context, mediaType string, tmdbID int64, v
 			backdrop_path = $8,
 			rating_10 = $9::numeric(3,1),
 			genres = $10,
+			vote_count = case when abs(vote_count - $11::integer) * 10 <= vote_count then vote_count else $11::integer end,
+			runtime_minutes = coalesce(nullif($12::integer, 0), runtime_minutes),
+			is_adult = $13,
 			metadata_synced_at = now()
 		where media_type = $1::public.media_type
 			and tmdb_id = $2
-			and media_variant = $3::public.media_variant`+filter, mediaType, tmdbID, variant, expectedTitle, releaseDate, releaseYear, detail.PosterPath, detail.BackdropPath, rating10, genres)
+			and media_variant = $3::public.media_variant`+filter, mediaType, tmdbID, variant, expectedTitle, releaseDate, releaseYear, detail.PosterPath, detail.BackdropPath, rating10, genres,
+		voteCount, detail.Runtime, detail.Adult)
 	return err
 }
 
+// MarkMediaMetadataSynced records that TMDB no longer has the title.
 func (s *Store) MarkMediaMetadataSynced(ctx context.Context, mediaType string, tmdbID int64, variant string) error {
 	_, err := s.pool.Exec(ctx, `
 		update public.media
-		set metadata_synced_at = now()
+		set metadata_synced_at = now(),
+			vote_count = coalesce(vote_count, 0)
 		where media_type = $1::public.media_type
 			and tmdb_id = $2
 			and media_variant = $3::public.media_variant
@@ -122,11 +142,13 @@ func (s *Store) MarkMediaMetadataSynced(ctx context.Context, mediaType string, t
 	return err
 }
 
+// ListStaleMedia also returns rows without a vote_count, which were stored
+// before runtime, votes, and the adult flag were saved.
 func (s *Store) ListStaleMedia(ctx context.Context, staleBefore time.Time, limit int) ([]catalog.StaleMediaRef, error) {
 	rows, err := s.pool.Query(ctx, `
 		select media_type::text, tmdb_id, media_variant::text, poster_path
 		from public.media
-		where metadata_synced_at is null or metadata_synced_at < $1
+		where metadata_synced_at is null or metadata_synced_at < $1 or vote_count is null
 		order by metadata_synced_at asc nulls first, updated_at asc
 		limit $2
 	`, staleBefore.UTC(), limit)

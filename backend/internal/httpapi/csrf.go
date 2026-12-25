@@ -41,7 +41,6 @@ func (s *Server) checkCSRF(w http.ResponseWriter, r *http.Request) bool {
 	}
 	cookie, err := r.Cookie(s.config.CSRFCookieName)
 	if err != nil || cookie.Value == "" || r.Header.Get(s.config.CSRFHeaderName) != cookie.Value {
-		w.Header().Set("Cache-Control", "no-store")
 		writeError(w, NewHTTPError(http.StatusForbidden, "CSRF token is missing or invalid"))
 		return false
 	}

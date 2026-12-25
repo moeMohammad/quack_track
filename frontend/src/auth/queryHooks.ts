@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import {
   deleteMe,
   getMe,
@@ -36,13 +36,20 @@ export function useMe() {
   });
 }
 
+// Cached responses carry viewer fields such as isSelf, so they are stale for a different viewer.
+function switchAccount(qc: QueryClient, user: AuthUser | null) {
+  qc.setQueryData(ME_KEY, user);
+  qc.removeQueries({ queryKey: ['recommendations'] });
+  void qc.invalidateQueries({
+    predicate: ({ queryKey }) => queryKey[0] !== ME_KEY[0] || queryKey[1] !== ME_KEY[1],
+  });
+}
+
 export function useLogin() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (input: LoginInput) => login(input),
-    onSuccess: (user) => {
-      qc.setQueryData(ME_KEY, user);
-    },
+    onSuccess: (user) => switchAccount(qc, user),
   });
 }
 
@@ -50,9 +57,7 @@ export function useRegister() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (input: RegisterInput) => register(input),
-    onSuccess: (user) => {
-      qc.setQueryData(ME_KEY, user);
-    },
+    onSuccess: (user) => switchAccount(qc, user),
   });
 }
 
@@ -103,18 +108,11 @@ export function useUpdateMe() {
   });
 }
 
-function isNotMeQuery(queryKey: readonly unknown[]) {
-  return queryKey[0] !== ME_KEY[0] || queryKey[1] !== ME_KEY[1];
-}
-
 export function useLogout() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: () => logout(),
-    onSuccess: () => {
-      qc.setQueryData(ME_KEY, null);
-      qc.invalidateQueries({ predicate: (query) => isNotMeQuery(query.queryKey) });
-    },
+    onSuccess: () => switchAccount(qc, null),
   });
 }
 
@@ -122,9 +120,6 @@ export function useDeleteMe() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (input: DeleteAccountInput) => deleteMe(input),
-    onSuccess: () => {
-      qc.setQueryData(ME_KEY, null);
-      qc.invalidateQueries({ predicate: (query) => isNotMeQuery(query.queryKey) });
-    },
+    onSuccess: () => switchAccount(qc, null),
   });
 }

@@ -29,7 +29,7 @@ export function PersonPage() {
     return <PageState title="Loading person profile…" description="Pulling biography and credits from TMDB." />;
   }
 
-  if (personQuery.isError || !person || !canonicalPath) {
+  if (!person || !canonicalPath) {
     return (
       <PageState
         title="We couldn't load that person."

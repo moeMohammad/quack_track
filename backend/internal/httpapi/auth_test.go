@@ -23,17 +23,23 @@ func TestRegisterIssuesSessionCookieAndAuthUser(t *testing.T) {
 		sessionToken: "raw-session-token",
 	}
 	server := NewServer(ServerConfig{
-		SessionCookieName: "qt_session",
-		SessionSameSite:   "Lax",
-		App:               app,
+		SessionCookieName:     "qt_session",
+		SessionSameSite:       "Lax",
+		TrustForwardedHeaders: true,
+		App:                   app,
 	})
 
 	body := bytes.NewBufferString(`{"email":"duck@example.com","username":"mohammad","password":"Strong1!","ageConfirmed":true,"acceptedTerms":true}`)
 	response := httptest.NewRecorder()
-	server.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/auth/register", body))
+	request := httptest.NewRequest(http.MethodPost, "/api/auth/register", body)
+	request.Header.Set("X-Forwarded-For", "203.0.113.7")
+	server.ServeHTTP(response, request)
 
 	if response.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d; body=%s", response.Code, http.StatusOK, response.Body.String())
+	}
+	if app.registerIP != "203.0.113.7" {
+		t.Fatalf("session IP = %q, want the client's address", app.registerIP)
 	}
 	if app.registerEmail != "duck@example.com" || app.registerUsername != "mohammad" {
 		t.Fatalf("register request was not decoded: %#v", app)
@@ -177,6 +183,7 @@ type fakeApp struct {
 	updatedBio       *string
 	deletedToken     string
 	deletedPassword  string
+	registerIP       string
 	publicUsername   string
 	searchQuery      string
 	searchResults    []UserSummaryResponse
@@ -191,7 +198,8 @@ type fakeApp struct {
 	unfollowViewerID string
 }
 
-func (f *fakeApp) Register(_ context.Context, request RegisterRequest, _ RequestInfo) (SessionAuthResult, error) {
+func (f *fakeApp) Register(_ context.Context, request RegisterRequest, info RequestInfo) (SessionAuthResult, error) {
+	f.registerIP = info.IPAddress
 	f.registerEmail = request.Email
 	f.registerUsername = request.Username
 	return SessionAuthResult{User: f.authUser, SessionToken: f.sessionToken}, nil

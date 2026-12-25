@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { NavFn } from '../types';
+import { LoadError } from '../components/LoadError';
 import { CollectionFolderSkeletonGrid } from '../profile/tabSkeletons';
 import { CollectionFolderCard } from './CollectionFolderCard';
 import { CollectionForm } from './CollectionForm';
@@ -53,7 +54,11 @@ export function CollectionsTab({ username, isSelf, onNav }: Props) {
         </div>
       )}
 
-      {!query.isLoading && collections.length === 0 && (
+      {query.isLoadingError && (
+        <LoadError message="Could not load collections." onRetry={() => void query.refetch()} />
+      )}
+
+      {query.data?.length === 0 && (
         <EmptyCollections
           label={isSelf ? 'No collections yet' : 'No public collections yet'}
           onBrowse={() => onNav('browse')}

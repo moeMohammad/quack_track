@@ -59,6 +59,8 @@ To create it or change the recipient:
 ALERT_EMAIL=you@example.com ops/db-backup/setup_alert.py
 ```
 
+Add `REGION=...` if the job does not run in `europe-west3`.
+
 When the alert arrives, read the latest execution's logs in the Cloud Run
 console, fix the cause, then run the job by hand:
 

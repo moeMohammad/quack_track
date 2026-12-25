@@ -266,7 +266,7 @@ func mutedParagraph(text string) string {
 		`line-height:1.6;color:#8a96a8;">` + text + `</p>`
 }
 
-func wrap(iconSVG string, heading string, bodyHTML string) string {
+func wrap(iconHTML string, heading string, bodyHTML string) string {
 	return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -287,7 +287,7 @@ func wrap(iconSVG string, heading string, bodyHTML string) string {
         </tr></table>
       </td></tr>
       <tr><td style="background-color:#151b23;padding:36px 36px 28px;text-align:center;border-bottom:1px solid #242c38;">
-        ` + iconSVG + `
+        ` + iconHTML + `
         <h1 style="margin:20px 0 0;font-family:Arial,Helvetica,sans-serif;font-size:22px;font-weight:700;color:#e8edf3;">` + html.EscapeString(heading) + `</h1>
       </td></tr>
       <tr><td style="background-color:#1a2029;padding:32px 36px;">
@@ -303,14 +303,20 @@ func wrap(iconSVG string, heading string, bodyHTML string) string {
 </html>`
 }
 
-const duckLogo = `<svg xmlns="http://www.w3.org/2000/svg" width="52" height="52" viewBox="0 0 32 32" fill="none"><ellipse cx="17" cy="22" rx="11" ry="6" fill="#f5b342"/><circle cx="11" cy="11" r="6.5" fill="#f5b342"/><path d="M16 10.5h6.5c0.9 0 1.3 1 0.7 1.7l-1.3 1.5c-0.5 0.6-1.2 0.9-1.9 0.9H16V10.5z" fill="#f5a623"/><circle cx="12" cy="9.5" r="1.3" fill="#ffffff"/><circle cx="12.2" cy="9.6" r="0.7" fill="#0f1419"/></svg>`
+// Gmail and Outlook strip inline SVG, so the logo is a hosted image and the
+// icons are styled text.
+const duckLogo = `<img src="https://quacktrack.tv/assets/favicon-96x96.png" width="52" height="52" alt="" style="display:block;border:0;">`
 
-const iconVerify = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none"><circle cx="32" cy="32" r="32" fill="#14291a"/><path d="M20 32l10 10 16-18" stroke="#4ade80" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>`
+func icon(glyph string, color string, background string) string {
+	return `<table cellpadding="0" cellspacing="0" border="0" align="center" style="margin:0 auto;"><tr>` +
+		`<td width="64" height="64" align="center" valign="middle" style="width:64px;height:64px;border-radius:32px;background-color:` + background + `;` +
+		`font-family:Arial,Helvetica,sans-serif;font-size:32px;font-weight:700;line-height:64px;color:` + color + `;">` + glyph + `</td></tr></table>`
+}
 
-const iconReset = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none"><circle cx="32" cy="32" r="32" fill="#11243a"/><rect x="22" y="30" width="20" height="16" rx="3" fill="#60a5fa"/><path d="M26 30v-6a6 6 0 0 1 12 0v6" stroke="#60a5fa" stroke-width="2.5" stroke-linecap="round" fill="none"/><circle cx="32" cy="38" r="2.5" fill="#11243a"/></svg>`
-
-const iconWarning = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none"><circle cx="32" cy="32" r="32" fill="#2e2008"/><path d="M32 20v16" stroke="#f5b342" stroke-width="3.5" stroke-linecap="round"/><circle cx="32" cy="44" r="2.5" fill="#f5b342"/></svg>`
-
-const iconSuspension = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none"><circle cx="32" cy="32" r="32" fill="#2e1408"/><rect x="22" y="20" width="7" height="24" rx="3" fill="#f97316"/><rect x="35" y="20" width="7" height="24" rx="3" fill="#f97316"/></svg>`
-
-const iconBan = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none"><circle cx="32" cy="32" r="32" fill="#2e0808"/><path d="M20 20l24 24M44 20L20 44" stroke="#ef4444" stroke-width="3.5" stroke-linecap="round"/></svg>`
+var (
+	iconVerify     = icon("&#10003;", "#4ade80", "#14291a")
+	iconReset      = icon("&#8635;", "#60a5fa", "#11243a")
+	iconWarning    = icon("!", "#f5b342", "#2e2008")
+	iconSuspension = icon("II", "#f97316", "#2e1408")
+	iconBan        = icon("&#215;", "#ef4444", "#2e0808")
+)

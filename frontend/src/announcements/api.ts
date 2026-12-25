@@ -17,6 +17,6 @@ export interface Announcement {
   updatedAt?: string;
 }
 
-export function listActiveAnnouncements(placement: AnnouncementPlacement) {
-  return apiFetch<Announcement[]>(`/api/announcements/active?placement=${placement}`);
+export function listActiveAnnouncements(placement: AnnouncementPlacement, init?: RequestInit) {
+  return apiFetch<Announcement[]>(`/api/announcements/active?placement=${placement}`, init);
 }

@@ -100,22 +100,22 @@ function letterboxdScore(value: string | undefined): number | undefined {
 }
 
 function parseImdb(rows: CsvRow[]): ParsedImport {
-  const items: ImportItem[] = [];
-  const seen = new Set<string>();
+  const items = new Map<string, ImportItem>();
   let skipped = 0;
 
   for (const row of rows) {
     const imdbId = row.const;
-    if (!imdbId || seen.has(imdbId)) continue;
+    if (!imdbId) continue;
     const titleType = (row['title type'] ?? '').toLowerCase().replace(/[^a-z]/g, '');
     if (IMDB_SKIPPED_TYPES.has(titleType)) {
       skipped += 1;
       continue;
     }
-    seen.add(imdbId);
     const rating = toInteger(row['your rating']);
     const rated = rating !== undefined && rating >= 1 && rating <= 10;
-    items.push({
+    const known = items.get(imdbId);
+    if (known && (known.score !== undefined || !rated)) continue;
+    items.set(imdbId, {
       imdbId,
       mediaType: IMDB_TV_TYPES.has(titleType) ? 'tv' : undefined,
       title: row.title || undefined,
@@ -125,7 +125,7 @@ function parseImdb(rows: CsvRow[]): ParsedImport {
       watchedAt: rated ? toDate(row['date rated'] ?? row['date added'] ?? row.created) : undefined,
     });
   }
-  return { source: 'imdb', items, skipped };
+  return { source: 'imdb', items: [...items.values()], skipped };
 }
 
 interface TraktMedia {

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const activeCacheTTL = 60 * time.Second
@@ -156,6 +157,9 @@ func normalizeInput(request Request, create bool) (Input, error) {
 	if err != nil {
 		return Input{}, err
 	}
+	if status != nil && *status == "scheduled" && request.StartsAt == nil {
+		return Input{}, NewHTTPError(http.StatusBadRequest, "Scheduled announcements need a start time")
+	}
 	if request.StartsAt != nil && request.ExpiresAt != nil && !request.ExpiresAt.After(*request.StartsAt) {
 		return Input{}, NewHTTPError(http.StatusBadRequest, "Expiration must be after start time")
 	}
@@ -177,7 +181,7 @@ func normalizeText(raw string, required bool, max int, label string) (*string, e
 		}
 		return nil, nil
 	}
-	if len(value) > max {
+	if utf8.RuneCountInString(value) > max {
 		return nil, NewHTTPError(http.StatusBadRequest, label+" is too long")
 	}
 	return &value, nil

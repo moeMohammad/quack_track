@@ -1,5 +1,5 @@
 import { QueryClient } from '@tanstack/react-query';
-import { vi } from 'vitest';
+import { vi, type Mock } from 'vitest';
 
 export function requestUrl(input: RequestInfo | URL) {
   return new URL(input instanceof Request ? input.url : input, 'http://localhost');
@@ -11,6 +11,19 @@ export function jsonResponse(data: unknown, status = 200) {
 
 export function emptyResponse() {
   return new Response(null, { status: 204 });
+}
+
+/** Answers one route with an error until the returned function is called. */
+export function failRequests(fetchMock: Mock<typeof fetch>, pathname: string, method = 'GET', status = 500) {
+  const respond = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (input, init) =>
+    requestUrl(input).pathname === pathname && (init?.method ?? 'GET') === method
+      ? jsonResponse({ message: 'Server is busy' }, status)
+      : respond(input, init),
+  );
+  return () => {
+    fetchMock.mockImplementation(respond);
+  };
 }
 
 export function createMatchMedia(matches: boolean) {

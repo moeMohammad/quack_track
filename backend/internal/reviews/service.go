@@ -5,6 +5,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 	"uuid"
 
 	"quacktrack/backend/internal/catalog"
@@ -80,6 +81,32 @@ func (s *Service) ListReviews(ctx context.Context, viewerID *string, mediaType s
 		return PagedResponse[ReviewResponse]{}, err
 	}
 	return buildReviewPage(rows, viewerID, total, page, size), nil
+}
+
+// ListOwnReview returns the viewer's review of the target as a page of zero or one reviews.
+func (s *Service) ListOwnReview(ctx context.Context, userID string, mediaType string, tmdbID int64, variant string, targetType string, seasonNumber *int, episodeNumber *int) (PagedResponse[ReviewResponse], error) {
+	none := paging.New([]ReviewResponse{}, 0, 1, 0)
+	mediaType, variant, err := library.NormalizeMedia(mediaType, variant)
+	if err != nil {
+		return none, err
+	}
+	target, err := parseTarget(mediaType, targetType, normalizeSeasonForVariant(variant, seasonNumber), episodeNumber)
+	if err != nil {
+		return none, err
+	}
+	media, ok, err := s.store.FindMedia(ctx, mediaType, tmdbID, variant)
+	if err != nil || !ok {
+		return none, err
+	}
+	review, ok, err := s.store.FindExistingReview(ctx, userID, media.ID, target)
+	if err != nil || !ok {
+		return none, err
+	}
+	response, err := s.mapReview(ctx, &userID, review)
+	if err != nil {
+		return none, err
+	}
+	return paging.New([]ReviewResponse{response}, 0, 1, 1), nil
 }
 
 func (s *Service) ListUserReviews(ctx context.Context, viewerID *string, username string, page int, size int) (PagedResponse[ReviewResponse], error) {
@@ -363,7 +390,7 @@ func normalizeBody(rawBody string) (string, error) {
 	if body == "" {
 		return "", NewHTTPError(400, "body must not be blank")
 	}
-	if len(body) > maxReviewLength {
+	if utf8.RuneCountInString(body) > maxReviewLength {
 		return "", NewHTTPError(400, "body must be 5000 characters or fewer")
 	}
 	return body, nil

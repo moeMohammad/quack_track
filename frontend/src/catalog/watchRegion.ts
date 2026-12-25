@@ -17,7 +17,11 @@ function normalizeRegion(code: string | null | undefined): string | undefined {
 }
 
 export function getStoredWatchRegion(): string | undefined {
-  return normalizeRegion(localStorage.getItem(WATCH_REGION_STORAGE_KEY));
+  try {
+    return normalizeRegion(localStorage.getItem(WATCH_REGION_STORAGE_KEY));
+  } catch {
+    return undefined;
+  }
 }
 
 export function setStoredWatchRegion(code: string): void {
@@ -25,7 +29,11 @@ export function setStoredWatchRegion(code: string): void {
   if (!region) {
     return;
   }
-  localStorage.setItem(WATCH_REGION_STORAGE_KEY, region);
+  try {
+    localStorage.setItem(WATCH_REGION_STORAGE_KEY, region);
+  } catch {
+    // Storage can be blocked; the choice then lasts until the page is reloaded.
+  }
 }
 
 function regionFromLocaleTag(tag: string): string | undefined {

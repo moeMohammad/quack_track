@@ -182,13 +182,13 @@ func (s *MemoryStore) PersistCollectionItem(_ context.Context, item CollectionIt
 	return item, nil
 }
 
-func (s *MemoryStore) PersistCollectionItems(_ context.Context, items []CollectionItem) ([]CollectionItem, error) {
+func (s *MemoryStore) PersistCollectionItems(_ context.Context, items []CollectionItem) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, item := range items {
 		s.items[item.ID] = item
 	}
-	return items, nil
+	return nil
 }
 
 func (s *MemoryStore) DeleteCollectionItem(_ context.Context, itemID string) error {

@@ -3,7 +3,9 @@ package catalog
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -206,5 +208,37 @@ func TestSearchMultiLaterPagesPassThrough(t *testing.T) {
 	}
 	if response.Page != 2 || response.TotalPages != 3 || len(response.Content) != 1 {
 		t.Fatalf("response = %#v, want untouched page 2 passthrough", response)
+	}
+}
+
+func TestSearchMultiKeepsEveryDirectMatch(t *testing.T) {
+	page := func(firstID int, title string) json.RawMessage {
+		items := make([]string, searchPageSize)
+		for i := range items {
+			items[i] = fmt.Sprintf(`{"media_type":"tv","id":%d,"name":%q}`, firstID+i, title)
+		}
+		return json.RawMessage(`{"page":1,"total_pages":5,"total_results":100,"results":[` + strings.Join(items, ",") + `]}`)
+	}
+	service := NewService(&stubGateway{searchByQuery: map[string]json.RawMessage{
+		"dr who":     page(1, "Who Is the Dr"),
+		"doctor who": page(101, "Doctor Who"),
+		"drwho":      page(201, "Dr Whom"),
+	}})
+
+	response, err := service.SearchMulti(context.Background(), "dr who", 1)
+	if err != nil {
+		t.Fatalf("SearchMulti returned error: %v", err)
+	}
+	direct := 0
+	for _, item := range response.Content {
+		if item.ID <= searchPageSize {
+			direct++
+		}
+	}
+	if direct != searchPageSize || len(response.Content) != 2*searchPageSize {
+		t.Fatalf("direct matches = %d of %d results, want %d of %d", direct, len(response.Content), searchPageSize, 2*searchPageSize)
+	}
+	if response.Content[0].Title != "Doctor Who" {
+		t.Fatalf("first result = %q, want the closest title", response.Content[0].Title)
 	}
 }

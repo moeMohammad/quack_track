@@ -1,5 +1,6 @@
 import { useDeferredValue, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { isNotFoundError } from '../api/client';
 import { CLIENT_BUILD_MARKER } from '../buildInfo';
 import { buildReviewTargetHref, buildUserHref } from '../routing/seoUrls';
 import type {
@@ -13,6 +14,7 @@ import type {
 import { useMe } from '../auth/queryHooks';
 import { Avatar } from '../components/Avatar';
 import { FlagIcon, ShareIcon, TrashIcon } from '../components/CardActionIcons';
+import { LoadError } from '../components/LoadError';
 import { MarkdownContent } from '../components/MarkdownContent';
 import { MarkdownToolbar } from '../components/MarkdownToolbar';
 import { UserRoleTag } from '../components/UserRoleTag';
@@ -23,9 +25,12 @@ import { ShareCopyToast, type ShareCopyToastNotice } from '../moderation/ShareCo
 import { shareOrCopyUrl } from '../moderation/share';
 import { isPrivilegedUserRole } from '../users/roles';
 import { formatShortDate } from '../utils';
+import { LoadMoreReviews } from './LoadMoreReviews';
 import {
   useClearReviewVote,
   useDeleteReview,
+  useOwnReview,
+  useReview,
   useReviews,
   useUpsertReview,
   useVoteReview,
@@ -66,9 +71,22 @@ export function ReviewSection({
   const [sort, setSort] = useState<'top' | 'recent'>('top');
   const target: ReviewTargetParams = { mediaType, mediaVariant, tmdbId, targetType, seasonNumber, episodeNumber };
   const reviewsQuery = useReviews(target, sort);
-  const reviews = reviewsQuery.data?.content ?? [];
+  const loadedReviews = reviewsQuery.data?.content ?? [];
   const me = useMe();
-  const ownReview = reviews.find((review) => review.ownedByViewer) ?? null;
+  const ownReviewQuery = useOwnReview(target, me.data?.id);
+  const ownReview = ownReviewQuery.data;
+  const { hash } = useLocation();
+  const linkedReviewId = hash.startsWith('#review-') ? hash.slice('#review-'.length) : null;
+  const linkedReviewIsOnLaterPage =
+    Boolean(reviewsQuery.hasNextPage) && !loadedReviews.some((review) => review.id === linkedReviewId);
+  const linkedReviewQuery = useReview(linkedReviewIsOnLaterPage ? linkedReviewId : null);
+  const linkedReview = isNotFoundError(linkedReviewQuery.error) ? undefined : linkedReviewQuery.data;
+  const reviews =
+    linkedReviewIsOnLaterPage && linkedReview && reviewMatchesTarget(linkedReview, target)
+      ? [linkedReview, ...loadedReviews]
+      : loadedReviews;
+  const linkedReviewShown = reviews.some((review) => review.id === linkedReviewId);
+  const scrolledToReviewRef = useRef<string | null>(null);
   const composerKey = [
     mediaType,
     mediaVariant,
@@ -80,13 +98,12 @@ export function ReviewSection({
   ].join(':');
 
   useEffect(() => {
-    if (!reviewsQuery.isSuccess) return;
-    const anchor = window.location.hash.replace(/^#/, '');
-    if (!anchor.startsWith('review-')) return;
+    if (!linkedReviewId || !linkedReviewShown || scrolledToReviewRef.current === linkedReviewId) return;
+    scrolledToReviewRef.current = linkedReviewId;
     window.requestAnimationFrame(() => {
-      document.getElementById(anchor)?.scrollIntoView({ block: 'center' });
+      document.getElementById(reviewAnchorId(linkedReviewId))?.scrollIntoView({ block: 'center' });
     });
-  }, [reviews.length, reviewsQuery.isSuccess]);
+  }, [linkedReviewId, linkedReviewShown]);
 
   return (
     <section data-qt-client-build={CLIENT_BUILD_MARKER} style={{ marginTop: topSpacing, marginBottom: 32 }}>
@@ -98,6 +115,14 @@ export function ReviewSection({
       {me.data ? reviewDisabledReason ? (
         <div className="card" style={{ padding: 14, marginBottom: 12, color: 'var(--text-dim)', fontSize: 13 }}>
           {reviewDisabledReason}
+        </div>
+      ) : ownReviewQuery.isLoadingError ? (
+        <div style={{ marginBottom: 12 }}>
+          <LoadError message="Could not load your review." onRetry={() => void ownReviewQuery.refetch()} />
+        </div>
+      ) : ownReview === undefined ? (
+        <div className="card" style={{ padding: 14, marginBottom: 12, color: 'var(--text-dim)', fontSize: 13 }}>
+          Loading your review…
         </div>
       ) : (
         <ReviewComposer key={composerKey} target={target} existingReview={ownReview} />
@@ -112,10 +137,8 @@ export function ReviewSection({
 
       {reviewsQuery.isLoading ? (
         <div className="card" style={{ padding: 18, color: 'var(--text-dim)' }}>Loading reviews…</div>
-      ) : reviewsQuery.isError ? (
-        <div className="card" style={{ padding: 18, color: 'var(--text-dim)' }}>
-          Reviews could not be loaded right now.
-        </div>
+      ) : reviewsQuery.isLoadingError ? (
+        <LoadError message="Could not load reviews." onRetry={() => void reviewsQuery.refetch()} />
       ) : reviews.length === 0 ? (
         <div className="card" style={{ padding: 18, color: 'var(--text-dim)' }}>
           No reviews yet.
@@ -125,6 +148,7 @@ export function ReviewSection({
           {reviews.map((review) => (
             <ReviewCard key={review.id} review={review} />
           ))}
+          <LoadMoreReviews query={reviewsQuery} />
         </div>
       )}
     </section>
@@ -292,7 +316,7 @@ function ReviewComposer({
       {deleteDialogOpen && (
         <ConfirmDialog
           title="Delete review"
-          message="Are you sure want to delete this review"
+          message="Are you sure you want to delete this review?"
           confirmLabel="Delete review"
           pending={deleteReview.isPending}
           error={error}
@@ -389,6 +413,10 @@ export function ReviewCard({
   };
 
   const toggleVote = (vote: ReviewVote) => {
+    if (viewer === null) {
+      navigate('/login');
+      return;
+    }
     if (review.viewerVote === vote) {
       clearVote.mutate(review.id);
       return;
@@ -645,6 +673,17 @@ function reviewTargetLabel(review: Pick<MediaReview, 'targetType' | 'seasonNumbe
     return `Season ${review.seasonNumber}`;
   }
   return 'Review';
+}
+
+function reviewMatchesTarget(review: MediaReview, target: ReviewTargetParams) {
+  return (
+    review.media.mediaType === target.mediaType &&
+    review.media.tmdbId === target.tmdbId &&
+    (review.media.mediaVariant ?? 'main') === (target.mediaVariant ?? 'main') &&
+    review.targetType === target.targetType &&
+    (review.seasonNumber ?? null) === (target.seasonNumber ?? null) &&
+    (review.episodeNumber ?? null) === (target.episodeNumber ?? null)
+  );
 }
 
 function reviewAnchorId(reviewId: string) {

@@ -2,14 +2,16 @@ import { lazy, Suspense, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import type { NavFn } from '../types';
-import type { PagedResponse, MediaReview } from '../types';
 import { MarkdownContent } from '../components/MarkdownContent';
+import { LoadError } from '../components/LoadError';
 import { Skeleton } from '../components/Skeleton';
 import { UserRoleTag } from '../components/UserRoleTag';
 import { VerifiedBadge } from '../components/VerifiedBadge';
+import { isNotFoundError } from '../api/client';
 import { useMe } from '../auth/queryHooks';
 import { useUserProfile } from '../users/queryHooks';
 import { mapFeedItems, type FeedCache } from '../feed/queryHooks';
+import { updateReviewPages } from '../reviews/queryHooks';
 import { buildUserHref } from '../routing/seoUrls';
 import type { ProfileStats, UserProfile } from '../users/api';
 import type { SocialListTab } from '../profile/SocialTab';
@@ -97,7 +99,7 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
   const user = showingExternalProfile ? profile ?? null : profile ?? me.data ?? null;
   const isAuthenticated = Boolean(me.data);
   const isSelf = profile?.isSelf ?? (!username || username.toLowerCase() === viewerUsername?.toLowerCase());
-  const profileIdentityLoading = showingExternalProfile && !profile && profileQuery.isLoading;
+  const profileIdentityLoading = showingExternalProfile && profileQuery.isPending;
   const selfUserId = isSelf ? profile?.id ?? me.data?.id ?? null : null;
   const profileContentKey = targetUsername?.toLowerCase() ?? 'none';
   const displayName = user?.username || '—';
@@ -182,19 +184,11 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
             ),
           ),
         );
-        const updateReviewAvatars = (current: PagedResponse<MediaReview> | undefined) =>
-          current
-            ? {
-                ...current,
-                content: current.content.map((review) =>
-                  review.author.username.toLowerCase() === updatedUser.username.toLowerCase()
-                    ? { ...review, author: { ...review.author, avatarUrl: updatedUser.avatarUrl } }
-                    : review,
-                ),
-              }
-            : current;
-        queryClient.setQueriesData<PagedResponse<MediaReview>>({ queryKey: ['reviews'] }, updateReviewAvatars);
-        queryClient.setQueriesData<PagedResponse<MediaReview>>({ queryKey: ['user-reviews'] }, updateReviewAvatars);
+        updateReviewPages(queryClient, (review) =>
+          review.author.username.toLowerCase() === updatedUser.username.toLowerCase()
+            ? { ...review, author: { ...review.author, avatarUrl: updatedUser.avatarUrl } }
+            : review,
+        );
       }
 
       closeEditor();
@@ -264,7 +258,7 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
       ) : tab === 'collections' ? (
         <CollectionsTab key={`collections:${profileContentKey}`} onNav={onNav} username={targetUsername} isSelf={isSelf} />
       ) : tab === 'stats' ? (
-        <StatsTab key={`stats:${profileContentKey}`} onNav={onNav} username={targetUsername} />
+        <StatsTab key={`stats:${profileContentKey}`} onNav={onNav} username={targetUsername} isSelf={isSelf} />
       ) : tab === 'social' ? (
         <SocialTab key={`social:${profileContentKey}`} username={targetUsername} isSelf={isSelf} />
       ) : (
@@ -273,7 +267,15 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
     </Suspense>
   );
 
-  if (showingExternalProfile && !profileIdentityLoading && (profileQuery.isError || !profile)) {
+  if (showingExternalProfile && profileQuery.isLoadingError && !isNotFoundError(profileQuery.error)) {
+    return (
+      <main className="container page-shell">
+        <LoadError message="Could not load this profile." onRetry={() => void profileQuery.refetch()} />
+      </main>
+    );
+  }
+
+  if (showingExternalProfile && isNotFoundError(profileQuery.error)) {
     return (
       <main className="container page-shell" style={{ textAlign: 'center', padding: '60px 20px' }}>
         <Seo
@@ -433,7 +435,7 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
               </div>
               {user && (isSelf ? <EditableBio bio={user.bio} /> : <ReadOnlyBio bio={user.bio} />)}
               {isSelf && mediaError && !editor && (
-                <div style={{ margin: '0 0 10px', fontSize: 12, color: 'salmon' }}>
+                <div style={{ margin: '0 0 10px', fontSize: 12, color: 'var(--danger)' }}>
                   {mediaError}
                 </div>
               )}
@@ -462,7 +464,11 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
           </div>
         )}
 
-        <StatsBar stats={profile?.stats ?? null} />
+        {profileQuery.isLoadingError ? (
+          <LoadError message="Could not load profile stats." onRetry={() => void profileQuery.refetch()} />
+        ) : (
+          <StatsBar stats={profile?.stats ?? null} />
+        )}
 
         <div className="profile-tabs">
           {PROFILE_TABS.map((t) => (
@@ -543,7 +549,7 @@ function ReadOnlyBio({ bio }: { bio: string | null }) {
 function ProfileHeaderSkeleton() {
   return (
     <div className="profile-header" aria-label="Loading profile" aria-busy="true">
-      <Skeleton className="skeleton-circle" style={{ width: 132, height: 132, border: '4px solid var(--bg)' }} />
+      <Skeleton className="skeleton-circle profile-avatar" />
       <div className="profile-header-skeleton-copy">
         <Skeleton style={{ width: 180, height: 34 }} />
         <Skeleton style={{ width: '80%', maxWidth: 420, height: 16 }} />

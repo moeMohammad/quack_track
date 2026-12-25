@@ -1,5 +1,4 @@
-import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import type { PagedResponse } from '../types';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import type { FeedItem } from '../feed/api';
 import { mapFeedItems, type FeedCache } from '../feed/queryHooks';
 import {
@@ -9,7 +8,6 @@ import {
   likePost,
   listPostComments,
   unlikePost,
-  type PostComment,
 } from './api';
 
 export function usePost(postId: string | null) {
@@ -22,9 +20,11 @@ export function usePost(postId: string | null) {
 }
 
 export function usePostComments(postId: string, size: number, sort: 'oldest' | 'recent') {
-  return useQuery<PagedResponse<PostComment>>({
+  return useInfiniteQuery({
     queryKey: ['post-comments', postId, size, sort],
-    queryFn: ({ signal }) => listPostComments(postId, size, sort, { signal }),
+    initialPageParam: 0,
+    queryFn: ({ pageParam, signal }) => listPostComments(postId, pageParam, size, sort, { signal }),
+    getNextPageParam: (lastPage) => (lastPage.last ? undefined : lastPage.page + 1),
     staleTime: 10_000,
   });
 }

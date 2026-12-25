@@ -150,11 +150,12 @@ func (s *MemoryStore) BatchEnrichEntries(_ context.Context, tvEntryIDs []string,
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	result := BatchEntryEnrichment{
-		SeasonsByEntry:        map[string][]SeasonProgress{},
-		WatchedCountsByEntry:  map[string]int{},
-		MovieRewatchesByEntry: map[string]int{},
-		ActiveRewatchByEntry:  map[string]RewatchPass{},
-		RewatchEpisodesByPass: map[string][]RewatchEpisodeProgress{},
+		SeasonsByEntry:         map[string][]SeasonProgress{},
+		SeasonRewatchesByEntry: map[string]map[int]int{},
+		WatchedCountsByEntry:   map[string]int{},
+		MovieRewatchesByEntry:  map[string]int{},
+		ActiveRewatchByEntry:   map[string]RewatchPass{},
+		RewatchEpisodesByPass:  map[string][]RewatchEpisodeProgress{},
 	}
 	for _, entryID := range tvEntryIDs {
 		result.SeasonsByEntry[entryID] = s.seasonsForEntry(entryID)
@@ -168,6 +169,11 @@ func (s *MemoryStore) BatchEnrichEntries(_ context.Context, tvEntryIDs []string,
 		switch {
 		case pass.Scope == "movie" && pass.Status == "completed" && slices.Contains(movieEntryIDs, pass.LibraryEntryID):
 			result.MovieRewatchesByEntry[pass.LibraryEntryID]++
+		case pass.Scope == "season" && pass.Status == "completed" && slices.Contains(tvEntryIDs, pass.LibraryEntryID):
+			if result.SeasonRewatchesByEntry[pass.LibraryEntryID] == nil {
+				result.SeasonRewatchesByEntry[pass.LibraryEntryID] = map[int]int{}
+			}
+			result.SeasonRewatchesByEntry[pass.LibraryEntryID][*pass.SeasonNumber]++
 		case pass.Scope == "season" && pass.Status == "active" && slices.Contains(tvEntryIDs, pass.LibraryEntryID):
 			latest, ok := result.ActiveRewatchByEntry[pass.LibraryEntryID]
 			if !ok || pass.StartedAt.After(latest.StartedAt) {
@@ -269,6 +275,26 @@ func (s *MemoryStore) SaveEntry(_ context.Context, entry Entry) (Entry, error) {
 	return entry, nil
 }
 
+func (s *MemoryStore) CompleteEntry(_ context.Context, entryID string, completedAt time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for key, entry := range s.entries {
+		if entry.ID != entryID {
+			continue
+		}
+		entry.Status = "completed"
+		entry.CompletedAt = &completedAt
+		if entry.StartedAt != nil && entry.StartedAt.After(completedAt) {
+			entry.StartedAt = &completedAt
+		}
+		if completedAt.After(entry.LastInteractedAt) {
+			entry.LastInteractedAt = completedAt
+		}
+		s.entries[key] = entry
+	}
+	return nil
+}
+
 func (s *MemoryStore) DeleteEntry(_ context.Context, userID string, mediaID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -343,12 +369,12 @@ func (s *MemoryStore) SaveEpisodeProgressBatch(_ context.Context, libraryEntryID
 		if item.Watched {
 			if !progress.Watched {
 				progress.WatchCount++
+				progress.LastWatchedAt = &now
 				newlyWatched = append(newlyWatched, item.EpisodeNumber)
 			}
 			if progress.FirstWatchedAt == nil {
 				progress.FirstWatchedAt = &now
 			}
-			progress.LastWatchedAt = &now
 		}
 		progress.Watched = item.Watched
 		s.episodes[key] = progress

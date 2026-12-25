@@ -18,14 +18,13 @@ export function AccountSettingsPage() {
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const currentPassword = password.trim();
-    if (!currentPassword) {
+    if (!password) {
       setClientError('Enter your current password to delete your account.');
       return;
     }
 
     setClientError(null);
-    deleteMutation.mutate({ password: currentPassword }, {
+    deleteMutation.mutate({ password }, {
       onSuccess: () => navigate('/browse', { replace: true }),
     });
   };

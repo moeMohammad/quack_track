@@ -41,6 +41,7 @@ describe('ReviewPage', () => {
     renderAt('/reviews/review-page-1');
 
     expect(await screen.findByText('Shared review body')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent("reviewer's Review of Northwind S1 E3");
     expect(screen.getByRole('link', { name: /Northwind/i })).toHaveAttribute(
       'href',
       '/tv/202-northwind/season/1/episode/3-episode-3#review-review-page-1',
@@ -49,6 +50,17 @@ describe('ReviewPage', () => {
       expect.stringContaining('/api/reviews/review-page-1'),
       expect.objectContaining({ credentials: 'include' }),
     );
+  });
+
+  test.each([
+    [404, 'Review not found.'],
+    [500, 'Could not load this review.'],
+  ])('answers a %s with "%s"', async (status, message) => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ message: 'Nope' }, status));
+
+    renderAt('/reviews/review-page-1');
+
+    expect(await screen.findByText(message)).toBeInTheDocument();
   });
 
   test('marks the page with the current client build id', async () => {

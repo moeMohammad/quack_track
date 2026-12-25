@@ -1,10 +1,7 @@
-import { useQueryClient } from '@tanstack/react-query';
 import { countryFlagEmoji } from './utils';
 import {
   formatWatchRegionLabel,
-  getStoredWatchRegion,
   listWatchRegionCodes,
-  setStoredWatchRegion,
 } from './watchRegion';
 
 function formatWatchRegionOption(code: string): string {
@@ -13,17 +10,12 @@ function formatWatchRegionOption(code: string): string {
 
 interface WatchRegionSelectProps {
   region: string | undefined;
-  isLoading?: boolean;
+  onChange: (region: string) => void;
 }
 
-export function WatchRegionSelect({ region, isLoading }: WatchRegionSelectProps) {
-  const queryClient = useQueryClient();
+export function WatchRegionSelect({ region, onChange }: WatchRegionSelectProps) {
   const options = listWatchRegionCodes();
-  const value = getStoredWatchRegion() ?? region ?? '';
-
-  if (isLoading) {
-    return <span style={{ fontWeight: 600 }}>—</span>;
-  }
+  const value = region ?? '';
 
   return (
     <select
@@ -31,10 +23,7 @@ export function WatchRegionSelect({ region, isLoading }: WatchRegionSelectProps)
       aria-label="Your country for streaming availability"
       title={value ? formatWatchRegionLabel(value) : undefined}
       value={value}
-      onChange={(event) => {
-        setStoredWatchRegion(event.target.value);
-        void queryClient.invalidateQueries({ queryKey: ['catalog', 'watch-providers'] });
-      }}
+      onChange={(event) => onChange(event.target.value)}
       style={{
         fontSize: 13,
         fontWeight: 600,

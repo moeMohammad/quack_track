@@ -236,6 +236,9 @@ type Media struct {
 	PosterPath          *string
 	BackdropPath        *string
 	Rating10            *float64
+	VoteCount           *int
+	RuntimeMinutes      *int
+	IsAdult             bool
 	Genres              []string
 }
 

@@ -1,7 +1,7 @@
 import { tmdbImageUrl } from '../catalog/utils';
 import { buildEntryHref, buildUserHref } from '../routing/seoUrls';
 import type { MediaDetail, MediaReview } from '../types';
-import { DEFAULT_OG_IMAGE_PATH, DEFAULT_SEO_DESCRIPTION, absoluteSeoUrl, plainTextSummary } from './utils';
+import { DEFAULT_OG_IMAGE_PATH, DEFAULT_SEO_DESCRIPTION, absoluteSeoUrl, plainTextSummary, reviewSubject } from './utils';
 
 export type JsonLdValue = string | number | boolean | null | JsonLdObject | JsonLdValue[];
 export type JsonLdObject = {
@@ -139,10 +139,14 @@ function reviewedItemSchemaType(review: MediaReview) {
 
 function reviewedItemJsonLd(review: MediaReview) {
   const imageUrl = tmdbImageUrl(review.media.posterPath, 'w500');
+  const subject = reviewSubject(review);
+  const showUrl = absoluteSeoUrl(buildEntryHref(review.media));
   return {
     '@type': reviewedItemSchemaType(review),
-    name: review.media.title,
-    url: absoluteSeoUrl(buildEntryHref(review.media)),
+    name: subject,
+    ...(subject === review.media.title
+      ? { url: showUrl }
+      : { partOfSeries: { '@type': 'TVSeries', name: review.media.title, url: showUrl } }),
     ...(imageUrl ? { image: absoluteSeoUrl(imageUrl) } : {}),
   };
 }

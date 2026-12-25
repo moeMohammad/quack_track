@@ -10,12 +10,12 @@ export function QuickMarkButton({
   variant?: 'list' | 'poster';
   compact?: boolean;
 }) {
-  const { kind, lastWatched, canAdvance, checking, disabled, onMark } = mark;
+  const { kind, canAdvance, checking, disabled, onMark } = mark;
   const isMovie = kind === 'movie-complete';
   const isPoster = variant === 'poster';
   const blocked = !canAdvance && !checking;
   const movieTitle = blocked ? 'Not released yet' : 'Mark as completed';
-  const episodeTitle = blocked && lastWatched != null ? 'No new episodes aired yet' : 'Mark next episode';
+  const episodeTitle = blocked ? 'No new episodes aired yet' : 'Mark next episode';
 
   return (
     <OverlayIconButton

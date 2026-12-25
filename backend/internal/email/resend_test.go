@@ -52,6 +52,9 @@ func TestResendSenderSendsPasswordResetEmail(t *testing.T) {
 	assertPayloadValue(t, got.body, "from", "QuackTrack <noreply@quacktrack.test>")
 	assertPayloadValue(t, got.body, "to", "duck@example.com")
 	assertPayloadValue(t, got.body, "subject", "Reset your QuackTrack password")
+	if body, _ := got.body["html"].(string); strings.Contains(body, "<svg") || !strings.Contains(body, `src="https://quacktrack.tv/assets/`) {
+		t.Fatalf("html body = %q, want the hosted logo and no inline SVG", body)
+	}
 	for _, key := range []string{"html", "text"} {
 		if body, _ := got.body[key].(string); !strings.Contains(body, "https://app.test/reset-password?token=abc") {
 			t.Fatalf("%s body = %q, want the reset link", key, body)

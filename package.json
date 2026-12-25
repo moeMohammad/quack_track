@@ -2,6 +2,6 @@
   "name": "quack-track",
   "private": true,
   "scripts": {
-    "backend": "go -C backend run ./cmd/quacktrack"
+    "backend": "cd backend && go build -o dist/quacktrack ./cmd/quacktrack && exec dist/quacktrack"
   }
 }

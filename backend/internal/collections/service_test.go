@@ -2,6 +2,8 @@ package collections
 
 import (
 	"context"
+	"errors"
+	"regexp"
 	"strconv"
 	"testing"
 	"time"
@@ -97,6 +99,60 @@ func TestCreateCollectionSlugifiesAndRejectsDuplicate(t *testing.T) {
 	testutil.AssertHTTPError(t, err, 409, "Collection name already exists")
 }
 
+func TestCreateCollectionAcceptsNamesInAnyScript(t *testing.T) {
+	service := NewService(NewMemoryStore(), nil)
+	slugs := map[string]bool{}
+	for _, name := range []string{"أفلام", "映画", "映画 2024", "アニメ 2024", "2024", "Café 映画"} {
+		created, err := service.CreateCollection(context.Background(), "owner-id", CreateCollectionRequest{Name: name})
+		if err != nil {
+			t.Fatalf("CreateCollection(%q) returned error: %v", name, err)
+		}
+		if !regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`).MatchString(created.Slug) {
+			t.Fatalf("slug for %q = %q, want ASCII letters, digits and dashes", name, created.Slug)
+		}
+		slugs[created.Slug] = true
+	}
+	if len(slugs) != 6 || !slugs["2024"] || !slugs["cafe"] {
+		t.Fatalf("slugs = %v, want six different ones including 2024 and cafe", slugs)
+	}
+
+	_, err := service.CreateCollection(context.Background(), "owner-id", CreateCollectionRequest{Name: "映画"})
+	testutil.AssertHTTPError(t, err, 409, "Collection name already exists")
+	_, err = service.CreateCollection(context.Background(), "owner-id", CreateCollectionRequest{Name: "!!!"})
+	testutil.AssertHTTPError(t, err, 400, "name must include letters or numbers")
+}
+
+func TestUpdateCollectionKeepsTheAddressUntilTheNameChanges(t *testing.T) {
+	store := NewMemoryStore()
+	collection := store.SaveCollection(Collection{ID: "collection-id", UserID: "owner-id", Name: "映画 2024", Slug: "2024", Visibility: "public"})
+	service := NewService(store, nil)
+
+	updated, err := service.UpdateCollection(context.Background(), "owner-id", collection.ID, UpdateCollectionRequest{Name: "映画 2024", Description: new("Favourites")})
+	if err != nil || updated.Slug != "2024" {
+		t.Fatalf("description edit = %#v err=%v, want slug 2024", updated, err)
+	}
+	updated, err = service.UpdateCollection(context.Background(), "owner-id", collection.ID, UpdateCollectionRequest{Name: "Films"})
+	if err != nil || updated.Slug != "films" {
+		t.Fatalf("rename = %#v err=%v, want slug films", updated, err)
+	}
+}
+
+func TestAddItemReturnsTheSpecialsLookupError(t *testing.T) {
+	store := NewMemoryStore()
+	collection := store.SaveCollection(Collection{ID: "collection-id", UserID: "owner-id", Name: "Festival Picks", Slug: "festival-picks", Visibility: "public"})
+	lookupErr := errors.New("tmdb unavailable")
+	service := NewService(store, &fakeCatalog{specialsErr: lookupErr})
+
+	_, err := service.AddItem(context.Background(), "owner-id", collection.ID, AddCollectionItemRequest{MediaType: "tv", TMDBID: 202, MediaVariant: "specials"})
+
+	if !errors.Is(err, lookupErr) {
+		t.Fatalf("AddItem error = %v, want the lookup error", err)
+	}
+	if _, ok, _ := store.FindCollectionMedia(context.Background(), "tv", 202, "specials"); ok || len(store.items) != 0 {
+		t.Fatalf("specials saved=%v items=%d, want nothing stored", ok, len(store.items))
+	}
+}
+
 func TestListCurrentUserCollectionsMarksRequestedMedia(t *testing.T) {
 	store := NewMemoryStore()
 	collection := store.SaveCollection(Collection{ID: "collection-id", UserID: "owner-id", Name: "Festival Picks", Slug: "festival-picks", Visibility: "public"})
@@ -119,7 +175,8 @@ func TestCollectionOwnerAddRemoveAndReorderItems(t *testing.T) {
 	collection := store.SaveCollection(Collection{ID: "collection-id", UserID: "owner-id", Name: "Festival Picks", Slug: "festival-picks", Visibility: "public"})
 	service := NewService(store, &fakeCatalog{
 		details: map[string]catalog.MediaDetail{
-			"movie:101": {ID: 101, MediaType: "movie", Title: "The Quiet Hour", ReleaseYear: new(2026), PosterPath: new("/quiet.jpg")},
+			"movie:101": {ID: 101, MediaType: "movie", Title: "The Quiet Hour", ReleaseYear: new(2026), PosterPath: new("/quiet.jpg"),
+				ReleaseDate: new("2026-03-01"), Rating10: new(7.5), VoteCount: new(300), Runtime: new(102), Adult: true, Genres: []string{"Drama"}},
 			"movie:102": {ID: 102, MediaType: "movie", Title: "Second Film", ReleaseYear: new(2027), PosterPath: new("/second.jpg")},
 		},
 	})
@@ -131,6 +188,9 @@ func TestCollectionOwnerAddRemoveAndReorderItems(t *testing.T) {
 	firstMedia, ok, err := store.FindCollectionMedia(context.Background(), "movie", 101, "main")
 	if err != nil || !ok {
 		t.Fatalf("FindMedia returned media=%#v ok=%v err=%v, want saved media", firstMedia, ok, err)
+	}
+	if *firstMedia.ReleaseDate != "2026-03-01" || *firstMedia.Rating10 != 7.5 || *firstMedia.VoteCount != 300 || *firstMedia.RuntimeMinutes != 102 || !firstMedia.IsAdult || len(firstMedia.Genres) != 1 {
+		t.Fatalf("saved media = %#v, want all catalog metadata", firstMedia)
 	}
 	planning, _ := store.LibraryEntryExists(context.Background(), "owner-id", firstMedia.ID)
 	if first.ID == "" || first.Position != 0 || first.Title != "The Quiet Hour" || !planning {
@@ -196,7 +256,8 @@ func TestCollectionOwnerMutationsValidateOwnershipAndOrder(t *testing.T) {
 }
 
 type fakeCatalog struct {
-	details map[string]catalog.MediaDetail
+	details     map[string]catalog.MediaDetail
+	specialsErr error
 }
 
 func (f *fakeCatalog) MediaMetadata(_ context.Context, mediaType string, tmdbID int) (catalog.MediaDetail, error) {
@@ -207,7 +268,7 @@ func (f *fakeCatalog) MediaMetadata(_ context.Context, mediaType string, tmdbID 
 }
 
 func (f *fakeCatalog) SpecialsDetail(_ context.Context, tmdbID int) (catalog.MediaDetail, error) {
-	return catalog.MediaDetail{ID: tmdbID, MediaType: "tv", Title: "Untitled: Specials", MediaVariant: "specials"}, nil
+	return catalog.MediaDetail{ID: tmdbID, MediaType: "tv", Title: "Untitled: Specials", MediaVariant: "specials"}, f.specialsErr
 }
 
 func parseTime(value string) time.Time {

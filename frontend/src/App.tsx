@@ -4,6 +4,7 @@ import type { PageId, Theme } from './types';
 import { Navbar } from './components/Navbar';
 import { DuckMark } from './components/DuckMark';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { LoadError } from './components/LoadError';
 import type { ProfileTab } from './pages/ProfilePage';
 import { useMe } from './auth/queryHooks';
 import { warmCsrfToken } from './api/client';
@@ -129,8 +130,11 @@ function RootRoute({ onNav }: { onNav: (page: PageId) => void }) {
 
 function RequireAuth({ children }: { children: React.ReactElement }) {
   const me = useMe();
-  if (me.isLoading) {
+  if (me.isPending) {
     return <RouteFallback />;
+  }
+  if (me.isLoadingError) {
+    return null;
   }
   if (!me.data) {
     return <Navigate to="/browse" replace />;
@@ -152,8 +156,11 @@ function App() {
   const meQuery = useMe();
   const emailVerificationStatus = emailVerificationStatusForSearch(location.search);
   const [theme, setTheme] = useState<Theme>(() => {
-    const stored = localStorage.getItem(STORAGE_THEME);
-    return stored === 'light' ? 'light' : 'dark';
+    try {
+      return localStorage.getItem(STORAGE_THEME) === 'light' ? 'light' : 'dark';
+    } catch {
+      return 'dark';
+    }
   });
 
   useEffect(() => {
@@ -162,7 +169,11 @@ function App() {
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
-    localStorage.setItem(STORAGE_THEME, theme);
+    try {
+      localStorage.setItem(STORAGE_THEME, theme);
+    } catch {
+      // Storage can be blocked; the theme then lasts until the page is reloaded.
+    }
   }, [theme]);
 
   useEffect(() => {
@@ -185,6 +196,11 @@ function App() {
     <div>
       <Navbar current={currentPage} theme={theme} onToggleTheme={toggleTheme} />
       <EmailVerificationStatusBanner status={emailVerificationStatus} />
+      {meQuery.isLoadingError && (
+        <div className="container" style={{ paddingTop: 20 }}>
+          <LoadError message="Could not load your account." onRetry={() => void meQuery.refetch()} />
+        </div>
+      )}
       <ErrorBoundary resetKey={location.pathname}>
       <Suspense fallback={<RouteFallback />}>
       <Routes>

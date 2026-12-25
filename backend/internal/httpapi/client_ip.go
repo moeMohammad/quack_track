@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"net/http"
 	"net/netip"
 	"strings"
 )
@@ -23,14 +24,16 @@ var cloudflareVisitorPrefix = netip.MustParsePrefix("104.28.0.0/16")
 // appends the address it saw and everything further left can be forged. Google's
 // front end appends the last entry: the visitor on the run.app URL, or a
 // Cloudflare edge on api.quacktrack.tv. Only in the second case is the entry
-// before it, which Cloudflare appended, the visitor.
-func forwardedClientIP(headers []string) (string, bool) {
-	entries := strings.Split(strings.Join(headers, ","), ",")
+// before it, which Cloudflare appended, the visitor. Cloudflare marks requests
+// made by a Worker with CF-Worker; those have no visitor entry, so they are
+// identified by the edge address.
+func forwardedClientIP(header http.Header) (string, bool) {
+	entries := strings.Split(strings.Join(header.Values("X-Forwarded-For"), ","), ",")
 	last, err := netip.ParseAddr(strings.TrimSpace(entries[len(entries)-1]))
 	if err != nil {
 		return "", false
 	}
-	if len(entries) > 1 && isCloudflareEdge(last) {
+	if len(entries) > 1 && isCloudflareEdge(last) && len(header.Values("CF-Worker")) == 0 {
 		if visitor, err := netip.ParseAddr(strings.TrimSpace(entries[len(entries)-2])); err == nil {
 			return visitor.String(), true
 		}

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import { isNotFoundError } from '../api/client';
 import { useCatalogSearch } from '../catalog/queryHooks';
+import { LoadError } from '../components/LoadError';
 import { PosterImage } from '../components/PosterImage';
 import { useDebouncedValue } from '../components/useDebouncedValue';
 import { isMediaSearchResult, tmdbImageUrl } from '../catalog/utils';
@@ -11,8 +13,9 @@ import { Seo } from '../seo/Seo';
 import { collectionRobots } from '../seo/robots';
 import { plainTextSummary } from '../seo/utils';
 import { posterHatch } from '../utils';
-import type { MediaSearchResult } from '../types';
+import type { MediaSearchResult, MediaType, MediaVariant } from '../types';
 import type { CollectionDetail, CollectionItem } from './api';
+import { ActionError } from './ActionError';
 import { CollectionForm } from './CollectionForm';
 import { inputStyle } from './inputStyle';
 import {
@@ -32,8 +35,16 @@ export function CollectionPage() {
     return <CenteredState title="Loading collection..." />;
   }
 
-  if (query.isError || !query.data || !username || !collectionSlug) {
+  if (!username || !collectionSlug || isNotFoundError(query.error)) {
     return <CenteredState title="Collection not found." robots="noindex,noarchive" />;
+  }
+
+  if (!query.data) {
+    return (
+      <div className="container page-shell">
+        <LoadError message="Could not load this collection." onRetry={() => void query.refetch()} />
+      </div>
+    );
   }
 
   return <CollectionDetailView username={username} collectionSlug={collectionSlug} detail={query.data} />;
@@ -49,7 +60,9 @@ function CollectionDetailView({ username, collectionSlug, detail }: { username: 
   const debouncedSearch = useDebouncedValue(search.trim());
   const searchQuery = useCatalogSearch(debouncedSearch);
   const mediaResults = (searchQuery.data?.content ?? []).filter(isMediaSearchResult);
-  const existingMediaKeys = new Set(detail.items.map(collectionItemKey));
+  const existingMediaKeys = new Set(
+    detail.items.map((item) => mediaKey(item.mediaType, item.tmdbId, item.mediaVariant)),
+  );
 
   useEffect(() => {
     if (!resultsOpen) {
@@ -208,7 +221,7 @@ function CollectionDetailView({ username, collectionSlug, detail }: { username: 
             {resultsOpen && mediaResults.length > 0 && (
               <div style={{ display: 'grid', gap: 8, marginTop: 12, maxWidth: 620 }}>
                 {mediaResults.slice(0, 5).map((result) => {
-                  const resultKey = mediaResultKey(result);
+                  const resultKey = mediaKey(result.mediaType, result.id);
                   return (
                     <SearchResultRow
                       key={resultKey}
@@ -267,13 +280,16 @@ function OwnerActions({
   };
 
   return (
-    <div className="owner-actions">
-      <button className="btn" type="button" onClick={onEdit} disabled={editing}>
-        Edit
-      </button>
-      <button className="btn" type="button" onClick={handleDelete} disabled={deleteMutation.isPending}>
-        Delete
-      </button>
+    <div style={{ flexShrink: 0 }}>
+      <div className="owner-actions">
+        <button className="btn" type="button" onClick={onEdit} disabled={editing}>
+          Edit
+        </button>
+        <button className="btn" type="button" onClick={handleDelete} disabled={deleteMutation.isPending}>
+          Delete
+        </button>
+      </div>
+      <ActionError error={deleteMutation.error} />
     </div>
   );
 }
@@ -320,6 +336,7 @@ function SearchResultRow({
         <div style={{ fontSize: 11, color: 'var(--text-mute)' }}>
           {result.mediaType === 'movie' ? 'Movie' : 'TV'} {result.releaseYear ? `· ${result.releaseYear}` : ''}
         </div>
+        {!added && <ActionError error={add.error} />}
       </div>
       <button
         className="btn"
@@ -367,6 +384,7 @@ function CollectionPosterCard({
     const next = [...allItems];
     const target = index + direction;
     [next[index], next[target]] = [next[target], next[index]];
+    remove.reset();
     reorder.mutate(next.map((entry) => entry.id));
   };
 
@@ -435,13 +453,17 @@ function CollectionPosterCard({
             aria-label={`Remove ${item.title}`}
             title="Remove"
             disabled={deleteDisabled}
-            onClick={() => remove.mutate(item.id)}
+            onClick={() => {
+              reorder.reset();
+              remove.mutate(item.id);
+            }}
             style={iconButtonStyle}
           >
             <TrashIcon />
           </button>
         </div>
       )}
+      <ActionError error={remove.error ?? reorder.error} />
     </article>
   );
 }
@@ -455,12 +477,8 @@ function CenteredState({ title, robots }: { title: string; robots?: string }) {
   );
 }
 
-function mediaResultKey(result: Pick<MediaSearchResult, 'mediaType' | 'id'>) {
-  return `${result.mediaType}-${result.id}`;
-}
-
-function collectionItemKey(item: Pick<CollectionItem, 'mediaType' | 'tmdbId'>) {
-  return `${item.mediaType}-${item.tmdbId}`;
+function mediaKey(mediaType: MediaType, tmdbId: number, mediaVariant: MediaVariant = 'main') {
+  return `${mediaType}-${tmdbId}-${mediaVariant}`;
 }
 
 function isCollectionResultActionTarget(target: EventTarget | null): boolean {

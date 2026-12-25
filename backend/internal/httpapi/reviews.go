@@ -9,6 +9,7 @@ import (
 
 type ReviewApp interface {
 	ListReviews(context.Context, *string, string, int64, string, string, *int, *int, string, int, int) (reviews.PagedResponse[reviews.ReviewResponse], error)
+	ListOwnReview(context.Context, string, string, int64, string, string, *int, *int) (reviews.PagedResponse[reviews.ReviewResponse], error)
 	UpsertReview(context.Context, string, string, int64, string, string, *int, *int, reviews.CreateReviewRequest) (reviews.ReviewResponse, error)
 	GetReview(context.Context, *string, string) (reviews.ReviewResponse, error)
 	VoteReview(context.Context, string, string, string) (reviews.ReviewResponse, error)
@@ -21,9 +22,24 @@ func (s *Server) handleReviewList(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	viewerID := s.viewerIDOrNil(r)
+	if viewerID != nil && r.URL.Query().Get("mine") == "true" {
+		response, err := s.config.Reviews.ListOwnReview(
+			r.Context(),
+			*viewerID,
+			r.PathValue("mediaType"),
+			int64(tmdbID),
+			queryString(r, "variant", "main"),
+			queryString(r, "target", "media"),
+			queryOptionalInt(r, "season"),
+			queryOptionalInt(r, "episode"),
+		)
+		writeResult(w, http.StatusOK, response, err)
+		return
+	}
 	response, err := s.config.Reviews.ListReviews(
 		r.Context(),
-		s.viewerIDOrNil(r),
+		viewerID,
 		r.PathValue("mediaType"),
 		int64(tmdbID),
 		queryString(r, "variant", "main"),

@@ -240,7 +240,7 @@ func (s *Store) ListSitemapReviewsCtx(ctx context.Context, limit int, offset int
 
 func (s *Store) ListRecentSitemapReviews(ctx context.Context, limit int) ([]seo.SitemapReview, error) {
 	rows, err := s.pool.Query(ctx, `
-		select r.id::text, u.username, m.title, left(btrim(r.body), 600), r.updated_at
+		select r.id::text, u.username, m.title, r.body, r.updated_at
 		from public.reviews r
 		join public.users u on u.id = r.user_id
 		join public.media m on m.id = r.media_id

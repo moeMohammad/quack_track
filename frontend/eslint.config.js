@@ -15,4 +15,20 @@ export default defineConfig([
       reactRefresh.configs.vite,
     ],
   },
+  {
+    files: ['functions/**/*.js'],
+    extends: [js.configs.recommended],
+    languageOptions: {
+      globals: {
+        AbortSignal: 'readonly',
+        Headers: 'readonly',
+        Request: 'readonly',
+        Response: 'readonly',
+        URL: 'readonly',
+        btoa: 'readonly',
+        crypto: 'readonly',
+        fetch: 'readonly',
+      },
+    },
+  },
 ])

@@ -34,11 +34,11 @@ func (s *Store) ResolveReportedUser(ctx context.Context, targetType string, targ
 func (s *Store) DeleteAdminTargetContent(ctx context.Context, actorID string, targetType string, targetID string, reason string) (bool, error) {
 	switch targetType {
 	case "post":
-		return s.softDelete(ctx, "public.posts", actorID, targetID, &reason)
+		return softDelete(ctx, s.pool, "public.posts", actorID, targetID, &reason)
 	case "review":
-		return s.softDelete(ctx, "public.reviews", actorID, targetID, &reason)
+		return softDelete(ctx, s.pool, "public.reviews", actorID, targetID, &reason)
 	case "comment":
-		return s.softDelete(ctx, "public.comments", actorID, targetID, &reason)
+		return softDelete(ctx, s.pool, "public.comments", actorID, targetID, &reason)
 	default:
 		return false, admin.NewHTTPError(400, "Target is not content")
 	}
@@ -59,17 +59,25 @@ func reportTargetColumn(targetType string) (string, bool) {
 	}
 }
 
+// UpdateReportGroupStatus closes the open reports about a target. When there are
+// none it changes the decision on the closed ones.
 func (s *Store) UpdateReportGroupStatus(ctx context.Context, targetType string, targetID string, status string) error {
 	col, ok := reportTargetColumn(targetType)
 	if !ok {
 		return admin.NewHTTPError(400, "Unsupported target type")
 	}
 	_, err := s.pool.Exec(ctx, `
-		update private.reports
+		update private.reports r
 		set status = $3
-		where target_type = $1
-			and `+col+` = $2::uuid
-			and status = 'open'
+		where r.target_type = $1
+			and r.`+col+` = $2::uuid
+			and (r.status = 'open' or not exists (
+				select 1
+				from private.reports o
+				where o.target_type = $1
+					and o.`+col+` = $2::uuid
+					and o.status = 'open'
+			))
 	`, targetType, targetID, status)
 	return err
 }
@@ -80,7 +88,7 @@ func (s *Store) RecordAdminAudit(ctx context.Context, event admin.AuditEvent) er
 			actor_id, actor_role, action_type, target_type, target_id, reason, metadata
 		)
 		values ($1::uuid, $2, $3, $4, $5::uuid, $6, $7::jsonb)
-	`, event.ActorID, event.ActorRole, event.ActionType, event.TargetType, event.TargetID, event.Reason, event.Metadata)
+	`, event.ActorID, event.ActorRole, event.ActionType, event.TargetType, nullableString(event.TargetID), event.Reason, event.Metadata)
 	return err
 }
 
@@ -106,7 +114,7 @@ func (s *Store) ListReportGroupsWithCount(ctx context.Context, status *string, t
 		select
 			r.target_type,
 			coalesce(r.post_id, r.review_id, r.reported_user_id, r.comment_id)::text as target_id,
-			min(r.status) as status,
+			case when bool_or(r.status = 'open') then 'open' else min(r.status) end as status,
 			count(*)::bigint as report_count,
 			min(r.created_at) as first_reported_at,
 			max(r.created_at) as latest_reported_at,
@@ -172,7 +180,7 @@ func (s *Store) resolvePostReportTarget(ctx context.Context, targetID string) (*
 		select
 			p.id::text, p.body, p.created_at, p.deleted_at,
 			u.id::text as author_id, u.username as author_username, u.avatar_url as author_avatar, u.role::text as author_role,
-			m.media_type::text as media_type, m.tmdb_id, m.title as media_title, m.poster_path
+			m.media_type::text as media_type, m.tmdb_id, m.title as media_title, m.poster_path, m.media_variant::text
 		from public.posts p
 		join public.users u on u.id = p.user_id
 		left join public.media m on m.id = p.media_id
@@ -187,7 +195,8 @@ func (s *Store) resolvePostReportTarget(ctx context.Context, targetID string) (*
 	var mediaType *string
 	var mediaTMDB pgtype.Int8
 	var mediaTitle *string
-	if err := row.Scan(&id, &body, &createdAt, &deletedAt, &author.ID, &author.Username, &author.AvatarURL, &author.Role, &mediaType, &mediaTMDB, &mediaTitle, &media.PosterPath); errors.Is(err, pgx.ErrNoRows) {
+	var mediaVariant *string
+	if err := row.Scan(&id, &body, &createdAt, &deletedAt, &author.ID, &author.Username, &author.AvatarURL, &author.Role, &mediaType, &mediaTMDB, &mediaTitle, &media.PosterPath, &mediaVariant); errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	} else if err != nil {
 		return nil, err
@@ -198,7 +207,7 @@ func (s *Store) resolvePostReportTarget(ctx context.Context, targetID string) (*
 		media.MediaType = *mediaType
 		media.TMDBID = mediaTMDB.Int64
 		media.Title = pointerString(mediaTitle)
-		media.MediaVariant = "main"
+		media.MediaVariant = pointerString(mediaVariant)
 		mediaPtr = &media
 		if media.Title != "" {
 			title = "Post about " + media.Title
@@ -225,7 +234,7 @@ func (s *Store) resolveReviewReportTarget(ctx context.Context, targetID string) 
 			r.id::text, r.body, r.target_type as review_target_type, r.season_number, r.episode_number,
 			r.created_at, r.deleted_at,
 			u.id::text as author_id, u.username as author_username, u.avatar_url as author_avatar, u.role::text as author_role,
-			m.media_type::text as media_type, m.tmdb_id, m.title as media_title, m.poster_path
+			m.media_type::text as media_type, m.tmdb_id, m.title as media_title, m.poster_path, m.media_variant::text
 		from public.reviews r
 		join public.users u on u.id = r.user_id
 		join public.media m on m.id = r.media_id
@@ -239,8 +248,8 @@ func (s *Store) resolveReviewReportTarget(ctx context.Context, targetID string) 
 	var createdAt time.Time
 	var deletedAt *time.Time
 	author := admin.ActorSummary{}
-	media := admin.MediaSummary{MediaVariant: "main"}
-	if err := row.Scan(&id, &body, &reviewTargetType, &seasonNumber, &episodeNumber, &createdAt, &deletedAt, &author.ID, &author.Username, &author.AvatarURL, &author.Role, &media.MediaType, &media.TMDBID, &media.Title, &media.PosterPath); errors.Is(err, pgx.ErrNoRows) {
+	media := admin.MediaSummary{}
+	if err := row.Scan(&id, &body, &reviewTargetType, &seasonNumber, &episodeNumber, &createdAt, &deletedAt, &author.ID, &author.Username, &author.AvatarURL, &author.Role, &media.MediaType, &media.TMDBID, &media.Title, &media.PosterPath, &media.MediaVariant); errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	} else if err != nil {
 		return nil, err
@@ -272,7 +281,8 @@ func (s *Store) resolveCommentReportTarget(ctx context.Context, targetID string)
 			coalesce(pm.media_type::text, rm.media_type::text) as media_type,
 			coalesce(pm.tmdb_id, rm.tmdb_id) as tmdb_id,
 			coalesce(pm.title, rm.title) as media_title,
-			coalesce(pm.poster_path, rm.poster_path) as poster_path
+			coalesce(pm.poster_path, rm.poster_path) as poster_path,
+			coalesce(pm.media_variant::text, rm.media_variant::text) as media_variant
 		from public.comments c
 		join public.users u on u.id = c.author_id
 		left join public.posts p on p.id = c.post_id
@@ -289,11 +299,12 @@ func (s *Store) resolveCommentReportTarget(ctx context.Context, targetID string)
 	var createdAt time.Time
 	var deletedAt *time.Time
 	author := admin.ActorSummary{}
-	media := admin.MediaSummary{MediaVariant: "main"}
+	media := admin.MediaSummary{}
 	var mediaType *string
 	var mediaTMDB pgtype.Int8
 	var mediaTitle *string
-	if err := row.Scan(&id, &body, &commentTargetType, &postID, &reviewID, &createdAt, &deletedAt, &author.ID, &author.Username, &author.AvatarURL, &author.Role, &mediaType, &mediaTMDB, &mediaTitle, &media.PosterPath); errors.Is(err, pgx.ErrNoRows) {
+	var mediaVariant *string
+	if err := row.Scan(&id, &body, &commentTargetType, &postID, &reviewID, &createdAt, &deletedAt, &author.ID, &author.Username, &author.AvatarURL, &author.Role, &mediaType, &mediaTMDB, &mediaTitle, &media.PosterPath, &mediaVariant); errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	} else if err != nil {
 		return nil, err
@@ -303,6 +314,7 @@ func (s *Store) resolveCommentReportTarget(ctx context.Context, targetID string)
 		media.MediaType = *mediaType
 		media.TMDBID = mediaTMDB.Int64
 		media.Title = pointerString(mediaTitle)
+		media.MediaVariant = pointerString(mediaVariant)
 		mediaPtr = &media
 	}
 	target := admin.ReportTarget{

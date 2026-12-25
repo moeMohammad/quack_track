@@ -397,6 +397,7 @@ describe('Cloudflare Pages SEO proxy', () => {
       'OAI-SearchBot/1.0',
       'Cardyb/1.0 (Bluesky)',
       'redditbot/1.0',
+      'Snap URL Preview Service; bot; snapchat; https://developers.snap.com/robots',
     ]) {
       const response = await onRequest({
         request: new Request('https://quacktrack.tv/browse', {
@@ -410,7 +411,22 @@ describe('Cloudflare Pages SEO proxy', () => {
       expect(html).toContain('<meta property="og:image:width" content="1200">');
       expect(html).toContain('<nav aria-label="Primary">');
     }
-    expect(fetchMock).toHaveBeenCalledTimes(5);
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+  });
+
+  test("serves the app to people in Snapchat's in-app browser", async () => {
+    const response = await onRequest({
+      request: new Request('https://quacktrack.tv/browse', {
+        headers: {
+          accept: 'text/html',
+          'user-agent':
+            'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Snapchat/13.20.0.40 (like Safari/8618.1, panda)',
+        },
+      }),
+      next: async () => new Response('spa fallback'),
+    });
+
+    expect(await response.text()).toBe('spa fallback');
   });
 
   test('caches crawler snapshots in Cloudflare caches.default', async () => {

@@ -36,7 +36,7 @@ export function ModerationDialog({ action, targetType, targetId, isOwn, deletion
     return (
       <ConfirmDialog
         title={`Delete ${targetType}`}
-        message={`Are you sure want to delete this ${targetType}`}
+        message={`Are you sure you want to delete this ${targetType}?`}
         confirmLabel={`Delete ${targetType}`}
         pending={deletion.isPending}
         error={deletion.error?.message}

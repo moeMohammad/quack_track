@@ -33,21 +33,11 @@ func (s *Store) LookupAdminUser(ctx context.Context, identifier string) (*admin.
 
 func (s *Store) FindAdminTargetUser(ctx context.Context, userID string) (admin.TargetUser, bool, error) {
 	row := s.pool.QueryRow(ctx, `
-		select id::text, email, username, role::text as role, account_status::text as account_status
+		select id::text, email, username, role::text as role, account_status::text as account_status, avatar_url, banner_url
 		from public.users
 		where id = $1::uuid
 	`, userID)
 	return found(scanAdminTargetUser(row))
-}
-
-func (s *Store) CreateAdminModerationWarning(ctx context.Context, warning admin.ModerationWarning) error {
-	_, err := s.pool.Exec(ctx, `
-		insert into private.moderation_warnings (
-			user_id, issued_by, source_type, reason
-		)
-		values ($1::uuid, $2::uuid, $3, $4)
-	`, warning.UserID, warning.ActorID, warning.SourceType, warning.Reason)
-	return err
 }
 
 func (s *Store) CreateAdminAccountNotification(ctx context.Context, recipientID string, notificationType string, preview string) error {
@@ -61,7 +51,12 @@ func (s *Store) CreateAdminAccountNotification(ctx context.Context, recipientID 
 }
 
 func (s *Store) SuspendAdminUser(ctx context.Context, restriction admin.UserRestriction) (bool, error) {
-	tag, err := s.pool.Exec(ctx, `
+	return suspendUser(ctx, s.pool, restriction, false)
+}
+
+// suspendUser with keepStricter leaves a ban or a longer suspension in place.
+func suspendUser(ctx context.Context, db querier, restriction admin.UserRestriction, keepStricter bool) (bool, error) {
+	tag, err := db.Exec(ctx, `
 		update public.users
 		set account_status = 'suspended'::public.account_status,
 			suspended_until = $3,
@@ -70,7 +65,11 @@ func (s *Store) SuspendAdminUser(ctx context.Context, restriction admin.UserRest
 			restriction_actioned_by = $2::uuid,
 			ban_delete_after = null
 		where id = $1::uuid
-	`, restriction.UserID, restriction.ActorID, restriction.Until, restriction.Reason)
+			and not ($5 and (
+				account_status = 'banned'::public.account_status
+				or coalesce(suspended_until > $3, false)
+			))
+	`, restriction.UserID, restriction.ActorID, restriction.Until, restriction.Reason, keepStricter)
 	if err != nil {
 		return false, err
 	}
@@ -78,7 +77,11 @@ func (s *Store) SuspendAdminUser(ctx context.Context, restriction admin.UserRest
 }
 
 func (s *Store) BanAdminUser(ctx context.Context, restriction admin.UserRestriction) (bool, error) {
-	tag, err := s.pool.Exec(ctx, `
+	return banUser(ctx, s.pool, restriction)
+}
+
+func banUser(ctx context.Context, db querier, restriction admin.UserRestriction) (bool, error) {
+	tag, err := db.Exec(ctx, `
 		update public.users
 		set account_status = 'banned'::public.account_status,
 			suspended_until = null,
@@ -169,6 +172,8 @@ func scanAdminTargetUser(row pgx.Row) (admin.TargetUser, error) {
 		&user.Username,
 		&user.Role,
 		&user.AccountStatus,
+		&user.AvatarURL,
+		&user.BannerURL,
 	); err != nil {
 		return admin.TargetUser{}, err
 	}

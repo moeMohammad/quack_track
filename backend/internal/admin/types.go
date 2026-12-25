@@ -236,6 +236,8 @@ type TargetUser struct {
 	Username      string
 	Role          string
 	AccountStatus string
+	AvatarURL     *string
+	BannerURL     *string
 }
 
 type UserActionRequest struct {
@@ -254,13 +256,6 @@ type ReportGroupActionRequest struct {
 	Action         string     `json:"action"`
 	Reason         string     `json:"reason"`
 	SuspendedUntil *time.Time `json:"suspendedUntil"`
-}
-
-type ModerationWarning struct {
-	UserID     string
-	ActorID    string
-	SourceType string
-	Reason     string
 }
 
 type UserRestriction struct {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -47,7 +48,7 @@ func (s *Service) CreateUpload(ctx context.Context, userID string, request Creat
 		return UploadResponse{}, err
 	}
 	objectKey := "users/" + userID + "/profile/" + slot + "/" + s.newID() + "." + format.extension
-	uploadURL, err := s.storage.CreatePresignedUploadURL(objectKey, format.contentType, time.Duration(s.config.UploadExpirySeconds)*time.Second)
+	uploadURL, err := s.storage.CreatePresignedUploadURL(objectKey, format.contentType, request.FileSize, time.Duration(s.config.UploadExpirySeconds)*time.Second)
 	if err != nil {
 		return UploadResponse{}, err
 	}
@@ -94,6 +95,7 @@ func (s *Service) CompleteUpload(ctx context.Context, userID string, request Com
 		return User{}, NewHTTPError(http.StatusBadRequest, "Uploaded profile media was not found")
 	}
 	if normalizeContentType(metadata.ContentType) != format.contentType || metadata.ContentLength <= 0 || metadata.ContentLength > s.maxBytes(slot) {
+		s.deleteObject(ctx, request.ObjectKey)
 		return User{}, NewHTTPError(http.StatusBadRequest, "Uploaded profile media metadata is invalid")
 	}
 	if userErr != nil {
@@ -114,9 +116,17 @@ func (s *Service) CompleteUpload(ctx context.Context, userID string, request Com
 		return User{}, err
 	}
 	if previousKey := managedKeyFromPublicURL(publicBaseURL, previousURL); previousKey != "" && previousKey != request.ObjectKey {
-		_ = s.storage.DeleteObject(ctx, previousKey)
+		s.deleteObject(ctx, previousKey)
 	}
 	return user, nil
+}
+
+// deleteObject removes an object nothing refers to anymore. It finishes even if
+// the client disconnects, since no later request would clean the object up.
+func (s *Service) deleteObject(ctx context.Context, objectKey string) {
+	if err := s.storage.DeleteObject(context.WithoutCancel(ctx), objectKey); err != nil {
+		slog.ErrorContext(ctx, "could not delete profile media object", "object_key", objectKey, "error", err)
+	}
 }
 
 // DeleteUserMedia removes the stored objects behind a user's avatar and banner.
@@ -143,7 +153,7 @@ func (s *Service) DeleteUserMedia(ctx context.Context, avatarURL *string, banner
 
 type DisabledStorage struct{}
 
-func (DisabledStorage) CreatePresignedUploadURL(string, string, time.Duration) (string, error) {
+func (DisabledStorage) CreatePresignedUploadURL(string, string, int64, time.Duration) (string, error) {
 	return "", NewHTTPError(http.StatusServiceUnavailable, "Profile media uploads are not configured")
 }
 

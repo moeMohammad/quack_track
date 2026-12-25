@@ -3,20 +3,25 @@ package recommendations
 import (
 	"cmp"
 	"context"
+	"errors"
+	"log/slog"
 	"maps"
 	"math"
 	"net/http"
 	"quacktrack/backend/internal/timefmt"
+	"quacktrack/backend/internal/ttlcache"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"uuid"
 )
 
 const (
 	cacheTTL              = 12 * time.Hour
+	incompleteCacheTTL    = 10 * time.Minute
 	globalMeanCacheTTL    = 30 * time.Minute
 	maxEventBatchSize     = 50
 	browseCoalesceTimeout = 30 * time.Second
@@ -69,18 +74,11 @@ type CandidateProvider interface {
 	DiscoverPopular(context.Context, string) ([]CandidateItem, error)
 }
 
-type browseFlight struct {
-	done chan struct{}
-	resp BrowseResponse
-	err  error
-}
-
 type Service struct {
 	store    Store
 	provider CandidateProvider
 
-	browseMu      sync.Mutex
-	browseFlights map[string]*browseFlight
+	browseLoads *ttlcache.Cache[BrowseResponse]
 
 	meanMu       sync.Mutex
 	cachedMean   float64
@@ -92,44 +90,15 @@ func NewService(store Store, providers ...CandidateProvider) *Service {
 	if len(providers) > 0 {
 		provider = providers[0]
 	}
-	return &Service{
-		store:         store,
-		provider:      provider,
-		browseFlights: map[string]*browseFlight{},
-	}
+	browseLoads := ttlcache.New[BrowseResponse](0)
+	browseLoads.LoadTimeout = browseCoalesceTimeout
+	return &Service{store: store, provider: provider, browseLoads: browseLoads}
 }
 
 func (s *Service) Browse(ctx context.Context, userID string) (BrowseResponse, error) {
-	s.browseMu.Lock()
-	if existing, ok := s.browseFlights[userID]; ok {
-		s.browseMu.Unlock()
-		select {
-		case <-existing.done:
-			return existing.resp, existing.err
-		case <-ctx.Done():
-			return BrowseResponse{}, ctx.Err()
-		}
-	}
-	flight := &browseFlight{done: make(chan struct{})}
-	s.browseFlights[userID] = flight
-	s.browseMu.Unlock()
-
-	leaderCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), browseCoalesceTimeout)
-	go func() {
-		defer cancel()
-		flight.resp, flight.err = s.browseUncoalesced(leaderCtx, userID)
-		s.browseMu.Lock()
-		delete(s.browseFlights, userID)
-		s.browseMu.Unlock()
-		close(flight.done)
-	}()
-
-	select {
-	case <-flight.done:
-		return flight.resp, flight.err
-	case <-ctx.Done():
-		return BrowseResponse{}, ctx.Err()
-	}
+	return s.browseLoads.GetOrLoad(ctx, userID, 0, func(ctx context.Context) (BrowseResponse, error) {
+		return s.browseUncoalesced(ctx, userID)
+	})
 }
 
 func (s *Service) browseUncoalesced(ctx context.Context, userID string) (BrowseResponse, error) {
@@ -184,11 +153,15 @@ func (s *Service) browseUncoalesced(ctx context.Context, userID string) (BrowseR
 			PeopleYouFollowWatched: filterRejectedItems(social, rejected),
 		}, nil
 	}
-	items, err := s.generate(ctx, userID, events, rejected, now)
+	items, complete, err := s.generate(ctx, userID, events, rejected, now)
 	if err != nil {
 		return BrowseResponse{}, err
 	}
-	if err := s.store.ReplaceRecommendationCache(ctx, userID, now, now.Add(cacheTTL), tasteFingerprint, followFingerprint, items); err != nil {
+	ttl := cacheTTL
+	if !complete {
+		ttl = incompleteCacheTTL
+	}
+	if err := s.store.ReplaceRecommendationCache(ctx, userID, now, now.Add(ttl), tasteFingerprint, followFingerprint, items); err != nil {
 		return BrowseResponse{}, err
 	}
 	personal := []RecommendationItem{}
@@ -272,10 +245,12 @@ func (s *Service) globalAverageRating(ctx context.Context) (float64, error) {
 	return mean, nil
 }
 
-func (s *Service) generate(ctx context.Context, userID string, events []RecommendationEventSignal, rejected map[string]bool, now time.Time) ([]CacheItem, error) {
+// generate reports complete as false when the catalog provider failed and the
+// items come only from the sources that answered.
+func (s *Service) generate(ctx context.Context, userID string, events []RecommendationEventSignal, rejected map[string]bool, now time.Time) (items []CacheItem, complete bool, err error) {
 	tasteItems, libraryKeys, err := s.store.LoadRecommendationTasteAndLibrary(ctx, userID)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	weights := buildGenreWeights(tasteItems)
 	hasTaste := maxWeight(weights) > 0
@@ -347,16 +322,16 @@ func (s *Service) generate(ctx context.Context, userID string, events []Recommen
 	fetchWG.Wait()
 
 	if candErr != nil {
-		return nil, candErr
+		return nil, false, candErr
 	}
 	if meanErr != nil {
-		return nil, meanErr
+		return nil, false, meanErr
 	}
 	if collabErr != nil {
-		return nil, collabErr
+		return nil, false, collabErr
 	}
 	if socialErr != nil {
-		return nil, socialErr
+		return nil, false, socialErr
 	}
 
 	personalPool := map[string]hybridCandidate{}
@@ -386,10 +361,9 @@ func (s *Service) generate(ctx context.Context, userID string, events []Recommen
 			sourceCount:        candidate.CoUserCount,
 		}, profile)
 	}
+	complete = true
 	if len(personalPool) < 18 && s.provider != nil {
-		if err := s.addProviderFallbackCandidates(ctx, personalPool, profile); err != nil {
-			return nil, err
-		}
+		complete = s.addProviderFallbackCandidates(ctx, personalPool, profile)
 	}
 	personal := rankAndCacheHybrid("personal", personalPool, profile, globalMean)
 	socialPool := map[string]hybridCandidate{}
@@ -406,10 +380,10 @@ func (s *Service) generate(ctx context.Context, userID string, events []Recommen
 		}, profile)
 	}
 	social := rankAndCacheHybrid("followed_watched", socialPool, profile, globalMean)
-	items := make([]CacheItem, 0, len(personal)+len(social))
+	items = make([]CacheItem, 0, len(personal)+len(social))
 	items = append(items, personal...)
 	items = append(items, social...)
-	return items, nil
+	return items, complete, nil
 }
 
 const (
@@ -462,6 +436,14 @@ func normalizeEvent(request RecommendationEventRequest) (RecommendationEvent, er
 	if request.Rank != nil && *request.Rank <= 0 {
 		return RecommendationEvent{}, NewHTTPError(http.StatusBadRequest, "rank must be positive")
 	}
+	// The request ID only deduplicates impressions, so a malformed one must not
+	// lose the event.
+	var requestID *string
+	if request.RequestID != nil {
+		if id, err := uuid.Parse(*request.RequestID); err == nil {
+			requestID = new(id.String())
+		}
+	}
 	metadata := request.Metadata
 	if metadata == nil {
 		metadata = map[string]any{}
@@ -474,7 +456,7 @@ func normalizeEvent(request RecommendationEventRequest) (RecommendationEvent, er
 		Section:      request.Section,
 		Rank:         request.Rank,
 		ReasonCode:   request.ReasonCode,
-		RequestID:    request.RequestID,
+		RequestID:    requestID,
 		Metadata:     metadata,
 	}, nil
 }
@@ -559,7 +541,8 @@ func isPositiveEventType(eventType string) bool {
 	return eventType == "open" || eventType == "add_to_library" || eventType == "favorite"
 }
 
-func (s *Service) addProviderFallbackCandidates(ctx context.Context, pool map[string]hybridCandidate, profile tasteProfile) error {
+// addProviderFallbackCandidates reports whether every provider request succeeded.
+func (s *Service) addProviderFallbackCandidates(ctx context.Context, pool map[string]hybridCandidate, profile tasteProfile) bool {
 	genres := topGenres(profile.weights, 3)
 	if len(genres) == 0 {
 		return s.addProviderPopularCandidates(ctx, pool, profile)
@@ -585,9 +568,6 @@ func (s *Service) addProviderFallbackCandidates(ctx context.Context, pool map[st
 	wg.Wait()
 	now := s.now()
 	for i, t := range tasks {
-		if errs[i] != nil {
-			return errs[i]
-		}
 		for _, candidate := range results[i] {
 			exploration := len(pool)%6 == 0
 			reasonGenre := cmp.Or(strongestGenre(candidate.GenreNames, profile.weights), t.genre)
@@ -608,10 +588,10 @@ func (s *Service) addProviderFallbackCandidates(ctx context.Context, pool map[st
 			}, profile)
 		}
 	}
-	return nil
+	return providerSucceeded(errs)
 }
 
-func (s *Service) addProviderPopularCandidates(ctx context.Context, pool map[string]hybridCandidate, profile tasteProfile) error {
+func (s *Service) addProviderPopularCandidates(ctx context.Context, pool map[string]hybridCandidate, profile tasteProfile) bool {
 	results := make([][]CandidateItem, len(fallbackMediaTypes))
 	errs := make([]error, len(fallbackMediaTypes))
 	var wg sync.WaitGroup
@@ -623,9 +603,6 @@ func (s *Service) addProviderPopularCandidates(ctx context.Context, pool map[str
 	wg.Wait()
 	now := s.now()
 	for i := range fallbackMediaTypes {
-		if errs[i] != nil {
-			return errs[i]
-		}
 		for _, candidate := range results[i] {
 			putBestHybrid(pool, hybridCandidate{
 				item:           candidate,
@@ -636,7 +613,15 @@ func (s *Service) addProviderPopularCandidates(ctx context.Context, pool map[str
 			}, profile)
 		}
 	}
-	return nil
+	return providerSucceeded(errs)
+}
+
+func providerSucceeded(errs []error) bool {
+	err := errors.Join(errs...)
+	if err != nil {
+		slog.Warn("recommendations built without some catalog results", "error", err)
+	}
+	return err == nil
 }
 
 func topGenres(weights map[string]float64, limit int) []string {

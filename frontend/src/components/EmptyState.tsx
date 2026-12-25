@@ -1,6 +1,6 @@
 import type { NavFn } from '../types';
 
-export function EmptyState({ label, onNav }: { label: string; onNav: NavFn }) {
+export function EmptyState({ label, onNav }: { label: string; onNav?: NavFn }) {
   return (
     <div style={{ paddingBottom: 80 }}>
       <div
@@ -12,15 +12,19 @@ export function EmptyState({ label, onNav }: { label: string; onNav: NavFn }) {
           textAlign: 'center',
         }}
       >
-        <div style={{ fontSize: 18, fontWeight: 600, marginBottom: 8, letterSpacing: 0 }}>
+        <div style={{ fontSize: 18, fontWeight: 600, letterSpacing: 0 }}>
           {label}
         </div>
-        <p style={{ margin: '0 0 20px', color: 'var(--text-dim)', fontSize: 13.5, lineHeight: 1.6 }}>
-          Browse the catalog to pick something to add to your list.
-        </p>
-        <button className="btn btn-primary" onClick={() => onNav('browse')}>
-          Browse catalog
-        </button>
+        {onNav && (
+          <>
+            <p style={{ margin: '8px 0 20px', color: 'var(--text-dim)', fontSize: 13.5, lineHeight: 1.6 }}>
+              Browse the catalog to pick something to add to your list.
+            </p>
+            <button className="btn btn-primary" onClick={() => onNav('browse')}>
+              Browse catalog
+            </button>
+          </>
+        )}
       </div>
     </div>
   );
