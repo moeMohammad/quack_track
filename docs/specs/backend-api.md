@@ -34,15 +34,16 @@ Authoritative specification for `backend/internal/httpapi/`: middleware pipeline
 
 ### Session Cookies & Sliding Expiry (`server.go`, `auth.go`)
 - Cookie: `qt_session` (configurable), `Path=/`, `HttpOnly`, `Secure` (prod: `true`), `SameSite=Lax`, `MaxAge=SessionDays*86400`.
-- `requireAuthenticatedUser(w, r)` resolves `App.Me(ctx, token)` and **re-issues `Set-Cookie`** on every authenticated request so browser cookie expiry slides with server-side `TouchSession` (DB writes throttled to once per hour per session). `handleMe` also slides the cookie.
+- `requireAuthenticatedUser(w, r)` resolves `App.Me(ctx, token)` and **re-issues `Set-Cookie`** on every authenticated request so browser cookie expiry slides with server-side `TouchSession` (DB writes throttled to once per hour per session). `handleMe` uses it too, so read-only visitors stay signed in.
 - *Subtlety*: `handleUpdateMe`, `handleDeleteMe`, and `handleExportMe` pass the cookie token directly to `App.*` rather than calling `requireAuthenticatedUser`; DB sliding still runs, but `UpdateMe`/`ExportMe` do not re-emit `Set-Cookie` (and `DeleteMe` clears the cookie).
 - `viewerIDOrNil(r)` resolves optional auth for public routes. Short-circuits immediately (`nil`, zero DB/service work) when the session cookie is missing or blank. Missing/invalid session (`HTTPError`) returns `nil` silently; unexpected non-`HTTPError` lookup errors (excluding `context.Canceled`) are logged at `ERROR` (`"viewer lookup failed"`) and return `nil`.
-- **Account status**: Inactive, suspended, or banned accounts fail `App.Me` and `App.Login` with `401`.
+- **Account status**: Inactive, suspended, or banned accounts fail `App.Me` and `App.Login` with `401`. A suspension whose `suspended_until` has passed is lifted at login.
 - **Email verification**: Never write-gated on any route; surfaced as `emailVerified: boolean`. `GET /api/auth/verify-email` redirects `302` to `<EmailVerificationFrontendBaseURL>/?emailVerification={success|failed|error}` (distinguishing bad links `failed` from logged server errors `error`).
 
 ### Authorization Helpers (`server.go`)
 - `requireAdminUser`: requires `role` in `{"admin", "owner"}`, else `403 "Admin role is required"`. (`moderator` is rejected on `/api/admin/*`.)
 - `requireOwnerUser`: requires `role == "owner"`, else `403 "Owner role is required"`. Used on `PATCH /api/admin/users/{userID}/role`.
+- `withUser(require, handler)` applies one of the `require*User` helpers in `routes()` and passes the resolved `AuthUser` to the handler.
 - `DELETE /api/posts/{postID}` and `DELETE /api/reviews/{reviewID}` use `requireAuthenticatedUser` and delegate author-or-staff (`moderator`, `admin`, `owner`) checks to `moderation.Service`.
 
 ### Double-Submit HttpOnly CSRF (`csrf.go`)
@@ -58,7 +59,7 @@ Authoritative specification for `backend/internal/httpapi/`: middleware pipeline
 - **Circuit breaker & bounded fallback**: Three consecutive Redis errors trip a 20-second `redisCircuitBreaker` so requests skip failing Redis round trips during outages. Any startup URL parse failure, disabled flag, open circuit, or runtime Redis error transparently falls back to an in-memory mutex-guarded fixed-window map capped at `10,000` buckets (`rateLimiterMaxBuckets`), sweeping expired entries every `256` calls and evicting oldest windows under floods.
 - **Key format**: `qt:rate:<bucket>:<identity>`.
   - Session-keyed (`bySession: true`): `sess:<first 16 bytes of SHA-256(sessionCookie) as hex>` (avoids DB lookup while throttling; falls back to IP when signed out).
-  - IP-keyed: `ip:<clientIP>` (first IP in `X-Forwarded-For`, else `X-Real-IP` when `TrustForwardedHeaders=true`, else `RemoteAddr` host).
+  - IP-keyed: `ip:<clientIP>` (`client_ip.go`; the `RemoteAddr` host unless `TrustForwardedHeaders=true`). `X-Forwarded-For` is read from the right because clients can forge everything left of what the proxies append: the last entry is used, or the one before it when the last is a Cloudflare edge. The Cloudflare ranges are a constant copied from cloudflare.com/ips; update it if they change.
 - **429 Contract**: Status `429`, `Retry-After: <ceil seconds, min 1>`, `Cache-Control: no-store`, standard JSON error envelope (`"Too many requests. Please try again later."`).
 
 ### Exact Bucket Table (Evaluated Top-to-Bottom in `rateLimitFor`)
@@ -74,7 +75,7 @@ Authoritative specification for `backend/internal/httpapi/`: middleware pipeline
 | 7 | `export` | Session (IP fallback) | `5 / 3600s` *(const)* | `GET /api/auth/me/export` |
 | 8 | `calendar` | IP | `30 / 60s` *(const)* | `GET /api/calendar/*` |
 | 9 | `admin` | Session (IP fallback) | `120 / 60s` | All methods on `/api/admin/*` |
-| 10 | `write` | Session (IP fallback) | `60 / 60s` | Any `POST`/`PUT`/`PATCH`/`DELETE` under `/api/*` except `/api/auth/logout` |
+| 10 | `write` | Session (IP fallback) | `60 / 60s` | Any non-safe method (`POST`, `PUT`, `PATCH`, `DELETE`) under `/api/*` except `/api/auth/logout` |
 | — | *(unthrottled)* | — | — | `POST /api/auth/logout`, all other `GET`/`HEAD`/`OPTIONS`, non-`/api/` SEO routes |
 
 ---
@@ -165,7 +166,7 @@ Auth legend: **Public** | **Public (token)** | **Optional auth** | **Auth** | **
 | `GET` | `/api/media/{mediaType}/{tmdbID}/reviews` | Optional auth | `?variant=main&target=media&season=&episode=&sort=top&page=0&size=20` (`no-store`) |
 | `PUT` | `/api/media/{mediaType}/{tmdbID}/reviews` | Auth | Upsert own review (`?variant=main&target=media&season=&episode=`) |
 | `GET` | `/api/reviews/{reviewID}` | Optional auth | Single review detail |
-| `DELETE` | `/api/reviews/{reviewID}` | Author/Staff | `204`; optional JSON `{reason, warnUser}` |
+| `DELETE` | `/api/reviews/{reviewID}` | Author/Staff | `204`; optional JSON `{reason, warnUser}`; `403` when `warnUser` targets someone the actor does not outrank |
 | `PUT` | `/api/reviews/{reviewID}/vote` | Auth | `{vote: "upvote" \| "downvote"}` |
 | `DELETE` | `/api/reviews/{reviewID}/vote` | Auth | `204` |
 | `GET` | `/api/users/{username}/reviews` | Optional auth | `?page=0&size=20` |
@@ -230,7 +231,7 @@ Auth legend: **Public** | **Public (token)** | **Optional auth** | **Auth** | **
 | `PATCH` | `/api/admin/announcements/{announcementID}` | Admin | Partial update |
 | `POST` | `/api/admin/announcements/{announcementID}/publish` | Admin | Sets `status=published`, clears `unpublishedAt` |
 | `POST` | `/api/admin/announcements/{announcementID}/unpublish` | Admin | Sets `status=unpublished` |
-| `GET` | `/api/admin/audit-log` | Admin | `?actionType=&targetType=&page=0&size=25`; IP/UA owner-only |
+| `GET` | `/api/admin/audit-log` | Admin | `?actionType=&targetType=&page=0&size=25` |
 | `POST` | `/api/admin/recommendations/refresh-neighbors` | Admin | Calls `public.refresh_recommendation_item_neighbors()` |
 
 ### SEO & Sitemaps (`seo.go`)

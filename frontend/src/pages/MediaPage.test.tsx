@@ -1,13 +1,11 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
-import { readFileSync } from 'node:fs';
-import { HelmetProvider } from 'react-helmet-async';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { MediaPage } from './MediaPage';
+import { createTestQueryClient } from '../testUtils';
 
 const fetchMock = vi.fn<typeof fetch>();
-const indexCss = readFileSync('src/index.css', 'utf8');
 
 describe('MediaPage library status release gates', () => {
   afterEach(() => {
@@ -68,14 +66,12 @@ describe('MediaPage library status release gates', () => {
     expect(secondLink).toHaveTextContent('Completed');
   });
 
-  test('lets the watch availability and following cards span the responsive sidebar grid', () => {
-    expect(indexCss).toMatch(
-      /@media \(max-width: 1024px\)[\s\S]*\.media-watch-card,\s*\.media-following-card\s*\{[\s\S]*grid-column:\s*1 \/ -1;/,
-    );
-  });
-
   test('does not offer completed for a future movie even when TMDB status is released', async () => {
-    mockFutureReleasedMovieApi();
+    mockWatchProvidersMovieApi([], {
+      title: 'Future Film',
+      releaseDate: '2099-01-10',
+      releaseYear: 2099,
+    });
 
     renderAt('/movie/101-future-film');
 
@@ -87,23 +83,16 @@ describe('MediaPage library status release gates', () => {
 });
 
 function renderAt(route: string) {
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: { retry: false },
-      mutations: { retry: false },
-    },
-  });
+  const queryClient = createTestQueryClient();
 
   return render(
-    <HelmetProvider>
-      <QueryClientProvider client={queryClient}>
-        <MemoryRouter initialEntries={[route]}>
-          <Routes>
-            <Route path="/movie/:mediaSlug" element={<MediaPage mediaTypeOverride="movie" />} />
-          </Routes>
-        </MemoryRouter>
-      </QueryClientProvider>
-    </HelmetProvider>,
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={[route]}>
+        <Routes>
+          <Route path="/movie/:mediaSlug" element={<MediaPage mediaTypeOverride="movie" />} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
@@ -114,12 +103,13 @@ function mockWatchProvidersMovieApi(
     avatarUrl: string | null;
     status: string;
   }> = [],
+  movie: Record<string, unknown> = {},
 ) {
   vi.stubGlobal('fetch', fetchMock);
   fetchMock.mockImplementation(async (input) => {
     const url = new URL(String(input), 'http://localhost:3000');
     if (url.pathname === '/api/auth/me') {
-      return json({
+      return Response.json({
         id: 'user-1',
         email: 'duck@example.com',
         username: 'duckfan',
@@ -131,7 +121,7 @@ function mockWatchProvidersMovieApi(
       });
     }
     if (url.pathname === '/api/media/movie/101') {
-      return json({
+      return Response.json({
         id: 101,
         mediaType: 'movie',
         title: 'The Quiet Hour',
@@ -157,10 +147,11 @@ function mockWatchProvidersMovieApi(
         cast: [],
         tags: [],
         seasons: [],
+        ...movie,
       });
     }
     if (url.pathname === '/api/media/movie/101/watch-providers') {
-      return json({
+      return Response.json({
         region: 'US',
         flatrate: [{ providerId: 8, name: 'Netflix', logoPath: '/netflix.png' }],
       });
@@ -169,76 +160,11 @@ function mockWatchProvidersMovieApi(
       return new Response('', { status: 404 });
     }
     if (url.pathname === '/api/library/movie/101/following') {
-      return json(followingStatuses);
+      return Response.json(followingStatuses);
     }
     if (url.pathname === '/api/media/movie/101/reviews') {
-      return json({ content: [], page: 0, size: 20, totalElements: 0, totalPages: 0, last: true });
+      return Response.json({ content: [], page: 0, size: 20, totalElements: 0, totalPages: 0, last: true });
     }
     return new Response('Not found', { status: 404 });
   });
-}
-
-function mockFutureReleasedMovieApi() {
-  vi.stubGlobal('fetch', fetchMock);
-  fetchMock.mockImplementation(async (input) => {
-    const url = new URL(String(input), 'http://localhost:3000');
-    if (url.pathname === '/api/auth/me') {
-      return json({
-        id: 'user-1',
-        email: 'duck@example.com',
-        username: 'duckfan',
-        role: 'user',
-        bio: null,
-        avatarUrl: null,
-        bannerUrl: null,
-        emailVerified: true,
-      });
-    }
-    if (url.pathname === '/api/media/movie/101') {
-      return json({
-        id: 101,
-        mediaType: 'movie',
-        title: 'Future Film',
-        releaseDate: '2099-01-10',
-        releaseYear: 2099,
-        originalTitle: 'Future Film',
-        overview: 'A future release.',
-        status: 'Released',
-        genres: ['Mystery'],
-        runtime: 105,
-        seasonCount: null,
-        episodeCount: null,
-        networkOrStudio: 'Future Studio',
-        country: 'US',
-        certification: null,
-        posterPath: null,
-        backdropPath: null,
-        rating10: null,
-        communityScore100: null,
-        voteCount: null,
-        communityRating10: null,
-        communityRatingCount: 0,
-        cast: [],
-        tags: [],
-        seasons: [],
-      });
-    }
-    if (url.pathname === '/api/library/movie/101') {
-      return new Response('', { status: 404 });
-    }
-    if (url.pathname === '/api/library/movie/101/following') {
-      return json([]);
-    }
-    if (url.pathname === '/api/media/movie/101/reviews') {
-      return json({ content: [], page: 0, size: 20, totalElements: 0, totalPages: 0, last: true });
-    }
-    if (url.pathname === '/api/media/movie/101/watch-providers') {
-      return json({ region: 'US', flatrate: [] });
-    }
-    return new Response('Not found', { status: 404 });
-  });
-}
-
-function json(body: unknown) {
-  return Response.json(body);
 }

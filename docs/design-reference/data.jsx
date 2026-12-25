@@ -3,9 +3,7 @@
 const QT_DATA = {
   user: {
     name: 'ducktective',
-    handle: '@ducktective',
     avatar: 'DT',
-    banner: 'banner-forest',
     bio: 'TV obsessive. Currently drowning in prestige dramas and reality cooking shows.',
     joined: 'Joined March 2024',
     stats: {
@@ -65,12 +63,10 @@ const QT_DATA = {
 const QT_SHOW_DETAIL = {
   id: 1,
   title: 'The Quiet Hour',
-  originalTitle: 'The Quiet Hour',
   year: 2024,
   type: 'TV Series',
   status: 'Airing',
   format: 'TV',
-  source: 'Original',
   episodes: 16,
   seasons: 2,
   duration: '52 min',
@@ -79,9 +75,7 @@ const QT_SHOW_DETAIL = {
   country: 'USA',
   rated: 'TV-MA',
   score: 89,
-  users: 184320,
   popularity: 2,
-  favorites: 12840,
   ranked: 14,
   hue: 28,
   synopsis: 'Every night at 3:00 AM, for exactly sixty minutes, the small town of Ashridge forgets itself. Phones die, clocks stop, memory fails. When a retired detective starts waking up inside the hour, she realizes she may be the only person who can remember what the town is trying to bury.',
@@ -131,10 +125,6 @@ const QT_SHOW_DETAIL = {
 };
 
 // Poster backdrop generator — no external images, stable per hue/id
-function posterStyle(hue, shade = 35) {
-  return { background: `oklch(${shade}% 0.06 ${hue})` };
-}
-
 function posterHatch(hue) {
   return { background: `oklch(32% 0.05 ${hue})` };
 }
@@ -152,4 +142,4 @@ function DuckMark({ size = 22, color = 'currentColor' }) {
   );
 }
 
-Object.assign(window, { QT_DATA, QT_SHOW_DETAIL, posterStyle, posterHatch, DuckMark });
+Object.assign(window, { QT_DATA, QT_SHOW_DETAIL, posterHatch, DuckMark });

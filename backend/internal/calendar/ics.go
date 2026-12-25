@@ -46,7 +46,7 @@ func BuildICS(episodes []library.AiringSoonResponse, siteURL string, now time.Ti
 		writeLine("DTSTAMP:" + dtStamp)
 		writeLine("DTSTART;VALUE=DATE:" + date.Format(dateFormat))
 		writeLine("DTEND;VALUE=DATE:" + date.AddDate(0, 0, 1).Format(dateFormat))
-		writeLine("SUMMARY:" + escapeText(episode.Title+" "+code))
+		writeLine("SUMMARY:" + icsTextEscaper.Replace(episode.Title+" "+code))
 		writeLine(fmt.Sprintf("URL:%s/tv/%d", siteURL, episode.TMDBID))
 		writeLine("TRANSP:TRANSPARENT")
 		writeLine("END:VEVENT")
@@ -67,10 +67,6 @@ func parseAirDate(value *string) (time.Time, bool) {
 		return parsed.UTC(), true
 	}
 	return time.Time{}, false
-}
-
-func escapeText(value string) string {
-	return icsTextEscaper.Replace(value)
 }
 
 // foldLine splits long lines by octets, as RFC 5545 requires, without cutting

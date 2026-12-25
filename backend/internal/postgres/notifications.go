@@ -3,10 +3,9 @@ package postgres
 import (
 	"context"
 	"quacktrack/backend/internal/notifications"
-	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5"
 )
 
 func (s *Store) NotificationCounts(ctx context.Context, viewerID string) (int64, int64, error) {
@@ -20,16 +19,6 @@ func (s *Store) NotificationCounts(ctx context.Context, viewerID string) (int64,
 		where recipient_id = $1::uuid
 	`, viewerID).Scan(&total, &unread)
 	return total, unread, err
-}
-
-func (s *Store) CountNotifications(ctx context.Context, viewerID string) (int64, error) {
-	var count int64
-	err := s.pool.QueryRow(ctx, `
-		select count(*)
-		from public.notifications
-		where recipient_id = $1::uuid
-	`, viewerID).Scan(&count)
-	return count, err
 }
 
 func (s *Store) CountUnreadNotifications(ctx context.Context, viewerID string) (int64, error) {
@@ -57,19 +46,7 @@ func (s *Store) ListNotifications(ctx context.Context, viewerID string, limit in
 		order by n.created_at desc, n.id desc
 		limit $2 offset $3
 	`, viewerID, limit, offset)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []notifications.Notification{}
-	for rows.Next() {
-		notification, err := scanNotification(rows)
-		if err != nil {
-			return nil, err
-		}
-		items = append(items, notification)
-	}
-	return items, rows.Err()
+	return collect(rows, err, scanNotification)
 }
 
 func (s *Store) MarkNotificationRead(ctx context.Context, viewerID string, notificationID string, now time.Time) (bool, error) {
@@ -95,10 +72,8 @@ func (s *Store) MarkAllNotificationsRead(ctx context.Context, viewerID string, n
 	return err
 }
 
-func scanNotification(row rowScanner) (notifications.Notification, error) {
+func scanNotification(row pgx.Row) (notifications.Notification, error) {
 	var notification notifications.Notification
-	var readAt pgtype.Timestamptz
-	var createdAt pgtype.Timestamptz
 	var actorID *string
 	var actorUsername *string
 	var actorAvatarURL *string
@@ -111,8 +86,8 @@ func scanNotification(row rowScanner) (notifications.Notification, error) {
 		&notification.ReviewID,
 		&notification.CommentID,
 		&notification.Preview,
-		&readAt,
-		&createdAt,
+		&notification.ReadAt,
+		&notification.CreatedAt,
 		&actorID,
 		&actorUsername,
 		&actorAvatarURL,
@@ -120,24 +95,12 @@ func scanNotification(row rowScanner) (notifications.Notification, error) {
 	); err != nil {
 		return notifications.Notification{}, err
 	}
-	notification.ReadAt = timePointer(readAt)
-	if createdAt.Valid {
-		notification.CreatedAt = createdAt.Time
-	}
 	if actorID != nil {
-		username := ""
-		if actorUsername != nil {
-			username = *actorUsername
-		}
-		role := "user"
-		if actorRole != nil && strings.TrimSpace(*actorRole) != "" {
-			role = *actorRole
-		}
 		notification.Actor = &notifications.ActorSummary{
 			ID:        *actorID,
-			Username:  username,
+			Username:  pointerString(actorUsername),
 			AvatarURL: actorAvatarURL,
-			Role:      role,
+			Role:      defaultString(pointerString(actorRole), "user"),
 		}
 	}
 	return notification, nil

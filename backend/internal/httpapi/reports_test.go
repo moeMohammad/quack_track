@@ -15,17 +15,12 @@ func TestReportRouteRequiresAuthAndReturnsNoContent(t *testing.T) {
 	reportApp := &fakeReports{}
 	server := NewServer(ServerConfig{SessionCookieName: "qt_session", App: app, Reports: reportApp})
 
-	unauth := httptest.NewRequest(http.MethodPost, "/api/reports", strings.NewReader(`{"targetType":"post","targetId":"post-id","reason":"spam"}`))
-	unauthResponse := httptest.NewRecorder()
-	server.ServeHTTP(unauthResponse, unauth)
+	unauthResponse := serve(server, httptest.NewRequest(http.MethodPost, "/api/reports", strings.NewReader(`{"targetType":"post","targetId":"post-id","reason":"spam"}`)))
 	if unauthResponse.Code != http.StatusUnauthorized {
 		t.Fatalf("unauth status=%d body=%s, want 401", unauthResponse.Code, unauthResponse.Body.String())
 	}
 
-	request := httptest.NewRequest(http.MethodPost, "/api/reports", strings.NewReader(`{"targetType":"post","targetId":"post-id","reason":"spam"}`))
-	request.AddCookie(&http.Cookie{Name: "qt_session", Value: "raw-session-token"})
-	response := httptest.NewRecorder()
-	server.ServeHTTP(response, request)
+	response := serve(server, signedIn(http.MethodPost, "/api/reports", `{"targetType":"post","targetId":"post-id","reason":"spam"}`))
 	if response.Code != http.StatusNoContent {
 		t.Fatalf("status=%d body=%s, want 204", response.Code, response.Body.String())
 	}

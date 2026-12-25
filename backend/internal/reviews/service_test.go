@@ -2,11 +2,13 @@ package reviews
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"testing"
 	"time"
 
 	"quacktrack/backend/internal/catalog"
+	"quacktrack/backend/internal/testutil"
 )
 
 func TestUpsertListGetAndVoteReview(t *testing.T) {
@@ -19,15 +21,15 @@ func TestUpsertListGetAndVoteReview(t *testing.T) {
 				ID:          101,
 				MediaType:   "movie",
 				Title:       "The Quiet Hour",
-				ReleaseDate: pointer("2024-03-01"),
-				PosterPath:  pointer("/poster.jpg"),
+				ReleaseDate: new("2024-03-01"),
+				PosterPath:  new("/poster.jpg"),
 			},
 		},
 	})
 
 	created, err := service.UpsertReview(context.Background(), "author-id", "movie", 101, "main", "media", nil, nil, CreateReviewRequest{
 		Body:      "  Great pacing.  ",
-		Sentiment: pointer("good"),
+		Sentiment: new("good"),
 	})
 	if err != nil {
 		t.Fatalf("UpsertReview returned error: %v", err)
@@ -44,7 +46,7 @@ func TestUpsertListGetAndVoteReview(t *testing.T) {
 
 	updated, err := service.UpsertReview(context.Background(), "author-id", "movie", 101, "main", "media", nil, nil, CreateReviewRequest{
 		Body:      "Updated take",
-		Sentiment: pointer("meh"),
+		Sentiment: new("meh"),
 	})
 	if err != nil {
 		t.Fatalf("second UpsertReview returned error: %v", err)
@@ -77,7 +79,7 @@ func TestUpsertListGetAndVoteReview(t *testing.T) {
 		t.Fatalf("voted = %#v, want voter upvote state", voted)
 	}
 
-	read, err := service.GetReview(context.Background(), pointer("voter-id"), created.ID)
+	read, err := service.GetReview(context.Background(), new("voter-id"), created.ID)
 	if err != nil {
 		t.Fatalf("GetReview returned error: %v", err)
 	}
@@ -88,7 +90,7 @@ func TestUpsertListGetAndVoteReview(t *testing.T) {
 	if err := service.ClearVote(context.Background(), "voter-id", created.ID); err != nil {
 		t.Fatalf("ClearVote returned error: %v", err)
 	}
-	cleared, err := service.GetReview(context.Background(), pointer("voter-id"), created.ID)
+	cleared, err := service.GetReview(context.Background(), new("voter-id"), created.ID)
 	if err != nil {
 		t.Fatalf("GetReview after ClearVote returned error: %v", err)
 	}
@@ -106,21 +108,21 @@ func TestReviewTargetsAndUserReviewListing(t *testing.T) {
 				ID:          202,
 				MediaType:   "tv",
 				Title:       "Northwind",
-				ReleaseDate: pointer("2025-01-10"),
-				Seasons:     []catalog.MediaSeason{{SeasonNumber: 1, Name: "Season 1", AirDate: pointer("2025-01-10")}},
+				ReleaseDate: new("2025-01-10"),
+				Seasons:     []catalog.MediaSeason{{SeasonNumber: 1, Name: "Season 1", AirDate: new("2025-01-10")}},
 			},
 		},
 		episodes: map[string][]catalog.SeasonEpisode{
-			"tv:202:1": {{EpisodeNumber: 2, Title: "Second", AirDate: pointer("2025-01-17")}},
+			"tv:202:1": {{EpisodeNumber: 2, Title: "Second", AirDate: new("2025-01-17")}},
 		},
 	})
 
-	_, err := service.UpsertReview(context.Background(), "author-id", "movie", 101, "main", "season", pointer(1), nil, CreateReviewRequest{Body: "Nope"})
-	assertHTTPError(t, err, 400, "Season and episode reviews are TV-only")
+	_, err := service.UpsertReview(context.Background(), "author-id", "movie", 101, "main", "season", new(1), nil, CreateReviewRequest{Body: "Nope"})
+	testutil.AssertHTTPError(t, err, 400, "Season and episode reviews are TV-only")
 
-	season, err := service.UpsertReview(context.Background(), "author-id", "tv", 202, "main", "season", pointer(1), nil, CreateReviewRequest{
+	season, err := service.UpsertReview(context.Background(), "author-id", "tv", 202, "main", "season", new(1), nil, CreateReviewRequest{
 		Body:      "Strong season.",
-		Sentiment: pointer("good"),
+		Sentiment: new("good"),
 	})
 	if err != nil {
 		t.Fatalf("season UpsertReview returned error: %v", err)
@@ -129,7 +131,7 @@ func TestReviewTargetsAndUserReviewListing(t *testing.T) {
 		t.Fatalf("season = %#v, want season target", season)
 	}
 
-	episode, err := service.UpsertReview(context.Background(), "author-id", "tv", 202, "main", "episode", pointer(1), pointer(2), CreateReviewRequest{Body: "Good episode."})
+	episode, err := service.UpsertReview(context.Background(), "author-id", "tv", 202, "main", "episode", new(1), new(2), CreateReviewRequest{Body: "Good episode."})
 	if err != nil {
 		t.Fatalf("episode UpsertReview returned error: %v", err)
 	}
@@ -143,6 +145,43 @@ func TestReviewTargetsAndUserReviewListing(t *testing.T) {
 	}
 	if page.TotalElements != 2 || len(page.Content) != 2 {
 		t.Fatalf("page = %#v, want two author reviews", page)
+	}
+}
+
+func TestListReviewsRanksAndPagesActiveAuthors(t *testing.T) {
+	ctx := context.Background()
+	store := NewMemoryStore()
+	service := NewService(store, &fakeCatalog{})
+	ids := map[string]string{}
+	for i, name := range []string{"first", "second", "third", "inactive"} {
+		store.SaveUser(User{ID: name, Username: name, IsActive: true})
+		review, err := service.UpsertReview(ctx, name, "movie", 101, "main", "media", nil, nil, CreateReviewRequest{Body: name})
+		if err != nil {
+			t.Fatalf("UpsertReview returned error: %v", err)
+		}
+		ids[name] = review.ID
+		stored := store.reviews[review.ID]
+		stored.UpdatedAt = stored.UpdatedAt.Add(time.Duration(i) * time.Minute)
+		store.reviews[review.ID] = stored
+	}
+	store.SaveUser(User{ID: "inactive", Username: "inactive"})
+	if _, err := service.VoteReview(ctx, "second", ids["first"], "upvote"); err != nil {
+		t.Fatalf("VoteReview returned error: %v", err)
+	}
+
+	for page, want := range [][]string{{"first", "third"}, {"second"}} {
+		got, err := service.ListReviews(ctx, nil, "movie", 101, "main", "media", nil, nil, "top", page, 2)
+		if err != nil {
+			t.Fatalf("ListReviews returned error: %v", err)
+		}
+		if got.TotalElements != 3 || got.TotalPages != 2 || got.Last != (page == 1) || len(got.Content) != len(want) {
+			t.Fatalf("page %d = %#v, want %v", page, got, want)
+		}
+		for i, body := range want {
+			if got.Content[i].Body != body {
+				t.Fatalf("page %d item %d = %q, want %q", page, i, got.Content[i].Body, body)
+			}
+		}
 	}
 }
 
@@ -164,12 +203,34 @@ func TestListReviewsEmptyPageReturnsEmptyContentSlice(t *testing.T) {
 	}
 }
 
-type fakeCatalog struct {
-	details  map[string]catalog.MediaDetail
-	episodes map[string][]catalog.SeasonEpisode
+func TestUpsertReviewSavesNoSpecialsItCannotDescribe(t *testing.T) {
+	store := NewMemoryStore()
+	store.SaveUser(User{ID: "author-id", Username: "author", IsActive: true})
+
+	_, err := NewService(store, &fakeCatalog{}).UpsertReview(context.Background(), "author-id", "movie", 101, "specials", "media", nil, nil, CreateReviewRequest{Body: "Nope"})
+	testutil.AssertHTTPError(t, err, 400, "Specials are TV-only")
+	if len(store.media) != 0 {
+		t.Fatalf("media = %#v, want none for a movie special", store.media)
+	}
+
+	lookupErr := errors.New("tmdb unavailable")
+	service := NewService(store, &fakeCatalog{
+		episodes:    map[string][]catalog.SeasonEpisode{"tv:202:0": {{EpisodeNumber: 1}}},
+		specialsErr: lookupErr,
+	})
+	_, err = service.UpsertReview(context.Background(), "author-id", "tv", 202, "specials", "episode", new(0), new(1), CreateReviewRequest{Body: "Nope"})
+	if _, saved := store.media[mediaKey("tv", 202, "specials")]; !errors.Is(err, lookupErr) || saved {
+		t.Fatalf("err = %v saved = %v, want the lookup error and no specials row", err, saved)
+	}
 }
 
-func (f *fakeCatalog) MediaDetail(_ context.Context, mediaType string, tmdbID int) (catalog.MediaDetail, error) {
+type fakeCatalog struct {
+	specialsErr error
+	details     map[string]catalog.MediaDetail
+	episodes    map[string][]catalog.SeasonEpisode
+}
+
+func (f *fakeCatalog) MediaMetadata(_ context.Context, mediaType string, tmdbID int) (catalog.MediaDetail, error) {
 	if detail, ok := f.details[mediaType+":"+strconv.Itoa(tmdbID)]; ok {
 		return detail, nil
 	}
@@ -177,12 +238,12 @@ func (f *fakeCatalog) MediaDetail(_ context.Context, mediaType string, tmdbID in
 		ID:          tmdbID,
 		MediaType:   mediaType,
 		Title:       "Untitled",
-		ReleaseDate: pointer(time.Now().AddDate(-1, 0, 0).Format(time.DateOnly)),
+		ReleaseDate: new(time.Now().AddDate(-1, 0, 0).Format(time.DateOnly)),
 	}, nil
 }
 
 func (f *fakeCatalog) SpecialsDetail(_ context.Context, tmdbID int) (catalog.MediaDetail, error) {
-	return catalog.MediaDetail{ID: tmdbID, MediaType: "tv", Title: "Untitled: Specials", ReleaseDate: pointer(time.Now().AddDate(-1, 0, 0).Format(time.DateOnly)), MediaVariant: "specials"}, nil
+	return catalog.MediaDetail{ID: tmdbID, MediaType: "tv", Title: "Untitled: Specials", ReleaseDate: new(time.Now().AddDate(-1, 0, 0).Format(time.DateOnly)), MediaVariant: "specials"}, f.specialsErr
 }
 
 func (f *fakeCatalog) SeasonEpisodes(_ context.Context, mediaType string, tmdbID int, seasonNumber int) ([]catalog.SeasonEpisode, error) {
@@ -190,19 +251,4 @@ func (f *fakeCatalog) SeasonEpisodes(_ context.Context, mediaType string, tmdbID
 		return episodes, nil
 	}
 	return nil, nil
-}
-
-func assertHTTPError(t *testing.T, err error, status int, message string) {
-	t.Helper()
-	httpErr, ok := err.(HTTPError)
-	if !ok {
-		t.Fatalf("error = %T %[1]v, want reviews.HTTPError", err)
-	}
-	if httpErr.Status != status || httpErr.Message != message {
-		t.Fatalf("HTTPError = (%d, %q), want (%d, %q)", httpErr.Status, httpErr.Message, status, message)
-	}
-}
-
-func pointer[T any](value T) *T {
-	return &value
 }

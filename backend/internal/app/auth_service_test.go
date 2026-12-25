@@ -10,7 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"quacktrack/backend/internal/auth"
 	"quacktrack/backend/internal/httpapi"
+	"quacktrack/backend/internal/testutil"
 )
 
 func TestRegisterNormalizesUserCreatesCredentialAndSession(t *testing.T) {
@@ -59,7 +61,7 @@ func TestRegisterRejectsWeakPasswordAndMissingAcknowledgements(t *testing.T) {
 		AgeConfirmed:  true,
 		AcceptedTerms: true,
 	}, httpapi.RequestInfo{})
-	assertHTTPError(t, err, http.StatusBadRequest, "Password must be 8-120 characters and include uppercase, lowercase, number, and symbol")
+	testutil.AssertHTTPError(t, err, http.StatusBadRequest, "Password must be 8-120 characters and include uppercase, lowercase, number, and symbol")
 
 	_, err = service.Register(context.Background(), httpapi.RegisterRequest{
 		Email:         "duck@example.com",
@@ -68,21 +70,12 @@ func TestRegisterRejectsWeakPasswordAndMissingAcknowledgements(t *testing.T) {
 		AgeConfirmed:  false,
 		AcceptedTerms: true,
 	}, httpapi.RequestInfo{})
-	assertHTTPError(t, err, http.StatusBadRequest, "You must confirm you are at least 16 years old")
+	testutil.AssertHTTPError(t, err, http.StatusBadRequest, "You must confirm you are at least 16 years old")
 }
 
 func TestLoginMatchesStoredPasswordAndRejectsInvalidCredentials(t *testing.T) {
 	service := NewService(ServiceConfig{PasswordPepper: "test-pepper", SessionDays: 14}, NewMemoryStore())
-	registered, err := service.Register(context.Background(), httpapi.RegisterRequest{
-		Email:         "duck@example.com",
-		Username:      "duck",
-		Password:      "Strong1!",
-		AgeConfirmed:  true,
-		AcceptedTerms: true,
-	}, httpapi.RequestInfo{})
-	if err != nil {
-		t.Fatalf("Register() error = %v", err)
-	}
+	registered := registerUser(t, service, "duck")
 
 	loggedIn, err := service.Login(context.Background(), httpapi.LoginRequest{
 		Identifier: "duck",
@@ -99,20 +92,7 @@ func TestLoginMatchesStoredPasswordAndRejectsInvalidCredentials(t *testing.T) {
 		Identifier: "duck",
 		Password:   "wrong-password",
 	}, httpapi.RequestInfo{})
-	assertHTTPError(t, err, http.StatusUnauthorized, "Invalid credentials")
-}
-
-type failingLookupStore struct {
-	*MemoryStore
-	err error
-}
-
-func (s failingLookupStore) FindUserByIdentifier(context.Context, string) (User, Credential, error) {
-	return User{}, Credential{}, s.err
-}
-
-func (s failingLookupStore) FindUserBySessionHash(context.Context, string, time.Time) (User, time.Time, error) {
-	return User{}, time.Time{}, s.err
+	testutil.AssertHTTPError(t, err, http.StatusUnauthorized, "Invalid credentials")
 }
 
 // partialLookupStore fails one named lookup and leaves the rest working, for
@@ -165,6 +145,20 @@ func (s partialLookupStore) FindEmailVerificationToken(ctx context.Context, toke
 	return s.MemoryStore.FindEmailVerificationToken(ctx, tokenHash)
 }
 
+func (s partialLookupStore) FindUserByIdentifier(ctx context.Context, identifier string) (User, Credential, error) {
+	if s.failing == "FindUserByIdentifier" {
+		return User{}, Credential{}, s.err
+	}
+	return s.MemoryStore.FindUserByIdentifier(ctx, identifier)
+}
+
+func (s partialLookupStore) FindUserBySessionHash(ctx context.Context, sessionHash string, now time.Time) (User, time.Time, error) {
+	if s.failing == "FindUserBySessionHash" {
+		return User{}, time.Time{}, s.err
+	}
+	return s.MemoryStore.FindUserBySessionHash(ctx, sessionHash, now)
+}
+
 // lookupFixture is a registered user plus a live email verification token.
 type lookupFixture struct {
 	store        *MemoryStore
@@ -178,21 +172,12 @@ const lookupFixtureVerifyToken = "raw-verify-token"
 func newLookupFixture(t *testing.T, store Store, memory *MemoryStore) lookupFixture {
 	t.Helper()
 	service := NewService(ServiceConfig{PasswordPepper: "test-pepper", SessionDays: 14}, store)
-	registered, err := service.Register(context.Background(), httpapi.RegisterRequest{
-		Email:         "duck@example.com",
-		Username:      "duck",
-		Password:      "Strong1!",
-		AgeConfirmed:  true,
-		AcceptedTerms: true,
-	}, httpapi.RequestInfo{})
-	if err != nil {
-		t.Fatalf("Register() error = %v", err)
-	}
+	registered := registerUser(t, service, "duck")
 	now := time.Now().UTC()
 	if err := memory.SaveEmailVerificationToken(context.Background(), EmailVerificationToken{
 		ID:        newUUID(),
 		UserID:    registered.User.ID,
-		TokenHash: hashOpaqueToken(lookupFixtureVerifyToken),
+		TokenHash: auth.HashToken(lookupFixtureVerifyToken),
 		ExpiresAt: now.Add(time.Hour),
 		CreatedAt: now,
 	}); err != nil {
@@ -245,6 +230,14 @@ func TestFailedLookupsStayServerErrors(t *testing.T) {
 		{"verify email user", "FindUserByID", lookupFixture.verifyEmail},
 		{"public user", "FindUserByUsername", func(f lookupFixture) error { return f.publicUser("duck") }},
 		{"profile user", "FindUserByUsername", func(f lookupFixture) error { return f.profile("duck") }},
+		{"login user", "FindUserByIdentifier", func(f lookupFixture) error {
+			_, err := f.service.Login(context.Background(), httpapi.LoginRequest{Identifier: "duck", Password: "Strong1!"}, httpapi.RequestInfo{})
+			return err
+		}},
+		{"session user", "FindUserBySessionHash", func(f lookupFixture) error {
+			_, err := f.service.Me(context.Background(), f.sessionToken)
+			return err
+		}},
 	}
 
 	for _, tc := range cases {
@@ -342,17 +335,8 @@ func TestMissingRecordsKeepTheirClientErrors(t *testing.T) {
 				tc.prepare(fixture)
 			}
 
-			assertHTTPError(t, tc.run(fixture), tc.status, tc.message)
+			testutil.AssertHTTPError(t, tc.run(fixture), tc.status, tc.message)
 		})
-	}
-}
-
-func TestRequestPasswordResetIgnoresUnknownEmail(t *testing.T) {
-	mailer := &recordingEmailSender{}
-	service := NewService(ServiceConfig{EmailSender: mailer}, NewMemoryStore())
-
-	if err := service.RequestPasswordReset(context.Background(), "nobody@example.com"); err != nil {
-		t.Fatalf("RequestPasswordReset() error = %v, want nil so emails can't be probed", err)
 	}
 }
 
@@ -421,7 +405,7 @@ func TestExportMeRequiresASession(t *testing.T) {
 
 	_, err := service.ExportMe(context.Background(), "not-a-session")
 
-	assertHTTPError(t, err, http.StatusUnauthorized, "Authentication required")
+	testutil.AssertHTTPError(t, err, http.StatusUnauthorized, "Authentication required")
 }
 
 func TestDeleteMeRemovesProfileMediaBeforeTheAccount(t *testing.T) {
@@ -538,66 +522,14 @@ func TestLoginRejectsUnknownUserAsInvalidCredentials(t *testing.T) {
 		Password:   "Strong1!",
 	}, httpapi.RequestInfo{})
 
-	assertHTTPError(t, err, http.StatusUnauthorized, "Invalid credentials")
-}
-
-func TestLoginReturnsLookupFailureInsteadOfInvalidCredentials(t *testing.T) {
-	lookupErr := errors.New("connection refused")
-	store := failingLookupStore{MemoryStore: NewMemoryStore(), err: lookupErr}
-	service := NewService(ServiceConfig{PasswordPepper: "test-pepper", SessionDays: 14}, store)
-
-	_, err := service.Login(context.Background(), httpapi.LoginRequest{
-		Identifier: "duck",
-		Password:   "Strong1!",
-	}, httpapi.RequestInfo{})
-
-	if !errors.Is(err, lookupErr) {
-		t.Fatalf("Login() error = %v, want the lookup failure", err)
-	}
-	var httpErr httpapi.HTTPError
-	if errors.As(err, &httpErr) {
-		t.Fatalf("Login() error = %#v, want an unexpected error that becomes a 500", httpErr)
-	}
-}
-
-func TestMeRejectsUnknownSessionAsUnauthenticated(t *testing.T) {
-	service := NewService(ServiceConfig{PasswordPepper: "test-pepper", SessionDays: 14}, NewMemoryStore())
-
-	_, err := service.Me(context.Background(), "unknown-token")
-
-	assertHTTPError(t, err, http.StatusUnauthorized, "Authentication required")
-}
-
-func TestMeReturnsLookupFailureInsteadOfUnauthenticated(t *testing.T) {
-	lookupErr := errors.New("connection refused")
-	store := failingLookupStore{MemoryStore: NewMemoryStore(), err: lookupErr}
-	service := NewService(ServiceConfig{PasswordPepper: "test-pepper", SessionDays: 14}, store)
-
-	_, err := service.Me(context.Background(), "session-token")
-
-	if !errors.Is(err, lookupErr) {
-		t.Fatalf("Me() error = %v, want the lookup failure", err)
-	}
-	var httpErr httpapi.HTTPError
-	if errors.As(err, &httpErr) {
-		t.Fatalf("Me() error = %#v, want an unexpected error that becomes a 500", httpErr)
-	}
+	testutil.AssertHTTPError(t, err, http.StatusUnauthorized, "Invalid credentials")
 }
 
 func TestSessionExpirySlidesWithActivity(t *testing.T) {
 	store := NewMemoryStore()
 	service := NewService(ServiceConfig{PasswordPepper: "test-pepper", SessionDays: 7}, store)
-	registered, err := service.Register(context.Background(), httpapi.RegisterRequest{
-		Email:         "duck@example.com",
-		Username:      "duck",
-		Password:      "Strong1!",
-		AgeConfirmed:  true,
-		AcceptedTerms: true,
-	}, httpapi.RequestInfo{})
-	if err != nil {
-		t.Fatalf("Register() error = %v", err)
-	}
-	sessionHash := hashToken(registered.SessionToken)
+	registered := registerUser(t, service, "duck")
+	sessionHash := auth.HashToken(registered.SessionToken)
 
 	// Simulate a user returning after three days of inactivity.
 	store.mu.Lock()
@@ -636,18 +568,9 @@ func TestSessionExpirySlidesWithActivity(t *testing.T) {
 
 func TestUpdateMeTrimsBioForAuthenticatedSession(t *testing.T) {
 	service := NewService(ServiceConfig{PasswordPepper: "test-pepper", SessionDays: 14}, NewMemoryStore())
-	registered, err := service.Register(context.Background(), httpapi.RegisterRequest{
-		Email:         "duck@example.com",
-		Username:      "duck",
-		Password:      "Strong1!",
-		AgeConfirmed:  true,
-		AcceptedTerms: true,
-	}, httpapi.RequestInfo{})
-	if err != nil {
-		t.Fatalf("Register() error = %v", err)
-	}
+	registered := registerUser(t, service, "duck")
 
-	updated, err := service.UpdateMe(context.Background(), registered.SessionToken, httpapi.UpdateProfileRequest{Bio: pointer("  pond critic  ")})
+	updated, err := service.UpdateMe(context.Background(), registered.SessionToken, httpapi.UpdateProfileRequest{Bio: new("  pond critic  ")})
 	if err != nil {
 		t.Fatalf("UpdateMe() error = %v", err)
 	}
@@ -658,25 +581,16 @@ func TestUpdateMeTrimsBioForAuthenticatedSession(t *testing.T) {
 
 func TestDeleteMeRequiresPasswordAndRemovesAccount(t *testing.T) {
 	service := NewService(ServiceConfig{PasswordPepper: "test-pepper", SessionDays: 14}, NewMemoryStore())
-	registered, err := service.Register(context.Background(), httpapi.RegisterRequest{
-		Email:         "duck@example.com",
-		Username:      "duck",
-		Password:      "Strong1!",
-		AgeConfirmed:  true,
-		AcceptedTerms: true,
-	}, httpapi.RequestInfo{})
-	if err != nil {
-		t.Fatalf("Register() error = %v", err)
-	}
+	registered := registerUser(t, service, "duck")
 
-	err = service.DeleteMe(context.Background(), registered.SessionToken, "wrong-pass")
-	assertHTTPError(t, err, http.StatusUnauthorized, "Invalid credentials")
+	err := service.DeleteMe(context.Background(), registered.SessionToken, "wrong-pass")
+	testutil.AssertHTTPError(t, err, http.StatusUnauthorized, "Invalid credentials")
 
 	if err = service.DeleteMe(context.Background(), registered.SessionToken, "Strong1!"); err != nil {
 		t.Fatalf("DeleteMe() error = %v", err)
 	}
 	_, err = service.Me(context.Background(), registered.SessionToken)
-	assertHTTPError(t, err, http.StatusUnauthorized, "Authentication required")
+	testutil.AssertHTTPError(t, err, http.StatusUnauthorized, "Authentication required")
 }
 
 func TestRequestPasswordResetStoresTokenAndDoesNotRevealMissingUsers(t *testing.T) {
@@ -688,16 +602,7 @@ func TestRequestPasswordResetStoresTokenAndDoesNotRevealMissingUsers(t *testing.
 		PasswordResetTokenMinutes:    30,
 		EmailSender:                  mailer,
 	}, store)
-	registered, err := service.Register(context.Background(), httpapi.RegisterRequest{
-		Email:         "duck@example.com",
-		Username:      "duck",
-		Password:      "Strong1!",
-		AgeConfirmed:  true,
-		AcceptedTerms: true,
-	}, httpapi.RequestInfo{})
-	if err != nil {
-		t.Fatalf("Register() error = %v", err)
-	}
+	registered := registerUser(t, service, "duck")
 
 	if err := service.RequestPasswordReset(context.Background(), " DUCK@example.com "); err != nil {
 		t.Fatalf("RequestPasswordReset() error = %v", err)
@@ -716,7 +621,7 @@ func TestRequestPasswordResetStoresTokenAndDoesNotRevealMissingUsers(t *testing.
 	if err != nil {
 		t.Fatalf("parse reset URL: %v", err)
 	}
-	if got := hashOpaqueToken(resetURL.Query().Get("token")); got != store.passwordResetTokens[0].TokenHash {
+	if got := auth.HashToken(resetURL.Query().Get("token")); got != store.passwordResetTokens[0].TokenHash {
 		t.Fatalf("stored token hash = %q, want hash of emailed reset token %q", store.passwordResetTokens[0].TokenHash, got)
 	}
 
@@ -734,15 +639,7 @@ func TestRequestPasswordResetStoresTokenAndDoesNotRevealMissingUsers(t *testing.
 func TestRequestPasswordResetReturnsEmailSenderErrors(t *testing.T) {
 	store := NewMemoryStore()
 	service := NewService(ServiceConfig{PasswordPepper: "test-pepper", EmailSender: failingEmailSender{}}, store)
-	if _, err := service.Register(context.Background(), httpapi.RegisterRequest{
-		Email:         "duck@example.com",
-		Username:      "duck",
-		Password:      "Strong1!",
-		AgeConfirmed:  true,
-		AcceptedTerms: true,
-	}, httpapi.RequestInfo{}); err != nil {
-		t.Fatalf("Register() error = %v", err)
-	}
+	registerUser(t, service, "duck")
 
 	err := service.RequestPasswordReset(context.Background(), "duck@example.com")
 	if !errors.Is(err, errEmailSendFailed) {
@@ -753,19 +650,10 @@ func TestRequestPasswordResetReturnsEmailSenderErrors(t *testing.T) {
 func TestResetPasswordConsumesTokenUpdatesPasswordAndRevokesSessions(t *testing.T) {
 	store := NewMemoryStore()
 	service := NewService(ServiceConfig{PasswordPepper: "test-pepper"}, store)
-	registered, err := service.Register(context.Background(), httpapi.RegisterRequest{
-		Email:         "duck@example.com",
-		Username:      "duck",
-		Password:      "Strong1!",
-		AgeConfirmed:  true,
-		AcceptedTerms: true,
-	}, httpapi.RequestInfo{})
-	if err != nil {
-		t.Fatalf("Register() error = %v", err)
-	}
+	registered := registerUser(t, service, "duck")
 	if err := store.SavePasswordResetToken(context.Background(), PasswordResetToken{
 		UserID:    registered.User.ID,
-		TokenHash: hashOpaqueToken("raw-reset-token"),
+		TokenHash: auth.HashToken("raw-reset-token"),
 		ExpiresAt: time.Now().UTC().Add(time.Hour),
 	}); err != nil {
 		t.Fatalf("SavePasswordResetToken() error = %v", err)
@@ -777,14 +665,14 @@ func TestResetPasswordConsumesTokenUpdatesPasswordAndRevokesSessions(t *testing.
 	if store.passwordResetTokens[0].UsedAt == nil {
 		t.Fatalf("token = %#v, want used_at set", store.passwordResetTokens[0])
 	}
-	if _, err = service.Login(context.Background(), httpapi.LoginRequest{Identifier: "duck", Password: "NewStrong1!"}, httpapi.RequestInfo{}); err != nil {
+	if _, err := service.Login(context.Background(), httpapi.LoginRequest{Identifier: "duck", Password: "NewStrong1!"}, httpapi.RequestInfo{}); err != nil {
 		t.Fatalf("Login with new password error = %v", err)
 	}
-	_, err = service.Me(context.Background(), registered.SessionToken)
-	assertHTTPError(t, err, http.StatusUnauthorized, "Authentication required")
+	_, err := service.Me(context.Background(), registered.SessionToken)
+	testutil.AssertHTTPError(t, err, http.StatusUnauthorized, "Authentication required")
 
 	err = service.ResetPassword(context.Background(), httpapi.ResetPasswordRequest{Token: "raw-reset-token", NewPassword: "Mismatch1!", ConfirmPassword: "Other1!"})
-	assertHTTPError(t, err, http.StatusBadRequest, "Passwords do not match")
+	testutil.AssertHTTPError(t, err, http.StatusBadRequest, "Passwords do not match")
 }
 
 func TestEmailVerificationResendAndVerify(t *testing.T) {
@@ -795,16 +683,7 @@ func TestEmailVerificationResendAndVerify(t *testing.T) {
 		EmailVerificationTokenMinutes:   60,
 		EmailSender:                     mailer,
 	}, store)
-	registered, err := service.Register(context.Background(), httpapi.RegisterRequest{
-		Email:         "duck@example.com",
-		Username:      "duck",
-		Password:      "Strong1!",
-		AgeConfirmed:  true,
-		AcceptedTerms: true,
-	}, httpapi.RequestInfo{})
-	if err != nil {
-		t.Fatalf("Register() error = %v", err)
-	}
+	registered := registerUser(t, service, "duck")
 	if len(store.emailVerificationTokens) != 1 || len(mailer.verificationMessages) != 1 {
 		t.Fatalf("register tokens=%#v messages=%#v, want verification token and email", store.emailVerificationTokens, mailer.verificationMessages)
 	}
@@ -812,7 +691,7 @@ func TestEmailVerificationResendAndVerify(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse register verification URL: %v", err)
 	}
-	if got := hashOpaqueToken(registerURL.Query().Get("token")); got != store.emailVerificationTokens[0].TokenHash {
+	if got := auth.HashToken(registerURL.Query().Get("token")); got != store.emailVerificationTokens[0].TokenHash {
 		t.Fatalf("stored register token hash = %q, want hash of emailed token %q", store.emailVerificationTokens[0].TokenHash, got)
 	}
 
@@ -833,13 +712,13 @@ func TestEmailVerificationResendAndVerify(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse resend verification URL: %v", err)
 	}
-	if got := hashOpaqueToken(resendURL.Query().Get("token")); got != store.emailVerificationTokens[1].TokenHash {
+	if got := auth.HashToken(resendURL.Query().Get("token")); got != store.emailVerificationTokens[1].TokenHash {
 		t.Fatalf("stored resend token hash = %q, want hash of emailed token %q", store.emailVerificationTokens[1].TokenHash, got)
 	}
 
 	if err := store.SaveEmailVerificationToken(context.Background(), EmailVerificationToken{
 		UserID:    registered.User.ID,
-		TokenHash: hashOpaqueToken("raw-verify-token"),
+		TokenHash: auth.HashToken("raw-verify-token"),
 		ExpiresAt: time.Now().UTC().Add(time.Hour),
 	}); err != nil {
 		t.Fatalf("SaveEmailVerificationToken() error = %v", err)
@@ -875,21 +754,6 @@ func TestRegisterIgnoresVerificationEmailSenderErrors(t *testing.T) {
 	}
 }
 
-func assertHTTPError(t *testing.T, err error, status int, message string) {
-	t.Helper()
-	httpErr, ok := err.(httpapi.HTTPError)
-	if !ok {
-		t.Fatalf("error = %T %[1]v, want httpapi.HTTPError", err)
-	}
-	if httpErr.Status != status || httpErr.Message != message {
-		t.Fatalf("HTTPError = (%d, %q), want (%d, %q)", httpErr.Status, httpErr.Message, status, message)
-	}
-}
-
-func pointer[T any](value T) *T {
-	return &value
-}
-
 type emailMessage struct {
 	to  string
 	url string
@@ -920,4 +784,53 @@ func (f failingEmailSender) SendPasswordResetEmail(context.Context, string, stri
 
 func (f failingEmailSender) SendVerificationEmail(context.Context, string, string) error {
 	return errEmailSendFailed
+}
+
+func TestLoginWorksOnceASuspensionHasEnded(t *testing.T) {
+	store := NewMemoryStore()
+	service := NewService(ServiceConfig{PasswordPepper: "test-pepper", SessionDays: 14}, store)
+	userID := registerUser(t, service, "duck").User.ID
+	login := func() error {
+		_, err := service.Login(context.Background(), httpapi.LoginRequest{Identifier: "duck", Password: "Strong1!"}, httpapi.RequestInfo{})
+		return err
+	}
+	suspendUser(store, userID, time.Now().Add(time.Hour))
+	testutil.AssertHTTPError(t, login(), http.StatusUnauthorized, "Invalid credentials")
+
+	suspendUser(store, userID, time.Now().Add(-time.Minute))
+	if err := login(); err != nil {
+		t.Fatalf("Login() after the suspension ended error = %v", err)
+	}
+}
+
+func TestLiftExpiredSuspensionsLeavesBansAndRunningSuspensions(t *testing.T) {
+	store := NewMemoryStore()
+	service := NewService(ServiceConfig{PasswordPepper: "test-pepper", SessionDays: 14}, store)
+	now := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)
+	ended := registerUser(t, service, "ended").User.ID
+	running := registerUser(t, service, "running").User.ID
+	banned := registerUser(t, service, "banned").User.ID
+	suspendUser(store, ended, now)
+	suspendUser(store, running, now.Add(time.Minute))
+	banUser(store, banned, now.Add(-time.Minute), "https://cdn.example.com/banned.png")
+
+	lifted, err := service.LiftExpiredSuspensions(context.Background(), now)
+
+	if err != nil || lifted != 1 {
+		t.Fatalf("LiftExpiredSuspensions() = %d, %v, want 1, nil", lifted, err)
+	}
+	for userID, want := range map[string]string{ended: "active", running: "suspended", banned: "banned"} {
+		if got := store.users[userID].AccountStatus; got != want {
+			t.Fatalf("status of %s = %q, want %q", store.users[userID].Username, got, want)
+		}
+	}
+}
+
+func suspendUser(store *MemoryStore, userID string, end time.Time) {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	user := store.users[userID]
+	user.AccountStatus = "suspended"
+	store.users[userID] = user
+	store.suspensionEnds[userID] = end
 }

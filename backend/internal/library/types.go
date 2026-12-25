@@ -1,6 +1,10 @@
 package library
 
-import "time"
+import (
+	"time"
+
+	"quacktrack/backend/internal/paging"
+)
 
 type UpsertItemRequest struct {
 	Status      *string  `json:"status"`
@@ -75,8 +79,6 @@ type EpisodeProgressBatchResponse struct {
 	SeasonNumber           int                    `json:"seasonNumber"`
 	Accepted               []EpisodeProgressEntry `json:"accepted"`
 	RejectedEpisodeNumbers []int                  `json:"rejectedEpisodeNumbers"`
-	SeasonCompleted        bool                   `json:"seasonCompleted"`
-	ActivitySummary        *string                `json:"activitySummary"`
 }
 
 type SeasonEntryRequest struct {
@@ -113,15 +115,14 @@ type EpisodePosition struct {
 }
 
 type RewatchPassResponse struct {
-	MediaType     string  `json:"mediaType"`
-	TMDBID        int64   `json:"tmdbId"`
-	Scope         string  `json:"scope"`
-	SeasonNumber  *int    `json:"seasonNumber"`
-	Status        string  `json:"status"`
-	StartedAt     *string `json:"startedAt"`
-	CompletedAt   *string `json:"completedAt"`
-	Rewatches     int     `json:"rewatches"`
-	ShowRewatches int     `json:"showRewatches"`
+	MediaType    string  `json:"mediaType"`
+	TMDBID       int64   `json:"tmdbId"`
+	Scope        string  `json:"scope"`
+	SeasonNumber *int    `json:"seasonNumber"`
+	Status       string  `json:"status"`
+	StartedAt    *string `json:"startedAt"`
+	CompletedAt  *string `json:"completedAt"`
+	Rewatches    int     `json:"rewatches"`
 }
 
 type RewatchProgressResponse struct {
@@ -132,7 +133,6 @@ type RewatchProgressResponse struct {
 	StartedAt       *string               `json:"startedAt"`
 	CompletedAt     *string               `json:"completedAt"`
 	SeasonRewatches int                   `json:"seasonRewatches"`
-	ShowRewatches   int                   `json:"showRewatches"`
 	Episodes        []EpisodeProgressItem `json:"episodes"`
 }
 
@@ -144,7 +144,6 @@ type RewatchEpisodeProgressEntry struct {
 	Watched         bool   `json:"watched"`
 	PassCompleted   bool   `json:"passCompleted"`
 	SeasonRewatches int    `json:"seasonRewatches"`
-	ShowRewatches   int    `json:"showRewatches"`
 }
 
 type RewatchEpisodeProgressBatchResponse struct {
@@ -155,8 +154,6 @@ type RewatchEpisodeProgressBatchResponse struct {
 	RejectedEpisodeNumbers []int                         `json:"rejectedEpisodeNumbers"`
 	PassCompleted          bool                          `json:"passCompleted"`
 	SeasonRewatches        int                           `json:"seasonRewatches"`
-	ShowRewatches          int                           `json:"showRewatches"`
-	ActivitySummary        *string                       `json:"activitySummary"`
 }
 
 type AiringSoonResponse struct {
@@ -202,7 +199,6 @@ type LibraryItemDetailResponse struct {
 	Genres                   []string               `json:"genres"`
 	HasUnwatchedAiredEpisode *bool                  `json:"hasUnwatchedAiredEpisode"`
 	MediaVariant             string                 `json:"mediaVariant"`
-	ParentTitle              *string                `json:"parentTitle"`
 }
 
 type LibrarySeasonSummary struct {
@@ -225,14 +221,7 @@ type ActiveRewatchSummary struct {
 	StartedAt           *string `json:"startedAt"`
 }
 
-type PagedResponse[T any] struct {
-	Content       []T   `json:"content"`
-	Page          int   `json:"page"`
-	Size          int   `json:"size"`
-	TotalElements int64 `json:"totalElements"`
-	TotalPages    int   `json:"totalPages"`
-	Last          bool  `json:"last"`
-}
+type PagedResponse[T any] = paging.Page[T]
 
 type Media struct {
 	ID                  string
@@ -259,8 +248,6 @@ type EpisodeProgress struct {
 	WatchCount     int
 	FirstWatchedAt *time.Time
 	LastWatchedAt  *time.Time
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
 }
 
 type SeasonProgress struct {
@@ -278,8 +265,6 @@ type SeasonProgress struct {
 	Status                   string
 	Score                    *float64
 	Rewatches                int
-	CreatedAt                time.Time
-	UpdatedAt                time.Time
 }
 
 type RewatchPass struct {
@@ -291,8 +276,6 @@ type RewatchPass struct {
 	Status         string
 	StartedAt      time.Time
 	CompletedAt    *time.Time
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
 }
 
 type RewatchEpisodeProgress struct {
@@ -302,13 +285,9 @@ type RewatchEpisodeProgress struct {
 	EpisodeNumber int
 	Watched       bool
 	WatchedAt     *time.Time
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
 }
 
 type LibraryActivity struct {
-	ID             string
-	PostID         string
 	ActorID        string
 	ActivityType   string
 	MediaID        string
@@ -331,6 +310,4 @@ type Entry struct {
 	StartedAt        *time.Time
 	CompletedAt      *time.Time
 	LastInteractedAt time.Time
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
 }

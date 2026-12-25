@@ -1,37 +1,22 @@
 import { useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import type { FeedItem } from '../feed/api';
-import { mediaImageAlt, tmdbImageDimensions, tmdbImageUrl } from '../catalog/utils';
-import { buildMediaHrefFromTmdb, buildTvEpisodeHref, buildUserHref } from '../routing/seoUrls';
+import { tmdbImageUrl } from '../catalog/utils';
+import { buildEntryHref, buildReviewTargetHref, buildUserHref } from '../routing/seoUrls';
 import { posterHatch } from '../utils';
 import { useMe } from '../auth/queryHooks';
 import { useDeletePost, useLikePost, useUnlikePost } from '../posts/queryHooks';
-import { useCreateReport } from '../moderation/queryHooks';
-import { ReasonDialog } from '../moderation/ReasonDialog';
-import { ConfirmDialog } from '../moderation/ConfirmDialog';
+import { ModerationDialog, type ModerationAction } from '../moderation/ModerationDialog';
 import { ShareCopyToast, type ShareCopyToastNotice } from '../moderation/ShareCopyToast';
 import { shareOrCopyUrl } from '../moderation/share';
+import { timeAgo } from '../notifications/utils';
 import { isPrivilegedUserRole } from '../users/roles';
 import { Avatar } from './Avatar';
+import { FlagIcon, ShareIcon, TrashIcon } from './CardActionIcons';
 import { MarkdownContent } from './MarkdownContent';
 import { PostCommentsPanel } from './PostCommentsPanel';
+import { PosterImage } from './PosterImage';
 import { UserRoleTag } from './UserRoleTag';
-
-function timeAgo(iso: string): string {
-  const then = new Date(iso).getTime();
-  if (Number.isNaN(then)) return '';
-  const seconds = Math.max(0, Math.floor((Date.now() - then) / 1000));
-  if (seconds < 60) return `${seconds}s`;
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h`;
-  const days = Math.floor(hours / 24);
-  if (days < 30) return `${days}d`;
-  const months = Math.floor(days / 30);
-  if (months < 12) return `${months}mo`;
-  return `${Math.floor(months / 12)}y`;
-}
 
 interface Props {
   item: FeedItem;
@@ -51,21 +36,17 @@ export function ActivityCard({
   fullThread = false,
 }: Props) {
   const [commentsOpen, setCommentsOpen] = useState(defaultCommentsOpen);
-  const [reasonDialog, setReasonDialog] = useState<null | 'report' | 'delete'>(null);
-  const [confirmOwnDelete, setConfirmOwnDelete] = useState(false);
+  const [moderationAction, setModerationAction] = useState<ModerationAction | null>(null);
   const [shareNotice, setShareNotice] = useState<ShareCopyToastNotice | null>(null);
-  const [warnUser, setWarnUser] = useState(false);
   const me = useMe();
   const likePost = useLikePost();
   const unlikePost = useUnlikePost();
   const deletePost = useDeletePost();
-  const createReport = useCreateReport();
   const navigate = useNavigate();
   const media = item.media;
   const posterUrl = media ? tmdbImageUrl(media.posterPath, 'w185') : null;
-  const posterDimensions = tmdbImageDimensions('w185', 'poster');
   const hue = media?.mediaType === 'movie' ? 24 : 210;
-  const mediaHref = media ? buildMediaHrefFromTmdb(media.mediaType, media.tmdbId, media.parentTitle ?? media.title, media.mediaVariant) : null;
+  const mediaHref = media ? buildEntryHref(media) : null;
   const reviewHref = reviewActivityHref(item);
   const activityMediaHref = reviewHref ?? mediaHref;
   const actorHref = buildUserHref(item.actor.username);
@@ -79,7 +60,6 @@ export function ActivityCard({
   const viewerIsStaff = isPrivilegedUserRole(viewer?.role);
   const canDeletePost = isWrittenPost && Boolean(viewer && (isOwnPost || viewerIsStaff));
   const canReportPost = isWrittenPost && Boolean(viewer && !isOwnPost && !viewerIsStaff);
-  const canWarnOnDelete = canDeletePost && Boolean(viewer && viewerIsStaff && !isOwnPost);
 
   const stopCardClick = (event: MouseEvent<HTMLElement>) => {
     event.stopPropagation();
@@ -113,60 +93,13 @@ export function ActivityCard({
     }
   };
 
-  const openReportDialog = () => {
-    if (!viewer) {
-      navigate('/login');
-      return;
-    }
-    createReport.reset();
-    setReasonDialog('report');
-  };
-
   const openDeleteDialog = () => {
-    if (!viewer) {
-      navigate('/login');
-      return;
-    }
     deletePost.reset();
-    setWarnUser(false);
-    if (isOwnPost) {
-      setConfirmOwnDelete(true);
-      return;
-    }
-    setReasonDialog('delete');
+    setModerationAction('delete');
   };
 
-  const closeOwnDeleteDialog = () => {
-    setConfirmOwnDelete(false);
-  };
+  const closeModerationDialog = () => setModerationAction(null);
 
-  const confirmOwnPostDelete = () => {
-    deletePost.mutate(
-      { postId: item.id, reason: null, warnUser: false },
-      { onSuccess: closeOwnDeleteDialog },
-    );
-  };
-
-  const closeReasonDialog = () => {
-    setReasonDialog(null);
-    setWarnUser(false);
-  };
-
-  const submitReason = (reason: string) => {
-    if (reasonDialog === 'report') {
-      createReport.mutate(
-        { targetType: 'post', targetId: item.id, reason },
-        { onSuccess: closeReasonDialog },
-      );
-      return;
-    }
-    if (reasonDialog === 'delete') {
-      deletePost.mutate(
-        { postId: item.id, reason, warnUser: canWarnOnDelete && warnUser },
-        { onSuccess: closeReasonDialog },
-      );
-    }
-  };
 
   const handleShare = async () => {
     const result = await shareOrCopyUrl(`Post by ${item.actor.username}`, postHref);
@@ -206,17 +139,7 @@ export function ActivityCard({
             }}
             aria-label={`Open ${media.title}`}
           >
-            {posterUrl && (
-              <img
-                src={posterUrl}
-                alt={mediaImageAlt(media.title, media.mediaType)}
-                width={posterDimensions.width}
-                height={posterDimensions.height}
-                loading="lazy"
-                decoding="async"
-                style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-              />
-            )}
+            <PosterImage path={media.posterPath} size="w185" title={media.title} mediaType={media.mediaType} />
           </Link>
         )}
 
@@ -296,7 +219,7 @@ export function ActivityCard({
                   <button
                     type="button"
                     className="activity-card-icon-action"
-                    onClick={openReportDialog}
+                    onClick={() => setModerationAction('report')}
                     aria-label="Report post"
                     title="Report"
                   >
@@ -368,35 +291,18 @@ export function ActivityCard({
           />
         </div>
       )}
-      {reasonDialog && (
-        <ReasonDialog
-          title={reasonDialog === 'report' ? 'Report post' : 'Delete post'}
-          submitLabel={reasonDialog === 'report' ? 'Submit report' : 'Delete post'}
-          pending={reasonDialog === 'report' ? createReport.isPending : deletePost.isPending}
-          error={
-            reasonDialog === 'report'
-              ? createReport.error?.message ?? null
-              : deletePost.error?.message ?? null
-          }
-          warnOption={reasonDialog === 'delete' && canWarnOnDelete}
-          warnValue={warnUser}
-          onWarnChange={setWarnUser}
-          onCancel={closeReasonDialog}
-          onSubmit={submitReason}
+      {moderationAction && (
+        <ModerationDialog
+          action={moderationAction}
+          targetType="post"
+          targetId={item.id}
+          isOwn={isOwnPost}
+          deletion={deletePost}
+          onDelete={(input) => deletePost.mutate({ postId: item.id, ...input }, { onSuccess: closeModerationDialog })}
+          onClose={closeModerationDialog}
         />
       )}
       <ShareCopyToast notice={shareNotice} onDismiss={() => setShareNotice(null)} />
-      {confirmOwnDelete && (
-        <ConfirmDialog
-          title="Delete post"
-          message="Are you sure want to delete this post"
-          confirmLabel="Delete post"
-          pending={deletePost.isPending}
-          error={deletePost.error?.message ?? null}
-          onCancel={closeOwnDeleteDialog}
-          onConfirm={confirmOwnPostDelete}
-        />
-      )}
     </article>
   );
 }
@@ -417,51 +323,12 @@ function CommentIcon() {
   );
 }
 
-function ShareIcon() {
-  return (
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-      <circle cx="18" cy="5" r="3" />
-      <circle cx="6" cy="12" r="3" />
-      <circle cx="18" cy="19" r="3" />
-      <path d="m8.6 10.7 6.8-4.4" />
-      <path d="m8.6 13.3 6.8 4.4" />
-    </svg>
-  );
-}
-
-function FlagIcon() {
-  return (
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-      <path d="M5 21V4" />
-      <path d="M5 4h11l-1.5 4L16 12H5" />
-    </svg>
-  );
-}
-
-function TrashIcon() {
-  return (
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-      <path d="M3 6h18" />
-      <path d="M8 6V4h8v2" />
-      <path d="M19 6 18 20H6L5 6" />
-      <path d="M10 11v5" />
-      <path d="M14 11v5" />
-    </svg>
-  );
-}
-
 function activityVerb(item: FeedItem): string {
   switch (item.activityType) {
     case 'status_changed':
       return 'updated their list for';
     case 'episode_watched':
       return `watched S${item.seasonNumber ?? '?'}E${item.episodeNumber ?? '?'} of`;
-    case 'movie_watched':
-      return 'watched';
-    case 'rated_media':
-      return 'rated';
-    case 'favorite_toggled':
-      return 'favorited';
     case 'review_published':
       if (item.seasonNumber != null && item.episodeNumber != null) {
         return `reviewed Season ${item.seasonNumber} Episode ${item.episodeNumber} of`;
@@ -470,8 +337,6 @@ function activityVerb(item: FeedItem): string {
         return `reviewed Season ${item.seasonNumber} of`;
       }
       return 'reviewed';
-    case 'followed_user':
-      return 'followed';
     default:
       return '';
   }
@@ -481,27 +346,5 @@ function reviewActivityHref(item: FeedItem): string | null {
   if (item.activityType !== 'review_published' || !item.media || !item.reviewId) {
     return null;
   }
-  const anchor = `#review-${item.reviewId}`;
-  if (item.media.mediaType === 'tv' && item.seasonNumber != null && item.episodeNumber != null) {
-    return `${buildTvEpisodeHref(
-      item.media.tmdbId,
-      item.media.parentTitle ?? item.media.title,
-      item.seasonNumber,
-      item.episodeNumber,
-    )}${anchor}`;
-  }
-  if (item.media.mediaType === 'tv' && item.seasonNumber != null) {
-    return `${buildMediaHrefFromTmdb(
-      item.media.mediaType,
-      item.media.tmdbId,
-      item.media.parentTitle ?? item.media.title,
-      item.media.mediaVariant,
-    )}?season=${item.seasonNumber}${anchor}`;
-  }
-  return `${buildMediaHrefFromTmdb(
-    item.media.mediaType,
-    item.media.tmdbId,
-    item.media.parentTitle ?? item.media.title,
-    item.media.mediaVariant,
-  )}${anchor}`;
+  return `${buildReviewTargetHref(item.media, item.seasonNumber, item.episodeNumber)}#review-${item.reviewId}`;
 }

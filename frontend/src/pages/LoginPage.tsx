@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { AccountRestrictionError } from '../auth/api';
+import { Field } from '../auth/Field';
+import { errorStyle, inputStyle, successStyle } from '../auth/formStyles';
 import { useLogin } from '../auth/queryHooks';
 import { PasswordInput } from '../components/PasswordInput';
 import { Seo } from '../seo/Seo';
@@ -12,10 +13,7 @@ export function LoginPage() {
   const loginMutation = useLogin();
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
-  const [restrictionOpen, setRestrictionOpen] = useState(false);
   const resetSuccess = searchParams.get('reset') === 'success';
-  const restriction =
-    loginMutation.error instanceof AccountRestrictionError ? loginMutation.error.restriction : null;
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -23,11 +21,6 @@ export function LoginPage() {
       { identifier: identifier.trim(), password },
       {
         onSuccess: () => navigate('/'),
-        onError: (error) => {
-          if (error instanceof AccountRestrictionError) {
-            setRestrictionOpen(true);
-          }
-        },
       },
     );
   };
@@ -73,7 +66,7 @@ export function LoginPage() {
           <div style={successStyle}>Password reset. You can log in with your new password.</div>
         )}
 
-        {loginMutation.isError && !restriction && (
+        {loginMutation.isError && (
           <div style={errorStyle}>{loginMutation.error.message}</div>
         )}
 
@@ -93,84 +86,6 @@ export function LoginPage() {
           </Link>
         </div>
       </form>
-      {restriction && restrictionOpen && (
-        <div className="dialog-backdrop" role="presentation" onMouseDown={() => setRestrictionOpen(false)}>
-          <div
-            className="verification-dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="account-restriction-title"
-            onMouseDown={(event) => event.stopPropagation()}
-          >
-            <h2 id="account-restriction-title">
-              {restriction.accountStatus === 'banned' ? 'Account banned' : 'Account suspended'}
-            </h2>
-            <p>
-              {restriction.accountStatus === 'banned'
-                ? `Your account has been banned. You have until ${formatDateTime(restriction.banDeleteAfter)} to appeal before your account and data are fully deleted.`
-                : `Your account is suspended until ${formatDateTime(restriction.suspendedUntil)}.`}
-            </p>
-            {restriction.reason && <p>Reason: {restriction.reason}</p>}
-            <p>If you think this is a mistake, email support@quacktrack.tv.</p>
-            <div className="dialog-actions">
-              <button type="button" className="btn btn-primary" onClick={() => setRestrictionOpen(false)}>
-                Okay
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <label style={{ display: 'grid', gap: 6 }}>
-      <span style={{ fontSize: 12, fontWeight: 500, color: 'var(--text-dim)' }}>{label}</span>
-      {children}
-    </label>
-  );
-}
-
-const inputStyle: React.CSSProperties = {
-  padding: '10px 12px',
-  background: 'var(--bg-card)',
-  border: '1px solid var(--border)',
-  borderRadius: 8,
-  color: 'var(--text)',
-  fontSize: 14,
-  fontFamily: 'inherit',
-  outline: 'none',
-};
-
-const errorStyle: React.CSSProperties = {
-  padding: '10px 12px',
-  background: 'color-mix(in oklab, var(--accent) 12%, transparent)',
-  border: '1px solid color-mix(in oklab, var(--accent) 40%, transparent)',
-  borderRadius: 8,
-  fontSize: 12,
-  color: 'var(--text)',
-};
-
-const successStyle: React.CSSProperties = {
-  padding: '10px 12px',
-  background: 'color-mix(in oklab, var(--accent) 10%, transparent)',
-  border: '1px solid color-mix(in oklab, var(--accent) 35%, transparent)',
-  borderRadius: 8,
-  fontSize: 12,
-  color: 'var(--text)',
-};
-
-function formatDateTime(value: string | null) {
-  if (!value) return 'the listed date';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString(undefined, {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  });
 }

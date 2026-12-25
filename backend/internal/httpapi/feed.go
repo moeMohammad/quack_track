@@ -18,7 +18,7 @@ type FeedApp interface {
 }
 
 func (s *Server) handleFeedList(w http.ResponseWriter, r *http.Request) {
-	response, err := s.requireFeed().ListFeed(
+	response, err := s.config.Feed.ListFeed(
 		r.Context(),
 		s.viewerIDOrNil(r),
 		queryString(r, "scope", "following"),
@@ -26,109 +26,57 @@ func (s *Server) handleFeedList(w http.ResponseWriter, r *http.Request) {
 		queryInt(r, "size", 20),
 		r.URL.Query().Get("types"),
 	)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+	writeResult(w, http.StatusOK, response, err)
 }
 
-func (s *Server) handleFeedCreatePost(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireAuthenticatedUser(w, r)
-	if !ok {
-		return
-	}
+func (s *Server) handleFeedCreatePost(w http.ResponseWriter, r *http.Request, user AuthUser) {
 	var request feed.CreatePostRequest
 	if !decodeJSON(w, r, &request) {
 		return
 	}
-	response, err := s.requireFeed().CreatePost(r.Context(), user.ID, request)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, response)
+	response, err := s.config.Feed.CreatePost(r.Context(), user.ID, request)
+	writeResult(w, http.StatusCreated, response, err)
 }
 
 func (s *Server) handlePostGet(w http.ResponseWriter, r *http.Request) {
-	response, err := s.requireFeed().GetPost(r.Context(), s.viewerIDOrNil(r), r.PathValue("postID"))
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+	response, err := s.config.Feed.GetPost(r.Context(), s.viewerIDOrNil(r), r.PathValue("postID"))
+	writeResult(w, http.StatusOK, response, err)
 }
 
-func (s *Server) handlePostDelete(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireAuthenticatedUser(w, r)
-	if !ok {
-		return
-	}
+func (s *Server) handlePostDelete(w http.ResponseWriter, r *http.Request, user AuthUser) {
 	var request moderation.ActionRequest
 	if !decodeJSON(w, r, &request) {
 		return
 	}
-	if err := s.requireModeration().DeletePost(r.Context(), user.ID, user.Role, r.PathValue("postID"), request); err != nil {
-		writeError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	writeNoContent(w, s.config.Moderation.DeletePost(r.Context(), user.ID, user.Role, r.PathValue("postID"), request))
 }
 
-func (s *Server) handlePostLike(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireAuthenticatedUser(w, r)
-	if !ok {
-		return
-	}
-	response, err := s.requireFeed().LikePost(r.Context(), user.ID, r.PathValue("postID"))
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+func (s *Server) handlePostLike(w http.ResponseWriter, r *http.Request, user AuthUser) {
+	response, err := s.config.Feed.LikePost(r.Context(), user.ID, r.PathValue("postID"))
+	writeResult(w, http.StatusOK, response, err)
 }
 
-func (s *Server) handlePostUnlike(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireAuthenticatedUser(w, r)
-	if !ok {
-		return
-	}
-	response, err := s.requireFeed().UnlikePost(r.Context(), user.ID, r.PathValue("postID"))
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+func (s *Server) handlePostUnlike(w http.ResponseWriter, r *http.Request, user AuthUser) {
+	response, err := s.config.Feed.UnlikePost(r.Context(), user.ID, r.PathValue("postID"))
+	writeResult(w, http.StatusOK, response, err)
 }
 
 func (s *Server) handlePostComments(w http.ResponseWriter, r *http.Request) {
-	response, err := s.requireFeed().ListComments(
+	response, err := s.config.Feed.ListComments(
 		r.Context(),
 		r.PathValue("postID"),
 		queryInt(r, "page", 0),
 		queryInt(r, "size", 20),
 		queryString(r, "sort", "oldest"),
 	)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+	writeResult(w, http.StatusOK, response, err)
 }
 
-func (s *Server) handlePostCreateComment(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireAuthenticatedUser(w, r)
-	if !ok {
-		return
-	}
+func (s *Server) handlePostCreateComment(w http.ResponseWriter, r *http.Request, user AuthUser) {
 	var request feed.CreateCommentRequest
 	if !decodeJSON(w, r, &request) {
 		return
 	}
-	response, err := s.requireFeed().CreateComment(r.Context(), user.ID, r.PathValue("postID"), request)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, response)
+	response, err := s.config.Feed.CreateComment(r.Context(), user.ID, r.PathValue("postID"), request)
+	writeResult(w, http.StatusCreated, response, err)
 }

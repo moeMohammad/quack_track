@@ -1,15 +1,14 @@
-import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
+import { useMemo, useRef, useState, useTransition } from 'react';
 import { Link } from 'react-router-dom';
 import type { NavFn } from '../types';
+import { PosterImage } from '../components/PosterImage';
 import { Skeleton } from '../components/Skeleton';
 import { EmptyState } from '../components/EmptyState';
+import { useDismiss } from '../components/useDismiss';
 import { useMediaQuery } from '../components/useMediaQuery';
 import {
   EMPTY_LIBRARY_ENTRIES,
   useInfiniteUserLibraryStatus,
-  useMarkNextEpisode,
-  useNextAiredEpisode,
-  useUpsertLibraryItem,
   useUserLibraryCounts,
 } from './queryHooks';
 import type {
@@ -19,60 +18,16 @@ import type {
   ProfileLibrarySortField,
   SortDirection,
 } from './api';
-import { isCatalogDateReleased } from './airDates';
-import { formatRewatchCount, posterButtonKind } from './entryDisplay';
-import {
-  PosterGrid,
-  PosterSkeletonGrid,
-  RemoveFromPlanningButton,
-  SectionTitleSkeleton,
-} from './PosterGrid';
-import { mediaImageAlt, tmdbImageDimensions, tmdbImageUrl } from '../catalog/utils';
-import { buildMediaHrefFromTmdb } from '../routing/seoUrls';
-import { posterHatch } from '../utils';
-
-const SHORT_DATE_FORMAT = new Intl.DateTimeFormat(undefined, {
-  year: 'numeric',
-  month: 'short',
-  day: 'numeric',
-});
-
-function formatShortDate(iso: string | null | undefined): string {
-  if (!iso) return '—';
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? '—' : SHORT_DATE_FORMAT.format(date);
-}
-
-export function ShowListSkeleton({ moviesOnly = false }: { moviesOnly?: boolean }) {
-  return (
-    <div className="profile-split-layout" aria-label="Loading profile list" aria-busy="true">
-      <aside aria-label={moviesOnly ? 'Movie list filters loading' : 'Show list filters loading'}>
-        <div className="profile-side-nav">
-          <Skeleton style={{ width: 54, height: 10, marginBottom: 10 }} />
-          <div className="profile-side-nav-list">
-            {Array.from({ length: moviesOnly ? 3 : 5 }, (_, index) => (
-              <Skeleton key={index} style={{ width: index === 0 ? 88 : 120, height: 32 }} />
-            ))}
-          </div>
-        </div>
-      </aside>
-      <div>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 18 }}>
-          <Skeleton style={{ width: 90, height: 14 }} />
-          <div style={{ display: 'inline-flex', gap: 8 }}>
-            <Skeleton style={{ width: 34, height: 34 }} />
-            <Skeleton style={{ width: 70, height: 34 }} />
-          </div>
-        </div>
-        <SectionTitleSkeleton width={130} />
-        <PosterSkeletonGrid count={6} />
-      </div>
-    </div>
-  );
-}
+import { formatRewatchCount } from './entryDisplay';
+import { PosterGrid, RemoveFromPlanningButton } from './PosterGrid';
+import { QuickMarkButton } from './QuickMarkButton';
+import { useQuickMark } from './useQuickMark';
+import { ProfilePosterSkeletonGrid, ShowListTabSkeleton } from '../profile/tabSkeletons';
+import { tmdbImageUrl } from '../catalog/utils';
+import { buildEntryHref } from '../routing/seoUrls';
+import { formatShortDate, posterHatch } from '../utils';
 
 type ShowListFilter = 'all' | LibraryStatus;
-const PROFILE_LIBRARY_PAGE_SIZE = 50;
 
 const LIST_STATUSES: Array<{ id: ShowListFilter; label: string }> = [
   { id: 'all', label: 'All' },
@@ -134,7 +89,6 @@ function normalizeShowListSort(value: unknown): ShowListSort | null {
 }
 
 function readStoredShowListSort(userId: string, listKind: ShowListKind): ShowListSort {
-  if (typeof window === 'undefined') return DEFAULT_SHOW_LIST_SORT;
   try {
     const raw = window.localStorage.getItem(profileListSortStorageKey(userId, listKind));
     if (!raw) return DEFAULT_SHOW_LIST_SORT;
@@ -145,7 +99,6 @@ function readStoredShowListSort(userId: string, listKind: ShowListKind): ShowLis
 }
 
 function writeStoredShowListSort(userId: string, listKind: ShowListKind, sort: ShowListSort) {
-  if (typeof window === 'undefined') return;
   try {
     const key = profileListSortStorageKey(userId, listKind);
     if (isDefaultSort(sort)) {
@@ -186,22 +139,11 @@ export function ShowListTab({
   const phoneGridOnly = useMediaQuery('(max-width: 640px)');
   const effectiveView = phoneGridOnly ? 'grid' : view;
   const countsQuery = useUserLibraryCounts(username, mediaType);
-  const counts = useMemo(() => {
-    const data = countsQuery.data;
-    const map = new Map<ShowListFilter, number>();
-    map.set('all', data?.all ?? 0);
-    for (const status of GROUP_ORDER) {
-      map.set(status, data?.[status] ?? 0);
-    }
-    return map;
-  }, [countsQuery.data]);
-  const activeCount = counts.get(filter) ?? 0;
-  const visibleStatuses = useMemo(() => {
-    if (filter !== 'all') {
-      return activeCount > 0 ? [filter] as LibraryStatus[] : [];
-    }
-    return GROUP_ORDER.filter((status) => (counts.get(status) ?? 0) > 0);
-  }, [activeCount, counts, filter]);
+  const countFor = (status: ShowListFilter) => countsQuery.data?.[status] ?? 0;
+  const activeCount = countFor(filter);
+  const visibleStatuses = GROUP_ORDER.filter(
+    (status) => (filter === 'all' || filter === status) && countFor(status) > 0,
+  );
 
   const changeFilter = (next: ShowListFilter) => {
     startFilterTransition(() => setFilter(next));
@@ -214,10 +156,10 @@ export function ShowListTab({
   };
 
   if (countsQuery.isLoading) {
-    return <ShowListSkeleton moviesOnly={moviesOnly} />;
+    return <ShowListTabSkeleton moviesOnly={moviesOnly} />;
   }
 
-  if ((counts.get('all') ?? 0) === 0) {
+  if (countFor('all') === 0) {
     return (
       <EmptyState
         label={moviesOnly ? "No movies in your list yet" : "No shows in your list yet"}
@@ -277,7 +219,7 @@ export function ShowListTab({
                   </span>
                   {!phoneGridOnly && (
                     <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--text-mute)' }}>
-                      {counts.get(s.id) ?? 0}
+                      {countFor(s.id)}
                     </span>
                   )}
                 </button>
@@ -312,7 +254,7 @@ export function ShowListTab({
             username={username}
             mediaType={mediaType}
             status={status}
-            count={counts.get(status) ?? 0}
+            count={countFor(status)}
             sort={sort}
             effectiveView={effectiveView}
             showsSeasons={!moviesOnly}
@@ -346,15 +288,10 @@ function LibraryStatusSection({
   const query = useInfiniteUserLibraryStatus(username, {
     mediaType,
     status,
-    size: PROFILE_LIBRARY_PAGE_SIZE,
     sort: sort.field,
     direction: sort.direction,
   });
   const entries = query.data?.pages.flatMap((page) => page.content) ?? EMPTY_LIBRARY_ENTRIES;
-
-  if (count === 0) {
-    return null;
-  }
 
   return (
     <section style={{ marginBottom: 36 }}>
@@ -384,7 +321,7 @@ function LibraryStatusSection({
       </h3>
       {query.isLoading ? (
         effectiveView === 'grid' ? (
-          <PosterSkeletonGrid count={Math.min(Math.max(count, 3), 6)} />
+          <ProfilePosterSkeletonGrid count={Math.min(Math.max(count, 3), 6)} />
         ) : (
           <LibraryListSkeleton showsSeasons={showsSeasons} />
         )
@@ -425,26 +362,7 @@ function ShowListSortMenu({
   const wrapperRef = useRef<HTMLDivElement>(null);
   const active = !isDefaultSort(sort);
 
-  useEffect(() => {
-    if (!open) return undefined;
-
-    const handlePointerDown = (event: PointerEvent) => {
-      if (wrapperRef.current?.contains(event.target as Node)) return;
-      setOpen(false);
-    };
-    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setOpen(false);
-      }
-    };
-
-    document.addEventListener('pointerdown', handlePointerDown);
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('pointerdown', handlePointerDown);
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [open]);
+  useDismiss(wrapperRef, open, setOpen);
 
   return (
     <div className="profile-list-sort-wrap" ref={wrapperRef}>
@@ -675,45 +593,8 @@ function LibraryListRow({
     (sum, s) => sum + (s.totalEpisodeCount ?? 0),
     0,
   );
-  const markNext = useMarkNextEpisode(entry.mediaType, entry.tmdbId);
-  const upsert = useUpsertLibraryItem(entry.mediaType, entry.tmdbId);
-  const kind = posterButtonKind(entry, canMarkNext);
-  const showMarkButton = kind !== 'none';
+  const mark = useQuickMark(entry, canMarkNext, true);
   const showRemoveFromPlanning = canMarkNext && entry.status === 'planning';
-  const isTvPlusButton = kind === 'tv-next';
-  const isMovieCheckButton = kind === 'movie-complete';
-
-  const movieKnownReleased =
-    isMovieCheckButton && Boolean(entry.releaseDate) && isCatalogDateReleased(entry.releaseDate);
-  const nextAired = useNextAiredEpisode(
-    entry.mediaType,
-    entry.tmdbId,
-    showMarkButton && !movieKnownReleased,
-  );
-  const canAdvance = movieKnownReleased ? true : nextAired.data?.canAdvance === true;
-  const lastWatched = nextAired.data?.lastWatched ?? null;
-  const checking = movieKnownReleased ? false : nextAired.isLoading;
-
-  const buttonDisabled = isTvPlusButton
-    ? markNext.isPending || checking || (lastWatched != null && !canAdvance)
-    : upsert.isPending || checking || !canAdvance;
-
-  const onMark = (e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (isMovieCheckButton) {
-      upsert.mutate(
-        { status: 'completed' },
-        {
-          onError: (err) => {
-            window.alert(err instanceof Error ? err.message : 'Could not mark completed');
-          },
-        },
-      );
-      return;
-    }
-    markNext.mutate();
-  };
 
   return (
     <>
@@ -727,7 +608,7 @@ function LibraryListRow({
         <td style={{ padding: '10px 14px', display: 'flex', alignItems: 'center', gap: 10 }}>
           <PosterThumb entry={entry} />
           <Link
-            to={buildMediaHrefFromTmdb(entry.mediaType, entry.tmdbId, entry.parentTitle ?? entry.title, entry.mediaVariant)}
+            to={buildEntryHref(entry)}
             style={{ fontWeight: 500, color: 'inherit', textDecoration: 'none' }}
             onClick={(e) => e.stopPropagation()}
           >
@@ -770,67 +651,13 @@ function LibraryListRow({
                 ? `${entry.watchedEpisodeCount}${totalEpisodes > 0 ? `/${totalEpisodes}` : ''}`
                 : entry.status ?? '—'}
             </span>
-            {showMarkButton && (
-              <button
-                type="button"
-                onClick={onMark}
-                disabled={buttonDisabled}
-                title={
-                  isMovieCheckButton
-                    ? !canAdvance && !checking
-                      ? 'Not released yet'
-                      : 'Mark as completed'
-                    : !canAdvance && !checking && lastWatched != null
-                      ? 'No new episodes aired yet'
-                      : 'Mark next episode'
-                }
-                aria-label={isMovieCheckButton ? 'Mark completed' : 'Mark next episode'}
-                style={{
-                  width: 22,
-                  height: 22,
-                  borderRadius: 5,
-                  border: '1px solid var(--border)',
-                  background: 'transparent',
-                  color: 'var(--text-dim)',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  cursor: buttonDisabled
-                    ? !canAdvance && !checking
-                      ? 'not-allowed'
-                      : 'wait'
-                    : 'pointer',
-                  opacity: buttonDisabled ? 0.45 : 1,
-                }}
-                onMouseEnter={(e) => {
-                  if (buttonDisabled) return;
-                  e.currentTarget.style.background = 'var(--accent)';
-                  e.currentTarget.style.color = '#1a1409';
-                  e.currentTarget.style.borderColor = 'var(--accent)';
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.background = 'transparent';
-                  e.currentTarget.style.color = 'var(--text-dim)';
-                  e.currentTarget.style.borderColor = 'var(--border)';
-                }}
-              >
-                {isMovieCheckButton ? (
-                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
-                    <path d="m5 12 5 5L20 7" />
-                  </svg>
-                ) : (
-                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
-                    <path d="M12 5v14M5 12h14" />
-                  </svg>
-                )}
-              </button>
-            )}
+            {mark.kind !== 'none' && <QuickMarkButton mark={mark} />}
             {showRemoveFromPlanning && <RemoveFromPlanningButton entry={entry} />}
           </div>
         </td>
         {!showsSeasons && (
           <td style={{ padding: '10px 14px', color: 'var(--text-dim)', fontFamily: 'var(--font-mono)' }}>
-            {formatShortDate(entry.completedAt)}
+            {formatShortDate(entry.completedAt, '—')}
           </td>
         )}
         <td style={{ padding: '10px 14px', color: 'var(--text-dim)', fontFamily: 'var(--font-mono)' }}>
@@ -842,7 +669,7 @@ function LibraryListRow({
       </tr>
       {hasSeasons && expanded && (
         <tr>
-          <td colSpan={showsSeasons ? 5 : 6} style={{ padding: 0, background: 'var(--bg-card)' }}>
+          <td colSpan={5} style={{ padding: 0, background: 'var(--bg-card)' }}>
             <SeasonBreakdown seasons={entry.seasons} />
           </td>
         </tr>
@@ -857,13 +684,9 @@ function SeasonBreakdown({ seasons }: { seasons: LibrarySeasonSummary[] }) {
       <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
         <thead>
           <tr style={{ color: 'var(--text-mute)' }}>
-            <th style={{ textAlign: 'left', padding: '6px 10px', fontWeight: 500 }}>Season</th>
-            <th style={{ textAlign: 'left', padding: '6px 10px', fontWeight: 500 }}>Started</th>
-            <th style={{ textAlign: 'left', padding: '6px 10px', fontWeight: 500 }}>Finished</th>
-            <th style={{ textAlign: 'left', padding: '6px 10px', fontWeight: 500 }}>Status</th>
-            <th style={{ textAlign: 'left', padding: '6px 10px', fontWeight: 500 }}>Score</th>
-            <th style={{ textAlign: 'left', padding: '6px 10px', fontWeight: 500 }}>Episodes</th>
-            <th style={{ textAlign: 'left', padding: '6px 10px', fontWeight: 500 }}>Rewatches</th>
+            {['Season', 'Started', 'Finished', 'Status', 'Score', 'Episodes', 'Rewatches'].map((label) => (
+              <th key={label} style={{ textAlign: 'left', padding: '6px 10px', fontWeight: 500 }}>{label}</th>
+            ))}
           </tr>
         </thead>
         <tbody>
@@ -871,10 +694,10 @@ function SeasonBreakdown({ seasons }: { seasons: LibrarySeasonSummary[] }) {
             <tr key={s.seasonNumber}>
               <td style={{ padding: '6px 10px', fontFamily: 'var(--font-mono)' }}>S{s.seasonNumber}</td>
               <td style={{ padding: '6px 10px', fontFamily: 'var(--font-mono)', color: 'var(--text-dim)' }}>
-                {formatShortDate(s.startedAt)}
+                {formatShortDate(s.startedAt, '—')}
               </td>
               <td style={{ padding: '6px 10px', fontFamily: 'var(--font-mono)', color: 'var(--text-dim)' }}>
-                {s.completed ? formatShortDate(s.completedAt) : '—'}
+                {s.completed ? formatShortDate(s.completedAt, '—') : '—'}
               </td>
               <td style={{ padding: '6px 10px' }}>
                 {s.status ? (
@@ -916,7 +739,6 @@ function SeasonBreakdown({ seasons }: { seasons: LibrarySeasonSummary[] }) {
 
 function PosterThumb({ entry }: { entry: LibraryEntryDetail }) {
   const posterUrl = tmdbImageUrl(entry.posterPath, 'w92');
-  const posterDimensions = tmdbImageDimensions('w92', 'poster');
   const hue = entry.mediaType === 'movie' ? 24 : 210;
   return (
     <div
@@ -930,17 +752,7 @@ function PosterThumb({ entry }: { entry: LibraryEntryDetail }) {
         ...(posterUrl ? {} : posterHatch(hue)),
       }}
     >
-      {posterUrl && (
-        <img
-          src={posterUrl}
-          alt={mediaImageAlt(entry.title, entry.mediaType)}
-          width={posterDimensions.width}
-          height={posterDimensions.height}
-          loading="lazy"
-          decoding="async"
-          style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-        />
-      )}
+      <PosterImage path={entry.posterPath} size="w92" title={entry.title} mediaType={entry.mediaType} />
     </div>
   );
 }

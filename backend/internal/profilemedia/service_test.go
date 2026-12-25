@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"quacktrack/backend/internal/testutil"
 	"sync"
 	"testing"
 	"time"
@@ -19,7 +20,7 @@ func TestCreateUploadValidatesAndBuildsPresignedResponse(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateUpload returned error: %v", err)
 	}
-	if response.ObjectKey != "users/user-id/profile/avatar/123e4567-e89b-12d3-a456-426614174000.png" || response.PublicURL != "https://cdn.example.com/"+response.ObjectKey || response.UploadHeaders["Content-Type"] != "image/png" {
+	if response.ObjectKey != "users/user-id/profile/avatar/123e4567-e89b-12d3-a456-426614174000.png" || response.UploadHeaders["Content-Type"] != "image/png" {
 		t.Fatalf("response = %#v, want normalized upload response", response)
 	}
 	if storage.objectKey != response.ObjectKey || storage.contentType != "image/png" || storage.expiresIn != 600*time.Second {
@@ -40,8 +41,8 @@ func TestCompleteUploadUpdatesUserAndDeletesPreviousManagedObject(t *testing.T) 
 	if user.AvatarURL == nil || *user.AvatarURL != "https://cdn.example.com/users/user-id/profile/avatar/123e4567-e89b-12d3-a456-426614174000.webp" {
 		t.Fatalf("user = %#v, want updated avatar", user)
 	}
-	if storage.deletedKey != "users/user-id/profile/avatar/123e4567-e89b-12d3-a456-426614174001.png" {
-		t.Fatalf("deletedKey = %q, want previous managed object deleted", storage.deletedKey)
+	if len(storage.deletedKeys) != 1 || storage.deletedKeys[0] != "users/user-id/profile/avatar/123e4567-e89b-12d3-a456-426614174001.png" {
+		t.Fatalf("deletedKeys = %v, want previous managed object deleted", storage.deletedKeys)
 	}
 }
 
@@ -49,10 +50,10 @@ func TestProfileMediaValidationErrors(t *testing.T) {
 	service := NewService(Config{}, &fakeStore{}, DisabledStorage{})
 
 	_, err := service.CreateUpload(context.Background(), "user-id", CreateUploadRequest{Slot: "profile", ContentType: "image/png", FileSize: 1})
-	assertHTTPError(t, err, http.StatusBadRequest, "Profile media slot must be avatar or banner")
+	testutil.AssertHTTPError(t, err, http.StatusBadRequest, "Profile media slot must be avatar or banner")
 
 	_, err = service.CreateUpload(context.Background(), "user-id", CreateUploadRequest{Slot: "avatar", ContentType: "image/gif", FileSize: 1})
-	assertHTTPError(t, err, http.StatusBadRequest, "Profile media uploads must use image/webp, image/png, or image/jpeg")
+	testutil.AssertHTTPError(t, err, http.StatusBadRequest, "Profile media uploads must use image/webp, image/png, or image/jpeg")
 }
 
 type fakeStore struct {
@@ -84,7 +85,6 @@ type fakeStorage struct {
 	expiresIn     time.Duration
 	metadata      ObjectMetadata
 	metadataFound bool
-	deletedKey    string
 }
 
 func (f *fakeStorage) CreatePresignedUploadURL(objectKey string, contentType string, expiresIn time.Duration) (string, error) {
@@ -101,7 +101,6 @@ func (f *fakeStorage) ObjectMetadata(context.Context, string) (ObjectMetadata, b
 func (f *fakeStorage) DeleteObject(_ context.Context, objectKey string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.deletedKey = objectKey
 	f.deletedKeys = append(f.deletedKeys, objectKey)
 	return f.deleteErr
 }
@@ -141,19 +140,5 @@ func TestDeleteUserMediaWithoutPublicBaseURLDoesNothing(t *testing.T) {
 	}
 	if len(storage.deletedKeys) != 0 {
 		t.Fatalf("deleted keys = %v, want none", storage.deletedKeys)
-	}
-}
-
-func assertHTTPError(t *testing.T, err error, status int, message string) {
-	t.Helper()
-	httpErr, ok := err.(interface {
-		HTTPStatus() int
-		HTTPMessage() string
-	})
-	if !ok {
-		t.Fatalf("error %T does not expose HTTP status", err)
-	}
-	if httpErr.HTTPStatus() != status || httpErr.HTTPMessage() != message {
-		t.Fatalf("error = (%d, %q), want (%d, %q)", httpErr.HTTPStatus(), httpErr.HTTPMessage(), status, message)
 	}
 }

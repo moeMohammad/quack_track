@@ -14,8 +14,6 @@
 #                      credentials, so this only works on Google Cloud).
 #   BACKUP_LOCAL_DIR   Write the files to this directory instead of uploading.
 # Optional:
-#   BACKUP_SCHEMAS     Space-separated schemas. Default: public private supabase_migrations
-#   BACKUP_PREFIX      Object name prefix. Default: quacktrack
 #   BACKUP_MIN_BYTES   Fail if the dump is smaller than this. Default: 20000
 set -eu
 
@@ -23,8 +21,6 @@ log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
 fail() { log "ERROR: $*" >&2; exit 1; }
 
 [ -n "${DATABASE_URL:-}" ] || fail "DATABASE_URL is required"
-BACKUP_SCHEMAS="${BACKUP_SCHEMAS:-public private supabase_migrations}"
-BACKUP_PREFIX="${BACKUP_PREFIX:-quacktrack}"
 BACKUP_MIN_BYTES="${BACKUP_MIN_BYTES:-20000}"
 BACKUP_BUCKET="${BACKUP_BUCKET:-}"
 BACKUP_LOCAL_DIR="${BACKUP_LOCAL_DIR:-}"
@@ -72,22 +68,17 @@ workdir="$(mktemp -d)"
 trap 'rm -rf "$workdir"' EXIT
 
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
-folder="${BACKUP_PREFIX}/$(date -u +%Y/%m)"
-dump_name="${BACKUP_PREFIX}-${stamp}.dump"
-cron_name="${BACKUP_PREFIX}-${stamp}.cron.sql"
+folder="quacktrack/$(date -u +%Y/%m)"
+dump_name="quacktrack-${stamp}.dump"
+cron_name="quacktrack-${stamp}.cron.sql"
 dump_file="${workdir}/${dump_name}"
 cron_file="${workdir}/${cron_name}"
 
 export PGCONNECT_TIMEOUT="${PGCONNECT_TIMEOUT:-15}"
 
-schema_args=""
-for schema in $BACKUP_SCHEMAS; do
-  schema_args="${schema_args} --schema=${schema}"
-done
-
-log "dumping schemas: ${BACKUP_SCHEMAS}"
-# shellcheck disable=SC2086 # schema_args is a deliberately split flag list
-pg_dump --dbname="$conn" --no-password --lock-wait-timeout=30000 --format=custom $schema_args --file="$dump_file"
+log "dumping schemas: public private supabase_migrations"
+pg_dump --dbname="$conn" --no-password --lock-wait-timeout=30000 --format=custom \
+  --schema=public --schema=private --schema=supabase_migrations --file="$dump_file"
 
 dump_bytes="$(wc -c < "$dump_file" | tr -d ' ')"
 [ "$dump_bytes" -ge "$BACKUP_MIN_BYTES" ] \

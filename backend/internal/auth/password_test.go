@@ -1,6 +1,9 @@
 package auth
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestPrehashMatchesSpringSha256BcryptInput(t *testing.T) {
 	got := prehashPassword("Strong1!", "test-pepper")
@@ -15,8 +18,8 @@ func TestPasswordHashRoundTripUsesQuackTrackPrefix(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HashPassword() error = %v", err)
 	}
-	if got, want := HasCurrentPrefix(hash), true; got != want {
-		t.Fatalf("HasCurrentPrefix() = %v, want %v for %q", got, want, hash)
+	if !strings.HasPrefix(hash, currentPasswordPrefix) {
+		t.Fatalf("HashPassword() = %q, want prefix %q", hash, currentPasswordPrefix)
 	}
 	if !CheckPassword("Strong1!", hash, "test-pepper") {
 		t.Fatal("CheckPassword() rejected the password that created the hash")

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useRef, useState } from 'react';
-import { useQueryClient, type InfiniteData } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import type { NavFn } from '../types';
 import type { PagedResponse, MediaReview } from '../types';
@@ -8,9 +8,8 @@ import { Skeleton } from '../components/Skeleton';
 import { UserRoleTag } from '../components/UserRoleTag';
 import { VerifiedBadge } from '../components/VerifiedBadge';
 import { useMe } from '../auth/queryHooks';
-import type { AuthUser } from '../auth/types';
 import { useUserProfile } from '../users/queryHooks';
-import type { FeedItem } from '../feed/api';
+import { mapFeedItems, type FeedCache } from '../feed/queryHooks';
 import { buildUserHref } from '../routing/seoUrls';
 import type { ProfileStats, UserProfile } from '../users/api';
 import type { SocialListTab } from '../profile/SocialTab';
@@ -99,8 +98,6 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
   const isAuthenticated = Boolean(me.data);
   const isSelf = profile?.isSelf ?? (!username || username.toLowerCase() === viewerUsername?.toLowerCase());
   const profileIdentityLoading = showingExternalProfile && !profile && profileQuery.isLoading;
-  const profileStatsLoading = !profile && (me.isLoading || profileQuery.isLoading);
-  const profileContentLoading = !targetUsername && me.isLoading;
   const selfUserId = isSelf ? profile?.id ?? me.data?.id ?? null : null;
   const profileContentKey = targetUsername?.toLowerCase() ?? 'none';
   const displayName = user?.username || '—';
@@ -176,50 +173,28 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
       );
 
       if (slot === 'avatar') {
-        queryClient.setQueriesData<PagedResponse<FeedItem> | InfiniteData<PagedResponse<FeedItem>>>(
-          { queryKey: ['feed'] },
-          (current) => updateFeedAvatarCache(current, updatedUser),
+        queryClient.setQueriesData<FeedCache>({ queryKey: ['feed'] }, (current) =>
+          mapFeedItems(current, (items) =>
+            items.map((item) =>
+              item.actor.id === updatedUser.id
+                ? { ...item, actor: { ...item.actor, avatarUrl: updatedUser.avatarUrl } }
+                : item,
+            ),
+          ),
         );
-        queryClient.setQueriesData<PagedResponse<MediaReview>>(
-          { queryKey: ['reviews'] },
-          (current) =>
-            current
-              ? {
-                  ...current,
-                  content: current.content.map((review) =>
-                    review.author.username.toLowerCase() === updatedUser.username.toLowerCase()
-                      ? {
-                          ...review,
-                          author: {
-                            ...review.author,
-                            avatarUrl: updatedUser.avatarUrl,
-                          },
-                        }
-                      : review,
-                  ),
-                }
-              : current,
-        );
-        queryClient.setQueriesData<PagedResponse<MediaReview>>(
-          { queryKey: ['user-reviews'] },
-          (current) =>
-            current
-              ? {
-                  ...current,
-                  content: current.content.map((review) =>
-                    review.author.username.toLowerCase() === updatedUser.username.toLowerCase()
-                      ? {
-                          ...review,
-                          author: {
-                            ...review.author,
-                            avatarUrl: updatedUser.avatarUrl,
-                          },
-                        }
-                      : review,
-                  ),
-                }
-              : current,
-        );
+        const updateReviewAvatars = (current: PagedResponse<MediaReview> | undefined) =>
+          current
+            ? {
+                ...current,
+                content: current.content.map((review) =>
+                  review.author.username.toLowerCase() === updatedUser.username.toLowerCase()
+                    ? { ...review, author: { ...review.author, avatarUrl: updatedUser.avatarUrl } }
+                    : review,
+                ),
+              }
+            : current;
+        queryClient.setQueriesData<PagedResponse<MediaReview>>({ queryKey: ['reviews'] }, updateReviewAvatars);
+        queryClient.setQueriesData<PagedResponse<MediaReview>>({ queryKey: ['user-reviews'] }, updateReviewAvatars);
       }
 
       closeEditor();
@@ -265,9 +240,7 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
   const robots = profile ? reviewPageRobots(tab === 'reviews' ? reviewPageNumber : 1, profileRobots(profile)) : undefined;
   const profileBasePath = username && user ? buildUserHref(user.username) : '/profile';
   const canonicalPath = username && user && tab === 'reviews' ? `${profileBasePath}/reviews` : profileBasePath;
-  const profileTabContent = profileContentLoading ? (
-    <ProfileTabLoadingSkeleton key={`loading:${tab}:${profileContentKey}`} tab={tab} />
-  ) : (
+  const profileTabContent = (
     <Suspense fallback={<ProfileTabLoadingSkeleton tab={tab} />}>
       {tab === 'overview' ? (
         <OverviewTab key={`overview:${profileContentKey}`} onNav={onNav} username={targetUsername} isSelf={isSelf} />
@@ -489,9 +462,9 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
           </div>
         )}
 
-        <StatsBar stats={profile?.stats ?? null} loading={profileStatsLoading} />
+        <StatsBar stats={profile?.stats ?? null} />
 
-        <div className="profile-tabs scroll-tabs">
+        <div className="profile-tabs">
           {PROFILE_TABS.map((t) => (
             <button
               key={t}
@@ -528,41 +501,6 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
       )}
     </main>
   );
-}
-
-function updateFeedAvatarCache(
-  current: PagedResponse<FeedItem> | InfiniteData<PagedResponse<FeedItem>> | undefined,
-  updatedUser: AuthUser,
-) {
-  if (!current) {
-    return current;
-  }
-
-  if ('pages' in current) {
-    return {
-      ...current,
-      pages: current.pages.map((page) => updateFeedAvatarPage(page, updatedUser)),
-    };
-  }
-
-  return updateFeedAvatarPage(current, updatedUser);
-}
-
-function updateFeedAvatarPage(page: PagedResponse<FeedItem>, updatedUser: AuthUser): PagedResponse<FeedItem> {
-  return {
-    ...page,
-    content: page.content.map((item) =>
-      item.actor.id === updatedUser.id
-        ? {
-            ...item,
-            actor: {
-              ...item.actor,
-              avatarUrl: updatedUser.avatarUrl,
-            },
-          }
-        : item,
-    ),
-  };
 }
 
 function PencilIcon() {
@@ -622,8 +560,8 @@ interface Stat {
   accent?: boolean;
 }
 
-function StatsBar({ stats: data, loading = false }: { stats: ProfileStats | null; loading?: boolean }) {
-  if (loading || !data) {
+function StatsBar({ stats: data }: { stats: ProfileStats | null }) {
+  if (!data) {
     return (
       <div className="card profile-stats-grid" aria-label="Loading profile stats" aria-busy="true">
         {Array.from({ length: 5 }, (_, index) => (
@@ -642,16 +580,16 @@ function StatsBar({ stats: data, loading = false }: { stats: ProfileStats | null
     );
   }
 
-  const mean = data?.meanScore;
+  const mean = data.meanScore;
   const stats: Stat[] = [
-    { label: 'Total Shows', val: data?.totalShows ?? 0 },
+    { label: 'Total Shows', val: data.totalShows },
     {
       label: 'Episodes Watched',
-      val: (data?.episodesWatched ?? 0).toLocaleString(),
+      val: data.episodesWatched.toLocaleString(),
       mono: true,
     },
-    { label: 'Total Movies', val: data?.totalMovies ?? 0 },
-    { label: 'Days Watched', val: (data?.daysWatched ?? 0).toFixed(1), mono: true },
+    { label: 'Total Movies', val: data.totalMovies },
+    { label: 'Days Watched', val: data.daysWatched.toFixed(1), mono: true },
     {
       label: 'Mean Score',
       val: mean == null ? '—' : mean.toFixed(1),

@@ -2,7 +2,6 @@
   "name": "quack-track",
   "private": true,
   "scripts": {
-    "backend": "node ./scripts/run-backend.cjs",
-    "go": "node ./scripts/run-go-backend.cjs"
+    "backend": "go -C backend run ./cmd/quacktrack"
   }
 }

@@ -2,15 +2,13 @@ package postgres
 
 import (
 	"context"
-	"errors"
+	"quacktrack/backend/internal/admin"
 	"quacktrack/backend/internal/moderation"
-
-	"github.com/jackc/pgx/v5"
 )
 
 func (s *Store) FindPostModerationTarget(ctx context.Context, postID string) (moderation.Target, bool, error) {
 	row := s.pool.QueryRow(ctx, `
-		select u.id::text, u.email, u.username,
+		select u.id::text, u.email, u.username, u.role::text,
 			exists (
 				select 1
 				from public.activity_events ae
@@ -23,59 +21,43 @@ func (s *Store) FindPostModerationTarget(ctx context.Context, postID string) (mo
 			and p.deleted_at is null
 	`, postID)
 	var target moderation.Target
-	if err := row.Scan(&target.UserID, &target.Email, &target.Username, &target.Generated); errors.Is(err, pgx.ErrNoRows) {
-		return moderation.Target{}, false, nil
-	} else if err != nil {
-		return moderation.Target{}, false, err
-	}
+	err := row.Scan(&target.UserID, &target.Email, &target.Username, &target.Role, &target.Generated)
 	target.ID = postID
-	return target, true, nil
+	return found(target, err)
 }
 
 func (s *Store) FindReviewModerationTarget(ctx context.Context, reviewID string) (moderation.Target, bool, error) {
 	row := s.pool.QueryRow(ctx, `
-		select u.id::text, u.email, u.username
+		select u.id::text, u.email, u.username, u.role::text
 		from public.reviews r
 		join public.users u on u.id = r.user_id
 		where r.id = $1::uuid
 			and r.deleted_at is null
 	`, reviewID)
 	var target moderation.Target
-	if err := row.Scan(&target.UserID, &target.Email, &target.Username); errors.Is(err, pgx.ErrNoRows) {
-		return moderation.Target{}, false, nil
-	} else if err != nil {
-		return moderation.Target{}, false, err
-	}
+	err := row.Scan(&target.UserID, &target.Email, &target.Username, &target.Role)
 	target.ID = reviewID
-	return target, true, nil
+	return found(target, err)
 }
 
 func (s *Store) DeletePost(ctx context.Context, actorID string, postID string, reason *string) (bool, error) {
-	tag, err := s.pool.Exec(ctx, `
-		update public.posts
-		set deleted_at = now(),
-			deleted_by = $1::uuid,
-			deletion_reason = $2,
-			updated_at = now()
-		where id = $3::uuid
-			and deleted_at is null
-	`, actorID, reason, postID)
-	if err != nil {
-		return false, err
-	}
-	return tag.RowsAffected() > 0, nil
+	return s.softDelete(ctx, "public.posts", actorID, postID, reason)
 }
 
 func (s *Store) DeleteReview(ctx context.Context, actorID string, reviewID string, reason *string) (bool, error) {
+	return s.softDelete(ctx, "public.reviews", actorID, reviewID, reason)
+}
+
+// softDelete concatenates table into the statement: pass only fixed names.
+func (s *Store) softDelete(ctx context.Context, table string, actorID string, id string, reason *string) (bool, error) {
 	tag, err := s.pool.Exec(ctx, `
-		update public.reviews
+		update `+table+`
 		set deleted_at = now(),
 			deleted_by = $1::uuid,
-			deletion_reason = $2,
-			updated_at = now()
+			deletion_reason = $2
 		where id = $3::uuid
 			and deleted_at is null
-	`, actorID, reason, reviewID)
+	`, actorID, reason, id)
 	if err != nil {
 		return false, err
 	}
@@ -113,32 +95,12 @@ func (s *Store) CreateModerationWarning(ctx context.Context, warning moderation.
 }
 
 func (s *Store) SuspendUserForModeration(ctx context.Context, restriction moderation.Restriction) error {
-	_, err := s.pool.Exec(ctx, `
-		update public.users
-		set account_status = 'suspended'::public.account_status,
-			suspended_until = $3,
-			moderation_reason = $4,
-			restriction_started_at = now(),
-			restriction_actioned_by = $2::uuid,
-			ban_delete_after = null,
-			updated_at = now()
-		where id = $1::uuid
-	`, restriction.UserID, restriction.ActorID, restriction.Until, restriction.Reason)
+	_, err := s.SuspendAdminUser(ctx, admin.UserRestriction(restriction))
 	return err
 }
 
 func (s *Store) BanUserForModeration(ctx context.Context, restriction moderation.Restriction) error {
-	_, err := s.pool.Exec(ctx, `
-		update public.users
-		set account_status = 'banned'::public.account_status,
-			suspended_until = null,
-			moderation_reason = $4,
-			restriction_started_at = now(),
-			restriction_actioned_by = $2::uuid,
-			ban_delete_after = $3,
-			updated_at = now()
-		where id = $1::uuid
-	`, restriction.UserID, restriction.ActorID, restriction.Until, restriction.Reason)
+	_, err := s.BanAdminUser(ctx, admin.UserRestriction(restriction))
 	return err
 }
 

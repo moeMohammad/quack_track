@@ -16,7 +16,7 @@ Read only the spec(s) relevant to your task before planning or editing:
 |---|---|
 | [`docs/specs/architecture.md`](docs/specs/architecture.md) | System topology, `main.go` wiring, environment variables, CI/CD, Cloud Run deploy, nightly DB backups & restore ops |
 | [`docs/specs/backend-api.md`](docs/specs/backend-api.md) | HTTP routes (109 endpoints), `ServeHTTP` middleware chain, auth cookies, CSRF, Redis/in-memory rate limiting, CORS, gzip, logging, `watch_region` |
-| [`docs/specs/backend-domains.md`](docs/specs/backend-domains.md) | Go domain services (`backend/internal/*` — 17 domain packages + `postgres`), business rules, algorithms (recommendations, TMDB search, imports, rewatches, moderation), `postgres.Store` patterns, Go testing |
+| [`docs/specs/backend-domains.md`](docs/specs/backend-domains.md) | Go domain services (`backend/internal/*` — 17 domain packages + `postgres` + `paging` + `testutil` + `timefmt` + `ttlcache`), business rules, algorithms (recommendations, TMDB search, imports, rewatches, moderation), `postgres.Store` patterns, Go testing |
 | [`docs/specs/database.md`](docs/specs/database.md) | Effective PostgreSQL 17 schema (all 31 tables, 13 enums, 2 views, 14 functions, 25 triggers, 2 `pg_cron` jobs), backend-owned security posture, migration authoring checklist |
 | [`docs/specs/frontend.md`](docs/specs/frontend.md) | React 19 app shell, client routes & guards, `apiFetch` (CSRF/429/Cloudflare challenge recovery), TanStack Query keys/optimistic batching, feature modules, CSS design system, Vitest conventions |
 | [`docs/specs/seo-and-edge.md`](docs/specs/seo-and-edge.md) | Cloudflare Pages `functions/_middleware.js`, `_routes.json`, `_headers`, dual CSP/nonce strategy, crawler HTML snapshots, 3-way SEO indexing parity, sitemaps, JSON-LD |
@@ -30,23 +30,23 @@ quack_track/
 ├── AGENTS.md                   # This file (primary agent guide)
 ├── CLAUDE.md                   # Pointer to AGENTS.md
 ├── README.md                   # Human setup & deployment guide
-├── package.json                # Root dev helpers (`npm run backend` / `npm run go`)
-├── scripts/                    # Go backend runner scripts
+├── package.json                # Root dev helper (`npm run backend`)
 ├── cloudbuild.yaml             # Cloud Build -> Artifact Registry -> Cloud Run deploy
 ├── .github/workflows/ci.yml    # CI: frontend lint/test/build + backend test/build
 ├── backend/                    # Go 1.27 stdlib HTTP API (module: quacktrack/backend)
-│   ├── cmd/quacktrack/         # Entrypoint, DI wiring, hourly expired-ban purge loop
+│   ├── cmd/quacktrack/         # Entrypoint, DI wiring, hourly suspension-expiry and expired-ban purge loop
 │   ├── internal/
 │   │   ├── config/             # .env + os.Environ loader (`DATABASE_URL` normalization)
 │   │   ├── httpapi/            # HTTP server, middleware, 109 routes, gzip, Redis/mem rate limiter
 │   │   ├── postgres/           # Single `*postgres.Store` (pgxpool) implementing all 16 store interfaces
-│   │   ├── auth/               # `{qt-sha256-bcrypt}` peppered password hashing
+│   │   ├── auth/               # `{qt-sha256-bcrypt}` peppered password hashing, opaque token generation/hashing
 │   │   ├── app/                # Registration, login, sessions, reset, verification, export, follows
 │   │   ├── catalog/            # TMDB client, query rewriting/reranking, import matching, watch providers
 │   │   ├── library/            # Watchlists, progress, seasons, specials, rewatches, airing soon, imports
 │   │   ├── reviews/            # Media/season/episode reviews, votes, Wilson ranking
 │   │   ├── collections/        # Named, ordered collections + auto-planning integration
 │   │   ├── feed/               # Activity feed, manual posts, likes, comments
+│   │   ├── paging/             # Shared JSON page envelope, clamping, and windowing
 │   │   ├── notifications/      # Inbox, unread counts, mark-read
 │   │   ├── profilemedia/       # Hand-rolled AWS SigV4 presigned Cloudflare R2 uploads
 │   │   ├── recommendations/    # Hybrid v1 recommender, 12h cache, telemetry events
@@ -56,7 +56,10 @@ quack_track/
 │   │   ├── announcements/      # Site banners (`home`, `social`)
 │   │   ├── calendar/           # Private hashed-token RFC 5545 iCal (`.ics`) feed
 │   │   ├── email/              # Resend REST HTML/text email sender
-│   │   └── seo/                # Crawler snapshot payloads, JSON-LD, robots.txt, XML sitemaps
+│   │   ├── seo/                # Crawler snapshot payloads, JSON-LD, robots.txt, XML sitemaps
+│   │   ├── testutil/           # Assertions shared by the domain packages' tests
+│   │   ├── timefmt/            # UTC RFC 3339 timestamps for API responses
+│   │   └── ttlcache/           # Bounded TTL + singleflight cache shared by catalog and seo
 │   └── Dockerfile              # Multi-stage distroless static Linux binary
 ├── frontend/                   # React 19, TypeScript 6, Vite 8, TanStack Query 5, React Router 7
 │   ├── index.html              # Static metadata, Bunny Fonts, `/assets/` icons & manifest
@@ -65,7 +68,7 @@ quack_track/
 │   └── src/                    # Feature-modular SPA (`api/`, `pages/`, `components/`, domain dirs)
 ├── supabase/
 │   ├── config.toml             # Local Supabase CLI config (PostgreSQL 17, port 54322)
-│   └── migrations/             # 42 sequential SQL migrations (source of truth for DB schema)
+│   └── migrations/             # 43 sequential SQL migrations (source of truth for DB schema)
 ├── ops/cloud-build/            # Path filter for the production Cloud Build trigger
 ├── ops/db-backup/              # Nightly Cloud Run Job `pg_dump` to GCS, atomic restore, alert script
 └── docs/
@@ -87,7 +90,7 @@ npx supabase db reset            # Wipe local DB and cleanly reapply all migrati
 # 2. Run Go backend (port 8080; reads backend/.env)
 npm run backend                  # or: cd backend && go run ./cmd/quacktrack
 
-# 3. Run Vite frontend dev server (port 5173; proxies /api -> VITE_API_BASE_URL)
+# 3. Run Vite frontend dev server (port 5173; proxies /api -> http://localhost:8080)
 cd frontend && npm run dev
 ```
 
@@ -113,7 +116,7 @@ The gates above are required **once per finished change**. While iterating, run 
 - **Do not repeat a gate on an unchanged tree**: if nothing was edited since a full run passed, cite that run.
 - **Start Docker/Supabase only for SQL or migration work** (see the caveat below), start it once, and reuse it for the rest of the session. A cold Docker Desktop start takes about two minutes.
 
-> **Important testing caveat:** Most `backend/internal/postgres/*_test.go` tests only cover pool config, interface satisfaction, and row-scanner error mapping — **they do not execute SQL against Postgres**. Whenever you change SQL in `backend/internal/postgres/` or add a migration in `supabase/migrations/`, verify the migration cleanly applies (`npx supabase db reset`) and run the live local Postgres smoke suite (`QUACKTRACK_LOCAL_PG_URL="postgresql://postgres:postgres@127.0.0.1:54322/postgres" go test -v -run TestLocalPostgresSmoke ./internal/postgres`) plus any affected query paths when Docker is available.
+> **Important testing caveat:** Most `backend/internal/postgres/*_test.go` tests only cover pool config and row-scanner error mapping — **they do not execute SQL against Postgres**. Whenever you change SQL in `backend/internal/postgres/` or add a migration in `supabase/migrations/`, verify the migration cleanly applies (`npx supabase db reset`) and run the live local Postgres smoke suite (`QUACKTRACK_LOCAL_PG_URL="postgresql://postgres:postgres@127.0.0.1:54322/postgres" go test -v -run TestLocalPostgresSmoke ./internal/postgres`) plus any affected query paths when Docker is available.
 
 ---
 
@@ -138,7 +141,7 @@ Violating any of these will cause silent security regressions, SEO de-indexing, 
      2. `frontend/functions/_middleware.js` (`KNOWN_SPA_ROUTE_PATTERNS`, `PUBLIC_SEO_PATH_PATTERN`, `NOINDEX_APP_PATH_PATTERN`)
      3. `backend/internal/seo/service.go` + `backend/internal/postgres/seo.go`
    - Adding a frontend route without adding it to `KNOWN_SPA_ROUTE_PATTERNS` in `_middleware.js` causes Cloudflare Pages to serve that route with **HTTP 404 + `x-robots-tag: noindex`**!
-   - **Review-backed media indexing**: Movie, TV, specials, and episode pages are `index,follow` **only** when they have at least one live public community review; otherwise `noindex,follow`. Person pages are **always** `noindex,follow` with plain-text (unlinked) credits to prevent TMDB crawl traps. `SyncMedia` / `UpdateMediaReleaseDate` must **never** insert new `public.media` rows on crawler/catalog visits.
+   - **Review-backed media indexing**: Movie, TV, specials, and episode pages are `index,follow` **only** when they have at least one live public community review; otherwise `noindex,follow`. Person pages are **always** `noindex,follow` with plain-text (unlinked) credits to prevent TMDB crawl traps. `SyncMedia` must **never** insert new `public.media` rows on crawler/catalog visits.
 
 4. **Cloudflare Edge & Browser Resilience**
    - Keep `frontend/functions/_middleware.js`'s enforced `content-security-policy` free of `script-src` and `default-src` until the per-request nonce `content-security-policy-report-only` policy is proven clean against Cloudflare Bot Fight Mode's injected inline script.
@@ -155,7 +158,7 @@ Violating any of these will cause silent security regressions, SEO de-indexing, 
 6. **Minimal Dependencies — Prefer In-House Implementations Over Third-Party Libraries**
    - Only add a new third-party library when it is a genuine **MUST** (e.g., low-level cryptographic primitives, database/Redis wire drivers, or complex binary codecs).
    - Whenever a feature can be reliably implemented in-house with the Go standard library, native Web APIs, or focused project code, **write our own implementation** — even if it takes more effort — to minimize supply-chain/exploit exposure and keep full control over the system.
-   - Follow the existing precedent across this repo: hand-rolled AWS SigV4 R2 client (`backend/internal/profilemedia/r2.go`), stdlib `net/http` server & middleware (including pooled `compress/gzip` compression in `backend/internal/httpapi/gzip.go` and bounded singleflight TTL caches in `catalog`/`seo`), custom RFC 5545 `.ics` generator (`backend/internal/calendar/ics.go`), custom CSV parser (`frontend/src/imports/csv.ts`), native `<canvas>` cropper (`frontend/src/profile/cropImage.ts`), and zero CSS/UI-kit/mocking frameworks.
+   - Follow the existing precedent across this repo: hand-rolled AWS SigV4 R2 client (`backend/internal/profilemedia/r2.go`), stdlib `net/http` server & middleware (including pooled `compress/gzip` compression in `backend/internal/httpapi/gzip.go` and the bounded singleflight TTL cache in `backend/internal/ttlcache` used by `catalog`/`seo`), custom RFC 5545 `.ics` generator (`backend/internal/calendar/ics.go`), custom CSV parser (`frontend/src/imports/csv.ts`), native `<canvas>` cropper (`frontend/src/profile/cropImage.ts`), and zero CSS/UI-kit/mocking frameworks.
    - Do not add packages to `backend/go.mod` or `frontend/package.json` without a clear necessity that cannot be cleanly solved in-house.
 
 7. **Documentation Must Stay in Sync With Code Changes**
@@ -169,8 +172,8 @@ Violating any of these will cause silent security regressions, SEO de-indexing, 
 ### Adding a Backend Endpoint or Domain Feature
 1. Define/update domain types, validation, sentinel/HTTP errors (`errors.go` with `HTTPStatus()`/`HTTPMessage()`), and `Store` interface in `backend/internal/<domain>/`.
 2. Implement the store method(s) in **both** `backend/internal/<domain>/memory_store.go` (for unit tests) and `backend/internal/postgres/<domain>.go` (for production).
-3. Wire any new service or interface into `backend/cmd/quacktrack/main.go` and `backend/internal/httpapi/server.go` (`ServerConfig`, `require<Domain>()`, `routes()`).
-4. Add handler + request/response DTOs in `backend/internal/httpapi/<domain>.go`, choosing the right auth helper (`requireAuthenticatedUser`, `viewerIDOrNil`, `requireAdminUser`, `requireOwnerUser`).
+3. Wire any new service or interface into `backend/cmd/quacktrack/main.go` and `backend/internal/httpapi/server.go` (`ServerConfig`, `routes()`).
+4. Add handler + request/response DTOs in `backend/internal/httpapi/<domain>.go`, and declare access on the route with `withUser(s.requireAuthenticatedUser|requireAdminUser|requireOwnerUser, handler)` (public handlers use `viewerIDOrNil`).
 5. Check `rateLimitFor()` in `backend/internal/httpapi/rate_limit.go` and `applyCacheHeaders()` in `backend/internal/httpapi/security.go` to ensure the new route gets the intended rate-limit bucket and `Cache-Control` header.
 6. Add unit tests in both `backend/internal/<domain>/*_test.go` and `backend/internal/httpapi/*_test.go`; run `cd backend && go test -race ./...`.
 7. Update `docs/specs/backend-api.md`, `docs/specs/backend-domains.md`, and `AGENTS.md` (if route counts, middleware, or invariants changed).
@@ -199,8 +202,6 @@ Violating any of these will cause silent security regressions, SEO de-indexing, 
 ## 6. Known Quirks & Subtle Details to Watch Out For
 
 - **Email verification is informational, not write-gated**: `emailVerified` displays a badge and a synthetic notification prompt (`frontend/src/notifications/emailVerification.ts`), but no backend route rejects unverified users.
-- **Account restriction login error shape**: `frontend/src/auth/api.ts` parses a legacy `403 { accountStatus: 'suspended' | 'banned', ... }` payload into `AccountRestrictionError`, whereas the current Go `app.Service.Login` returns `401 "Invalid credentials"` for inactive/suspended/banned users.
 - **Release-date gating scope**: `library/service.go` enforces release/air dates on ratings, completions, and episode progress; `MediaPage.tsx` and `EpisodePage.tsx` also disable/hide review composers for unreleased targets, while `reviews/service.go` validates TMDB target existence without checking release dates.
 - **`admin` vs `moderation` sanction defaults**: `moderation.Service` reads `APP_MODERATION_SUSPENSION_DAYS` / `APP_MODERATION_BAN_APPEAL_DAYS` and auto-escalates at 3 warnings (suspend) and 5 warnings (ban). `admin.Service` hardcodes default 7d suspend / 30d ban durations and `admin.WarnUser` does not auto-escalate.
 - **Announcement title prefix typo**: `frontend/src/announcements/format.ts` intentionally uses `'Announcment: '` (missing the second `e`, asserted by tests) — do not rename casually without checking UI tests.
-- **Legacy env vars in examples**: `APP_AUTH_COOKIE_DOMAIN`, `APP_RECOMMENDATIONS_HYBRID_V1_ENABLED`, and `APP_RECOMMENDATIONS_SHADOW_COMPARE` still appear in `.env.*.example` (`APP_AUTH_COOKIE_DOMAIN` also remains empty in `cloudbuild.yaml`), but the Go `recommendations` service always runs Hybrid v1 unconditionally and ignores those vars.

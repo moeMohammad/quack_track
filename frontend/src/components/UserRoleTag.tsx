@@ -28,17 +28,7 @@ function RoleTagIcon({ role }: { role: PrivilegedUserRole }) {
           className="user-role-tag-shield-bg"
           d="M24 4 41.5 10v9.4c0 11.4-7 19-17.5 23.4C13.5 38.4 6.5 30.8 6.5 19.4V10L24 4Z"
         />
-        <g className="user-role-tag-duck-face" transform="translate(8.4 9.4) scale(0.62)">
-          <circle className="user-role-tag-face-shadow" cx="23.4" cy="27.5" r="13.4" />
-          <circle className="user-role-tag-face" cx="22.8" cy="26.8" r="12.2" />
-          <path
-            className="user-role-tag-bill"
-            d="M30.4 27.6c3.6-.5 7.2.2 9.1 1.9-1.8 2-5.7 2.9-9.3 2l-3.5-.9c-1.3-.3-1.5-2.1-.2-2.7l3.9-.3Z"
-          />
-          <path className="user-role-tag-bill-shadow" d="M31 31c2.6.4 5.4-.1 7.6-1.4-1.8 2-5.8 2.8-9.4 1.8L31 31Z" />
-          <circle className="user-role-tag-eye" cx="18.9" cy="24.5" r="2" />
-          <circle className="user-role-tag-eye-shine" cx="18.2" cy="23.8" r="0.6" />
-        </g>
+        <DuckFace transform="translate(8.4 9.4) scale(0.62)" />
         <path
           className="user-role-tag-shield"
           d="M24 4 41.5 10v9.4c0 11.4-7 19-17.5 23.4C13.5 38.4 6.5 30.8 6.5 19.4V10L24 4Z"
@@ -57,34 +47,14 @@ function RoleTagIcon({ role }: { role: PrivilegedUserRole }) {
           <path d="m24.2 10.4 6.4-1 4.4 6-6.4 1Z" />
           <path d="m37.4 8.4 5.4-.9 1.6 8L38 16.4Z" />
         </g>
-        <g className="user-role-tag-duck-face" transform="translate(8.6 13.4) scale(0.6)">
-          <circle className="user-role-tag-face-shadow" cx="23.4" cy="27.5" r="13.4" />
-          <circle className="user-role-tag-face" cx="22.8" cy="26.8" r="12.2" />
-          <path
-            className="user-role-tag-bill"
-            d="M30.4 27.6c3.6-.5 7.2.2 9.1 1.9-1.8 2-5.7 2.9-9.3 2l-3.5-.9c-1.3-.3-1.5-2.1-.2-2.7l3.9-.3Z"
-          />
-          <path className="user-role-tag-bill-shadow" d="M31 31c2.6.4 5.4-.1 7.6-1.4-1.8 2-5.8 2.8-9.4 1.8L31 31Z" />
-          <circle className="user-role-tag-eye" cx="18.9" cy="24.5" r="2" />
-          <circle className="user-role-tag-eye-shine" cx="18.2" cy="23.8" r="0.6" />
-        </g>
+        <DuckFace transform="translate(8.6 13.4) scale(0.6)" />
       </svg>
     );
   }
 
   return (
     <svg className="user-role-tag-svg" viewBox="0 0 48 48" fill="none" aria-hidden="true">
-      <g className="user-role-tag-duck-face">
-        <circle className="user-role-tag-face-shadow" cx="23.4" cy="27.5" r="13.4" />
-        <circle className="user-role-tag-face" cx="22.8" cy="26.8" r="12.2" />
-        <path
-          className="user-role-tag-bill"
-          d="M30.4 27.6c3.6-.5 7.2.2 9.1 1.9-1.8 2-5.7 2.9-9.3 2l-3.5-.9c-1.3-.3-1.5-2.1-.2-2.7l3.9-.3Z"
-        />
-        <path className="user-role-tag-bill-shadow" d="M31 31c2.6.4 5.4-.1 7.6-1.4-1.8 2-5.8 2.8-9.4 1.8L31 31Z" />
-        <circle className="user-role-tag-eye" cx="18.9" cy="24.5" r="2" />
-        <circle className="user-role-tag-eye-shine" cx="18.2" cy="23.8" r="0.6" />
-      </g>
+      <DuckFace />
       <g className="user-role-tag-crown">
         <path
           className="user-role-tag-crown-points"
@@ -99,5 +69,21 @@ function RoleTagIcon({ role }: { role: PrivilegedUserRole }) {
         <circle className="user-role-tag-crown-gem user-role-tag-crown-gem-center" cx="24" cy="14.5" r="1.7" />
       </g>
     </svg>
+  );
+}
+
+function DuckFace({ transform }: { transform?: string }) {
+  return (
+    <g className="user-role-tag-duck-face" transform={transform}>
+      <circle className="user-role-tag-face-shadow" cx="23.4" cy="27.5" r="13.4" />
+      <circle className="user-role-tag-face" cx="22.8" cy="26.8" r="12.2" />
+      <path
+        className="user-role-tag-bill"
+        d="M30.4 27.6c3.6-.5 7.2.2 9.1 1.9-1.8 2-5.7 2.9-9.3 2l-3.5-.9c-1.3-.3-1.5-2.1-.2-2.7l3.9-.3Z"
+      />
+      <path className="user-role-tag-bill-shadow" d="M31 31c2.6.4 5.4-.1 7.6-1.4-1.8 2-5.8 2.8-9.4 1.8L31 31Z" />
+      <circle className="user-role-tag-eye" cx="18.9" cy="24.5" r="2" />
+      <circle className="user-role-tag-eye-shine" cx="18.2" cy="23.8" r="0.6" />
+    </g>
   );
 }

@@ -1,34 +1,13 @@
 import { useMemo, useState } from 'react';
 import type { NavFn } from '../types';
-import { Skeleton } from '../components/Skeleton';
 import { EmptyState } from '../components/EmptyState';
 import type { LibraryEntryDetail } from '../library/api';
 import { EMPTY_LIBRARY_ENTRIES, useUserLibrary } from '../library/queryHooks';
-import { SectionTitleSkeleton } from '../library/PosterGrid';
-
-export function StatsTabSkeleton() {
-  return (
-    <div className="profile-stats-layout" aria-label="Loading stats" aria-busy="true">
-      {Array.from({ length: 3 }, (_, index) => (
-        <section key={index} style={index === 2 ? { gridColumn: '1 / -1' } : undefined}>
-          <SectionTitleSkeleton width={index === 2 ? 180 : 160} />
-          <div className="card" style={{ padding: 24 }}>
-            <div className="profile-skeleton-section">
-              {Array.from({ length: index === 2 ? 5 : 6 }, (_, row) => (
-                <Skeleton key={row} style={{ width: `${92 - row * 8}%`, height: index === 2 ? 18 : 13 }} />
-              ))}
-            </div>
-          </div>
-        </section>
-      ))}
-    </div>
-  );
-}
+import { StatsTabLoadingSkeleton } from './tabSkeletons';
 
 interface GenreSlice {
   name: string;
   count: number;
-  pct: number;
 }
 
 function buildGenreBreakdown(entries: LibraryEntryDetail[]): GenreSlice[] {
@@ -38,16 +17,14 @@ function buildGenreBreakdown(entries: LibraryEntryDetail[]): GenreSlice[] {
       counts.set(g, (counts.get(g) ?? 0) + 1);
     }
   }
-  if (counts.size === 0) return [];
-  const total = Array.from(counts.values()).reduce((a, b) => a + b, 0);
   return Array.from(counts.entries())
-    .map(([name, count]) => ({ name, count, pct: (count / total) * 100 }))
+    .map(([name, count]) => ({ name, count }))
     .sort((a, b) => b.count - a.count)
     .slice(0, 8);
 }
 
 function GenreBreakdownChart({ genres }: { genres: GenreSlice[] }) {
-  const max = Math.max(1, ...genres.map((g) => g.pct));
+  const max = Math.max(1, ...genres.map((g) => g.count));
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
       {genres.map((g, i) => (
@@ -75,7 +52,7 @@ function GenreBreakdownChart({ genres }: { genres: GenreSlice[] }) {
           >
             <div
               style={{
-                width: `${(g.pct / max) * 100}%`,
+                width: `${(g.count / max) * 100}%`,
                 height: '100%',
                 background: `oklch(${60 + i * 3}% 0.12 ${40 + i * 30})`,
                 borderRadius: 3,
@@ -201,7 +178,7 @@ export function StatsTab({ onNav, username }: { onNav: NavFn; username: string |
   const heatmap = useMemo(() => buildActivityHeatmap(entries), [entries]);
 
   if (query.isLoading) {
-    return <StatsTabSkeleton />;
+    return <StatsTabLoadingSkeleton />;
   }
 
   if (entries.length === 0) {
@@ -232,7 +209,7 @@ export function StatsTab({ onNav, username }: { onNav: NavFn; username: string |
       </section>
       <section style={{ gridColumn: '1 / -1' }}>
         <div className="section-head"><h2>Watching activity</h2></div>
-        <ActivityHeatmap days={heatmap.days} endDate={heatmap.endDate} />
+        <ActivityHeatmap days={heatmap.days} startDate={heatmap.startDate} />
       </section>
     </div>
   );
@@ -251,7 +228,7 @@ const HEATMAP_DAYS = HEATMAP_WEEKS * 7;
 
 interface ActivityHeatmapData {
   days: number[];
-  endDate: Date;
+  startDate: Date;
 }
 
 function startOfDay(d: Date): Date {
@@ -281,10 +258,10 @@ function buildActivityHeatmap(entries: LibraryEntryDetail[]): ActivityHeatmapDat
     }
   }
 
-  return { days, endDate: end };
+  return { days, startDate: start };
 }
 
-function ActivityHeatmap({ days, endDate }: ActivityHeatmapData) {
+function ActivityHeatmap({ days, startDate }: ActivityHeatmapData) {
   const max = Math.max(1, ...days);
   const level = (count: number) => {
     if (count <= 0) return 0;
@@ -299,17 +276,11 @@ function ActivityHeatmap({ days, endDate }: ActivityHeatmapData) {
     return `oklch(${45 + lvl * 8}% ${0.05 + lvl * 0.04} 60)`;
   };
 
-  const start = new Date(endDate);
-  start.setDate(start.getDate() - (HEATMAP_DAYS - 1));
-
   const formatDay = (offset: number) => {
-    const d = new Date(start);
+    const d = new Date(startDate);
     d.setDate(d.getDate() + offset);
     return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   };
-
-  const startLabel = start.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-  const endLabel = endDate.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 
   return (
     <div className="card" style={{ padding: 20 }}>
@@ -345,7 +316,7 @@ function ActivityHeatmap({ days, endDate }: ActivityHeatmapData) {
           color: 'var(--text-mute)',
         }}
       >
-        <span>{startLabel}</span>
+        <span>{formatDay(0)}</span>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <span>Less</span>
           {[0, 1, 2, 3, 4].map((l) => (
@@ -356,7 +327,7 @@ function ActivityHeatmap({ days, endDate }: ActivityHeatmapData) {
           ))}
           <span>More</span>
         </div>
-        <span>{endLabel}</span>
+        <span>{formatDay(HEATMAP_DAYS - 1)}</span>
       </div>
     </div>
   );

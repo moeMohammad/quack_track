@@ -1,11 +1,9 @@
 import { getAllCountries, getCountryForTimezone } from 'countries-and-timezones';
-import type { CountryCode } from 'countries-and-timezones';
 
 const WATCH_REGION_STORAGE_KEY = 'qt_watch_region';
 const INVALID_REGIONS = new Set(['XX', 'T1']);
 
-const watchRegionDisplay =
-  typeof Intl !== 'undefined' ? new Intl.DisplayNames(['en'], { type: 'region' }) : null;
+const watchRegionDisplay = new Intl.DisplayNames(['en'], { type: 'region' });
 
 function normalizeRegion(code: string | null | undefined): string | undefined {
   if (!code) {
@@ -19,9 +17,6 @@ function normalizeRegion(code: string | null | undefined): string | undefined {
 }
 
 export function getStoredWatchRegion(): string | undefined {
-  if (typeof localStorage === 'undefined') {
-    return undefined;
-  }
   return normalizeRegion(localStorage.getItem(WATCH_REGION_STORAGE_KEY));
 }
 
@@ -31,10 +26,6 @@ export function setStoredWatchRegion(code: string): void {
     return;
   }
   localStorage.setItem(WATCH_REGION_STORAGE_KEY, region);
-}
-
-export function clearStoredWatchRegion(): void {
-  localStorage.removeItem(WATCH_REGION_STORAGE_KEY);
 }
 
 function regionFromLocaleTag(tag: string): string | undefined {
@@ -47,14 +38,7 @@ function regionFromLocaleTag(tag: string): string | undefined {
 }
 
 export function regionFromNavigatorLanguages(): string | undefined {
-  if (typeof navigator === 'undefined') {
-    return undefined;
-  }
-  const tags =
-    typeof navigator.languages !== 'undefined' && navigator.languages.length > 0
-      ? [...navigator.languages]
-      : [navigator.language];
-  for (const tag of tags) {
+  for (const tag of navigator.languages) {
     const region = regionFromLocaleTag(tag);
     if (region) {
       return region;
@@ -64,10 +48,7 @@ export function regionFromNavigatorLanguages(): string | undefined {
 }
 
 /** Maps the device IANA time zone to ISO 3166-1 alpha-2 via maintained tz data. */
-export function regionFromTimeZone(): string | undefined {
-  if (typeof Intl === 'undefined') {
-    return undefined;
-  }
+function regionFromTimeZone(): string | undefined {
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone?.trim();
   if (!timeZone) {
     return undefined;
@@ -83,11 +64,8 @@ export function resolveBrowserWatchRegion(): string | undefined {
   return getStoredWatchRegion() ?? regionFromTimeZone() ?? regionFromNavigatorLanguages();
 }
 
-export function formatWatchRegionLabel(region: string | undefined): string {
-  if (!region) {
-    return '—';
-  }
-  const name = watchRegionDisplay?.of(region);
+export function formatWatchRegionLabel(region: string): string {
+  const name = watchRegionDisplay.of(region);
   if (!name || name === region) {
     return region;
   }
@@ -105,8 +83,4 @@ export function listWatchRegionCodes(): string[] {
     .filter((code): code is string => Boolean(code))
     .sort((a, b) => formatWatchRegionLabel(a).localeCompare(formatWatchRegionLabel(b)));
   return cachedCountryCodes;
-}
-
-export function isValidWatchRegion(code: string): code is CountryCode {
-  return normalizeRegion(code) !== undefined && listWatchRegionCodes().includes(code.toUpperCase());
 }

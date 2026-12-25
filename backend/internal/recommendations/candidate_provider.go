@@ -31,7 +31,7 @@ func (p *CatalogCandidateProvider) Discover(ctx context.Context, mediaType strin
 	if err != nil {
 		return nil, err
 	}
-	return mapCandidateItems(mediaType, page), nil
+	return mapCandidateItems(page), nil
 }
 
 func (p *CatalogCandidateProvider) DiscoverPopular(ctx context.Context, mediaType string) ([]CandidateItem, error) {
@@ -39,21 +39,17 @@ func (p *CatalogCandidateProvider) DiscoverPopular(ctx context.Context, mediaTyp
 	if err != nil {
 		return nil, err
 	}
-	return mapCandidateItems(mediaType, page), nil
+	return mapCandidateItems(page), nil
 }
 
-func mapCandidateItems(mediaType string, page catalog.PagedResponse[catalog.MediaSummary]) []CandidateItem {
+func mapCandidateItems(page catalog.PagedResponse[catalog.MediaSummary]) []CandidateItem {
 	items := make([]CandidateItem, 0, len(page.Content))
 	for _, item := range page.Content {
-		itemMediaType := item.MediaType
-		if itemMediaType == "" {
-			itemMediaType = mediaType
-		}
-		if !allowedMediaTypes[itemMediaType] || item.ID <= 0 {
+		if !allowedMediaTypes[item.MediaType] || item.ID <= 0 {
 			continue
 		}
 		items = append(items, CandidateItem{
-			MediaType:         itemMediaType,
+			MediaType:         item.MediaType,
 			TMDBID:            int64(item.ID),
 			Title:             item.Title,
 			ReleaseYear:       item.ReleaseYear,

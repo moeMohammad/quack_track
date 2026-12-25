@@ -10,7 +10,7 @@ import (
 )
 
 func TestSecurityHeadersAreAppliedToResponses(t *testing.T) {
-	server := NewServer(ServerConfig{})
+	server := NewServer(ServerConfig{ContentSecurityPolicy: "default-src 'self'", PermissionsPolicy: "camera=()"})
 
 	response := httptest.NewRecorder()
 	server.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/auth/csrf", nil))

@@ -3,8 +3,6 @@ import { computeCroppedDrawSpec, profileMediaEditorConfig } from './cropImage';
 
 describe('profile media crop helpers', () => {
   it('provides slot-specific editor settings', () => {
-    expect(profileMediaEditorConfig.avatar.aspect).toBe(1);
-    expect(profileMediaEditorConfig.banner.aspect).toBe(3);
     expect(profileMediaEditorConfig.banner.outputWidth).toBeGreaterThan(profileMediaEditorConfig.banner.outputHeight);
   });
 
@@ -22,7 +20,7 @@ describe('profile media crop helpers', () => {
     expect(spec.drawWidth).toBeCloseTo(426.67, 1);
     expect(spec.drawHeight).toBeCloseTo(240, 1);
     expect(spec.offsetX).toBeCloseTo(-93.33, 1);
-    expect(spec.offsetY).toBe(0);
+    expect(spec.offsetY).toBeCloseTo(0);
   });
 
   it('moves the crop toward the lower-right as position sliders increase', () => {

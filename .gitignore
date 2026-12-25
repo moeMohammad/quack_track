@@ -1,6 +1,5 @@
 # Dependencies and package manager artifacts
-node_modules/
-frontend/node_modules/
+node_modules
 
 # Frontend build and tool caches
 frontend/dist/
@@ -8,29 +7,20 @@ frontend/dist-ssr/
 frontend/.vite/
 frontend/.eslintcache
 coverage/
-.nyc_output/
 
 # Backend build outputs
-backend/target/
 backend/dist/
 target/
-build/
-out/
-.mvn/wrapper/maven-wrapper.jar
-*.class
-*.jar
-*.war
-*.ear
 
 # Supabase local CLI state
 .supabase/
+supabase/.branches/
 supabase/.temp/
 
 # Environment and local overrides
 .env
 .env.*
 *.local
-!.env.example
 !**/.env.example
 !**/.env.*.example
 

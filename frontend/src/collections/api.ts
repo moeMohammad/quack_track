@@ -48,12 +48,7 @@ export interface CollectionDetail {
   visibility: ContentVisibility;
 }
 
-export interface CreateCollectionInput {
-  name: string;
-  description?: string | null;
-}
-
-export interface UpdateCollectionInput {
+export interface CollectionInput {
   name: string;
   description?: string | null;
 }
@@ -62,19 +57,6 @@ export interface AddCollectionItemInput {
   mediaType: MediaType;
   tmdbId: number;
   mediaVariant?: MediaVariant;
-}
-
-function buildQuery(params: Record<string, string | number | null | undefined>) {
-  const searchParams = new URLSearchParams();
-
-  Object.entries(params).forEach(([key, value]) => {
-    if (value !== undefined && value !== null && value !== '') {
-      searchParams.set(key, String(value));
-    }
-  });
-
-  const query = searchParams.toString();
-  return query ? `?${query}` : '';
 }
 
 export function listUserCollections(username: string, init?: RequestInit) {
@@ -89,25 +71,25 @@ export function getUserCollection(username: string, slug: string, init?: Request
 }
 
 export function listMyCollections(
-  mediaType?: MediaType | null,
-  tmdbId?: number | null,
+  mediaType: MediaType,
+  tmdbId: number,
   mediaVariant: MediaVariant = 'main',
   init?: RequestInit,
 ) {
   return apiFetch<CollectionSummary[]>(
-    `/api/collections${buildQuery({ mediaType, tmdbId, mediaVariant: mediaVariant === 'specials' ? mediaVariant : undefined })}`,
+    `/api/collections?mediaType=${mediaType}&tmdbId=${tmdbId}${mediaVariant === 'specials' ? '&mediaVariant=specials' : ''}`,
     init,
   );
 }
 
-export function createCollection(input: CreateCollectionInput) {
+export function createCollection(input: CollectionInput) {
   return apiFetch<CollectionSummary>('/api/collections', {
     method: 'POST',
     body: JSON.stringify(input),
   });
 }
 
-export function updateCollection(collectionId: string, input: UpdateCollectionInput) {
+export function updateCollection(collectionId: string, input: CollectionInput) {
   return apiFetch<CollectionSummary>(`/api/collections/${collectionId}`, {
     method: 'PATCH',
     body: JSON.stringify(input),

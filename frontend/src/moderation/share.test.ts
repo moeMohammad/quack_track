@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { shareOrCopyUrl, nativeShareUrl, shareUrl } from './share';
+import { shareOrCopyUrl } from './share';
 
-describe('shareUrl', () => {
+describe('shareOrCopyUrl', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     delete (navigator as unknown as Record<string, unknown>).share;
@@ -15,7 +15,7 @@ describe('shareUrl', () => {
     Object.defineProperty(navigator, 'share', { configurable: true, value: share });
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
 
-    await shareUrl('Post by reviewer', '/posts/post-1');
+    await shareOrCopyUrl('Post by reviewer', '/posts/post-1');
 
     expect(writeText).toHaveBeenCalledWith('http://localhost:3000/posts/post-1');
   });
@@ -24,18 +24,12 @@ describe('shareUrl', () => {
     const share = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'share', { configurable: true, value: share });
 
-    await expect(shareUrl('Post by reviewer', '/posts/post-1')).resolves.toBe(true);
+    await expect(shareOrCopyUrl('Post by reviewer', '/posts/post-1')).resolves.toBe('shared');
 
     expect(share).toHaveBeenCalledWith({
       title: 'Post by reviewer',
       url: 'http://localhost:3000/posts/post-1',
     });
-  });
-
-  test('reports native share as unavailable when unsupported', async () => {
-    Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
-
-    await expect(nativeShareUrl('Post by reviewer', '/posts/post-1')).resolves.toBe(false);
   });
 
   test('reports copied when falling back to clipboard', async () => {
@@ -54,7 +48,7 @@ describe('shareUrl', () => {
     Object.defineProperty(navigator, 'share', { configurable: true, value: share });
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
 
-    await shareUrl('Post by reviewer', '/posts/post-1');
+    await shareOrCopyUrl('Post by reviewer', '/posts/post-1');
 
     expect(writeText).toHaveBeenCalledWith('http://localhost:3000/posts/post-1');
   });
@@ -65,7 +59,7 @@ describe('shareUrl', () => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
     Object.defineProperty(document, 'execCommand', { configurable: true, value: execCommand });
 
-    await shareUrl('Post by reviewer', '/posts/post-1');
+    await shareOrCopyUrl('Post by reviewer', '/posts/post-1');
 
     expect(execCommand).toHaveBeenCalledWith('copy');
   });

@@ -9,8 +9,7 @@ export function slugify(value: string | null | undefined): string {
     .replace(/&/g, ' and ')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .replace(/-{2,}/g, '-');
+    .replace(/^-+|-+$/g, '');
 
   return slug || 'untitled';
 }
@@ -34,8 +33,13 @@ export function buildIdSlug(id: number, title: string | null | undefined): strin
   return `${id}-${slugify(title)}`;
 }
 
-export function buildMediaHref(media: { mediaType: MediaType; id: number; title?: string | null }): string {
-  if ('mediaVariant' in media && media.mediaType === 'tv' && (media as { mediaVariant?: MediaVariant }).mediaVariant === 'specials') {
+export function buildMediaHref(media: {
+  mediaType: MediaType;
+  mediaVariant?: MediaVariant;
+  id: number;
+  title?: string | null;
+}): string {
+  if (media.mediaType === 'tv' && media.mediaVariant === 'specials') {
     return buildSpecialsHref(media.id, media.title);
   }
   return `/${media.mediaType}/${buildIdSlug(media.id, media.title)}`;
@@ -45,12 +49,9 @@ export function buildMediaHrefFromTmdb(
   mediaType: MediaType,
   tmdbId: number,
   title: string | null | undefined,
-  mediaVariant: MediaVariant = 'main',
+  mediaVariant?: MediaVariant,
 ): string {
-  if (mediaType === 'tv' && mediaVariant === 'specials') {
-    return buildSpecialsHref(tmdbId, title);
-  }
-  return buildMediaHref({ mediaType, id: tmdbId, title });
+  return buildMediaHref({ mediaType, mediaVariant, id: tmdbId, title });
 }
 
 export function specialsParentTitle(title: string | null | undefined): string | null | undefined {
@@ -88,6 +89,32 @@ export function buildTvEpisodeHref(
     episodeNumber,
     episodeTitle || `episode-${episodeNumber}`,
   )}`;
+}
+
+interface EntryMedia {
+  mediaType: MediaType;
+  mediaVariant?: MediaVariant;
+  parentTitle?: string | null;
+  tmdbId: number;
+  title: string;
+}
+
+export function buildEntryHref(media: EntryMedia): string {
+  return buildMediaHrefFromTmdb(media.mediaType, media.tmdbId, media.parentTitle ?? media.title, media.mediaVariant);
+}
+
+export function buildReviewTargetHref(
+  media: EntryMedia,
+  seasonNumber: number | null | undefined,
+  episodeNumber: number | null | undefined,
+): string {
+  if (media.mediaType !== 'tv' || seasonNumber == null) {
+    return buildEntryHref(media);
+  }
+  if (episodeNumber == null) {
+    return `${buildEntryHref(media)}?season=${seasonNumber}`;
+  }
+  return buildTvEpisodeHref(media.tmdbId, media.parentTitle ?? media.title, seasonNumber, episodeNumber);
 }
 
 export function buildUserHref(username: string): string {

@@ -11,7 +11,7 @@ Authoritative specification for QuackTrack's edge middleware (`frontend/function
 {
   "version": 1,
   "include": ["/*"],
-  "exclude": ["/assets/*", "/favicon.ico", "/favicon.svg", "/icons.svg"]
+  "exclude": ["/assets/*", "/favicon.ico", "/favicon.svg"]
 }
 ```
 - All favicons, OG default image (`/assets/og-default.png`), and PWA assets live under `/assets/` so Cloudflare challenges and Functions middleware do not interfere with them.
@@ -42,7 +42,7 @@ Every matched request runs `withSecurityHeaders(await routeRequest(context))`. U
      - `200` -> `renderSeoHtml(payload, url.origin)`: full semantic HTML (`<header>`, `<main>`, `<footer>`, facts, sections, community reviews, links, canonical, OG/Twitter, absolutized JSON-LD) + `x-robots-tag` matching `payload.robots`.
 5. **SPA Pass-Through & Soft-404 Prevention**:
    - Calls `context.next()`; non-HTML passes through untouched.
-   - Any path not matching `KNOWN_SPA_ROUTE_PATTERNS` (16 patterns) is rewritten to **HTTP `404`** + `x-robots-tag: noindex`.
+   - Any path not matching `KNOWN_SPA_ROUTE_PATTERNS` is rewritten to **HTTP `404`** + `x-robots-tag: noindex`.
    - App-only routes matching `NOINDEX_APP_PATH_PATTERN` (`/login`, `/signup`, `/forgot-password`, `/reset-password`, `/notifications`, `/settings/*`, `/admin/*`, `/profile/*`, `/search`) receive `x-robots-tag: noindex, nofollow`.
 
 ---
@@ -85,7 +85,7 @@ Indexing rules **must stay identical** across:
 | Standalone Review | `/reviews/:uuid` | Public visibility AND trimmed body `>= 100` Unicode runes (`MinIndexableReviewChars`) AND active author | `noindex,follow` | Yes (`sitemap_reviews_N.xml`) |
 | Collection | `/user/:username/collection/:slug` | Public collection + public active owner profile AND `itemCount >= 3` (`MinIndexableCollectionItems`) | `noindex,follow` | Yes (`sitemap_collections_N.xml`; `lastmod` = `greatest(collection.updated_at, max(item.added_at))`) |
 | User Profile | `/user/:username` | Active, public visibility, `totalMovies + totalShows >= 5`, AND `reviewsWritten > 0` | `noindex,follow` | Yes (`sitemap_users_N.xml`; `lastmod` = `greatest(user.updated_at, max(review.updated_at))`) |
-| User Profile Tabs | `/user/:username/:tab` | Canonicalizes to `/user/:username` (no redirect; `/user/:username/reviews?page=N` forces `noindex,follow` for `page > 5`) | `noindex,follow` | No |
+| User Profile Tabs (`/user/:username/:tab`) | `/user/:username` (no redirect), except `/user/:username/reviews`, which is its own canonical | Same as User Profile; `/user/:username/reviews?page=N` only for `page <= 5` | `noindex,follow` | No |
 | Person | `/people/:id-:slug` | **Never** (prevents unbounded TMDB graph crawl trap; snapshot credits are plain text, never `<a>` links) | `noindex,follow` | No |
 | Posts / Social / Search | `/posts/:id`, `/social`, `/search` | **Never** | `noindex,follow` (edge adds `noindex,nofollow` on `/search`) | No |
 | Private / Auth / Admin | `/login`, `/signup`, `/forgot-password`, `/reset-password`, `/notifications`, `/settings/*`, `/admin/*`, `/profile/*` | **Never** | `noindex,nofollow` (SPA + edge header + `robots.txt` Disallow) | No |
@@ -99,8 +99,8 @@ Indexing rules **must stay identical** across:
   - `Movie` / `TVSeries` `aggregateRating` uses **only** QuackTrack's `CommunityRating10` / `CommunityRatingCount` (never TMDB averages).
   - Home emits `WebSite` + `Organization` (with Discord `sameAs`); inner pages emit entity schema + `BreadcrumbList`.
   - Both SPA (`serializeJsonLd`) and edge (`escapeJsonForHtml`) escape `<`, `>`, `&`, `\u2028`, `\u2029`.
-- **`robots.txt` & sitemaps (`backend/internal/seo/service.go`, `cache.go`)**:
+- **`robots.txt` & sitemaps (`backend/internal/seo/service.go`)**:
   - `robots.txt` allows `/`, disallows `/api/`, `/admin`, `/settings/`, `/notifications`, `/profile`, `/login`, `/signup`, `/forgot-password`, `/reset-password`, `/search`; blocks `User-agent: meta-externalagent` (`Disallow: /`); advertises `Sitemap: <SiteURL>/sitemap_index.xml`.
   - Sitemaps omit legacy `<changefreq>` and `<priority>` tags (keeping `<loc>` and `<lastmod>`), batch sitemap index counts in 1 Postgres round trip (`CountSitemapIndexCtx`), and propagate request `ctx`.
-  - Backend SEO responses are backed by bounded in-memory TTL + singleflight caches (`cache.go`: `sitemapCache` 10m / 64 entries, `renderCache` 5m / 512 entries, `sync.Once` for static `sitemap_pages.xml`) and use `MediaDetailWithoutCollection` on media snapshots to avoid unnecessary TMDB collection fetches.
+  - Backend SEO responses are backed by bounded in-memory TTL + singleflight caches (`backend/internal/ttlcache/`: `sitemapCache` 10m / 64 entries, `renderCache` 5m / 512 entries) and use `MediaDetailWithoutCollection` on media snapshots to avoid unnecessary TMDB collection fetches.
 - **Cache invalidation**: Whenever changing `renderSeoHtml` structure or snapshot payload fields in `_middleware.js`, bump `SNAPSHOT_CACHE_VERSION` (currently `'v4'`).

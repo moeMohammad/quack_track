@@ -52,18 +52,14 @@ func TestResendSenderSendsPasswordResetEmail(t *testing.T) {
 	assertPayloadValue(t, got.body, "from", "QuackTrack <noreply@quacktrack.test>")
 	assertPayloadValue(t, got.body, "to", "duck@example.com")
 	assertPayloadValue(t, got.body, "subject", "Reset your QuackTrack password")
-	if got.body["html"] == "" || got.body["text"] == "" {
-		t.Fatalf("body = %#v, want html and text bodies", got.body)
+	for _, key := range []string{"html", "text"} {
+		if body, _ := got.body[key].(string); !strings.Contains(body, "https://app.test/reset-password?token=abc") {
+			t.Fatalf("%s body = %q, want the reset link", key, body)
+		}
 	}
 }
 
-func TestResendSenderRequiresConfigurationAndSurfacesAPIError(t *testing.T) {
-	sender := NewResendSender(Config{})
-	err := sender.SendVerificationEmail(t.Context(), "duck@example.com", "https://api.test/api/auth/verify-email?token=abc")
-	if err == nil || err.Error() != "Resend email verification is not configured" {
-		t.Fatalf("SendVerificationEmail() error = %v, want configuration error", err)
-	}
-
+func TestResendSenderSurfacesAPIError(t *testing.T) {
 	client := &http.Client{Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
 		return &http.Response{
 			StatusCode: http.StatusUnprocessableEntity,
@@ -71,13 +67,13 @@ func TestResendSenderRequiresConfigurationAndSurfacesAPIError(t *testing.T) {
 			Header:     make(http.Header),
 		}, nil
 	})}
-	sender = NewResendSender(Config{
+	sender := NewResendSender(Config{
 		APIKey:     "re_test",
 		FromEmail:  "QuackTrack <bad>",
 		BaseURL:    "https://resend.test",
 		HTTPClient: client,
 	})
-	err = sender.SendVerificationEmail(t.Context(), "duck@example.com", "https://api.test/api/auth/verify-email?token=abc")
+	err := sender.SendVerificationEmail(t.Context(), "duck@example.com", "https://api.test/api/auth/verify-email?token=abc")
 	if err == nil || err.Error() != "could not send verification email: resend returned 422" {
 		t.Fatalf("SendVerificationEmail() error = %v, want API status error", err)
 	}

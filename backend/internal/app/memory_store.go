@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"sort"
 	"strings"
 	"sync"
@@ -12,26 +11,26 @@ import (
 	"quacktrack/backend/internal/httpapi"
 )
 
-var errNotFound = errors.New("not found")
-
 type MemoryStore struct {
 	banDeadlines            map[string]time.Time
+	suspensionEnds          map[string]time.Time
 	mu                      sync.Mutex
 	users                   map[string]User
 	credentials             map[string]Credential
 	sessions                map[string]Session
-	follows                 map[string]time.Time
+	follows                 map[followKey]time.Time
 	passwordResetTokens     []PasswordResetToken
 	emailVerificationTokens []EmailVerificationToken
 }
 
 func NewMemoryStore() *MemoryStore {
 	return &MemoryStore{
-		users:        map[string]User{},
-		credentials:  map[string]Credential{},
-		sessions:     map[string]Session{},
-		follows:      map[string]time.Time{},
-		banDeadlines: map[string]time.Time{},
+		users:          map[string]User{},
+		credentials:    map[string]Credential{},
+		sessions:       map[string]Session{},
+		follows:        map[followKey]time.Time{},
+		banDeadlines:   map[string]time.Time{},
+		suspensionEnds: map[string]time.Time{},
 	}
 }
 
@@ -48,9 +47,6 @@ func (s *MemoryStore) CreateUser(_ context.Context, user User, passwordHash stri
 	}
 	if user.CreatedAt.IsZero() {
 		user.CreatedAt = time.Now().UTC()
-	}
-	if user.Role == "" {
-		user.Role = "user"
 	}
 	if user.ProfileVisibility == "" {
 		user.ProfileVisibility = "public"
@@ -143,7 +139,7 @@ func (s *MemoryStore) UpdateUserProfile(_ context.Context, userID string, bio *s
 	defer s.mu.Unlock()
 	user, ok := s.users[userID]
 	if !ok {
-		return User{}, errNotFound
+		return User{}, ErrUserNotFound
 	}
 	if bio != nil {
 		user.Bio = *bio
@@ -157,7 +153,7 @@ func (s *MemoryStore) MarkUserEmailVerified(_ context.Context, userID string, ve
 	defer s.mu.Unlock()
 	user, ok := s.users[userID]
 	if !ok {
-		return errNotFound
+		return ErrUserNotFound
 	}
 	user.EmailVerifiedAt = &verifiedAt
 	s.users[userID] = user
@@ -196,6 +192,21 @@ func (s *MemoryStore) DeleteBannedUser(ctx context.Context, userID string, now t
 		return false, nil
 	}
 	return true, s.DeleteUser(ctx, userID)
+}
+
+func (s *MemoryStore) LiftExpiredSuspensions(_ context.Context, now time.Time) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var lifted int64
+	for userID, end := range s.suspensionEnds {
+		user, ok := s.users[userID]
+		if ok && user.AccountStatus == "suspended" && !end.After(now) {
+			user.AccountStatus = "active"
+			s.users[userID] = user
+			lifted++
+		}
+	}
+	return lifted, nil
 }
 
 func (s *MemoryStore) DeleteUser(_ context.Context, userID string) error {
@@ -277,17 +288,6 @@ func (s *MemoryStore) FindPasswordResetToken(_ context.Context, tokenHash string
 	return PasswordResetToken{}, ErrPasswordResetTokenNotFound
 }
 
-func (s *MemoryStore) MarkPasswordResetTokenUsed(_ context.Context, tokenHash string, usedAt time.Time) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for index := range s.passwordResetTokens {
-		if s.passwordResetTokens[index].TokenHash == tokenHash {
-			s.passwordResetTokens[index].UsedAt = &usedAt
-		}
-	}
-	return nil
-}
-
 func (s *MemoryStore) MarkUnusedPasswordResetTokensUsedForUser(_ context.Context, userID string, usedAt time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -315,17 +315,6 @@ func (s *MemoryStore) FindEmailVerificationToken(_ context.Context, tokenHash st
 		}
 	}
 	return EmailVerificationToken{}, ErrEmailVerificationTokenNotFound
-}
-
-func (s *MemoryStore) MarkEmailVerificationTokenUsed(_ context.Context, tokenHash string, usedAt time.Time) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for index := range s.emailVerificationTokens {
-		if s.emailVerificationTokens[index].TokenHash == tokenHash {
-			s.emailVerificationTokens[index].UsedAt = &usedAt
-		}
-	}
-	return nil
 }
 
 func (s *MemoryStore) MarkUnusedEmailVerificationTokensUsedForUser(_ context.Context, userID string, usedAt time.Time) error {
@@ -360,17 +349,16 @@ func (s *MemoryStore) ListFollowingUsers(_ context.Context, userID string, limit
 	defer s.mu.Unlock()
 	users := make([]User, 0)
 	for key := range s.follows {
-		followerID, followeeID := splitFollowKey(key)
-		if followerID != userID {
+		if key.followerID != userID {
 			continue
 		}
-		user, ok := s.users[followeeID]
+		user, ok := s.users[key.followeeID]
 		if ok && user.IsActive {
 			users = append(users, user)
 		}
 	}
-	s.sortByFollowCreatedAtDesc(users, func(user User) string {
-		return followKey(userID, user.ID)
+	s.sortByFollowCreatedAtDesc(users, func(user User) followKey {
+		return followKey{userID, user.ID}
 	})
 	return limitUsers(users, limit), nil
 }
@@ -380,17 +368,16 @@ func (s *MemoryStore) ListFollowerUsers(_ context.Context, userID string, limit 
 	defer s.mu.Unlock()
 	users := make([]User, 0)
 	for key := range s.follows {
-		followerID, followeeID := splitFollowKey(key)
-		if followeeID != userID {
+		if key.followeeID != userID {
 			continue
 		}
-		user, ok := s.users[followerID]
+		user, ok := s.users[key.followerID]
 		if ok && user.IsActive {
 			users = append(users, user)
 		}
 	}
-	s.sortByFollowCreatedAtDesc(users, func(user User) string {
-		return followKey(user.ID, userID)
+	s.sortByFollowCreatedAtDesc(users, func(user User) followKey {
+		return followKey{user.ID, userID}
 	})
 	return limitUsers(users, limit), nil
 }
@@ -400,9 +387,8 @@ func (s *MemoryStore) CountFollowers(_ context.Context, userID string) (int64, e
 	defer s.mu.Unlock()
 	var count int64
 	for key := range s.follows {
-		followerID, followeeID := splitFollowKey(key)
-		user, ok := s.users[followerID]
-		if followeeID == userID && ok && user.IsActive {
+		user, ok := s.users[key.followerID]
+		if key.followeeID == userID && ok && user.IsActive {
 			count++
 		}
 	}
@@ -414,9 +400,8 @@ func (s *MemoryStore) CountFollowing(_ context.Context, userID string) (int64, e
 	defer s.mu.Unlock()
 	var count int64
 	for key := range s.follows {
-		followerID, followeeID := splitFollowKey(key)
-		user, ok := s.users[followeeID]
-		if followerID == userID && ok && user.IsActive {
+		user, ok := s.users[key.followeeID]
+		if key.followerID == userID && ok && user.IsActive {
 			count++
 		}
 	}
@@ -426,14 +411,14 @@ func (s *MemoryStore) CountFollowing(_ context.Context, userID string) (int64, e
 func (s *MemoryStore) IsFollowing(_ context.Context, followerID string, followeeID string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, ok := s.follows[followKey(followerID, followeeID)]
+	_, ok := s.follows[followKey{followerID, followeeID}]
 	return ok, nil
 }
 
 func (s *MemoryStore) SaveFollow(_ context.Context, followerID string, followeeID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	key := followKey(followerID, followeeID)
+	key := followKey{followerID, followeeID}
 	if _, ok := s.follows[key]; !ok {
 		s.follows[key] = time.Now().UTC()
 	}
@@ -443,7 +428,7 @@ func (s *MemoryStore) SaveFollow(_ context.Context, followerID string, followeeI
 func (s *MemoryStore) DeleteFollow(_ context.Context, followerID string, followeeID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.follows, followKey(followerID, followeeID))
+	delete(s.follows, followKey{followerID, followeeID})
 	return nil
 }
 
@@ -451,7 +436,7 @@ func (s *MemoryStore) ProfileStats(_ context.Context, _ string) (httpapi.Profile
 	return httpapi.ProfileStatsResponse{}, nil
 }
 
-func (s *MemoryStore) sortByFollowCreatedAtDesc(users []User, key func(User) string) {
+func (s *MemoryStore) sortByFollowCreatedAtDesc(users []User, key func(User) followKey) {
 	sort.SliceStable(users, func(i, j int) bool {
 		left := s.follows[key(users[i])]
 		right := s.follows[key(users[j])]
@@ -469,17 +454,7 @@ func limitUsers(users []User, limit int) []User {
 	return users[:limit]
 }
 
-func followKey(followerID string, followeeID string) string {
-	return followerID + ":" + followeeID
-}
-
-func splitFollowKey(key string) (string, string) {
-	followerID, followeeID, ok := strings.Cut(key, ":")
-	if !ok {
-		return "", ""
-	}
-	return followerID, followeeID
-}
+type followKey struct{ followerID, followeeID string }
 
 func errConflict(message string) error {
 	return httpapi.NewHTTPError(409, message)

@@ -8,7 +8,7 @@ export function ProfileSectionTitleSkeleton({ width = 180 }: { width?: number })
 
 export function ProfilePosterSkeletonGrid({ count = 6, compact = false }: { count?: number; compact?: boolean }) {
   return (
-    <div className={compact ? 'poster-grid poster-grid-compact' : 'profile-list-skeleton-grid'}>
+    <div className={`poster-grid${compact ? ' poster-grid-compact' : ''}`}>
       {Array.from({ length: count }, (_, index) => (
         <div key={index}>
           <Skeleton style={{ aspectRatio: '2 / 3', width: '100%' }} />
@@ -121,21 +121,27 @@ export function ReviewsTabLoadingSkeleton() {
   );
 }
 
+export function CollectionFolderSkeletonGrid() {
+  return (
+    <div className="collection-folder-grid">
+      {Array.from({ length: 3 }, (_, index) => (
+        <div key={index} className="card" style={{ padding: 18 }}>
+          <Skeleton style={{ width: '100%', height: 80, marginBottom: 14 }} />
+          <Skeleton style={{ width: '70%', height: 16, marginBottom: 10 }} />
+          <Skeleton style={{ width: '46%', height: 12 }} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function CollectionsTabLoadingSkeleton() {
   return (
     <div style={{ paddingBottom: 80 }} aria-label="Loading collections" aria-busy="true">
       <div className="section-head">
         <ProfileSectionTitleSkeleton width={130} />
       </div>
-      <div className="collection-folder-grid">
-        {Array.from({ length: 3 }, (_, index) => (
-          <div key={index} className="card" style={{ padding: 18 }}>
-            <Skeleton style={{ width: '100%', height: 80, marginBottom: 14 }} />
-            <Skeleton style={{ width: '70%', height: 16, marginBottom: 10 }} />
-            <Skeleton style={{ width: '46%', height: 12 }} />
-          </div>
-        ))}
-      </div>
+      <CollectionFolderSkeletonGrid />
     </div>
   );
 }

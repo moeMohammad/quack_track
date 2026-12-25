@@ -1,4 +1,4 @@
-import { Fragment, isValidElement, memo, useState, type ReactNode } from 'react';
+import { Fragment, memo, useState, type ReactNode } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
@@ -73,9 +73,6 @@ function processSpoilers(children: ReactNode): ReactNode {
     return children.map((child, i) => (
       <Fragment key={i}>{processSpoilers(child)}</Fragment>
     ));
-  }
-  if (isValidElement(children)) {
-    return children;
   }
   return children;
 }

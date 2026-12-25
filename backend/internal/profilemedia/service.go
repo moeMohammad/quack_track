@@ -2,13 +2,13 @@ package profilemedia
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
+	"uuid"
 )
 
 type Service struct {
@@ -28,10 +28,7 @@ func NewService(config Config, store Store, storage StorageClient) *Service {
 	if config.BannerMaxBytes <= 0 {
 		config.BannerMaxBytes = 5 * 1024 * 1024
 	}
-	if storage == nil {
-		storage = DisabledStorage{}
-	}
-	return &Service{config: config, store: store, storage: storage, newID: newUUID}
+	return &Service{config: config, store: store, storage: storage, newID: func() string { return uuid.NewV4().String() }}
 }
 
 func (s *Service) CreateUpload(ctx context.Context, userID string, request CreateUploadRequest) (UploadResponse, error) {
@@ -46,8 +43,7 @@ func (s *Service) CreateUpload(ctx context.Context, userID string, request Creat
 	if err := s.requireFileSize(slot, request.FileSize); err != nil {
 		return UploadResponse{}, err
 	}
-	publicBaseURL, err := s.publicBaseURL()
-	if err != nil {
+	if _, err := s.publicBaseURL(); err != nil {
 		return UploadResponse{}, err
 	}
 	objectKey := "users/" + userID + "/profile/" + slot + "/" + s.newID() + "." + format.extension
@@ -55,10 +51,8 @@ func (s *Service) CreateUpload(ctx context.Context, userID string, request Creat
 	if err != nil {
 		return UploadResponse{}, err
 	}
-	_ = ctx
 	return UploadResponse{
 		ObjectKey:     objectKey,
-		PublicURL:     publicBaseURL + "/" + objectKey,
 		UploadURL:     uploadURL,
 		UploadHeaders: map[string]string{"Content-Type": format.contentType},
 	}, nil
@@ -86,15 +80,12 @@ func (s *Service) CompleteUpload(ctx context.Context, userID string, request Com
 		userErr       error
 		wg            sync.WaitGroup
 	)
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		metadata, metadataFound, metadataErr = s.storage.ObjectMetadata(ctx, request.ObjectKey)
-	}()
-	go func() {
-		defer wg.Done()
+	})
+	wg.Go(func() {
 		user, userFound, userErr = s.store.FindUser(ctx, userID)
-	}()
+	})
 	wg.Wait()
 	if metadataErr != nil {
 		return User{}, metadataErr
@@ -102,7 +93,7 @@ func (s *Service) CompleteUpload(ctx context.Context, userID string, request Com
 	if !metadataFound {
 		return User{}, NewHTTPError(http.StatusBadRequest, "Uploaded profile media was not found")
 	}
-	if format == nil || normalizeContentType(metadata.ContentType) != format.contentType || metadata.ContentLength <= 0 || metadata.ContentLength > s.maxBytes(slot) {
+	if normalizeContentType(metadata.ContentType) != format.contentType || metadata.ContentLength <= 0 || metadata.ContentLength > s.maxBytes(slot) {
 		return User{}, NewHTTPError(http.StatusBadRequest, "Uploaded profile media metadata is invalid")
 	}
 	if userErr != nil {
@@ -141,17 +132,10 @@ func (s *Service) DeleteUserMedia(ctx context.Context, avatarURL *string, banner
 			keys = append(keys, objectKey)
 		}
 	}
-	if len(keys) == 0 {
-		return nil
-	}
 	failures := make([]error, len(keys))
 	var wg sync.WaitGroup
 	for i, objectKey := range keys {
-		wg.Add(1)
-		go func(idx int, key string) {
-			defer wg.Done()
-			failures[idx] = s.storage.DeleteObject(ctx, key)
-		}(i, objectKey)
+		wg.Go(func() { failures[i] = s.storage.DeleteObject(ctx, objectKey) })
 	}
 	wg.Wait()
 	return errors.Join(failures...)
@@ -203,19 +187,15 @@ func formatForContentType(raw string) (mediaFormat, error) {
 func formatForObjectKey(objectKey string) *mediaFormat {
 	for _, format := range mediaFormats {
 		if strings.HasSuffix(objectKey, "."+format.extension) {
-			copied := format
-			return &copied
+			return &format
 		}
 	}
 	return nil
 }
 
 func normalizeContentType(raw string) string {
-	normalized := strings.ToLower(strings.TrimSpace(raw))
-	if index := strings.Index(normalized, ";"); index >= 0 {
-		normalized = strings.TrimSpace(normalized[:index])
-	}
-	return normalized
+	mediaType, _, _ := strings.Cut(raw, ";")
+	return strings.ToLower(strings.TrimSpace(mediaType))
 }
 
 func (s *Service) requireFileSize(slot string, size int64) error {
@@ -265,23 +245,12 @@ func managedKeyFromPublicURL(publicBaseURL string, publicURL *string) string {
 	if publicURL == nil {
 		return ""
 	}
-	prefix := strings.TrimRight(publicBaseURL, "/") + "/"
-	if !strings.HasPrefix(*publicURL, prefix) {
-		return ""
+	if key, ok := strings.CutPrefix(*publicURL, publicBaseURL+"/"); ok {
+		return key
 	}
-	return strings.TrimPrefix(*publicURL, prefix)
+	return ""
 }
 
 func isUUID(value string) bool {
 	return len(value) == 36 && value[8] == '-' && value[13] == '-' && value[18] == '-' && value[23] == '-'
-}
-
-func newUUID() string {
-	var bytes [16]byte
-	if _, err := rand.Read(bytes[:]); err != nil {
-		panic(err)
-	}
-	bytes[6] = (bytes[6] & 0x0f) | 0x40
-	bytes[8] = (bytes[8] & 0x3f) | 0x80
-	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x", bytes[0:4], bytes[4:6], bytes[6:8], bytes[8:10], bytes[10:16])
 }

@@ -1,7 +1,6 @@
 import { useState } from 'react';
-import type { ReactNode } from 'react';
 import { useAdminStats } from './queryHooks';
-import type { AdminPeriod, AdminStats, AdminTopMedia, AdminTopReportTarget, AdminTopUser } from './types';
+import type { AdminPeriod, AdminStats } from './types';
 
 const periods: Array<{ id: AdminPeriod; label: string }> = [
   { id: 'lifetime', label: 'Lifetime' },
@@ -75,6 +74,14 @@ function OverviewStats({ stats }: { stats: AdminStats }) {
     ['Past appeal cleanup', stats.moderation.bannedAccountsPastAppeal],
   ] as const;
 
+  const mediaPanels = [
+    ['Most reviewed shows', stats.mostReviewedShows],
+    ['Most reviewed movies', stats.mostReviewedMovies],
+    ['Most favorite show', stats.mostFavoritedShows],
+    ['Most favorite movie', stats.mostFavoritedMovies],
+    ['Most posted-about media', stats.mostPostedMedia],
+  ] as const;
+
   return (
     <>
       <section className="admin-stat-grid" aria-label="Core stats">
@@ -95,13 +102,30 @@ function OverviewStats({ stats }: { stats: AdminStats }) {
       </section>
 
       <div className="admin-two-col">
-        <TopMediaPanel title="Most reviewed shows" items={stats.mostReviewedShows} />
-        <TopMediaPanel title="Most reviewed movies" items={stats.mostReviewedMovies} />
-        <TopMediaPanel title="Most favorite show" items={stats.mostFavoritedShows} />
-        <TopMediaPanel title="Most favorite movie" items={stats.mostFavoritedMovies} />
-        <TopMediaPanel title="Most posted-about media" items={stats.mostPostedMedia} />
-        <TopUsersPanel title="Most active users" items={stats.mostActiveUsers} />
-        <TopReportsPanel title="Highest-report targets" items={stats.highestReportTargets} />
+        {mediaPanels.map(([title, items]) => (
+          <RankedPanel
+            key={title}
+            title={title}
+            empty="No data"
+            items={items}
+            label={(item) => item.title}
+            count={(item) => item.count}
+          />
+        ))}
+        <RankedPanel
+          title="Most active users"
+          empty="No user activity"
+          items={stats.mostActiveUsers}
+          label={(item) => item.username}
+          count={(item) => item.count}
+        />
+        <RankedPanel
+          title="Highest-report targets"
+          empty="No report targets"
+          items={stats.highestReportTargets}
+          label={(item) => `${item.targetType} · ${item.preview ?? item.targetId}`}
+          count={(item) => item.reportCount}
+        />
       </div>
     </>
   );
@@ -116,78 +140,35 @@ function MetricCard({ label, value }: { label: string; value: number }) {
   );
 }
 
-function TopMediaPanel({ title, items }: { title: string; items: AdminTopMedia[] }) {
-  return (
-    <section className="admin-panel">
-      <h2>{title}</h2>
-      <RankedList
-        empty="No data"
-        items={items}
-        render={(item) => (
-          <>
-            <span>{item.title}</span>
-            <strong>{formatNumber(item.count)}</strong>
-          </>
-        )}
-      />
-    </section>
-  );
-}
-
-function TopUsersPanel({ title, items }: { title: string; items: AdminTopUser[] }) {
-  return (
-    <section className="admin-panel">
-      <h2>{title}</h2>
-      <RankedList
-        empty="No user activity"
-        items={items}
-        render={(item) => (
-          <>
-            <span>{item.username}</span>
-            <strong>{formatNumber(item.count)}</strong>
-          </>
-        )}
-      />
-    </section>
-  );
-}
-
-function TopReportsPanel({ title, items }: { title: string; items: AdminTopReportTarget[] }) {
-  return (
-    <section className="admin-panel">
-      <h2>{title}</h2>
-      <RankedList
-        empty="No report targets"
-        items={items}
-        render={(item) => (
-          <>
-            <span>{item.targetType} · {item.preview ?? item.targetId}</span>
-            <strong>{formatNumber(item.reportCount)}</strong>
-          </>
-        )}
-      />
-    </section>
-  );
-}
-
-function RankedList<T>({
-  items,
+function RankedPanel<T>({
+  title,
   empty,
-  render,
+  items,
+  label,
+  count,
 }: {
-  items: T[];
+  title: string;
   empty: string;
-  render: (item: T) => ReactNode;
+  items: T[];
+  label: (item: T) => string;
+  count: (item: T) => number;
 }) {
-  if (items.length === 0) {
-    return <div className="admin-empty-list">{empty}</div>;
-  }
   return (
-    <ol className="admin-ranked-list">
-      {items.map((item, index) => (
-        <li key={index}>{render(item)}</li>
-      ))}
-    </ol>
+    <section className="admin-panel">
+      <h2>{title}</h2>
+      {items.length === 0 ? (
+        <div className="admin-empty-list">{empty}</div>
+      ) : (
+        <ol className="admin-ranked-list">
+          {items.map((item, index) => (
+            <li key={index}>
+              <span>{label(item)}</span>
+              <strong>{formatNumber(count(item))}</strong>
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
   );
 }
 

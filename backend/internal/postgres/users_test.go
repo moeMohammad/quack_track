@@ -18,52 +18,18 @@ func (r errorRow) Scan(...any) error {
 	return r.err
 }
 
-func TestScanSessionUserReportsMissingSession(t *testing.T) {
-	_, _, err := scanSessionUser(errorRow{err: pgx.ErrNoRows})
-
-	if !errors.Is(err, app.ErrSessionNotFound) {
-		t.Fatalf("scanSessionUser() error = %v, want app.ErrSessionNotFound", err)
-	}
-}
-
-func TestScanSessionUserKeepsOtherFailures(t *testing.T) {
-	lookupErr := errors.New("connection refused")
-
-	_, _, err := scanSessionUser(errorRow{err: lookupErr})
-
-	if !errors.Is(err, lookupErr) || errors.Is(err, app.ErrSessionNotFound) {
-		t.Fatalf("scanSessionUser() error = %v, want the original failure", err)
-	}
-}
-
-func TestScanUserCredentialReportsMissingUser(t *testing.T) {
-	_, _, err := scanUserCredential(errorRow{err: pgx.ErrNoRows})
-
-	if !errors.Is(err, app.ErrUserNotFound) {
-		t.Fatalf("scanUserCredential() error = %v, want app.ErrUserNotFound", err)
-	}
-}
-
-func TestScanUserCredentialKeepsOtherFailures(t *testing.T) {
-	lookupErr := errors.New("connection refused")
-
-	_, _, err := scanUserCredential(errorRow{err: lookupErr})
-
-	if !errors.Is(err, lookupErr) || errors.Is(err, app.ErrUserNotFound) {
-		t.Fatalf("scanUserCredential() error = %v, want the original failure", err)
-	}
-}
-
 func TestLookupScannersReportMissingRecords(t *testing.T) {
 	scanners := []struct {
 		name string
-		scan func(rowScanner) error
+		scan func(pgx.Row) error
 		want error
 	}{
-		{"user", func(row rowScanner) error { _, err := scanUserLookup(row); return err }, app.ErrUserNotFound},
-		{"credential", func(row rowScanner) error { _, err := scanCredential(row); return err }, app.ErrCredentialNotFound},
-		{"password reset token", func(row rowScanner) error { _, err := scanPasswordResetToken(row); return err }, app.ErrPasswordResetTokenNotFound},
-		{"email verification token", func(row rowScanner) error { _, err := scanEmailVerificationToken(row); return err }, app.ErrEmailVerificationTokenNotFound},
+		{"user", func(row pgx.Row) error { _, err := scanUserLookup(row); return err }, app.ErrUserNotFound},
+		{"session user", func(row pgx.Row) error { _, _, err := scanSessionUser(row); return err }, app.ErrSessionNotFound},
+		{"user credential", func(row pgx.Row) error { _, _, err := scanUserCredential(row); return err }, app.ErrUserNotFound},
+		{"credential", func(row pgx.Row) error { _, err := scanCredential(row); return err }, app.ErrCredentialNotFound},
+		{"password reset token", func(row pgx.Row) error { _, err := scanToken(row, app.ErrPasswordResetTokenNotFound); return err }, app.ErrPasswordResetTokenNotFound},
+		{"email verification token", func(row pgx.Row) error { _, err := scanToken(row, app.ErrEmailVerificationTokenNotFound); return err }, app.ErrEmailVerificationTokenNotFound},
 	}
 
 	for _, tc := range scanners {
@@ -97,12 +63,6 @@ func TestOtherPostgresErrorsStayFailures(t *testing.T) {
 
 	if _, err := scanUserLookup(errorRow{err: connectionFailure}); !errors.Is(err, connectionFailure) || errors.Is(err, app.ErrUserNotFound) {
 		t.Fatalf("scanUserLookup() error = %v, want the original failure", err)
-	}
-}
-
-func TestScanUserLeavesMissingRowsToItsCallers(t *testing.T) {
-	if _, err := scanUser(errorRow{err: pgx.ErrNoRows}); !errors.Is(err, pgx.ErrNoRows) {
-		t.Fatalf("scanUser() error = %v, want pgx.ErrNoRows", err)
 	}
 }
 

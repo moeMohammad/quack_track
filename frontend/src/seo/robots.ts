@@ -15,10 +15,6 @@ interface ProfileRobotsInput {
   };
 }
 
-export function visibilityRobots(visibility: ContentVisibility | null | undefined) {
-  return isPublicVisibility(visibility) ? INDEX_ROBOTS : NOINDEX_ROBOTS;
-}
-
 export function isIndexableReviewBody(body: string | null | undefined) {
   return Array.from((body ?? '').trim()).length >= MIN_INDEXABLE_REVIEW_CHARS;
 }

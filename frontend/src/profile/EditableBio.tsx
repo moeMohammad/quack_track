@@ -17,11 +17,7 @@ export function EditableBio({ bio }: { bio: string | null }) {
     setIsEditing(true);
   };
 
-  const cancel = () => {
-    setDraft(bio ?? '');
-    updateMe.reset();
-    setIsEditing(false);
-  };
+  const cancel = () => setIsEditing(false);
 
   const save = () => {
     updateMe.mutate(

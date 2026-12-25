@@ -40,10 +40,7 @@ func TestUserSearchProfileAndFollowLists(t *testing.T) {
 		t.Fatalf("searchQuery = %q, want duck", app.searchQuery)
 	}
 
-	request := httptest.NewRequest(http.MethodGet, "/api/users/duckfan", nil)
-	request.AddCookie(&http.Cookie{Name: "qt_session", Value: "raw-session-token"})
-	response := httptest.NewRecorder()
-	server.ServeHTTP(response, request)
+	response := serve(server, signedIn(http.MethodGet, "/api/users/duckfan", ""))
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"followersCount":3`) || !strings.Contains(response.Body.String(), `"visibility":"public"`) {
 		t.Fatalf("profile status=%d body=%s, want profile response", response.Code, response.Body.String())
 	}
@@ -71,10 +68,7 @@ func TestFollowAndUnfollowRoutesUseAuthenticatedViewer(t *testing.T) {
 	}
 	server := NewServer(ServerConfig{SessionCookieName: "qt_session", App: app})
 
-	follow := httptest.NewRequest(http.MethodPost, "/api/users/duckfan/follow", nil)
-	follow.AddCookie(&http.Cookie{Name: "qt_session", Value: "raw-session-token"})
-	followResponse := httptest.NewRecorder()
-	server.ServeHTTP(followResponse, follow)
+	followResponse := serve(server, signedIn(http.MethodPost, "/api/users/duckfan/follow", ""))
 	if followResponse.Code != http.StatusOK || !strings.Contains(followResponse.Body.String(), `"isFollowing":true`) {
 		t.Fatalf("follow status=%d body=%s, want profile response", followResponse.Code, followResponse.Body.String())
 	}
@@ -82,10 +76,7 @@ func TestFollowAndUnfollowRoutesUseAuthenticatedViewer(t *testing.T) {
 		t.Fatalf("follow args username=%q viewer=%q, want duckfan/viewer-id", app.followUsername, app.followViewerID)
 	}
 
-	unfollow := httptest.NewRequest(http.MethodDelete, "/api/users/duckfan/follow", nil)
-	unfollow.AddCookie(&http.Cookie{Name: "qt_session", Value: "raw-session-token"})
-	unfollowResponse := httptest.NewRecorder()
-	server.ServeHTTP(unfollowResponse, unfollow)
+	unfollowResponse := serve(server, signedIn(http.MethodDelete, "/api/users/duckfan/follow", ""))
 	if unfollowResponse.Code != http.StatusOK {
 		t.Fatalf("unfollow status=%d body=%s, want OK profile response", unfollowResponse.Code, unfollowResponse.Body.String())
 	}

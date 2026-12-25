@@ -48,7 +48,7 @@ const (
 func main() {
 	slog.SetDefault(httpapi.NewLogger(os.Stderr))
 
-	cfg, err := config.Load(defaultConfigPaths()...)
+	cfg, err := config.Load(".env", "backend/.env", "../backend/.env")
 	if err != nil {
 		fatal("load config", err)
 	}
@@ -66,17 +66,15 @@ func main() {
 	defer pool.Close()
 
 	store := postgres.New(pool)
-	emailSender := app.EmailSender(app.NoopEmailSender{})
-	moderationEmailSender := moderation.EmailSender(moderation.NoopEmailSender{})
-	adminEmailSender := admin.EmailSender(admin.NoopEmailSender{})
+	var accountEmails app.EmailSender
+	var sanctionEmails moderation.EmailSender
 	resendSender := email.NewResendSender(email.Config{
 		APIKey:    cfg.ResendAPIKey,
 		FromEmail: cfg.ResendFromEmail,
 	})
 	if resendSender.Enabled() {
-		emailSender = resendSender
-		moderationEmailSender = resendSender
-		adminEmailSender = resendSender
+		accountEmails = resendSender
+		sanctionEmails = resendSender
 	}
 	profileStorage := profilemedia.StorageClient(profilemedia.DisabledStorage{})
 	r2Config := profilemedia.R2Config{
@@ -100,15 +98,14 @@ func main() {
 		BannerMaxBytes:      cfg.ProfileMediaBannerMaxBytes,
 	}, store, profileStorage)
 	service := app.NewService(app.ServiceConfig{
-		PasswordPepper:                   cfg.PasswordPepper,
-		SessionDays:                      cfg.SessionDays,
-		PasswordResetFrontendBaseURL:     cfg.PasswordResetFrontendBaseURL,
-		PasswordResetTokenMinutes:        cfg.PasswordResetTokenMinutes,
-		EmailVerificationFrontendBaseURL: cfg.EmailVerificationFrontendBaseURL,
-		EmailVerificationBackendBaseURL:  cfg.EmailVerificationBackendBaseURL,
-		EmailVerificationTokenMinutes:    cfg.EmailVerificationTokenMinutes,
-		EmailSender:                      emailSender,
-		ProfileMedia:                     profileMediaService,
+		PasswordPepper:                  cfg.PasswordPepper,
+		SessionDays:                     cfg.SessionDays,
+		PasswordResetFrontendBaseURL:    cfg.PasswordResetFrontendBaseURL,
+		PasswordResetTokenMinutes:       cfg.PasswordResetTokenMinutes,
+		EmailVerificationBackendBaseURL: cfg.EmailVerificationBackendBaseURL,
+		EmailVerificationTokenMinutes:   cfg.EmailVerificationTokenMinutes,
+		EmailSender:                     accountEmails,
+		ProfileMedia:                    profileMediaService,
 	}, store)
 	catalogService := catalog.NewService(catalog.NewTMDBClient(catalog.TMDBClientConfig{
 		BaseURL:         cfg.TMDBBaseURL,
@@ -123,13 +120,13 @@ func main() {
 	reportService := reports.NewService(store)
 	announcementService := announcements.NewService(store)
 	moderationService := moderation.NewService(store, moderation.Config{
-		EmailSender:    moderationEmailSender,
+		EmailSender:    sanctionEmails,
 		SuspensionDays: cfg.ModerationSuspensionDays,
 		BanAppealDays:  cfg.ModerationBanAppealDays,
 		SupportEmail:   cfg.ModerationSupportEmail,
 	})
 	adminService := admin.NewService(store, admin.Config{
-		EmailSender:  adminEmailSender,
+		EmailSender:  sanctionEmails,
 		SupportEmail: cfg.ModerationSupportEmail,
 	})
 	recommendationService := recommendations.NewService(store, recommendations.NewCatalogCandidateProvider(catalogService))
@@ -213,6 +210,7 @@ func main() {
 	}
 
 	go runPeriodically(ctx, banPurgeFirstRunDelay, banPurgeInterval, func(ctx context.Context) {
+		liftExpiredSuspensions(ctx, service)
 		purgeExpiredBans(ctx, service)
 	})
 	if cfg.TMDBReadAccessToken != "" {
@@ -233,6 +231,18 @@ func main() {
 	defer cancel()
 	if err := server.Shutdown(shutdownCtx); err != nil {
 		slog.Error("shutdown", "error", err)
+	}
+}
+
+func liftExpiredSuspensions(ctx context.Context, service *app.Service) {
+	ctx, cancel := context.WithTimeout(ctx, banPurgeTimeout)
+	defer cancel()
+	lifted, err := service.LiftExpiredSuspensions(ctx, time.Now().UTC())
+	if lifted > 0 {
+		slog.Info("lifted expired suspensions", "count", lifted)
+	}
+	if err != nil {
+		slog.Error("lift expired suspensions", "error", err)
 	}
 }
 
@@ -284,10 +294,6 @@ func runPeriodically(ctx context.Context, firstDelay time.Duration, interval tim
 func fatal(message string, err error) {
 	slog.Error(message, "error", err)
 	os.Exit(1)
-}
-
-func defaultConfigPaths() []string {
-	return []string{".env", "backend/.env", "../backend/.env"}
 }
 
 type seoProfileProvider struct {

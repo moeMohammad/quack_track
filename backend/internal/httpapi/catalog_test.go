@@ -16,7 +16,7 @@ func TestCatalogRoutesDecodeParamsAndWriteResponses(t *testing.T) {
 			Content: []catalog.SearchResult{{
 				ResultType: "media",
 				ID:         101,
-				MediaType:  pointer("movie"),
+				MediaType:  new("movie"),
 				Title:      "The Quiet Hour",
 			}},
 			Page:          2,
@@ -150,8 +150,4 @@ func (f *fakeCatalog) SeasonEpisode(_ context.Context, _ string, _ int, _ int, _
 
 func (f *fakeCatalog) PersonDetail(_ context.Context, _ int) (catalog.PersonDetail, error) {
 	return catalog.PersonDetail{}, nil
-}
-
-func pointer[T any](value T) *T {
-	return &value
 }

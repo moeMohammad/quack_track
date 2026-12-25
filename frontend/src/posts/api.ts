@@ -31,9 +31,6 @@ export function unlikePost(postId: string) {
 export function deletePost(postId: string, input: DeletePostInput) {
   return apiFetch<void>(`/api/posts/${postId}`, {
     method: 'DELETE',
-    headers: {
-      'Content-Type': 'application/json',
-    },
     body: JSON.stringify({
       reason: input.reason ?? null,
       warnUser: Boolean(input.warnUser),
@@ -43,13 +40,12 @@ export function deletePost(postId: string, input: DeletePostInput) {
 
 export function listPostComments(
   postId: string,
-  page = 0,
-  size = 20,
-  sort: 'oldest' | 'recent' = 'oldest',
+  size: number,
+  sort: 'oldest' | 'recent',
   init?: RequestInit,
 ) {
   return apiFetch<PagedResponse<PostComment>>(
-    `/api/posts/${postId}/comments?page=${page}&size=${size}&sort=${sort}`,
+    `/api/posts/${postId}/comments?page=0&size=${size}&sort=${sort}`,
     init,
   );
 }
@@ -57,9 +53,6 @@ export function listPostComments(
 export function createPostComment(postId: string, body: string, parentCommentId?: string | null) {
   return apiFetch<PostComment>(`/api/posts/${postId}/comments`, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
     body: JSON.stringify({ body, parentCommentId: parentCommentId ?? null }),
   });
 }

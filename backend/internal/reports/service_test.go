@@ -3,6 +3,7 @@ package reports
 import (
 	"context"
 	"net/http"
+	"quacktrack/backend/internal/testutil"
 	"strings"
 	"testing"
 )
@@ -33,10 +34,10 @@ func TestReportPostPersistsOnceAndRejectsGeneratedOrOwnPosts(t *testing.T) {
 	}
 
 	err := service.Report(context.Background(), "viewer-id", CreateReportRequest{TargetType: "post", TargetID: "generated-post-id", Reason: "generated"})
-	assertHTTPError(t, err, http.StatusBadRequest, "Generated posts cannot be reported")
+	testutil.AssertHTTPError(t, err, http.StatusBadRequest, "Generated posts cannot be reported")
 
 	err = service.Report(context.Background(), "author-id", CreateReportRequest{TargetType: "post", TargetID: "post-id", Reason: "own"})
-	assertHTTPError(t, err, http.StatusBadRequest, "You cannot report your own post")
+	testutil.AssertHTTPError(t, err, http.StatusBadRequest, "You cannot report your own post")
 }
 
 func TestReportReviewCommentAndUserValidation(t *testing.T) {
@@ -59,17 +60,17 @@ func TestReportReviewCommentAndUserValidation(t *testing.T) {
 		t.Fatalf("reports = %#v, want 3", store.Reports())
 	}
 
-	assertHTTPError(t,
+	testutil.AssertHTTPError(t,
 		service.Report(context.Background(), "author-id", CreateReportRequest{TargetType: "review", TargetID: "review-id", Reason: "own"}),
 		http.StatusBadRequest,
 		"You cannot report your own review",
 	)
-	assertHTTPError(t,
+	testutil.AssertHTTPError(t,
 		service.Report(context.Background(), "commenter-id", CreateReportRequest{TargetType: "comment", TargetID: "comment-id", Reason: "own"}),
 		http.StatusBadRequest,
 		"You cannot report your own comment",
 	)
-	assertHTTPError(t,
+	testutil.AssertHTTPError(t,
 		service.Report(context.Background(), "reported-user-id", CreateReportRequest{TargetType: "user", TargetID: "reported-user-id", Reason: "self"}),
 		http.StatusBadRequest,
 		"You cannot report yourself",
@@ -79,41 +80,24 @@ func TestReportReviewCommentAndUserValidation(t *testing.T) {
 func TestReportRejectsInvalidInputAndMissingTargets(t *testing.T) {
 	service := NewService(NewMemoryStore())
 
-	assertHTTPError(t,
+	testutil.AssertHTTPError(t,
 		service.Report(context.Background(), "viewer-id", CreateReportRequest{TargetType: "message", TargetID: "target-id", Reason: "bad"}),
 		http.StatusBadRequest,
 		"Unsupported report target",
 	)
-	assertHTTPError(t,
+	testutil.AssertHTTPError(t,
 		service.Report(context.Background(), "viewer-id", CreateReportRequest{TargetType: "post", TargetID: "target-id", Reason: "   "}),
 		http.StatusBadRequest,
 		"Reason is required",
 	)
-	assertHTTPError(t,
+	testutil.AssertHTTPError(t,
 		service.Report(context.Background(), "viewer-id", CreateReportRequest{TargetType: "post", TargetID: "target-id", Reason: strings.Repeat("x", 1001)}),
 		http.StatusBadRequest,
 		"Reason must be 1000 characters or fewer",
 	)
-	assertHTTPError(t,
+	testutil.AssertHTTPError(t,
 		service.Report(context.Background(), "viewer-id", CreateReportRequest{TargetType: "post", TargetID: "missing", Reason: "missing"}),
 		http.StatusNotFound,
 		"Post not found",
 	)
-}
-
-func assertHTTPError(t *testing.T, err error, status int, message string) {
-	t.Helper()
-	if err == nil {
-		t.Fatalf("expected error")
-	}
-	httpErr, ok := err.(interface {
-		HTTPStatus() int
-		HTTPMessage() string
-	})
-	if !ok {
-		t.Fatalf("error %T does not expose HTTP status", err)
-	}
-	if httpErr.HTTPStatus() != status || httpErr.HTTPMessage() != message {
-		t.Fatalf("error = (%d, %q), want (%d, %q)", httpErr.HTTPStatus(), httpErr.HTTPMessage(), status, message)
-	}
 }

@@ -28,12 +28,6 @@ const (
 	calendarWindowSeconds = 60
 )
 
-// RateLimiter decides whether the request identified by key may proceed.
-// Implementations return how long the caller should wait when denied.
-type RateLimiter interface {
-	TryAcquire(ctx context.Context, key string, permits int, window time.Duration) (allowed bool, retryAfter time.Duration, err error)
-}
-
 const (
 	rateLimiterMaxBuckets        = 10000
 	rateLimiterSweepInterval     = 256
@@ -57,12 +51,6 @@ func newRateLimiter() *rateLimiter {
 }
 
 func (l *rateLimiter) TryAcquire(_ context.Context, key string, permits int, window time.Duration) (bool, time.Duration, error) {
-	if permits <= 0 {
-		permits = 1
-	}
-	if window <= 0 {
-		window = time.Minute
-	}
 	now := time.Now()
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -101,9 +89,6 @@ func (l *rateLimiter) sweepExpiredLocked(now time.Time) {
 				oldestKey = key
 				oldestReset = bucket.resetAt
 			}
-		}
-		if oldestKey == "" {
-			break
 		}
 		delete(l.buckets, oldestKey)
 	}
@@ -151,8 +136,7 @@ return {1, 0}
 `)
 
 type redisRateLimiter struct {
-	client redis.Scripter
-	closer func() error
+	client *redis.Client
 }
 
 func newRedisRateLimiter(rawURL string) (*redisRateLimiter, error) {
@@ -166,24 +150,10 @@ func newRedisRateLimiter(rawURL string) (*redisRateLimiter, error) {
 	options.ReadTimeout = time.Second
 	options.WriteTimeout = time.Second
 	options.MaxRetries = -1
-	client := redis.NewClient(options)
-	return &redisRateLimiter{client: client, closer: client.Close}, nil
-}
-
-func (l *redisRateLimiter) Close() error {
-	if l.closer != nil {
-		return l.closer()
-	}
-	return nil
+	return &redisRateLimiter{client: redis.NewClient(options)}, nil
 }
 
 func (l *redisRateLimiter) TryAcquire(ctx context.Context, key string, permits int, window time.Duration) (bool, time.Duration, error) {
-	if permits <= 0 {
-		permits = 1
-	}
-	if window <= 0 {
-		window = time.Minute
-	}
 	result, err := rateLimitScript.Run(ctx, l.client, []string{key}, window.Milliseconds(), permits).Int64Slice()
 	if err != nil {
 		return false, 0, err
@@ -274,27 +244,22 @@ func (s *Server) rateLimitFor(r *http.Request) (requestRateLimit, bool) {
 		return s.namedRateLimit("calendar", calendarPermits, calendarWindowSeconds, false), true
 	case strings.HasPrefix(path, "/api/admin/"):
 		return s.namedRateLimit("admin", s.config.RateLimitAdminPermits, s.config.RateLimitAdminWindowSeconds, true), true
-	case isMutatingRateLimitMethod(method) && strings.HasPrefix(path, "/api/") && path != "/api/auth/logout":
+	case !isSafeMethod(method) && strings.HasPrefix(path, "/api/") && path != "/api/auth/logout":
 		return s.namedRateLimit("write", s.config.RateLimitWritePermits, s.config.RateLimitWriteWindowSeconds, true), true
 	}
 	return requestRateLimit{}, false
 }
 
 func (s *Server) namedRateLimit(name string, permits int, windowSeconds int, bySession bool) requestRateLimit {
+	if windowSeconds <= 0 {
+		windowSeconds = 60
+	}
 	return requestRateLimit{
 		name:      name,
-		permits:   permits,
+		permits:   max(permits, 1),
 		window:    time.Duration(windowSeconds) * time.Second,
 		bySession: bySession,
 	}
-}
-
-func isMutatingRateLimitMethod(method string) bool {
-	switch method {
-	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
-		return true
-	}
-	return false
 }
 
 func ceilSeconds(value time.Duration) time.Duration {
@@ -306,14 +271,8 @@ func ceilSeconds(value time.Duration) time.Duration {
 
 func (s *Server) clientIP(r *http.Request) string {
 	if s.config.TrustForwardedHeaders {
-		if forwarded := r.Header.Get("X-Forwarded-For"); forwarded != "" {
-			ip, _, _ := strings.Cut(forwarded, ",")
-			if trimmed := strings.TrimSpace(ip); trimmed != "" {
-				return trimmed
-			}
-		}
-		if realIP := strings.TrimSpace(r.Header.Get("X-Real-IP")); realIP != "" {
-			return realIP
+		if ip, ok := forwardedClientIP(r.Header.Values("X-Forwarded-For")); ok {
+			return ip
 		}
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)

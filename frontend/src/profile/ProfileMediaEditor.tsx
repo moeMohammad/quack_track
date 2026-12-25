@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import type { ProfileMediaSlot } from './api';
 import {
   computeCroppedDrawSpec,
@@ -31,20 +31,17 @@ export function ProfileMediaEditor({ slot, sourceUrl, saving, error, onCancel, o
     positionY: number;
   } | null>(null);
 
-  const previewSpec = useMemo(() => {
-    if (!naturalSize) {
-      return null;
-    }
-    return computeCroppedDrawSpec({
-      sourceWidth: naturalSize.width,
-      sourceHeight: naturalSize.height,
-      viewportWidth: config.previewWidth,
-      viewportHeight: config.previewHeight,
-      zoom,
-      positionX,
-      positionY,
-    });
-  }, [config.previewHeight, config.previewWidth, naturalSize, positionX, positionY, zoom]);
+  const previewSpec = naturalSize
+    ? computeCroppedDrawSpec({
+        sourceWidth: naturalSize.width,
+        sourceHeight: naturalSize.height,
+        viewportWidth: config.previewWidth,
+        viewportHeight: config.previewHeight,
+        zoom,
+        positionX,
+        positionY,
+      })
+    : null;
 
   const reset = () => {
     setZoom(1);
@@ -137,7 +134,7 @@ export function ProfileMediaEditor({ slot, sourceUrl, saving, error, onCancel, o
           <div>
             <h2 style={{ margin: 0, fontSize: 24, letterSpacing: '-0.02em' }}>Edit image</h2>
             <p style={{ margin: '6px 0 0', color: 'var(--text-dim)', fontSize: 13 }}>
-              Drag to reposition and zoom to crop the final {config.label.toLowerCase()}.
+              Drag to reposition and zoom to crop the final {slot}.
             </p>
           </div>
           <button
@@ -283,8 +280,5 @@ export function ProfileMediaEditor({ slot, sourceUrl, saving, error, onCancel, o
 }
 
 function clampPercent(value: number) {
-  if (!Number.isFinite(value)) {
-    return 50;
-  }
   return Math.min(100, Math.max(0, value));
 }

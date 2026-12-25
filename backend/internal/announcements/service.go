@@ -3,6 +3,7 @@ package announcements
 import (
 	"context"
 	"net/http"
+	"quacktrack/backend/internal/timefmt"
 	"strings"
 	"sync"
 	"time"
@@ -63,7 +64,7 @@ func (s *Service) Active(ctx context.Context, placement string) ([]Response, err
 	s.mu.RLock()
 	if entry, ok := s.cache[normalized]; ok && now.Before(entry.expiresAt) {
 		s.mu.RUnlock()
-		return cloneResponses(entry.items), nil
+		return entry.items, nil
 	}
 	s.mu.RUnlock()
 
@@ -71,26 +72,14 @@ func (s *Service) Active(ctx context.Context, placement string) ([]Response, err
 	if err != nil {
 		return nil, err
 	}
-	responses := make([]Response, 0, len(rows))
-	for _, row := range rows {
-		responses = append(responses, toResponse(row))
-	}
+	responses := toResponses(rows)
 	s.mu.Lock()
 	s.cache[normalized] = cachedAnnouncements{
-		items:     cloneResponses(responses),
+		items:     responses,
 		expiresAt: now.Add(activeCacheTTL),
 	}
 	s.mu.Unlock()
 	return responses, nil
-}
-
-func cloneResponses(items []Response) []Response {
-	copied := make([]Response, len(items))
-	for i, item := range items {
-		item.Placements = append([]string(nil), item.Placements...)
-		copied[i] = item
-	}
-	return copied
 }
 
 func (s *Service) ListAll(ctx context.Context) ([]Response, error) {
@@ -257,30 +246,18 @@ func toResponse(announcement Announcement) Response {
 		Body:          announcement.Body,
 		Placements:    append([]string{}, announcement.Placements...),
 		Status:        announcement.Status,
-		StartsAt:      formatTimePointer(announcement.StartsAt),
-		ExpiresAt:     formatTimePointer(announcement.ExpiresAt),
-		PublishedAt:   formatTimePointer(announcement.PublishedAt),
-		UnpublishedAt: formatTimePointer(announcement.UnpublishedAt),
+		StartsAt:      timefmt.RFC3339Pointer(announcement.StartsAt),
+		ExpiresAt:     timefmt.RFC3339Pointer(announcement.ExpiresAt),
+		PublishedAt:   timefmt.RFC3339Pointer(announcement.PublishedAt),
+		UnpublishedAt: timefmt.RFC3339Pointer(announcement.UnpublishedAt),
 		CreatedAt:     formatRequiredTime(announcement.CreatedAt),
 		UpdatedAt:     formatRequiredTime(announcement.UpdatedAt),
 	}
-}
-
-func formatTimePointer(value *time.Time) *string {
-	if value == nil {
-		return nil
-	}
-	formatted := value.UTC().Format(time.RFC3339)
-	return &formatted
 }
 
 func formatRequiredTime(value time.Time) *string {
 	if value.IsZero() {
 		return nil
 	}
-	return formatTimePointer(&value)
-}
-
-func timePointer(value time.Time) *time.Time {
-	return &value
+	return timefmt.RFC3339Pointer(&value)
 }

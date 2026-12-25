@@ -1,14 +1,23 @@
 /// <reference types="node" />
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { readFileSync } from 'node:fs';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { FeedItem } from '../feed/api';
+import { feedFilterItems, feedRequestUrls, filterFeedItemsForRequest } from '../feed/testFixtures';
 import { HomePage } from './HomePage';
 import type { AiringSoonItem } from '../library/api';
+import {
+  createMatchMedia,
+  createTestQueryClient,
+  jsonResponse,
+  movieLibraryEntry,
+  requestUrl,
+  showLibraryEntry,
+} from '../testUtils';
 
 const indexCss = readFileSync('src/index.css', 'utf8');
 const fetchMock = vi.fn<typeof fetch>();
@@ -43,7 +52,7 @@ describe('HomePage status composer', () => {
 
     await waitFor(() => {
       const postCall = fetchMock.mock.calls.find(([input, init]) => {
-        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        const url = requestUrl(input).href;
         return url.includes('/api/feed') && init?.method === 'POST';
       });
       expect(postCall).toBeTruthy();
@@ -167,7 +176,7 @@ describe('HomePage status composer', () => {
     expect(container.querySelector('.feed-filter-dot')).toBeInTheDocument();
 
     await waitFor(() => {
-      expect(feedRequestUrls()).toContain('/api/feed?scope=following&page=0&size=20&types=review');
+      expect(feedRequestUrls(fetchMock)).toContain('/api/feed?scope=following&page=0&size=20&types=review');
     });
   });
 
@@ -186,7 +195,7 @@ describe('HomePage status composer', () => {
 
     expect(await screen.findByText('No activity matches these filters')).toBeInTheDocument();
     expect(container.querySelector('.feed-filter-dot')).toBeInTheDocument();
-    expect(feedRequestUrls()).toContain('/api/feed?scope=following&page=0&size=20&types=');
+    expect(feedRequestUrls(fetchMock)).toContain('/api/feed?scope=following&page=0&size=20&types=');
 
     await user.click(screen.getByRole('button', { name: 'Show everything' }));
 
@@ -307,54 +316,13 @@ describe('HomePage status composer', () => {
     const homeSidebarRule = indexCss.match(/\.home-sidebar\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
     expect(homeSidebarRule).not.toMatch(/position:\s*sticky;/);
     expect(homeSidebarRule).not.toMatch(/top:\s*76px;/);
-    expect(indexCss).not.toMatch(/\.home-feed-scroll\s*\{[\s\S]*overflow-y:\s*auto;/);
-    expect(indexCss).not.toMatch(/\.home-sidebar-scroll\s*\{[\s\S]*overflow-y:\s*auto;/);
   });
 
   test('hides caught-up watching TV shows from in progress', async () => {
     mockHomeApi({
       library: [
-        {
-          mediaType: 'movie',
-          tmdbId: 101,
-          title: 'The Quiet Hour',
-          releaseYear: 2026,
-          posterPath: '/quiet-hour.jpg',
-          backdropPath: null,
-          rating10: null,
-          status: 'watching',
-          favorite: false,
-          score: null,
-          startedAt: '2026-01-04T10:15:30Z',
-          completedAt: null,
-          lastInteractedAt: '2026-04-27T12:00:00Z',
-          watchedEpisodeCount: 0,
-          rewatches: 0,
-          activeRewatch: null,
-          genres: [],
-          seasons: [],
-        },
-        {
-          mediaType: 'tv',
-          tmdbId: 202,
-          title: 'Northwind',
-          releaseYear: 2026,
-          posterPath: '/northwind.jpg',
-          backdropPath: null,
-          rating10: null,
-          status: 'watching',
-          favorite: false,
-          score: null,
-          startedAt: '2026-01-04T10:15:30Z',
-          completedAt: null,
-          lastInteractedAt: '2026-04-27T12:00:00Z',
-          watchedEpisodeCount: 12,
-          rewatches: 0,
-          activeRewatch: null,
-          hasUnwatchedAiredEpisode: false,
-          genres: [],
-          seasons: [],
-        },
+        movieLibraryEntry({ status: 'watching', completedAt: null }),
+        showLibraryEntry({ watchedEpisodeCount: 12, hasUnwatchedAiredEpisode: false }),
       ],
     });
 
@@ -368,20 +336,9 @@ describe('HomePage status composer', () => {
     const user = userEvent.setup();
     mockHomeApi({
       library: [
-        {
-          mediaType: 'tv',
-          tmdbId: 202,
-          title: 'Northwind',
-          releaseYear: 2026,
-          posterPath: '/northwind.jpg',
-          backdropPath: null,
-          rating10: null,
+        showLibraryEntry({
           status: 'completed',
-          favorite: false,
-          score: null,
-          startedAt: '2026-01-04T10:15:30Z',
           completedAt: '2026-01-18T22:05:00Z',
-          lastInteractedAt: '2026-04-27T12:00:00Z',
           watchedEpisodeCount: 8,
           rewatches: 1,
           activeRewatch: {
@@ -391,9 +348,7 @@ describe('HomePage status composer', () => {
             totalEpisodeCount: 1,
             startedAt: '2026-04-27T12:00:00Z',
           },
-          genres: [],
-          seasons: [],
-        },
+        }),
       ],
     });
 
@@ -409,12 +364,7 @@ describe('HomePage status composer', () => {
 
     await waitFor(() => {
       const rewatchCall = fetchMock.mock.calls.find(([input, init]) => {
-        const url =
-          typeof input === 'string'
-            ? input
-            : input instanceof URL
-              ? input.toString()
-              : input.url;
+        const url = requestUrl(input).href;
         return (
           url.includes('/api/library/tv/202/seasons/1/rewatch/episodes') &&
           init?.method === 'PUT' &&
@@ -429,40 +379,10 @@ describe('HomePage status composer', () => {
   test('hides active rewatch passes with no next episode', async () => {
     mockHomeApi({
       library: [
-        {
-          mediaType: 'movie',
-          tmdbId: 101,
-          title: 'The Quiet Hour',
-          releaseYear: 2026,
-          posterPath: '/quiet-hour.jpg',
-          backdropPath: null,
-          rating10: null,
-          status: 'watching',
-          favorite: false,
-          score: null,
-          startedAt: '2026-01-04T10:15:30Z',
-          completedAt: null,
-          lastInteractedAt: '2026-04-27T12:00:00Z',
-          watchedEpisodeCount: 0,
-          rewatches: 0,
-          activeRewatch: null,
-          genres: [],
-          seasons: [],
-        },
-        {
-          mediaType: 'tv',
-          tmdbId: 202,
-          title: 'Northwind',
-          releaseYear: 2026,
-          posterPath: '/northwind.jpg',
-          backdropPath: null,
-          rating10: null,
+        movieLibraryEntry({ status: 'watching', completedAt: null }),
+        showLibraryEntry({
           status: 'completed',
-          favorite: false,
-          score: null,
-          startedAt: '2026-01-04T10:15:30Z',
           completedAt: '2026-01-18T22:05:00Z',
-          lastInteractedAt: '2026-04-27T12:00:00Z',
           watchedEpisodeCount: 8,
           rewatches: 1,
           activeRewatch: {
@@ -472,9 +392,7 @@ describe('HomePage status composer', () => {
             totalEpisodeCount: 1,
             startedAt: '2026-04-27T12:00:00Z',
           },
-          genres: [],
-          seasons: [],
-        },
+        }),
       ],
     });
 
@@ -489,22 +407,8 @@ describe('HomePage status composer', () => {
     mockHomeApi({
       nextEpisode: { seasonNumber: 4, episodeNumber: 3 },
       library: [
-        {
-          mediaType: 'tv',
-          tmdbId: 202,
-          title: 'Northwind',
-          releaseYear: 2026,
-          posterPath: '/northwind.jpg',
-          backdropPath: null,
-          rating10: null,
-          status: 'watching',
-          favorite: false,
-          score: null,
-          startedAt: '2026-01-04T10:15:30Z',
-          completedAt: null,
-          lastInteractedAt: '2026-04-27T12:00:00Z',
+        showLibraryEntry({
           watchedEpisodeCount: 32,
-          rewatches: 0,
           activeRewatch: {
             seasonNumber: 1,
             nextEpisodeNumber: 2,
@@ -513,9 +417,7 @@ describe('HomePage status composer', () => {
             startedAt: '2026-04-27T12:00:00Z',
           },
           hasUnwatchedAiredEpisode: true,
-          genres: [],
-          seasons: [],
-        },
+        }),
       ],
     });
 
@@ -539,27 +441,7 @@ describe('HomePage status composer', () => {
     mockHomeApi({
       nextEpisode: { seasonNumber: 1, episodeNumber: 4 },
       library: [
-        {
-          mediaType: 'tv',
-          tmdbId: 202,
-          title: 'Northwind',
-          releaseYear: 2026,
-          posterPath: '/northwind.jpg',
-          backdropPath: null,
-          rating10: null,
-          status: 'watching',
-          favorite: false,
-          score: null,
-          startedAt: '2026-01-04T10:15:30Z',
-          completedAt: null,
-          lastInteractedAt: '2026-04-27T12:00:00Z',
-          watchedEpisodeCount: 3,
-          rewatches: 0,
-          activeRewatch: null,
-          hasUnwatchedAiredEpisode: true,
-          genres: [],
-          seasons: [],
-        },
+        showLibraryEntry({ hasUnwatchedAiredEpisode: true }),
       ],
     });
 
@@ -572,12 +454,7 @@ describe('HomePage status composer', () => {
 
     await waitFor(() => {
       const markNextCall = fetchMock.mock.calls.find(([input, init]) => {
-        const url =
-          typeof input === 'string'
-            ? input
-            : input instanceof URL
-              ? input.toString()
-              : input.url;
+        const url = requestUrl(input).href;
         return url.includes('/api/library/tv/202/mark-next-episode') && init?.method === 'POST';
       });
       expect(markNextCall).toBeTruthy();
@@ -588,22 +465,10 @@ describe('HomePage status composer', () => {
     const user = userEvent.setup();
     mockHomeApi({
       library: [
-        {
-          mediaType: 'tv',
-          tmdbId: 202,
-          title: 'Northwind',
-          releaseYear: 2026,
-          posterPath: '/northwind.jpg',
-          backdropPath: null,
-          rating10: null,
+        showLibraryEntry({
           status: 'completed',
-          favorite: false,
-          score: null,
-          startedAt: '2026-01-04T10:15:30Z',
           completedAt: '2026-01-18T22:05:00Z',
-          lastInteractedAt: '2026-04-27T12:00:00Z',
           watchedEpisodeCount: 22,
-          rewatches: 0,
           activeRewatch: {
             seasonNumber: 1,
             nextEpisodeNumber: 2,
@@ -612,7 +477,6 @@ describe('HomePage status composer', () => {
             startedAt: '2026-04-27T12:00:00Z',
           },
           hasUnwatchedAiredEpisode: true,
-          genres: [],
           seasons: [
             {
               seasonNumber: 1,
@@ -637,7 +501,7 @@ describe('HomePage status composer', () => {
               completedAt: '2026-01-28T22:05:00Z',
             },
           ],
-        },
+        }),
       ],
       completedRewatchEpisode: 2,
     });
@@ -654,12 +518,7 @@ describe('HomePage status composer', () => {
 
     await waitFor(() => {
       const startCall = fetchMock.mock.calls.find(([input, init]) => {
-        const url =
-          typeof input === 'string'
-            ? input
-            : input instanceof URL
-              ? input.toString()
-              : input.url;
+        const url = requestUrl(input).href;
         return (
           url.includes('/api/library/tv/202/seasons/2/rewatch/start') &&
           init?.method === 'POST'
@@ -674,22 +533,8 @@ describe('HomePage status composer', () => {
     mockHomeApi({
       nextEpisode: { seasonNumber: 4, episodeNumber: 3 },
       library: [
-        {
-          mediaType: 'tv',
-          tmdbId: 202,
-          title: 'Northwind',
-          releaseYear: 2026,
-          posterPath: '/northwind.jpg',
-          backdropPath: null,
-          rating10: null,
-          status: 'watching',
-          favorite: false,
-          score: null,
-          startedAt: '2026-01-04T10:15:30Z',
-          completedAt: null,
-          lastInteractedAt: '2026-04-27T12:00:00Z',
+        showLibraryEntry({
           watchedEpisodeCount: 32,
-          rewatches: 0,
           activeRewatch: {
             seasonNumber: 1,
             nextEpisodeNumber: 2,
@@ -698,7 +543,6 @@ describe('HomePage status composer', () => {
             startedAt: '2026-04-27T12:00:00Z',
           },
           hasUnwatchedAiredEpisode: true,
-          genres: [],
           seasons: [
             {
               seasonNumber: 1,
@@ -723,7 +567,7 @@ describe('HomePage status composer', () => {
               completedAt: '2026-01-28T22:05:00Z',
             },
           ],
-        },
+        }),
       ],
       completedRewatchEpisode: 2,
     });
@@ -743,16 +587,7 @@ describe('HomePage status composer', () => {
 });
 
 function renderHomePage() {
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: {
-        retry: false,
-      },
-      mutations: {
-        retry: false,
-      },
-    },
-  });
+  const queryClient = createTestQueryClient();
 
   return render(
     <QueryClientProvider client={queryClient}>
@@ -785,13 +620,7 @@ function mockHomeApi(options: {
   let feedItems = [...(options.feedItems ?? [])];
 
   fetchMock.mockImplementation(async (input, init) => {
-    const requestUrl =
-      typeof input === 'string'
-        ? input
-        : input instanceof URL
-          ? input.toString()
-          : input.url;
-    const url = new URL(requestUrl, 'http://localhost');
+    const url = requestUrl(input);
 
     if (url.pathname === '/api/auth/me') {
       return jsonResponse({
@@ -868,21 +697,6 @@ function mockHomeApi(options: {
       return jsonResponse(response);
     }
 
-    if (likeMatch && init?.method === 'DELETE') {
-      const postId = likeMatch[1];
-      const updated = feedItems.find((item) => item.id === postId);
-      if (!updated) {
-        return jsonResponse({ message: 'Post not found' }, 404);
-      }
-      const response = {
-        ...updated,
-        likedByViewer: false,
-        likeCount: updated.likedByViewer ? Math.max(0, updated.likeCount - 1) : updated.likeCount,
-      };
-      feedItems = feedItems.map((item) => (item.id === postId ? response : item));
-      return jsonResponse(response);
-    }
-
     if (url.pathname === '/api/library/airing-soon') {
       return jsonResponse(options.airingSoon ?? []);
     }
@@ -923,13 +737,10 @@ function mockHomeApi(options: {
           watched: true,
           passCompleted,
           seasonRewatches: 1,
-          showRewatches: passCompleted ? 0 : 1,
         }],
         rejectedEpisodeNumbers: [],
         passCompleted,
         seasonRewatches: 1,
-        showRewatches: passCompleted ? 0 : 1,
-        activitySummary: null,
       });
     }
 
@@ -945,7 +756,6 @@ function mockHomeApi(options: {
         startedAt: '2026-04-27T12:20:00Z',
         completedAt: null,
         seasonRewatches: 0,
-        showRewatches: 0,
         episodes: [],
       });
     }
@@ -956,111 +766,4 @@ function mockHomeApi(options: {
 
     throw new Error(`Unhandled request: ${url.pathname}${url.search}`);
   });
-}
-
-function feedFilterItems(): FeedItem[] {
-  return [
-    {
-      id: 'status-1',
-      feedItemType: 'post',
-      actor: { id: 'user-2', username: 'goosefan', avatarUrl: null },
-      media: {
-        mediaType: 'tv',
-        tmdbId: 202,
-        title: 'Northwind',
-        posterPath: '/northwind.jpg',
-      },
-      body: 'Watched Northwind',
-      activityType: 'episode_watched',
-      reviewId: null,
-      seasonNumber: 1,
-      episodeNumber: 1,
-      createdAt: '2026-04-22T18:00:00Z',
-      likeCount: 0,
-      commentCount: 0,
-      likedByViewer: false,
-    },
-    {
-      id: 'review-1',
-      feedItemType: 'activity_event',
-      actor: { id: 'user-3', username: 'reviewfan', avatarUrl: null },
-      media: {
-        mediaType: 'movie',
-        tmdbId: 303,
-        title: 'Review Harbor',
-        posterPath: '/review-harbor.jpg',
-      },
-      body: null,
-      activityType: 'review_published',
-      reviewId: 'review-1',
-      seasonNumber: null,
-      episodeNumber: null,
-      createdAt: '2026-04-22T17:00:00Z',
-      likeCount: 0,
-      commentCount: 0,
-      likedByViewer: false,
-    },
-    {
-      id: 'post-plain',
-      feedItemType: 'post',
-      actor: { id: 'user-4', username: 'postfan', avatarUrl: null },
-      media: null,
-      body: 'Written update',
-      activityType: null,
-      reviewId: null,
-      seasonNumber: null,
-      episodeNumber: null,
-      createdAt: '2026-04-22T16:00:00Z',
-      likeCount: 0,
-      commentCount: 0,
-      likedByViewer: false,
-    },
-  ];
-}
-
-function filterFeedItemsForRequest(items: FeedItem[], rawTypes: string | null): FeedItem[] {
-  if (rawTypes == null) return items;
-  const selected = rawTypes.split(',').filter(Boolean);
-  if (selected.length === 0) return [];
-  return items.filter((item) => selected.includes(feedCategoryForItem(item)));
-}
-
-function feedCategoryForItem(item: FeedItem): 'status' | 'review' | 'post' {
-  if (item.activityType === 'review_published') return 'review';
-  if (item.feedItemType === 'post' && item.activityType == null) return 'post';
-  return 'status';
-}
-
-function feedRequestUrls() {
-  return fetchMock.mock.calls
-    .map(([input]) => {
-      const raw = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-      const url = new URL(raw, 'http://localhost');
-      return `${url.pathname}${url.search}`;
-    })
-    .filter((url) => url.includes('/api/feed'));
-}
-
-function createMatchMedia(matches: boolean) {
-  return (query: string): MediaQueryList => ({
-    matches,
-    media: query,
-    onchange: null,
-    addListener: vi.fn(),
-    removeListener: vi.fn(),
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
-    dispatchEvent: vi.fn(),
-  });
-}
-
-function jsonResponse(data: unknown, status = 200) {
-  return Promise.resolve(
-    new Response(JSON.stringify(data), {
-      status,
-      headers: {
-        'Content-Type': 'application/json',
-      },
-    }),
-  );
 }

@@ -2,18 +2,21 @@ package feed
 
 import (
 	"context"
-	"crypto/rand"
 	"fmt"
-	"math"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
 	"unicode/utf8"
+	"uuid"
+
+	"quacktrack/backend/internal/moderation"
+	"quacktrack/backend/internal/paging"
+	"quacktrack/backend/internal/timefmt"
 )
 
 const maxPostLength = 280
 const maxCommentLength = 1000
-const maxPreviewLength = 160
 
 type Store interface {
 	FindActor(context.Context, string) (Actor, bool, error)
@@ -40,15 +43,7 @@ func NewService(store Store) *Service {
 
 func (s *Service) ListFeed(ctx context.Context, viewerID *string, scope string, page int, size int, rawTypes string) (PagedResponse[FeedItemResponse], error) {
 	following := strings.EqualFold(scope, "following")
-	if page < 0 {
-		page = 0
-	}
-	if size <= 0 {
-		size = 20
-	}
-	if size > 100 {
-		size = 100
-	}
+	page, size = paging.Clamp(page, size, 20, 100)
 	if following && viewerID == nil {
 		return PagedResponse[FeedItemResponse]{
 			Content:       []FeedItemResponse{},
@@ -83,7 +78,7 @@ func (s *Service) ListFeed(ctx context.Context, viewerID *string, scope string, 
 }
 
 func (s *Service) CreatePost(ctx context.Context, userID string, request CreatePostRequest) (FeedItemResponse, error) {
-	body, err := cleanPostBody(request.Body)
+	body, err := cleanBody(request.Body, maxPostLength)
 	if err != nil {
 		return FeedItemResponse{}, err
 	}
@@ -134,7 +129,7 @@ func (s *Service) LikePost(ctx context.Context, viewerID string, postID string) 
 		return FeedItemResponse{}, err
 	}
 	if inserted {
-		_ = s.createNotification(ctx, Notification{
+		s.createNotification(ctx, Notification{
 			RecipientID:      target.AuthorID,
 			ActorID:          viewerID,
 			NotificationType: "post_liked",
@@ -158,15 +153,7 @@ func (s *Service) ListComments(ctx context.Context, postID string, page int, siz
 	if _, err := s.requirePostTarget(ctx, postID); err != nil {
 		return PagedResponse[PostCommentResponse]{}, err
 	}
-	if page < 0 {
-		page = 0
-	}
-	if size <= 0 {
-		size = 20
-	}
-	if size > 100 {
-		size = 100
-	}
+	page, size = paging.Clamp(page, size, 20, 100)
 	total, err := s.store.CountPostComments(ctx, postID)
 	if err != nil {
 		return PagedResponse[PostCommentResponse]{}, err
@@ -179,22 +166,11 @@ func (s *Service) ListComments(ctx context.Context, postID string, page int, siz
 	for _, comment := range comments {
 		content = append(content, toCommentResponse(comment))
 	}
-	totalPages := 0
-	if total > 0 {
-		totalPages = int(math.Ceil(float64(total) / float64(size)))
-	}
-	return PagedResponse[PostCommentResponse]{
-		Content:       content,
-		Page:          page,
-		Size:          size,
-		TotalElements: total,
-		TotalPages:    totalPages,
-		Last:          totalPages == 0 || page+1 >= totalPages,
-	}, nil
+	return paging.New(content, page, size, total), nil
 }
 
 func (s *Service) CreateComment(ctx context.Context, viewerID string, postID string, request CreateCommentRequest) (PostCommentResponse, error) {
-	body, err := cleanCommentBody(request.Body)
+	body, err := cleanBody(request.Body, maxCommentLength)
 	if err != nil {
 		return PostCommentResponse{}, err
 	}
@@ -235,9 +211,9 @@ func (s *Service) CreateComment(ctx context.Context, viewerID string, postID str
 	if err != nil {
 		return PostCommentResponse{}, err
 	}
-	preview := preview(body)
-	if post.AuthorID != viewerID && (replyToUserID == nil || post.AuthorID != *replyToUserID) {
-		_ = s.createNotification(ctx, Notification{
+	preview := moderation.Preview(body)
+	if replyToUserID == nil || post.AuthorID != *replyToUserID {
+		s.createNotification(ctx, Notification{
 			RecipientID:      post.AuthorID,
 			ActorID:          viewerID,
 			NotificationType: "post_commented",
@@ -246,8 +222,8 @@ func (s *Service) CreateComment(ctx context.Context, viewerID string, postID str
 			Preview:          &preview,
 		})
 	}
-	if replyToUserID != nil && *replyToUserID != viewerID {
-		_ = s.createNotification(ctx, Notification{
+	if replyToUserID != nil {
+		s.createNotification(ctx, Notification{
 			RecipientID:      *replyToUserID,
 			ActorID:          viewerID,
 			NotificationType: "comment_replied",
@@ -270,31 +246,22 @@ func (s *Service) requirePostTarget(ctx context.Context, postID string) (PostTar
 	return target, nil
 }
 
-func (s *Service) createNotification(ctx context.Context, notification Notification) error {
+func (s *Service) createNotification(ctx context.Context, notification Notification) {
 	if notification.RecipientID == "" || notification.RecipientID == notification.ActorID {
-		return nil
+		return
 	}
-	return s.store.CreateNotification(ctx, notification)
+	if err := s.store.CreateNotification(ctx, notification); err != nil {
+		slog.ErrorContext(ctx, "could not create feed notification", "type", notification.NotificationType, "error", err)
+	}
 }
 
-func cleanPostBody(raw string) (string, error) {
+func cleanBody(raw string, maxLength int) (string, error) {
 	body := strings.TrimSpace(raw)
 	if body == "" {
 		return "", NewHTTPError(http.StatusBadRequest, "body must not be blank")
 	}
-	if utf8.RuneCountInString(body) > maxPostLength {
-		return "", NewHTTPError(http.StatusBadRequest, "body must be 280 characters or fewer")
-	}
-	return body, nil
-}
-
-func cleanCommentBody(raw string) (string, error) {
-	body := strings.TrimSpace(raw)
-	if body == "" {
-		return "", NewHTTPError(http.StatusBadRequest, "body must not be blank")
-	}
-	if utf8.RuneCountInString(body) > maxCommentLength {
-		return "", NewHTTPError(http.StatusBadRequest, "body must be 1000 characters or fewer")
+	if utf8.RuneCountInString(body) > maxLength {
+		return "", NewHTTPError(http.StatusBadRequest, fmt.Sprintf("body must be %d characters or fewer", maxLength))
 	}
 	return body, nil
 }
@@ -303,14 +270,9 @@ func parseFeedTypes(raw string) FeedTypeSet {
 	if raw == "" {
 		return allFeedTypes()
 	}
-	if strings.TrimSpace(raw) == "" {
-		return noFeedTypes()
-	}
 	var parsed FeedTypeSet
 	for _, token := range strings.Split(raw, ",") {
 		switch strings.ToLower(strings.TrimSpace(token)) {
-		case "":
-			continue
 		case "all":
 			parsed = allFeedTypes()
 		case "status":
@@ -335,7 +297,7 @@ func toFeedResponse(item FeedItem) FeedItemResponse {
 		ReviewID:      item.ReviewID,
 		SeasonNumber:  item.SeasonNumber,
 		EpisodeNumber: item.EpisodeNumber,
-		CreatedAt:     formatTime(item.CreatedAt),
+		CreatedAt:     timefmt.RFC3339(item.CreatedAt),
 		LikeCount:     item.LikeCount,
 		CommentCount:  item.CommentCount,
 		LikedByViewer: item.LikedByViewer,
@@ -349,20 +311,16 @@ func toCommentResponse(comment Comment) PostCommentResponse {
 		ReplyToUser:     toActorSummaryPointer(comment.ReplyToUser),
 		ParentCommentID: comment.ParentCommentID,
 		Body:            comment.Body,
-		CreatedAt:       formatTime(comment.CreatedAt),
+		CreatedAt:       timefmt.RFC3339(comment.CreatedAt),
 	}
 }
 
 func toActorSummary(actor Actor) ActorSummaryResponse {
-	role := actor.Role
-	if strings.TrimSpace(role) == "" {
-		role = "user"
-	}
 	return ActorSummaryResponse{
 		ID:        actor.ID,
 		Username:  actor.Username,
 		AvatarURL: actor.AvatarURL,
-		Role:      role,
+		Role:      actor.Role,
 	}
 }
 
@@ -378,50 +336,16 @@ func toMediaSummary(media *MediaSummary) *FeedMediaSummaryResponse {
 	if media == nil {
 		return nil
 	}
-	variant := media.MediaVariant
-	if strings.TrimSpace(variant) == "" {
-		variant = "main"
-	}
 	return &FeedMediaSummaryResponse{
 		MediaType:    media.MediaType,
 		TMDBID:       media.TMDBID,
 		Title:        media.Title,
 		PosterPath:   media.PosterPath,
-		MediaVariant: variant,
+		MediaVariant: media.MediaVariant,
 		ParentTitle:  media.ParentTitle,
 	}
 }
 
-func preview(body string) string {
-	compact := strings.Join(strings.Fields(body), " ")
-	if utf8.RuneCountInString(compact) <= maxPreviewLength {
-		return compact
-	}
-	runes := []rune(compact)
-	return strings.TrimRightFunc(string(runes[:maxPreviewLength-1]), func(r rune) bool {
-		return r == ' ' || r == '\t' || r == '\n' || r == '\r'
-	}) + "…"
-}
-
-func formatTime(value time.Time) string {
-	if value.IsZero() {
-		return ""
-	}
-	return value.UTC().Format(time.RFC3339)
-}
-
 func newID() string {
-	var bytes [16]byte
-	if _, err := rand.Read(bytes[:]); err != nil {
-		panic(err)
-	}
-	bytes[6] = (bytes[6] & 0x0f) | 0x40
-	bytes[8] = (bytes[8] & 0x3f) | 0x80
-	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x",
-		bytes[0:4],
-		bytes[4:6],
-		bytes[6:8],
-		bytes[8:10],
-		bytes[10:16],
-	)
+	return uuid.NewV4().String()
 }

@@ -41,10 +41,7 @@ func TestPublicUserCollectionRoutes(t *testing.T) {
 	app := &fakeApp{authUser: AuthUser{ID: "viewer-id", Username: "viewer", Role: "user"}}
 	server := NewServer(ServerConfig{SessionCookieName: "qt_session", App: app, Collections: collectionApp})
 
-	list := httptest.NewRequest(http.MethodGet, "/api/users/duckfan/collections", nil)
-	list.AddCookie(&http.Cookie{Name: "qt_session", Value: "raw-session-token"})
-	listResponse := httptest.NewRecorder()
-	server.ServeHTTP(listResponse, list)
+	listResponse := serve(server, signedIn(http.MethodGet, "/api/users/duckfan/collections", ""))
 	if listResponse.Code != http.StatusOK || !strings.Contains(listResponse.Body.String(), `"slug":"festival-picks"`) {
 		t.Fatalf("list status=%d body=%s, want collection summary", listResponse.Code, listResponse.Body.String())
 	}
@@ -52,9 +49,7 @@ func TestPublicUserCollectionRoutes(t *testing.T) {
 		t.Fatalf("list args username=%q viewer=%#v, want duckfan/viewer-id", collectionApp.listUsername, collectionApp.listViewerID)
 	}
 
-	detail := httptest.NewRequest(http.MethodGet, "/api/users/duckfan/collections/festival-picks", nil)
-	detailResponse := httptest.NewRecorder()
-	server.ServeHTTP(detailResponse, detail)
+	detailResponse := serve(server, httptest.NewRequest(http.MethodGet, "/api/users/duckfan/collections/festival-picks", nil))
 	if detailResponse.Code != http.StatusOK || !strings.Contains(detailResponse.Body.String(), `"owner":{"id":"owner-id","username":"duckfan"`) {
 		t.Fatalf("detail status=%d body=%s, want collection detail", detailResponse.Code, detailResponse.Body.String())
 	}
@@ -69,7 +64,7 @@ func TestOwnerCollectionMutationRoutes(t *testing.T) {
 			ID:            "collection-id",
 			Name:          "Halloween",
 			Slug:          "halloween",
-			Description:   pointer("Spooky picks"),
+			Description:   new("Spooky picks"),
 			OwnedByViewer: true,
 			Visibility:    "public",
 		},
@@ -81,38 +76,16 @@ func TestOwnerCollectionMutationRoutes(t *testing.T) {
 			Position:     0,
 			MediaVariant: "main",
 		},
-		detail: collections.CollectionDetailResponse{
-			ID:    "collection-id",
-			Owner: collections.UserSummaryResponse{ID: "viewer-id", Username: "viewer", Role: "user"},
-			Name:  "Halloween",
-			Slug:  "halloween",
-			Items: []collections.CollectionItemResponse{{
-				ID:           "item-id",
-				MediaType:    "movie",
-				TMDBID:       101,
-				Title:        "The Quiet Hour",
-				Position:     0,
-				MediaVariant: "main",
-			}},
-			ItemCount:  1,
-			Visibility: "public",
-		},
 	}
 	app := &fakeApp{authUser: AuthUser{ID: "viewer-id", Username: "viewer", Role: "user"}}
 	server := NewServer(ServerConfig{SessionCookieName: "qt_session", App: app, Collections: collectionApp})
 
-	listMine := httptest.NewRequest(http.MethodGet, "/api/collections?mediaType=movie&tmdbId=101&mediaVariant=main", nil)
-	listMine.AddCookie(&http.Cookie{Name: "qt_session", Value: "raw-session-token"})
-	listMineResponse := httptest.NewRecorder()
-	server.ServeHTTP(listMineResponse, listMine)
-	if listMineResponse.Code != http.StatusOK || collectionApp.listMineUserID != "viewer-id" || collectionApp.listMineMediaType != "movie" || collectionApp.listMineTMDBID == nil || *collectionApp.listMineTMDBID != 101 {
-		t.Fatalf("list mine status=%d args user=%q media=%q tmdb=%#v", listMineResponse.Code, collectionApp.listMineUserID, collectionApp.listMineMediaType, collectionApp.listMineTMDBID)
+	listMineResponse := serve(server, signedIn(http.MethodGet, "/api/collections?mediaType=movie&tmdbId=101&mediaVariant=main", ""))
+	if listMineResponse.Code != http.StatusOK || collectionApp.listMineUserID != "viewer-id" || collectionApp.listMineMediaType != "movie" || collectionApp.listMineTMDBID == nil || *collectionApp.listMineTMDBID != 101 || collectionApp.listMineVariant != "main" {
+		t.Fatalf("list mine status=%d args user=%q media=%q tmdb=%#v variant=%q", listMineResponse.Code, collectionApp.listMineUserID, collectionApp.listMineMediaType, collectionApp.listMineTMDBID, collectionApp.listMineVariant)
 	}
 
-	create := httptest.NewRequest(http.MethodPost, "/api/collections", strings.NewReader(`{"name":"Halloween","description":"Spooky picks"}`))
-	create.AddCookie(&http.Cookie{Name: "qt_session", Value: "raw-session-token"})
-	createResponse := httptest.NewRecorder()
-	server.ServeHTTP(createResponse, create)
+	createResponse := serve(server, signedIn(http.MethodPost, "/api/collections", `{"name":"Halloween","description":"Spooky picks"}`))
 	if createResponse.Code != http.StatusCreated || !strings.Contains(createResponse.Body.String(), `"slug":"halloween"`) {
 		t.Fatalf("create status=%d body=%s, want created summary", createResponse.Code, createResponse.Body.String())
 	}
@@ -120,47 +93,32 @@ func TestOwnerCollectionMutationRoutes(t *testing.T) {
 		t.Fatalf("create args user=%q request=%#v, want viewer Halloween", collectionApp.createdUserID, collectionApp.createdRequest)
 	}
 
-	update := httptest.NewRequest(http.MethodPatch, "/api/collections/collection-id", strings.NewReader(`{"name":"Halloween 2"}`))
-	update.AddCookie(&http.Cookie{Name: "qt_session", Value: "raw-session-token"})
-	updateResponse := httptest.NewRecorder()
-	server.ServeHTTP(updateResponse, update)
-	if updateResponse.Code != http.StatusOK || collectionApp.updatedCollectionID != "collection-id" || collectionApp.updatedRequest.Name != "Halloween 2" {
-		t.Fatalf("update status=%d args id=%q request=%#v", updateResponse.Code, collectionApp.updatedCollectionID, collectionApp.updatedRequest)
+	updateResponse := serve(server, signedIn(http.MethodPatch, "/api/collections/collection-id", `{"name":"Halloween 2"}`))
+	if updateResponse.Code != http.StatusOK || collectionApp.updatedUserID != "viewer-id" || collectionApp.updatedCollectionID != "collection-id" || collectionApp.updatedRequest.Name != "Halloween 2" {
+		t.Fatalf("update status=%d args user=%q id=%q request=%#v", updateResponse.Code, collectionApp.updatedUserID, collectionApp.updatedCollectionID, collectionApp.updatedRequest)
 	}
 
-	add := httptest.NewRequest(http.MethodPost, "/api/collections/collection-id/items", strings.NewReader(`{"mediaType":"movie","tmdbId":101}`))
-	add.AddCookie(&http.Cookie{Name: "qt_session", Value: "raw-session-token"})
-	addResponse := httptest.NewRecorder()
-	server.ServeHTTP(addResponse, add)
+	addResponse := serve(server, signedIn(http.MethodPost, "/api/collections/collection-id/items", `{"mediaType":"movie","tmdbId":101}`))
 	if addResponse.Code != http.StatusOK || !strings.Contains(addResponse.Body.String(), `"title":"The Quiet Hour"`) {
 		t.Fatalf("add status=%d body=%s, want item response", addResponse.Code, addResponse.Body.String())
 	}
-	if collectionApp.addRequest.MediaType != "movie" || collectionApp.addRequest.TMDBID != 101 {
-		t.Fatalf("add request=%#v, want movie 101", collectionApp.addRequest)
+	if collectionApp.addUserID != "viewer-id" || collectionApp.addCollectionID != "collection-id" || collectionApp.addRequest.MediaType != "movie" || collectionApp.addRequest.TMDBID != 101 {
+		t.Fatalf("add args user=%q collection=%q request=%#v, want viewer-id/collection-id/movie 101", collectionApp.addUserID, collectionApp.addCollectionID, collectionApp.addRequest)
 	}
 
-	reorder := httptest.NewRequest(http.MethodPut, "/api/collections/collection-id/items/order", strings.NewReader(`{"itemIds":["item-id"]}`))
-	reorder.AddCookie(&http.Cookie{Name: "qt_session", Value: "raw-session-token"})
-	reorderResponse := httptest.NewRecorder()
-	server.ServeHTTP(reorderResponse, reorder)
-	if reorderResponse.Code != http.StatusOK || len(collectionApp.reorderRequest.ItemIDs) != 1 || collectionApp.reorderRequest.ItemIDs[0] != "item-id" {
-		t.Fatalf("reorder status=%d request=%#v, want item-id reorder", reorderResponse.Code, collectionApp.reorderRequest)
+	reorderResponse := serve(server, signedIn(http.MethodPut, "/api/collections/collection-id/items/order", `{"itemIds":["item-id"]}`))
+	if reorderResponse.Code != http.StatusOK || collectionApp.reorderUserID != "viewer-id" || collectionApp.reorderCollectionID != "collection-id" || len(collectionApp.reorderRequest.ItemIDs) != 1 || collectionApp.reorderRequest.ItemIDs[0] != "item-id" {
+		t.Fatalf("reorder status=%d user=%q collection=%q request=%#v, want viewer-id/collection-id/item-id reorder", reorderResponse.Code, collectionApp.reorderUserID, collectionApp.reorderCollectionID, collectionApp.reorderRequest)
 	}
 
-	remove := httptest.NewRequest(http.MethodDelete, "/api/collections/collection-id/items/item-id", nil)
-	remove.AddCookie(&http.Cookie{Name: "qt_session", Value: "raw-session-token"})
-	removeResponse := httptest.NewRecorder()
-	server.ServeHTTP(removeResponse, remove)
-	if removeResponse.Code != http.StatusNoContent || collectionApp.removedItemID != "item-id" {
-		t.Fatalf("remove status=%d item=%q, want no content item-id", removeResponse.Code, collectionApp.removedItemID)
+	removeResponse := serve(server, signedIn(http.MethodDelete, "/api/collections/collection-id/items/item-id", ""))
+	if removeResponse.Code != http.StatusNoContent || collectionApp.removedUserID != "viewer-id" || collectionApp.removedCollectionID != "collection-id" || collectionApp.removedItemID != "item-id" {
+		t.Fatalf("remove status=%d user=%q collection=%q item=%q, want no content viewer-id/collection-id/item-id", removeResponse.Code, collectionApp.removedUserID, collectionApp.removedCollectionID, collectionApp.removedItemID)
 	}
 
-	deleteRequest := httptest.NewRequest(http.MethodDelete, "/api/collections/collection-id", nil)
-	deleteRequest.AddCookie(&http.Cookie{Name: "qt_session", Value: "raw-session-token"})
-	deleteResponse := httptest.NewRecorder()
-	server.ServeHTTP(deleteResponse, deleteRequest)
-	if deleteResponse.Code != http.StatusNoContent || collectionApp.deletedCollectionID != "collection-id" {
-		t.Fatalf("delete status=%d collection=%q, want no content collection-id", deleteResponse.Code, collectionApp.deletedCollectionID)
+	deleteResponse := serve(server, signedIn(http.MethodDelete, "/api/collections/collection-id", ""))
+	if deleteResponse.Code != http.StatusNoContent || collectionApp.deletedUserID != "viewer-id" || collectionApp.deletedCollectionID != "collection-id" {
+		t.Fatalf("delete status=%d user=%q collection=%q, want no content viewer-id/collection-id", deleteResponse.Code, collectionApp.deletedUserID, collectionApp.deletedCollectionID)
 	}
 }
 

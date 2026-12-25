@@ -81,33 +81,18 @@ export function useCatalogSearch(query: string, page = 1, options?: { keepPrevio
   });
 }
 
-export function useTrendingCatalog(type: MediaType | 'all' = 'all', window: 'day' | 'week' = 'week', page = 1) {
+export function useTrendingCatalog(type: MediaType) {
   return useQuery({
-    queryKey: ['catalog', 'trending', type, window, page],
-    queryFn: ({ signal }) => getTrendingMedia({ type, window, page }, { signal }),
+    queryKey: ['catalog', 'trending', type],
+    queryFn: ({ signal }) => getTrendingMedia(type, { signal }),
     staleTime: 10 * 60_000,
   });
 }
 
-export function useDiscoveredCatalog(
-  type: MediaType,
-  sort = 'popularity.desc',
-  page = 1,
-  options?: {
-    genre?: number;
-    year?: number;
-  },
-) {
+export function useDiscoveredCatalog(type: MediaType, sort: string) {
   return useQuery({
-    queryKey: ['catalog', 'discover', type, sort, options?.genre, options?.year, page],
-    queryFn: ({ signal }) =>
-      discoverMedia({
-        type,
-        sort,
-        genre: options?.genre,
-        year: options?.year,
-        page,
-      }, { signal }),
+    queryKey: ['catalog', 'discover', type, sort],
+    queryFn: ({ signal }) => discoverMedia(type, sort, { signal }),
     staleTime: 10 * 60_000,
   });
 }

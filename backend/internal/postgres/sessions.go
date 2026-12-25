@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
 func (s *Store) FindUserBySessionHash(ctx context.Context, sessionHash string, now time.Time) (app.User, time.Time, error) {
@@ -25,43 +24,13 @@ func (s *Store) FindUserBySessionHash(ctx context.Context, sessionHash string, n
 	return scanSessionUser(row)
 }
 
-func scanSessionUser(row rowScanner) (app.User, time.Time, error) {
-	var user app.User
-	var emailVerifiedAt pgtype.Timestamptz
-	var createdAt pgtype.Timestamptz
-	var lastSeenAt pgtype.Timestamptz
-	err := row.Scan(
-		&user.ID,
-		&user.Email,
-		&user.Username,
-		&user.Role,
-		&user.Bio,
-		&user.AvatarURL,
-		&user.BannerURL,
-		&emailVerifiedAt,
-		&user.IsActive,
-		&user.AccountStatus,
-		&createdAt,
-		&user.ProfileVisibility,
-		&lastSeenAt,
-	)
+func scanSessionUser(row pgx.Row) (app.User, time.Time, error) {
+	var lastSeenAt time.Time
+	user, err := scanUser(row, &lastSeenAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return app.User{}, time.Time{}, app.ErrSessionNotFound
 	}
-	if err != nil {
-		return app.User{}, time.Time{}, err
-	}
-	if emailVerifiedAt.Valid {
-		user.EmailVerifiedAt = &emailVerifiedAt.Time
-	}
-	if createdAt.Valid {
-		user.CreatedAt = createdAt.Time
-	}
-	var seen time.Time
-	if lastSeenAt.Valid {
-		seen = lastSeenAt.Time
-	}
-	return user, seen, nil
+	return user, lastSeenAt, err
 }
 
 func (s *Store) CreateSession(ctx context.Context, session app.Session) error {
@@ -123,16 +92,7 @@ func (s *Store) FindPasswordResetToken(ctx context.Context, tokenHash string) (a
 		where token_hash = $1
 		limit 1
 	`, tokenHash)
-	return scanPasswordResetToken(row)
-}
-
-func (s *Store) MarkPasswordResetTokenUsed(ctx context.Context, tokenHash string, usedAt time.Time) error {
-	_, err := s.pool.Exec(ctx, `
-		update private.password_reset_tokens
-		set used_at = coalesce(used_at, $2)
-		where token_hash = $1
-	`, tokenHash, usedAt)
-	return err
+	return scanToken(row, app.ErrPasswordResetTokenNotFound)
 }
 
 func (s *Store) MarkUnusedPasswordResetTokensUsedForUser(ctx context.Context, userID string, usedAt time.Time) error {
@@ -160,16 +120,8 @@ func (s *Store) FindEmailVerificationToken(ctx context.Context, tokenHash string
 		where token_hash = $1
 		limit 1
 	`, tokenHash)
-	return scanEmailVerificationToken(row)
-}
-
-func (s *Store) MarkEmailVerificationTokenUsed(ctx context.Context, tokenHash string, usedAt time.Time) error {
-	_, err := s.pool.Exec(ctx, `
-		update private.email_verification_tokens
-		set used_at = coalesce(used_at, $2)
-		where token_hash = $1
-	`, tokenHash, usedAt)
-	return err
+	token, err := scanToken(row, app.ErrEmailVerificationTokenNotFound)
+	return app.EmailVerificationToken(token), err
 }
 
 func (s *Store) MarkUnusedEmailVerificationTokensUsedForUser(ctx context.Context, userID string, usedAt time.Time) error {
@@ -182,60 +134,21 @@ func (s *Store) MarkUnusedEmailVerificationTokensUsedForUser(ctx context.Context
 	return err
 }
 
-func scanPasswordResetToken(row rowScanner) (app.PasswordResetToken, error) {
+func scanToken(row pgx.Row, notFound error) (app.PasswordResetToken, error) {
 	var token app.PasswordResetToken
-	var expiresAt pgtype.Timestamptz
-	var usedAt pgtype.Timestamptz
-	var createdAt pgtype.Timestamptz
 	err := row.Scan(
 		&token.ID,
 		&token.UserID,
 		&token.TokenHash,
-		&expiresAt,
-		&usedAt,
-		&createdAt,
+		&token.ExpiresAt,
+		&token.UsedAt,
+		&token.CreatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return app.PasswordResetToken{}, app.ErrPasswordResetTokenNotFound
+		return app.PasswordResetToken{}, notFound
 	}
 	if err != nil {
 		return app.PasswordResetToken{}, err
-	}
-	if expiresAt.Valid {
-		token.ExpiresAt = expiresAt.Time
-	}
-	token.UsedAt = timePointer(usedAt)
-	if createdAt.Valid {
-		token.CreatedAt = createdAt.Time
-	}
-	return token, nil
-}
-
-func scanEmailVerificationToken(row rowScanner) (app.EmailVerificationToken, error) {
-	var token app.EmailVerificationToken
-	var expiresAt pgtype.Timestamptz
-	var usedAt pgtype.Timestamptz
-	var createdAt pgtype.Timestamptz
-	err := row.Scan(
-		&token.ID,
-		&token.UserID,
-		&token.TokenHash,
-		&expiresAt,
-		&usedAt,
-		&createdAt,
-	)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return app.EmailVerificationToken{}, app.ErrEmailVerificationTokenNotFound
-	}
-	if err != nil {
-		return app.EmailVerificationToken{}, err
-	}
-	if expiresAt.Valid {
-		token.ExpiresAt = expiresAt.Time
-	}
-	token.UsedAt = timePointer(usedAt)
-	if createdAt.Valid {
-		token.CreatedAt = createdAt.Time
 	}
 	return token, nil
 }

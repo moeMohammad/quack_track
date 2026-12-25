@@ -25,7 +25,6 @@ describe('profile media api', () => {
       return new Response(
         JSON.stringify({
           objectKey: 'users/u/profile/avatar/file.webp',
-          publicUrl: 'https://cdn.quacktrack.test/users/u/profile/avatar/file.webp',
           uploadUrl: 'https://upload.quacktrack.test/avatar',
           uploadHeaders: { 'Content-Type': 'image/webp' },
         }),

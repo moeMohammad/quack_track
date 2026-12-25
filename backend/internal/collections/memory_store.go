@@ -1,10 +1,12 @@
 package collections
 
 import (
+	"cmp"
 	"context"
 	"sort"
 	"strings"
 	"sync"
+	"uuid"
 )
 
 type MemoryStore struct {
@@ -37,9 +39,6 @@ func (s *MemoryStore) SaveUser(user User) {
 func (s *MemoryStore) SaveCollection(collection Collection) Collection {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if collection.Visibility == "" {
-		collection.Visibility = "public"
-	}
 	s.collections[collection.ID] = collection
 	return collection
 }
@@ -53,9 +52,6 @@ func (s *MemoryStore) SaveItem(item CollectionItem) {
 func (s *MemoryStore) SaveMedia(media Media) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if media.Variant == "" {
-		media.Variant = "main"
-	}
 	s.media[media.ID] = media
 }
 
@@ -110,29 +106,9 @@ func (s *MemoryStore) FindCollectionByID(_ context.Context, collectionID string)
 	return collection, ok, nil
 }
 
-func (s *MemoryStore) CollectionSlugExists(_ context.Context, userID string, slug string) (bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, collection := range s.collections {
-		if collection.UserID == userID && collection.Slug == slug {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
 func (s *MemoryStore) PersistCollection(_ context.Context, collection Collection) (Collection, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if collection.ID == "" {
-		collection.ID = newID()
-	}
-	if collection.Visibility == "" {
-		collection.Visibility = "public"
-	}
-	if collection.CreatedAt.IsZero() {
-		collection.CreatedAt = collection.UpdatedAt
-	}
 	s.collections[collection.ID] = collection
 	return collection, nil
 }
@@ -159,19 +135,6 @@ func (s *MemoryStore) ListCollectionItemsByCollectionIDs(_ context.Context, coll
 	items := make([]CollectionItem, 0)
 	for _, item := range s.items {
 		if wanted[item.CollectionID] {
-			items = append(items, item)
-		}
-	}
-	sortItems(items)
-	return items, nil
-}
-
-func (s *MemoryStore) ListCollectionItems(_ context.Context, collectionID string) ([]CollectionItem, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	items := make([]CollectionItem, 0)
-	for _, item := range s.items {
-		if item.CollectionID == collectionID {
 			items = append(items, item)
 		}
 	}
@@ -215,9 +178,6 @@ func (s *MemoryStore) NextCollectionItemPosition(_ context.Context, collectionID
 func (s *MemoryStore) PersistCollectionItem(_ context.Context, item CollectionItem) (CollectionItem, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if item.ID == "" {
-		item.ID = newID()
-	}
 	s.items[item.ID] = item
 	return item, nil
 }
@@ -254,7 +214,7 @@ func (s *MemoryStore) FindCollectionMedia(_ context.Context, mediaType string, t
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, media := range s.media {
-		if media.MediaType == mediaType && media.TMDBID == tmdbID && defaultString(media.Variant, "main") == variant {
+		if media.MediaType == mediaType && media.TMDBID == tmdbID && cmp.Or(media.Variant, "main") == variant {
 			return media, true, nil
 		}
 	}
@@ -264,12 +224,6 @@ func (s *MemoryStore) FindCollectionMedia(_ context.Context, mediaType string, t
 func (s *MemoryStore) PersistCollectionMedia(_ context.Context, media Media) (Media, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if media.ID == "" {
-		media.ID = newID()
-	}
-	if media.Variant == "" {
-		media.Variant = "main"
-	}
 	s.media[media.ID] = media
 	return media, nil
 }
@@ -284,7 +238,7 @@ func (s *MemoryStore) LibraryEntryExists(_ context.Context, userID string, media
 func (s *MemoryStore) PersistPlanningLibraryEntry(_ context.Context, userID string, mediaID string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	entryID := newID()
+	entryID := uuid.NewV4().String()
 	s.libraryEntries[libraryEntryKey(userID, mediaID)] = entryID
 	return entryID, nil
 }
@@ -302,13 +256,6 @@ func (s *MemoryStore) CollectionActivities() []CollectionActivity {
 	out := make([]CollectionActivity, len(s.activities))
 	copy(out, s.activities)
 	return out
-}
-
-func (s *MemoryStore) HasPlanningLibraryEntry(userID string, mediaID string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_, ok := s.libraryEntries[libraryEntryKey(userID, mediaID)]
-	return ok
 }
 
 func libraryEntryKey(userID string, mediaID string) string {

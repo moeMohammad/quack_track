@@ -1,9 +1,5 @@
 # Cloud Run Performance and Redis Roadmap
 
-**Save target:** `docs/superpowers/plans/2026-05-13-cloud-run-performance-redis-roadmap.md`
-
-**Status:** save this Markdown when execution mode is available. Plan Mode prevents repo file writes right now.
-
 ## Summary
 QuackTrack runs the backend on Cloud Run with `min=1` and `max=3`. One warm instance helps cold starts, but up to three instances means in-memory cache and rate-limit state are not globally reliable.
 

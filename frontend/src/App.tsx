@@ -1,6 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
-import { HelmetProvider } from 'react-helmet-async';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import type { PageId, Theme } from './types';
 import { Navbar } from './components/Navbar';
@@ -63,20 +61,14 @@ function emailVerificationStatusForSearch(search: string): EmailVerificationStat
   return status === 'success' || status === 'failed' || status === 'error' ? status : null;
 }
 
-function pageForPath(pathname: string): PageId {
+function pageForPath(pathname: string): PageId | null {
   if (pathname === '/contact') return 'contact';
-  if (pathname === '/about' || pathname === '/terms' || pathname === '/privacy') return 'legal';
-  if (pathname.startsWith('/settings')) return 'settings';
   if (pathname.startsWith('/profile/shows')) return 'shows';
   if (pathname.startsWith('/profile/movies')) return 'movies';
   if (pathname === '/profile' || pathname.startsWith('/profile/')) return 'profile';
   if (pathname.startsWith('/u/') || pathname.startsWith('/user/')) return 'profile';
   if (pathname === '/browse' || pathname === '/search') return 'browse';
   if (pathname === '/social') return 'social';
-  if (pathname.startsWith('/admin')) return 'admin';
-  if (pathname === '/notifications') return 'notifications';
-  if (pathname === '/login' || pathname === '/forgot-password' || pathname === '/reset-password') return 'login';
-  if (pathname === '/signup') return 'signup';
   if (pathname.startsWith('/posts/')) return 'social';
   if (pathname.startsWith('/reviews/')) return 'social';
   if (
@@ -85,13 +77,16 @@ function pageForPath(pathname: string): PageId {
     pathname.startsWith('/tv/') ||
     pathname.startsWith('/people/')
   ) return 'browse';
-  return 'home';
+  return pathname === '/' ? 'home' : null;
 }
 
-function ProfileTabRoute({ onNav, requireAuth }: { onNav: (page: PageId) => void; requireAuth?: boolean }) {
+function ProfileTabRoute({ onNav }: { onNav: (page: PageId) => void }) {
   const { tab } = useParams<{ tab?: string }>();
-  const node = <ProfilePage onNav={onNav} tab={tab as ProfileTab | undefined} />;
-  return requireAuth ? <RequireAuth>{node}</RequireAuth> : node;
+  return (
+    <RequireAuth>
+      <ProfilePage onNav={onNav} tab={tab as ProfileTab | undefined} />
+    </RequireAuth>
+  );
 }
 
 function UserProfileRoute({ onNav }: { onNav: (page: PageId) => void }) {
@@ -145,24 +140,16 @@ function RequireAuth({ children }: { children: React.ReactElement }) {
 
 function RequireAdmin({ children }: { children: React.ReactElement }) {
   const me = useMe();
-  if (me.isLoading) {
-    return <RouteFallback />;
-  }
-  if (!me.data) {
-    return <Navigate to="/browse" replace />;
-  }
-  if (me.data.role !== 'admin' && me.data.role !== 'owner') {
+  if (me.data && me.data.role !== 'admin' && me.data.role !== 'owner') {
     return <Navigate to="/" replace />;
   }
-  return children;
+  return <RequireAuth>{children}</RequireAuth>;
 }
 
 function App() {
   const location = useLocation();
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
   const meQuery = useMe();
-  const emailVerificationRefreshStarted = useRef(false);
   const emailVerificationStatus = emailVerificationStatusForSearch(location.search);
   const [theme, setTheme] = useState<Theme>(() => {
     const stored = localStorage.getItem(STORAGE_THEME);
@@ -174,24 +161,12 @@ function App() {
   }, [location.pathname]);
 
   useEffect(() => {
-    if (emailVerificationStatus !== 'success') {
-      emailVerificationRefreshStarted.current = false;
-      return;
-    }
-    if (emailVerificationRefreshStarted.current || meQuery.isFetching) {
-      return;
-    }
-    emailVerificationRefreshStarted.current = true;
-    void queryClient.invalidateQueries({ queryKey: ['auth', 'me'] });
-  }, [emailVerificationStatus, meQuery.isFetching, queryClient]);
-
-  useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     localStorage.setItem(STORAGE_THEME, theme);
   }, [theme]);
 
   useEffect(() => {
-    if (!meQuery.data || typeof window === 'undefined') {
+    if (!meQuery.data) {
       return;
     }
     if (typeof window.requestIdleCallback === 'function') {
@@ -207,7 +182,6 @@ function App() {
   const currentPage = pageForPath(location.pathname);
 
   return (
-    <HelmetProvider>
     <div>
       <Navbar current={currentPage} theme={theme} onToggleTheme={toggleTheme} />
       <EmailVerificationStatusBanner status={emailVerificationStatus} />
@@ -218,15 +192,8 @@ function App() {
           path="/"
           element={<RootRoute onNav={nav} />}
         />
-        <Route
-          path="/profile"
-          element={
-            <RequireAuth>
-              <ProfilePage onNav={nav} />
-            </RequireAuth>
-          }
-        />
-        <Route path="/profile/:tab" element={<ProfileTabRoute onNav={nav} requireAuth />} />
+        <Route path="/profile" element={<ProfileTabRoute onNav={nav} />} />
+        <Route path="/profile/:tab" element={<ProfileTabRoute onNav={nav} />} />
         <Route path="/user/:username" element={<UserProfileRoute onNav={nav} />} />
         <Route path="/user/:username/collection/:collectionSlug" element={<CollectionPage />} />
         <Route path="/user/:username/:tab" element={<UserProfileRoute onNav={nav} />} />
@@ -319,7 +286,6 @@ function App() {
         </div>
       </footer>
     </div>
-    </HelmetProvider>
   );
 }
 

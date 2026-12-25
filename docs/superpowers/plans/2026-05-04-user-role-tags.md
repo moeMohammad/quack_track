@@ -1,7 +1,5 @@
 # User Role Tags Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Surface existing user roles as beta tags on post cards and profile headers.
 
 **Architecture:** Add read-only role exposure on backend user identity DTOs, then render the role through one shared frontend badge component. Normal users and unknown roles render no badge.

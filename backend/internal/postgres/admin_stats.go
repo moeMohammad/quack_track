@@ -137,6 +137,7 @@ func (s *Store) AdminStats(ctx context.Context, window admin.StatsWindow) (admin
 	`)
 
 	br := s.pool.SendBatch(ctx, &batch)
+	defer br.Close()
 
 	var counts admin.MetricCounts
 	var moderation admin.ModerationSummary
@@ -149,7 +150,6 @@ func (s *Store) AdminStats(ctx context.Context, window admin.StatsWindow) (admin
 		&counts.VerifiedUsers,
 		&moderation.BannedAccountsPastAppeal,
 	); err != nil {
-		_ = br.Close()
 		return admin.StatsData{}, err
 	}
 	if err := br.QueryRow().Scan(
@@ -158,7 +158,6 @@ func (s *Store) AdminStats(ctx context.Context, window admin.StatsWindow) (admin
 		&moderation.ActionedReports,
 		&moderation.DismissedReports,
 	); err != nil {
-		_ = br.Close()
 		return admin.StatsData{}, err
 	}
 	if err := br.QueryRow().Scan(
@@ -166,14 +165,12 @@ func (s *Store) AdminStats(ctx context.Context, window admin.StatsWindow) (admin
 		&moderation.Bans,
 		&moderation.Unbans,
 	); err != nil {
-		_ = br.Close()
 		return admin.StatsData{}, err
 	}
 	if err := br.QueryRow().Scan(
 		&counts.LibraryEntries,
 		&counts.Favorites,
 	); err != nil {
-		_ = br.Close()
 		return admin.StatsData{}, err
 	}
 	if err := br.QueryRow().Scan(
@@ -185,88 +182,46 @@ func (s *Store) AdminStats(ctx context.Context, window admin.StatsWindow) (admin
 		&counts.Announcements,
 		&moderation.Warnings,
 	); err != nil {
-		_ = br.Close()
 		return admin.StatsData{}, err
 	}
 
 	readTopMedia := func() ([]admin.TopMedia, error) {
 		rows, err := br.Query()
-		if err != nil {
-			return nil, err
-		}
-		defer rows.Close()
-		return scanAdminTopMediaRows(rows)
+		return collect(rows, err, scanAdminTopMedia)
 	}
 
 	mostReviewedShows, err := readTopMedia()
 	if err != nil {
-		_ = br.Close()
 		return admin.StatsData{}, err
 	}
 	mostReviewedMovies, err := readTopMedia()
 	if err != nil {
-		_ = br.Close()
 		return admin.StatsData{}, err
 	}
 	mostFavoritedShows, err := readTopMedia()
 	if err != nil {
-		_ = br.Close()
 		return admin.StatsData{}, err
 	}
 	mostFavoritedMovies, err := readTopMedia()
 	if err != nil {
-		_ = br.Close()
 		return admin.StatsData{}, err
 	}
 	mostPostedMedia, err := readTopMedia()
 	if err != nil {
-		_ = br.Close()
 		return admin.StatsData{}, err
 	}
 
 	activeRows, err := br.Query()
+	mostActiveUsers, err := collect(activeRows, err, scanAdminTopUser)
 	if err != nil {
-		_ = br.Close()
 		return admin.StatsData{}, err
 	}
-	mostActiveUsers := []admin.TopUser{}
-	for activeRows.Next() {
-		user, err := scanAdminTopUser(activeRows)
-		if err != nil {
-			activeRows.Close()
-			_ = br.Close()
-			return admin.StatsData{}, err
-		}
-		mostActiveUsers = append(mostActiveUsers, user)
-	}
-	if err := activeRows.Err(); err != nil {
-		activeRows.Close()
-		_ = br.Close()
-		return admin.StatsData{}, err
-	}
-	activeRows.Close()
 
 	reportRows, err := br.Query()
+	highestReportTargets, err := collect(reportRows, err, scanAdminTopReportTarget)
 	if err != nil {
-		_ = br.Close()
 		return admin.StatsData{}, err
 	}
-	highestReportTargets := []admin.TopReportTarget{}
-	for reportRows.Next() {
-		target, err := scanAdminTopReportTarget(reportRows)
-		if err != nil {
-			reportRows.Close()
-			_ = br.Close()
-			return admin.StatsData{}, err
-		}
-		highestReportTargets = append(highestReportTargets, target)
-	}
-	if err := reportRows.Err(); err != nil {
-		reportRows.Close()
-		_ = br.Close()
-		return admin.StatsData{}, err
-	}
-	reportRows.Close()
 
 	if err := br.Close(); err != nil {
 		return admin.StatsData{}, err
@@ -285,19 +240,7 @@ func (s *Store) AdminStats(ctx context.Context, window admin.StatsWindow) (admin
 	}, nil
 }
 
-func scanAdminTopMediaRows(rows pgx.Rows) ([]admin.TopMedia, error) {
-	items := []admin.TopMedia{}
-	for rows.Next() {
-		item, err := scanAdminTopMedia(rows)
-		if err != nil {
-			return nil, err
-		}
-		items = append(items, item)
-	}
-	return items, rows.Err()
-}
-
-func scanAdminTopMedia(row rowScanner) (admin.TopMedia, error) {
+func scanAdminTopMedia(row pgx.Row) (admin.TopMedia, error) {
 	var item admin.TopMedia
 	if err := row.Scan(
 		&item.MediaType,
@@ -311,7 +254,7 @@ func scanAdminTopMedia(row rowScanner) (admin.TopMedia, error) {
 	return item, nil
 }
 
-func scanAdminTopUser(row rowScanner) (admin.TopUser, error) {
+func scanAdminTopUser(row pgx.Row) (admin.TopUser, error) {
 	var user admin.TopUser
 	if err := row.Scan(
 		&user.ID,
@@ -325,7 +268,7 @@ func scanAdminTopUser(row rowScanner) (admin.TopUser, error) {
 	return user, nil
 }
 
-func scanAdminTopReportTarget(row rowScanner) (admin.TopReportTarget, error) {
+func scanAdminTopReportTarget(row pgx.Row) (admin.TopReportTarget, error) {
 	var target admin.TopReportTarget
 	if err := row.Scan(
 		&target.TargetType,
@@ -339,16 +282,7 @@ func scanAdminTopReportTarget(row rowScanner) (admin.TopReportTarget, error) {
 }
 
 func adminStatsWindowClause(column string, window admin.StatsWindow) string {
-	switch window.Period {
-	case "365d":
-		return " and " + column + " >= now() - interval '365 days' "
-	case "30d":
-		return " and " + column + " >= now() - interval '30 days' "
-	case "7d":
-		return " and " + column + " >= now() - interval '7 days' "
-	default:
-		return ""
-	}
+	return " and " + adminStatsWindowCondition(column, window)
 }
 
 func adminStatsWindowCondition(column string, window admin.StatsWindow) string {

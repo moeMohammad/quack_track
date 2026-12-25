@@ -3,15 +3,14 @@ package app
 import (
 	"context"
 	"net/http"
+	"quacktrack/backend/internal/testutil"
 	"testing"
-
-	"quacktrack/backend/internal/httpapi"
 )
 
 func TestSearchUsersTrimsQueryRequiresTwoCharactersAndReturnsSummaries(t *testing.T) {
 	store := NewMemoryStore()
 	service := NewService(ServiceConfig{}, store)
-	store.mustSaveUser(t, User{ID: "duck-id", Email: "duck@example.com", Username: "Duck Fan", Role: "user", IsActive: true, AccountStatus: "active", AvatarURL: pointer("https://cdn.example.com/duck.webp")})
+	store.mustSaveUser(t, User{ID: "duck-id", Email: "duck@example.com", Username: "Duck Fan", Role: "user", IsActive: true, AccountStatus: "active", AvatarURL: new("https://cdn.example.com/duck.webp")})
 	store.mustSaveUser(t, User{ID: "goose-id", Email: "goose@example.com", Username: "Goose Fan", Role: "user", IsActive: true, AccountStatus: "active"})
 
 	short, err := service.SearchUsers(context.Background(), " d ")
@@ -37,7 +36,7 @@ func TestProfileFollowUnfollowAndFollowerLists(t *testing.T) {
 	store.mustSaveUser(t, User{ID: "viewer-id", Email: "viewer@example.com", Username: "Viewer", Role: "user", IsActive: true, AccountStatus: "active"})
 	store.mustSaveUser(t, User{ID: "target-id", Email: "target@example.com", Username: "Target", Role: "moderator", Bio: "queue curator", IsActive: true, AccountStatus: "active"})
 
-	profile, err := service.GetProfile(context.Background(), "Target", pointer("viewer-id"))
+	profile, err := service.GetProfile(context.Background(), "Target", new("viewer-id"))
 	if err != nil {
 		t.Fatalf("GetProfile returned error: %v", err)
 	}
@@ -85,24 +84,16 @@ func TestFollowRejectsSelfAndInactiveProfiles(t *testing.T) {
 	store.mustSaveUser(t, User{ID: "deleted-id", Email: "deleted@example.com", Username: "deleted_f35529fbf641", Role: "user", IsActive: false, AccountStatus: "active"})
 
 	_, err := service.Follow(context.Background(), "Viewer", "viewer-id")
-	assertHTTPError(t, err, http.StatusBadRequest, "You cannot follow yourself")
+	testutil.AssertHTTPError(t, err, http.StatusBadRequest, "You cannot follow yourself")
 
 	_, err = service.GetProfile(context.Background(), "deleted_f35529fbf641", nil)
-	assertHTTPError(t, err, http.StatusNotFound, "User not found")
+	testutil.AssertHTTPError(t, err, http.StatusNotFound, "User not found")
 }
 
 func (s *MemoryStore) mustSaveUser(t *testing.T, user User) {
 	t.Helper()
-	if user.ProfileVisibility == "" {
-		user.ProfileVisibility = "public"
-	}
-	if user.AccountStatus == "" {
-		user.AccountStatus = "active"
-	}
 	_, err := s.CreateUser(context.Background(), user, "unused")
 	if err != nil {
 		t.Fatalf("CreateUser(%s) returned error: %v", user.Username, err)
 	}
 }
-
-var _ = httpapi.UserSummaryResponse{}

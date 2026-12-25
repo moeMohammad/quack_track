@@ -8,8 +8,7 @@ import {
 } from './watchRegion';
 
 function formatWatchRegionOption(code: string): string {
-  const flag = countryFlagEmoji(code);
-  return flag ? `${flag} ${code}` : code;
+  return `${countryFlagEmoji(code)} ${code}`;
 }
 
 interface WatchRegionSelectProps {

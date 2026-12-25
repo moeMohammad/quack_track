@@ -9,10 +9,6 @@ import (
 	"quacktrack/backend/internal/catalog"
 )
 
-func importText(value string) *string {
-	return &value
-}
-
 func importByID(mediaType string, tmdbID int64, status string) ImportItem {
 	return ImportItem{MediaType: &mediaType, TMDBID: &tmdbID, Status: status}
 }
@@ -48,7 +44,7 @@ func TestImportAddsMovieWithRatingAndDate(t *testing.T) {
 	item := importByID("movie", 550, "completed")
 	score := 8.5
 	item.Score = &score
-	item.WatchedAt = importText("2021-03-04")
+	item.WatchedAt = new("2021-03-04")
 
 	results := runImport(t, service, "user-1", item)
 
@@ -80,7 +76,7 @@ func TestImportNeverChangesExistingEntries(t *testing.T) {
 	store := NewMemoryStore()
 	service := NewService(store, &fakeCatalog{})
 	score := 9.0
-	if _, err := service.UpsertItem(context.Background(), "user-1", "movie", 550, "main", UpsertItemRequest{Status: importText("completed"), Score: &score}); err != nil {
+	if _, err := service.UpsertItem(context.Background(), "user-1", "movie", 550, "main", UpsertItemRequest{Status: new("completed"), Score: &score}); err != nil {
 		t.Fatalf("UpsertItem() error = %v", err)
 	}
 	item := importByID("movie", 550, "planning")
@@ -121,7 +117,7 @@ func TestImportResolvesIMDbIDs(t *testing.T) {
 		"tt0137523": {MediaType: "movie", TMDBID: 550},
 	}})
 
-	results := runImport(t, service, "user-1", ImportItem{IMDbID: importText("tt0137523"), Status: "completed"})
+	results := runImport(t, service, "user-1", ImportItem{IMDbID: new("tt0137523"), Status: "completed"})
 
 	if results[0].Outcome != ImportOutcomeImported || *results[0].TMDBID != 550 || *results[0].MediaType != "movie" {
 		t.Fatalf("result = %+v, want movie 550 imported", results[0])
@@ -134,7 +130,7 @@ func TestImportResolvesTitles(t *testing.T) {
 	mediaType := "movie"
 	year := 1999
 
-	results := runImport(t, service, "user-1", ImportItem{MediaType: &mediaType, Title: importText("Fight Club"), Year: &year, Status: "completed"})
+	results := runImport(t, service, "user-1", ImportItem{MediaType: &mediaType, Title: new("Fight Club"), Year: &year, Status: "completed"})
 
 	if results[0].Outcome != ImportOutcomeImported || *results[0].TMDBID != 550 {
 		t.Fatalf("result = %+v, want 550 imported", results[0])
@@ -149,7 +145,7 @@ func TestImportReportsTitlesItCannotMatch(t *testing.T) {
 
 	results := runImport(t, service, "user-1",
 		ImportItem{MediaType: &mediaType, Title: &title, Status: "completed"},
-		ImportItem{IMDbID: importText("tt0000000"), Title: &title, Status: "completed"},
+		ImportItem{IMDbID: new("tt0000000"), Title: &title, Status: "completed"},
 		ImportItem{Status: "completed"},
 	)
 
@@ -168,7 +164,7 @@ func TestImportKeepsGoingAfterOneFailure(t *testing.T) {
 	service := NewService(store, &fakeCatalog{imdbErr: errors.New("tmdb unavailable")})
 
 	results := runImport(t, service, "user-1",
-		ImportItem{IMDbID: importText("tt0137523"), Status: "completed"},
+		ImportItem{IMDbID: new("tt0137523"), Status: "completed"},
 		importByID("movie", 551, "completed"),
 	)
 
@@ -214,7 +210,7 @@ func TestImportDropsInvalidScoresAndFutureDates(t *testing.T) {
 	item := importByID("movie", 550, "completed")
 	score := 11.0
 	item.Score = &score
-	item.WatchedAt = importText(time.Now().AddDate(1, 0, 0).Format(time.DateOnly))
+	item.WatchedAt = new(time.Now().AddDate(1, 0, 0).Format(time.DateOnly))
 
 	before := time.Now().UTC()
 	runImport(t, service, "user-1", item)
@@ -270,7 +266,7 @@ func TestImportCompletesAnEndedShowOnlyWhenFullyWatched(t *testing.T) {
 	}})
 	finished := importByID("tv", 100, "watching")
 	finished.Episodes = []ImportEpisode{{Season: 1, Episode: 1}, {Season: 1, Episode: 2}}
-	finished.WatchedAt = importText("2021-05-05")
+	finished.WatchedAt = new("2021-05-05")
 	caughtUp := importByID("tv", 101, "watching")
 	caughtUp.Episodes = finished.Episodes
 
@@ -291,7 +287,7 @@ func TestImportCompletesAnEndedShowOnlyWhenFullyWatched(t *testing.T) {
 func TestImportAddsEpisodesToAnExistingShowWithoutOtherChanges(t *testing.T) {
 	store := NewMemoryStore()
 	service := NewService(store, &fakeCatalog{})
-	if _, err := service.UpsertItem(context.Background(), "user-1", "tv", 100, "main", UpsertItemRequest{Status: importText("paused")}); err != nil {
+	if _, err := service.UpsertItem(context.Background(), "user-1", "tv", 100, "main", UpsertItemRequest{Status: new("paused")}); err != nil {
 		t.Fatalf("UpsertItem() error = %v", err)
 	}
 	item := importByID("tv", 100, "watching")
@@ -306,7 +302,8 @@ func TestImportAddsEpisodesToAnExistingShowWithoutOtherChanges(t *testing.T) {
 	if entry.Status != "paused" {
 		t.Fatalf("status = %q, want paused", entry.Status)
 	}
-	if count, _ := store.CountWatchedEpisodes(context.Background(), entry.ID); count != 1 {
+	enriched, _ := store.BatchEnrichEntries(context.Background(), []string{entry.ID}, nil)
+	if count := enriched.WatchedCountsByEntry[entry.ID]; count != 1 {
 		t.Fatalf("watched episodes = %d, want 1", count)
 	}
 }
@@ -320,7 +317,8 @@ func TestImportIgnoresSpecialsEpisodes(t *testing.T) {
 	runImport(t, service, "user-1", item)
 
 	entry := importedEntry(t, store, "user-1", "tv", 100)
-	if count, _ := store.CountWatchedEpisodes(context.Background(), entry.ID); count != 0 {
+	enriched, _ := store.BatchEnrichEntries(context.Background(), []string{entry.ID}, nil)
+	if count := enriched.WatchedCountsByEntry[entry.ID]; count != 0 {
 		t.Fatalf("watched episodes = %d, want 0", count)
 	}
 }
@@ -369,7 +367,7 @@ func TestUpcomingEpisodesListsFutureDatedEpisodesForEachShow(t *testing.T) {
 			},
 		},
 	})
-	if _, err := service.UpsertItem(context.Background(), "user-1", "tv", 100, "main", UpsertItemRequest{Status: importText("watching")}); err != nil {
+	if _, err := service.UpsertItem(context.Background(), "user-1", "tv", 100, "main", UpsertItemRequest{Status: new("watching")}); err != nil {
 		t.Fatalf("UpsertItem() error = %v", err)
 	}
 

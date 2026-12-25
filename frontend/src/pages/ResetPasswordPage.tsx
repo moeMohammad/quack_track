@@ -1,5 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Field } from '../auth/Field';
+import { errorStyle } from '../auth/formStyles';
 import { useResetPassword } from '../auth/queryHooks';
 import { PasswordInput } from '../components/PasswordInput';
 import { Seo } from '../seo/Seo';
@@ -87,21 +89,3 @@ export function ResetPasswordPage() {
     </div>
   );
 }
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <label style={{ display: 'grid', gap: 6 }}>
-      <span style={{ fontSize: 12, fontWeight: 500, color: 'var(--text-dim)' }}>{label}</span>
-      {children}
-    </label>
-  );
-}
-
-const errorStyle: React.CSSProperties = {
-  padding: '10px 12px',
-  background: 'color-mix(in oklab, var(--accent) 12%, transparent)',
-  border: '1px solid color-mix(in oklab, var(--accent) 40%, transparent)',
-  borderRadius: 8,
-  fontSize: 12,
-  color: 'var(--text)',
-};

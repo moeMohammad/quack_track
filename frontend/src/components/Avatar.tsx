@@ -1,17 +1,18 @@
+import type { CSSProperties } from 'react';
+
 interface Props {
   name: string;
   hue?: number;
   size?: number;
   imageUrl?: string | null;
   eager?: boolean;
-  onClick?: () => void;
+  style?: CSSProperties;
 }
 
-export function Avatar({ name, hue = 28, size = 32, imageUrl, eager = false, onClick }: Props) {
+export function Avatar({ name, hue = 28, size = 32, imageUrl, eager = false, style }: Props) {
   const initials = (name || '??').slice(0, 2).toUpperCase();
   return (
     <div
-      onClick={onClick}
       style={{
         width: size,
         height: size,
@@ -25,7 +26,8 @@ export function Avatar({ name, hue = 28, size = 32, imageUrl, eager = false, onC
         fontSize: size * 0.4,
         color: '#fff',
         flexShrink: 0,
-        cursor: onClick ? 'pointer' : 'default',
+        cursor: 'default',
+        ...style,
       }}
     >
       {imageUrl ? (

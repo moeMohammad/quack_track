@@ -22,10 +22,6 @@ func (g *matchGateway) SearchTitle(_ context.Context, _ string, _ string, year *
 	return json.RawMessage(g.searches[year != nil]), nil
 }
 
-func matchYear(value int) *int {
-	return &value
-}
-
 func TestFindByIMDbIDResolvesMoviesAndShows(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -64,35 +60,35 @@ func TestMatchTitle(t *testing.T) {
 		wantFound bool
 	}{
 		{
-			name: "exact title and year", title: "Fight Club", year: matchYear(1999),
+			name: "exact title and year", title: "Fight Club", year: new(1999),
 			results: `{"results":[{"id":550,"title":"Fight Club","release_date":"1999-10-15"}]}`,
 			wantID:  550, wantFound: true,
 		},
 		{
-			name: "ignores accents and punctuation", title: "Amelie", year: matchYear(2001),
+			name: "ignores accents and punctuation", title: "Amelie", year: new(2001),
 			results: `{"results":[{"id":194,"title":"Amélie","release_date":"2001-04-25"}]}`,
 			wantID:  194, wantFound: true,
 		},
 		{
-			name: "matches original title", title: "Le Fabuleux Destin d'Amélie Poulain", year: matchYear(2001),
+			name: "matches original title", title: "Le Fabuleux Destin d'Amélie Poulain", year: new(2001),
 			results: `{"results":[{"id":194,"title":"Amélie","original_title":"Le Fabuleux Destin d'Amélie Poulain","release_date":"2001-04-25"}]}`,
 			wantID:  194, wantFound: true,
 		},
 		{
-			name: "allows a year's difference", title: "Dune", year: matchYear(2020),
+			name: "allows a year's difference", title: "Dune", year: new(2020),
 			results: `{"results":[{"id":438631,"title":"Dune","release_date":"2021-09-15"}]}`,
 			wantID:  438631, wantFound: true,
 		},
 		{
-			name: "rejects a similar title", title: "Fight Club", year: matchYear(1999),
+			name: "rejects a similar title", title: "Fight Club", year: new(1999),
 			results: `{"results":[{"id":1,"title":"Fight Club 2","release_date":"1999-10-15"}]}`,
 		},
 		{
-			name: "rejects a remake from another year", title: "Dune", year: matchYear(1984),
+			name: "rejects a remake from another year", title: "Dune", year: new(1984),
 			results: `{"results":[{"id":438631,"title":"Dune","release_date":"2021-09-15"}]}`,
 		},
 		{
-			name: "rejects two exact matches", title: "Crash", year: matchYear(2005),
+			name: "rejects two exact matches", title: "Crash", year: new(2005),
 			results: `{"results":[{"id":1,"title":"Crash","release_date":"2005-05-06"},{"id":2,"title":"Crash","release_date":"2005-09-01"}]}`,
 		},
 		{
@@ -124,7 +120,7 @@ func TestMatchTitleRetriesWithoutTheYearFilter(t *testing.T) {
 	}}
 	service := NewService(gateway)
 
-	id, found, err := service.MatchTitle(context.Background(), "movie", "Sleeper Hit", matchYear(2009))
+	id, found, err := service.MatchTitle(context.Background(), "movie", "Sleeper Hit", new(2009))
 
 	if err != nil || !found || id != 7 {
 		t.Fatalf("MatchTitle() = %d, %v, %v, want 7, true, nil", id, found, err)
@@ -140,7 +136,7 @@ func TestMatchTitleMatchesShows(t *testing.T) {
 	}}
 	service := NewService(gateway)
 
-	id, found, err := service.MatchTitle(context.Background(), "tv", "Breaking Bad", matchYear(2008))
+	id, found, err := service.MatchTitle(context.Background(), "tv", "Breaking Bad", new(2008))
 
 	if err != nil || !found || id != 1396 {
 		t.Fatalf("MatchTitle() = %d, %v, %v, want 1396, true, nil", id, found, err)

@@ -1,24 +1,14 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { useMe } from '../auth/queryHooks';
 import { useAdminUserLookup, useRoleChange } from './queryHooks';
 
 export function AdminOwnerSettingsPage() {
-  const me = useMe();
   const [draft, setDraft] = useState('');
   const [identifier, setIdentifier] = useState<string | null>(null);
   const [role, setRole] = useState<'user' | 'moderator' | 'admin'>('user');
   const [reason, setReason] = useState('');
   const userQuery = useAdminUserLookup(identifier);
   const changeRole = useRoleChange();
-
-  if (me.data?.role !== 'owner') {
-    return (
-      <div className="admin-page">
-        <div className="admin-panel admin-empty">Owner settings are only available to the owner role.</div>
-      </div>
-    );
-  }
 
   const lookup = (event: FormEvent) => {
     event.preventDefault();

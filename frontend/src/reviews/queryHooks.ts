@@ -8,6 +8,7 @@ import {
   listUserReviews,
   upsertReview,
   voteReview,
+  type DeleteReviewInput,
   type ReviewDraft,
   type ReviewTargetParams,
 } from './api';
@@ -63,7 +64,7 @@ export function useUpsertReview(target: ReviewTargetParams) {
 export function useDeleteReview() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ reviewId, reason, warnUser }: { reviewId: string; reason?: string | null; warnUser?: boolean }) =>
+    mutationFn: ({ reviewId, reason, warnUser }: { reviewId: string } & DeleteReviewInput) =>
       deleteReview(reviewId, { reason, warnUser }),
     onSuccess: () => invalidateReviewData(qc),
   });

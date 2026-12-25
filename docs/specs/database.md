@@ -1,6 +1,6 @@
 # Database Schema, Security & Migration Spec
 
-Authoritative specification of QuackTrack's **PostgreSQL 17** database (`supabase/config.toml` `major_version = 17`), reconstructed from all **42** migrations in `supabase/migrations/` (`20260419234300` through `20261213094515`).
+Authoritative specification of QuackTrack's **PostgreSQL 17** database (`supabase/config.toml` `major_version = 17`), reconstructed from all **43** migrations in `supabase/migrations/` (`20260419234300` through `20261225120000`).
 
 ---
 
@@ -43,7 +43,7 @@ Authoritative specification of QuackTrack's **PostgreSQL 17** database (`supabas
 | `public.tags` | PK `id`; UNIQUE `slug`, `(lower(name))` | `slug` (kebab-case), `name (1..80)`. |
 | `public.media_tags` | PK `(media_id, tag_id)` | Both FKs `ON DELETE CASCADE`; index on `(tag_id)`. |
 | `public.library_entries` | PK `id`; UNIQUE `(user_id, media_id)` | `user_id`/`media_id` (`CASCADE`), `status`, `score (0..10)`, `is_favorite`, `favorited_at`, `started_at`, `completed_at`, `last_interacted_at`. Composite indexes on `(user_id, status, last_interacted_at desc, id desc)` and `(user_id, last_interacted_at desc, id desc)`. |
-| `public.episode_progress` | PK `id`; UNIQUE `(library_entry_id, season_number, episode_number)` | `season_number (>=0)`, `episode_number (>0)`, `watched`, `watch_count (>=0)`, `first_watched_at`, `last_watched_at`. TV-only trigger + 3 statement-level AFTER transition-table triggers syncing `season_progress`. Covering watched-recency index `(library_entry_id, last_watched_at desc, season_number desc, episode_number desc) WHERE watched = true`. |
+| `public.episode_progress` | PK `id`; UNIQUE `(library_entry_id, season_number, episode_number)` | `season_number (>=0)`, `episode_number (>0)`, `watched`, `watch_count (>=0)`, `first_watched_at`, `last_watched_at`. TV-only trigger + 3 statement-level AFTER transition-table triggers syncing `season_progress`. Partial index `(library_entry_id, season_number desc, episode_number desc) WHERE watched = true`. |
 | `public.season_progress` | PK `id`; UNIQUE `(library_entry_id, season_number)` | `season_number (>=0)`, `watched_episode_count (>=0)`, `total_episode_count (>=0)`, `is_completed`, `last_watched_episode_number (>0)`, `first_watched_at`, `last_watched_at`, `status`, `score (0..10)`, `rewatches (>=0)`, `started_at_override`, `completed_at_override` (CHECK `completed >= started`). TV-only + completion-sync triggers. |
 | `public.reviews` | PK `id`; partial UNIQUE `(user_id, media_id, target_type, coalesce(season_number,0), coalesce(episode_number,0)) WHERE deleted_at IS NULL` | `score (nullable, 0..10)`, `body (1..5000)`, `contains_spoilers`, `target_type ('media','season','episode')`, `season_number (>=0)`, `episode_number (>0)`, `sentiment ('bad','meh','good')`, `visibility`, soft-delete cols (`deleted_at`, `deleted_by`, `deletion_reason` — nullable on self-delete `deleted_by = user_id`, required `1..1000` on staff delete). |
 | `public.posts` | PK `id` | `user_id (CASCADE)`, `media_id (SET NULL)`, `body (1..280)`, soft-delete cols (`deleted_at`, `deleted_by`, `deletion_reason` — nullable on self-delete, required `1..1000` on staff delete). Partial index `(created_at desc, id desc) WHERE deleted_at IS NULL`. |
@@ -67,8 +67,8 @@ Authoritative specification of QuackTrack's **PostgreSQL 17** database (`supabas
 | Table | Primary Key / Unique Keys | Purpose & Notable Constraints |
 |---|---|---|
 | `private.user_credentials` | PK `user_id` (FK `users CASCADE`) | `password_hash`, `password_updated_at`, `failed_login_attempts (>=0)`, `locked_until`. |
-| `private.user_sessions` | PK `id`; UNIQUE `token_hash` | `user_id (CASCADE)`, `token_hash`, `expires_at`, `last_seen_at`, `revoked_at`, `ip_address`, `user_agent`. Partial active lookup index `WHERE revoked_at IS NULL`. |
-| `private.password_reset_tokens` | PK `id`; UNIQUE `token_hash` | `user_id (CASCADE)`, `token_hash`, `expires_at`, `used_at`. Partial index `WHERE used_at IS NULL`. |
+| `private.user_sessions` | PK `id`; UNIQUE `token_hash` | `user_id (CASCADE)`, `token_hash`, `expires_at`, `last_seen_at`, `revoked_at`, `ip_address`, `user_agent`. Indexes on `(user_id)`, `(expires_at)` and `(revoked_at) WHERE revoked_at IS NOT NULL`. |
+| `private.password_reset_tokens` | PK `id`; UNIQUE `token_hash` | `user_id (CASCADE)`, `token_hash`, `expires_at`, `used_at`. Indexes on `(user_id)` and `(expires_at)`. |
 | `private.email_verification_tokens` | PK `id`; UNIQUE `token_hash` | Same structure & indexes as `password_reset_tokens`. |
 | `private.reports` | PK `id`; 4 partial UNIQUEs `(reporter_id, <fk>) WHERE status='open' AND <fk> IS NOT NULL` | `reporter_id (CASCADE)`, `target_type ('post','review','comment','user')`, exclusive target FK (`post_id` \| `review_id` \| `comment_id` \| `reported_user_id`, `CASCADE`), `reason (1..1000)`, `status ('open','reviewed','dismissed','actioned')`. |
 | `private.moderation_warnings` | PK `id` | `user_id (CASCADE)`, `issued_by (SET NULL)`, `source_type ('post','review','comment','user')`, exclusive optional source FKs (`SET NULL`), `reason (1..1000)`. |
@@ -90,12 +90,10 @@ Authoritative specification of QuackTrack's **PostgreSQL 17** database (`supabas
 
 ### Triggers (25 total)
 - **15 `BEFORE UPDATE` `set_updated_at` triggers**: `users`, `user_credentials`, `media` (guarded by a `WHEN` clause on content/metadata columns so `metadata_synced_at`-only check marks do not churn `updated_at` or sitemap `<lastmod>`), `tags`, `library_entries`, `episode_progress`, `season_progress`, `reviews`, `posts`, `comments`, `rewatch_passes`, `rewatch_episode_progress`, `collections`, `reports`, `announcements`.
-- **10 domain integrity triggers**: `episode_progress_tv_only`, `season_progress_tv_only`, `season_progress_sync_completion`, `episode_progress_refresh_season_progress_insert`, `episode_progress_refresh_season_progress_update`, `episode_progress_refresh_season_progress_delete` (all 3 `FOR EACH STATEMENT` with transition tables), `activity_events_validate_context`, `comments_validate_reply_depth`, `rewatch_passes_validate_context`, `rewatch_episode_progress_validate_context`.
+- **10 domain integrity triggers**: `episode_progress_tv_only`, `season_progress_tv_only`, `season_progress_sync_completion`, `episode_progress_refresh_season_progress` (insert), `episode_progress_refresh_season_progress_update`, `episode_progress_refresh_season_progress_delete` (all 3 `FOR EACH STATEMENT` with transition tables), `activity_events_validate_context`, `comments_validate_reply_depth` (on insert, or update of the parent/target columns only, so user deletion can null `reply_to_user_id`), `rewatch_passes_validate_context`, `rewatch_episode_progress_validate_context`.
 
 ### Performance Index Strategy (`20261204071239`, `20261204074843`)
-- **`20261204071239_additive_performance_indexes_and_calendar_rls.sql`** added 14 targeted indexes covering foreign keys and hot read paths:
-  - FK coverage: `media(parent_media_id)`, `posts(media_id)`, `activity_events(post_id, review_id, library_entry_id)`, `notifications(actor_id, comment_id, post_id, review_id)`, `comments(reply_to_user_id)`, `moderation_warnings(issued_by)`.
-  - Covering/hot-path indexes: `media` main non-adult popularity/rating rank partial index & GIN `genres` index, `library_entries(media_id, score) WHERE score IS NOT NULL`, `library_entries(user_id, updated_at desc)`, `episode_progress` watched recency partial index, `reviews` public sitemap/media partial indexes, and `recommendation_events` dedup/window index.
+- **`20261204071239_additive_performance_indexes_and_calendar_rls.sql`** added 14 targeted indexes for hot read paths: `media` main non-adult catalog rank partial index & GIN `genres` index, `library_entries(media_id) INCLUDE (score) WHERE score IS NOT NULL`, `library_entries(user_id, updated_at desc)`, `episode_progress` watched partial index, `reactions(user_id, created_at)`, `reviews(user_id, created_at)`, active `posts` by user and `comments` by post, `notifications` by recipient, `user_sessions(revoked_at)`, `admin_audit_log(action_type)`, and `users` staff-role and restricted-status partial indexes.
 - **`20261204074843_drop_redundant_indexes.sql`** drops 16 strictly redundant, duplicate, or low-cardinality legacy indexes (retaining full FK coverage) to reduce write amplification and vacuum overhead.
 
 ### `pg_cron` Scheduled Jobs (2)

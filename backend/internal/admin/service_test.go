@@ -3,11 +3,12 @@ package admin
 import (
 	"context"
 	"net/http"
+	"quacktrack/backend/internal/testutil"
 	"testing"
 	"time"
 )
 
-func TestReportGroupsComposeTargetOwnerAndEntries(t *testing.T) {
+func TestReportGroupsComposeTargetAndEntries(t *testing.T) {
 	store := NewMemoryStore()
 	firstReported := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
 	latestReported := time.Date(2026, 5, 2, 10, 0, 0, 0, time.UTC)
@@ -18,17 +19,17 @@ func TestReportGroupsComposeTargetOwnerAndEntries(t *testing.T) {
 		ReportCount:      2,
 		FirstReportedAt:  firstReported,
 		LatestReportedAt: latestReported,
-		TargetPreview:    stringPointer("Reported post body"),
+		TargetPreview:    new("Reported post body"),
 	})
 	store.SaveReportTarget(ReportTarget{
 		TargetType: "post",
 		TargetID:   "post-id",
 		Title:      "Post about Northwind",
-		Body:       stringPointer("Reported post body"),
+		Body:       new("Reported post body"),
 		Status:     "active",
-		URL:        stringPointer("/posts/post-id"),
+		URL:        new("/posts/post-id"),
 		Author:     &ActorSummary{ID: "author-id", Username: "Duck Fan", Role: "user"},
-		Media:      &MediaSummary{MediaType: "tv", TMDBID: 202, Title: "Northwind", PosterPath: stringPointer("/northwind.jpg"), MediaVariant: "main"},
+		Media:      &MediaSummary{MediaType: "tv", TMDBID: 202, Title: "Northwind", PosterPath: new("/northwind.jpg"), MediaVariant: "main"},
 		CreatedAt:  firstReported.Add(-time.Hour),
 	})
 	store.SaveReportEntry(ReportEntry{
@@ -54,8 +55,8 @@ func TestReportGroupsComposeTargetOwnerAndEntries(t *testing.T) {
 	if group.Target == nil || group.Target.Title != "Post about Northwind" || group.Target.Media == nil || group.Target.Media.Title != "Northwind" {
 		t.Fatalf("target = %#v, want resolved media target", group.Target)
 	}
-	if group.TargetOwner == nil || group.TargetOwner.Username != "Duck Fan" {
-		t.Fatalf("targetOwner = %#v, want target author fallback", group.TargetOwner)
+	if group.Target.Author == nil || group.Target.Author.Username != "Duck Fan" {
+		t.Fatalf("author = %#v, want the target's author", group.Target.Author)
 	}
 	if len(group.Reports) != 1 || group.Reports[0].Reporter.Username != "Reporter" || group.Reports[0].CreatedAt != "2026-05-02T10:00:00Z" {
 		t.Fatalf("reports = %#v, want mapped report entry", group.Reports)
@@ -66,46 +67,33 @@ func TestReportGroupsRejectUnsupportedFilters(t *testing.T) {
 	service := NewService(NewMemoryStore())
 
 	_, err := service.ReportGroups(context.Background(), "archived", "", 0, 20)
-	assertHTTPError(t, err, http.StatusBadRequest, "Unsupported report status")
+	testutil.AssertHTTPError(t, err, http.StatusBadRequest, "Unsupported report status")
 
 	_, err = service.ReportGroups(context.Background(), "", "profile", 0, 20)
-	assertHTTPError(t, err, http.StatusBadRequest, "Unsupported report target")
+	testutil.AssertHTTPError(t, err, http.StatusBadRequest, "Unsupported report target")
 }
 
-func TestAuditLogHidesNetworkFieldsUnlessOwner(t *testing.T) {
+func TestAuditLogMapsActorUsername(t *testing.T) {
 	store := NewMemoryStore()
 	store.SaveAuditLog(AuditLogEntry{
 		ID:            "audit-id",
-		ActorID:       stringPointer("admin-id"),
-		ActorUsername: stringPointer("mohammad"),
+		ActorID:       new("admin-id"),
+		ActorUsername: new("mohammad"),
 		ActorRole:     "admin",
 		ActionType:    "suspend_user",
 		TargetType:    "user",
-		TargetID:      stringPointer("target-id"),
-		Reason:        stringPointer("spam"),
-		IPAddress:     stringPointer("127.0.0.1"),
-		UserAgent:     stringPointer("JUnit"),
+		TargetID:      new("target-id"),
+		Reason:        new("spam"),
 		CreatedAt:     time.Date(2026, 5, 7, 0, 29, 32, 0, time.UTC),
 	})
 	service := NewService(store)
 
-	adminPage, err := service.AuditLog(context.Background(), "admin", "", "", 0, 25)
+	page, err := service.AuditLog(context.Background(), "", "", 0, 25)
 	if err != nil {
-		t.Fatalf("AuditLog admin returned error: %v", err)
+		t.Fatalf("AuditLog returned error: %v", err)
 	}
-	if adminPage.Content[0].ActorUsername == nil || *adminPage.Content[0].ActorUsername != "mohammad" {
-		t.Fatalf("actorUsername = %#v, want mohammad", adminPage.Content[0].ActorUsername)
-	}
-	if adminPage.Content[0].IPAddress != nil || adminPage.Content[0].UserAgent != nil {
-		t.Fatalf("admin audit network fields = %#v %#v, want hidden", adminPage.Content[0].IPAddress, adminPage.Content[0].UserAgent)
-	}
-
-	ownerPage, err := service.AuditLog(context.Background(), "owner", "", "", 0, 25)
-	if err != nil {
-		t.Fatalf("AuditLog owner returned error: %v", err)
-	}
-	if ownerPage.Content[0].IPAddress == nil || *ownerPage.Content[0].IPAddress != "127.0.0.1" || ownerPage.Content[0].UserAgent == nil || *ownerPage.Content[0].UserAgent != "JUnit" {
-		t.Fatalf("owner audit network fields = %#v %#v, want visible", ownerPage.Content[0].IPAddress, ownerPage.Content[0].UserAgent)
+	if page.Content[0].ActorUsername == nil || *page.Content[0].ActorUsername != "mohammad" {
+		t.Fatalf("actorUsername = %#v, want mohammad", page.Content[0].ActorUsername)
 	}
 }
 
@@ -132,21 +120,21 @@ func TestStatsNormalizesPeriodAndMapsDashboardData(t *testing.T) {
 			MediaType:  "tv",
 			TMDBID:     202,
 			Title:      "Northwind",
-			PosterPath: stringPointer("/northwind.jpg"),
+			PosterPath: new("/northwind.jpg"),
 			Count:      8,
 		}},
 		MostActiveUsers: []TopUser{{
 			ID:        "user-id",
 			Username:  "mohammad",
 			Role:      "admin",
-			AvatarURL: stringPointer("/avatar.png"),
+			AvatarURL: new("/avatar.png"),
 			Count:     17,
 		}},
 		HighestReportTargets: []TopReportTarget{{
 			TargetType:  "post",
 			TargetID:    "post-id",
 			ReportCount: 3,
-			Preview:     stringPointer("Reported post"),
+			Preview:     new("Reported post"),
 		}},
 		Moderation: ModerationSummary{
 			OpenReports:              2,
@@ -200,7 +188,7 @@ func TestStatsDefaultsToLifetimeAndRejectsUnsupportedPeriod(t *testing.T) {
 	}
 
 	_, err = service.Stats(context.Background(), "90d")
-	assertHTTPError(t, err, http.StatusBadRequest, "Unsupported stats period")
+	testutil.AssertHTTPError(t, err, http.StatusBadRequest, "Unsupported stats period")
 }
 
 func TestLookupUserNormalizesIdentifierAndMapsDetail(t *testing.T) {
@@ -232,7 +220,7 @@ func TestLookupUserNormalizesIdentifierAndMapsDetail(t *testing.T) {
 	}
 
 	_, err = service.LookupUser(context.Background(), "", "admin")
-	assertHTTPError(t, err, http.StatusBadRequest, "identifier is required")
+	testutil.AssertHTTPError(t, err, http.StatusBadRequest, "identifier is required")
 }
 
 func TestRefreshRecommendationNeighborsRefreshesAndAudits(t *testing.T) {
@@ -261,7 +249,7 @@ func TestRefreshRecommendationNeighborsRequiresAdminRole(t *testing.T) {
 	service := NewService(store)
 
 	_, err := service.RefreshRecommendationNeighbors(context.Background(), "mod-id", "moderator")
-	assertHTTPError(t, err, http.StatusForbidden, "Admin role is required")
+	testutil.AssertHTTPError(t, err, http.StatusForbidden, "Admin role is required")
 	if store.NeighborRefreshCount() != 0 {
 		t.Fatalf("refresh count = %d, want 0", store.NeighborRefreshCount())
 	}
@@ -289,7 +277,7 @@ func TestWarnUserCreatesWarningNotificationAndAudit(t *testing.T) {
 
 	store.SaveTargetUser(TargetUser{ID: "admin-target", Email: "admin@example.com", Username: "admin-target", Role: "admin", AccountStatus: "active"})
 	err = service.WarnUser(context.Background(), "admin-id", "admin", "admin-target", "Reason")
-	assertHTTPError(t, err, http.StatusForbidden, "You cannot act on this user")
+	testutil.AssertHTTPError(t, err, http.StatusForbidden, "You cannot act on this user")
 }
 
 func TestWarnUserSendsWarningEmail(t *testing.T) {
@@ -424,27 +412,6 @@ func TestActionReportGroupDeletesContentAndUpdatesReports(t *testing.T) {
 	if len(store.auditEvents) != 1 || store.auditEvents[0].ActionType != "report_group_delete_content" {
 		t.Fatalf("auditEvents=%#v, want report group audit", store.auditEvents)
 	}
-}
-
-func assertHTTPError(t *testing.T, err error, status int, message string) {
-	t.Helper()
-	if err == nil {
-		t.Fatalf("expected error")
-	}
-	httpErr, ok := err.(interface {
-		HTTPStatus() int
-		HTTPMessage() string
-	})
-	if !ok {
-		t.Fatalf("error %T does not expose HTTP status", err)
-	}
-	if httpErr.HTTPStatus() != status || httpErr.HTTPMessage() != message {
-		t.Fatalf("error = (%d, %q), want (%d, %q)", httpErr.HTTPStatus(), httpErr.HTTPMessage(), status, message)
-	}
-}
-
-func stringPointer(value string) *string {
-	return &value
 }
 
 type fakeAdminEmailSender struct {

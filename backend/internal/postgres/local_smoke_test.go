@@ -3,6 +3,8 @@ package postgres
 import (
 	"context"
 	"os"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -126,7 +128,7 @@ func TestLocalPostgresSmoke(t *testing.T) {
 	})
 
 	newPoster := "/smoke-new.jpg"
-	if err := store.SyncMedia(ctx, "tv", 990001, "main", catalog.MediaDetail{
+	detail := catalog.MediaDetail{
 		Title:        "Smoke TV Show",
 		ReleaseYear:  &relYear,
 		ReleaseDate:  &relDate,
@@ -135,7 +137,8 @@ func TestLocalPostgresSmoke(t *testing.T) {
 		Rating10:     &rating,
 		VoteCount:    &votes,
 		Genres:       []string{"Drama", "Sci-Fi"},
-	}); err != nil {
+	}
+	if err := store.SyncMedia(ctx, "tv", 990001, "main", detail); err != nil {
 		t.Fatalf("SyncMedia: %v", err)
 	}
 	syncedTV, ok, err := store.FindMedia(ctx, "tv", 990001, "main")
@@ -164,16 +167,7 @@ func TestLocalPostgresSmoke(t *testing.T) {
 	if !foundStale {
 		t.Fatalf("ListStaleMedia did not include cleared smoke tv media: %#v", staleRefs)
 	}
-	if err := store.SyncMediaAndMarkChecked(ctx, "tv", 990001, "main", catalog.MediaDetail{
-		Title:        "Smoke TV Show",
-		ReleaseYear:  &relYear,
-		ReleaseDate:  &relDate,
-		PosterPath:   &newPoster,
-		BackdropPath: &oldBackdrop,
-		Rating10:     &rating,
-		VoteCount:    &votes,
-		Genres:       []string{"Drama", "Sci-Fi"},
-	}); err != nil {
+	if err := store.SyncMediaAndMarkChecked(ctx, "tv", 990001, "main", detail); err != nil {
 		t.Fatalf("SyncMediaAndMarkChecked: %v", err)
 	}
 	var updatedAfter time.Time
@@ -477,16 +471,16 @@ func TestLocalPostgresSmoke(t *testing.T) {
 	}
 	if err := store.ReplaceRecommendationCache(ctx, u1.ID, now, now.Add(time.Hour), "tf", "ff", []recommendations.CacheItem{
 		{
-			Section: "personal",
-			Rank:    1,
-			Score:   0.95,
+			Section:     "personal",
+			Rank:        1,
+			Score:       0.95,
+			SourceCount: 2,
 			Response: recommendations.RecommendationItem{
-				ID:          990002,
-				MediaType:   "movie",
-				Title:       "Smoke Movie",
-				GenreNames:  []string{"Action", "Drama"},
-				Reason:      "Matches your taste",
-				SourceCount: 2,
+				ID:         990002,
+				MediaType:  "movie",
+				Title:      "Smoke Movie",
+				GenreNames: []string{"Action", "Drama"},
+				Reason:     "Matches your taste",
 			},
 		},
 	}); err != nil {
@@ -529,8 +523,8 @@ func TestLocalPostgresSmoke(t *testing.T) {
 	} else if _, err := store.BatchListReportEntries(ctx, groups); err != nil {
 		t.Fatalf("BatchListReportEntries: %v", err)
 	}
-	if _, err := store.ListReportEntries(ctx, "review", rev.ID); err != nil {
-		t.Fatalf("ListReportEntries: %v", err)
+	if _, err := store.BatchListReportEntries(ctx, []admin.ReportGroup{{TargetType: "review", TargetID: rev.ID}}); err != nil {
+		t.Fatalf("BatchListReportEntries for a review: %v", err)
 	}
 	if err := store.UpdateReportGroupStatus(ctx, "review", rev.ID, "dismissed"); err != nil {
 		t.Fatalf("UpdateReportGroupStatus: %v", err)
@@ -559,5 +553,74 @@ func TestLocalPostgresSmoke(t *testing.T) {
 			has_table_privilege('quacktrack_app', 'private.calendar_feeds', 'SELECT,INSERT,UPDATE,DELETE')
 	`).Scan(&hasPolicy, &hasPriv); err != nil || !hasPolicy || !hasPriv {
 		t.Fatalf("calendar_feeds RLS/grants check: hasPolicy=%v hasPriv=%v err=%v", hasPolicy, hasPriv, err)
+	}
+
+	// 11. Suspensions end, and staff previews fit the notifications column.
+	if _, err := store.SuspendAdminUser(ctx, admin.UserRestriction{UserID: u1.ID, ActorID: u2.ID, Reason: "smoke", Until: now.Add(time.Hour)}); err != nil {
+		t.Fatalf("SuspendAdminUser: %v", err)
+	}
+	for _, step := range []struct {
+		now  time.Time
+		want string
+	}{{now, "suspended"}, {now.Add(time.Hour), "active"}} {
+		if _, err := store.LiftExpiredSuspensions(ctx, step.now); err != nil {
+			t.Fatalf("LiftExpiredSuspensions: %v", err)
+		}
+		if user, err := store.FindUserByID(ctx, u1.ID); err != nil || user.AccountStatus != step.want {
+			t.Fatalf("account status = %q err=%v, want %q", user.AccountStatus, err, step.want)
+		}
+	}
+	if err := store.CreateAdminAccountNotification(ctx, u1.ID, "account_warning", moderation.Preview(strings.Repeat("ب", 500))); err != nil {
+		t.Fatalf("CreateAdminAccountNotification with a long reason: %v", err)
+	}
+	if target, ok, err := store.FindReviewModerationTarget(ctx, rev.ID); err != nil || !ok || target.Role != "user" {
+		t.Fatalf("FindReviewModerationTarget: target=%+v ok=%v err=%v", target, ok, err)
+	}
+
+	// 12. A user can be deleted after someone else replied to their comment.
+	var postID, parentID, replyID string
+	if err := store.pool.QueryRow(ctx, `insert into public.posts (user_id, body) values ($1::uuid, 'smoke') returning id::text`, u2.ID).Scan(&postID); err != nil {
+		t.Fatalf("insert post: %v", err)
+	}
+	insertComment := `insert into public.comments (author_id, target_type, post_id, parent_comment_id, body) values ($1::uuid, 'post', $2::uuid, $3::uuid, 'smoke') returning id::text`
+	if err := store.pool.QueryRow(ctx, insertComment, u1.ID, postID, nil).Scan(&parentID); err != nil {
+		t.Fatalf("insert comment: %v", err)
+	}
+	if err := store.pool.QueryRow(ctx, insertComment, u2.ID, postID, parentID).Scan(&replyID); err != nil {
+		t.Fatalf("insert reply: %v", err)
+	}
+	if err := store.DeleteUser(ctx, u1.ID); err != nil {
+		t.Fatalf("DeleteUser with a reply from someone else: %v", err)
+	}
+
+	// 13. Only published announcements inside their window are active, newest first.
+	t.Cleanup(func() {
+		_, _ = store.pool.Exec(context.Background(), `delete from public.announcements where title like 'smoke-%'`)
+	})
+	if _, err := store.pool.Exec(ctx, `
+		insert into public.announcements (title, body, placements, status, starts_at, expires_at, published_at, unpublished_at)
+		values
+			('smoke-older', 'b', '{home}', 'published', $1::timestamptz - interval '2 hours', null, $1::timestamptz - interval '2 hours', null),
+			('smoke-newer', 'b', '{home,social}', 'published', null, $1::timestamptz + interval '1 second', $1::timestamptz - interval '1 hour', null),
+			('smoke-draft', 'b', '{home}', 'draft', null, null, null, null),
+			('smoke-future', 'b', '{home}', 'published', $1::timestamptz + interval '1 hour', null, $1::timestamptz, null),
+			('smoke-expired', 'b', '{home}', 'published', null, $1::timestamptz, $1::timestamptz, null),
+			('smoke-unpublished', 'b', '{home}', 'published', null, null, $1::timestamptz, $1::timestamptz),
+			('smoke-social', 'b', '{social}', 'published', null, null, $1::timestamptz, null)
+	`, now); err != nil {
+		t.Fatalf("insert announcements: %v", err)
+	}
+	active, err := store.ListActiveAnnouncements(ctx, "home", now)
+	if err != nil {
+		t.Fatalf("ListActiveAnnouncements: %v", err)
+	}
+	titles := []string{}
+	for _, item := range active {
+		if strings.HasPrefix(item.Title, "smoke-") {
+			titles = append(titles, item.Title)
+		}
+	}
+	if !slices.Equal(titles, []string{"smoke-newer", "smoke-older"}) {
+		t.Fatalf("active announcements = %v, want smoke-newer then smoke-older", titles)
 	}
 }

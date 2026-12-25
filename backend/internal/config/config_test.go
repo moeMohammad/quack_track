@@ -4,6 +4,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -30,39 +31,20 @@ func TestLoadPropertiesKeepsEmptyValues(t *testing.T) {
 }
 
 func TestLoadReadsDatabaseMaxConns(t *testing.T) {
-	path := filepath.Join(t.TempDir(), ".env")
-	if err := os.WriteFile(path, nil, 0o600); err != nil {
-		t.Fatalf("write env: %v", err)
-	}
-
-	cfg, err := Load(path)
-	if err != nil {
-		t.Fatalf("Load returned error: %v", err)
-	}
+	cfg := loadEnv(t, "")
 	if cfg.DatabaseMaxConns != 10 {
 		t.Fatalf("default DatabaseMaxConns = %d, want 10", cfg.DatabaseMaxConns)
 	}
 
 	t.Setenv("APP_DB_MAX_CONNS", "6")
-	cfg, err = Load(path)
-	if err != nil {
-		t.Fatalf("Load returned error: %v", err)
-	}
+	cfg = loadEnv(t, "")
 	if cfg.DatabaseMaxConns != 6 {
 		t.Fatalf("DatabaseMaxConns = %d, want 6", cfg.DatabaseMaxConns)
 	}
 }
 
 func TestLoadReadsTMDBConfig(t *testing.T) {
-	path := filepath.Join(t.TempDir(), ".env")
-	if err := os.WriteFile(path, []byte("TMDB_READ_ACCESS_TOKEN=read-token\nTMDB_BASE_URL=https://tmdb.test/3\nTMDB_LANGUAGE=fr-FR\nRESEND_API_KEY=re_test\nRESEND_FROM_EMAIL=QuackTrack <noreply@quacktrack.test>\nPROFILE_MEDIA_R2_ENDPOINT=https://account.r2.cloudflarestorage.com\nPROFILE_MEDIA_R2_REGION=auto\nPROFILE_MEDIA_R2_BUCKET=quack-media\nPROFILE_MEDIA_R2_ACCESS_KEY_ID=access-key\nPROFILE_MEDIA_R2_SECRET_ACCESS_KEY=secret-key\n"), 0o600); err != nil {
-		t.Fatalf("write env: %v", err)
-	}
-
-	cfg, err := Load(path)
-	if err != nil {
-		t.Fatalf("Load returned error: %v", err)
-	}
+	cfg := loadEnv(t, "TMDB_READ_ACCESS_TOKEN=read-token\nTMDB_BASE_URL=https://tmdb.test/3\nTMDB_LANGUAGE=fr-FR\nRESEND_API_KEY=re_test\nRESEND_FROM_EMAIL=QuackTrack <noreply@quacktrack.test>\nPROFILE_MEDIA_R2_ENDPOINT=https://account.r2.cloudflarestorage.com\nPROFILE_MEDIA_R2_REGION=auto\nPROFILE_MEDIA_R2_BUCKET=quack-media\nPROFILE_MEDIA_R2_ACCESS_KEY_ID=access-key\nPROFILE_MEDIA_R2_SECRET_ACCESS_KEY=secret-key\n")
 
 	if cfg.TMDBReadAccessToken != "read-token" {
 		t.Fatalf("TMDBReadAccessToken = %q, want read-token", cfg.TMDBReadAccessToken)
@@ -86,15 +68,7 @@ func TestLoadReadsTMDBConfig(t *testing.T) {
 }
 
 func TestLoadReadsCloudRunPortAndTMDBAPIKeyFallback(t *testing.T) {
-	path := filepath.Join(t.TempDir(), ".env")
-	if err := os.WriteFile(path, []byte("SERVER_PORT=8081\nPORT=9090\nTMDB_API_KEY=api-key-token\n"), 0o600); err != nil {
-		t.Fatalf("write env: %v", err)
-	}
-
-	cfg, err := Load(path)
-	if err != nil {
-		t.Fatalf("Load returned error: %v", err)
-	}
+	cfg := loadEnv(t, "SERVER_PORT=8081\nPORT=9090\nTMDB_API_KEY=api-key-token\n")
 
 	if cfg.Addr != ":9090" {
 		t.Fatalf("Addr = %q, want :9090", cfg.Addr)
@@ -143,15 +117,7 @@ func TestLoadNormalizesDirectDatabaseURLUserinfo(t *testing.T) {
 }
 
 func TestLoadReadsCSRFEnabled(t *testing.T) {
-	path := filepath.Join(t.TempDir(), ".env")
-	if err := os.WriteFile(path, []byte("APP_CSRF_ENABLED=false\n"), 0o600); err != nil {
-		t.Fatalf("write env: %v", err)
-	}
-
-	cfg, err := Load(path)
-	if err != nil {
-		t.Fatalf("Load returned error: %v", err)
-	}
+	cfg := loadEnv(t, "APP_CSRF_ENABLED=false\n")
 
 	if cfg.CSRFEnabled {
 		t.Fatalf("CSRFEnabled = true, want false")
@@ -159,16 +125,7 @@ func TestLoadReadsCSRFEnabled(t *testing.T) {
 }
 
 func TestLoadReadsRequestSecurityConfig(t *testing.T) {
-	path := filepath.Join(t.TempDir(), ".env")
-	contents := "APP_TRUST_FORWARDED_HEADERS=true\nAPP_HSTS_ENABLED=true\nAPP_HSTS_MAX_AGE_SECONDS=123\nAPP_CONTENT_SECURITY_POLICY=default-src 'none'\nAPP_PERMISSIONS_POLICY=geolocation=()\n"
-	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
-		t.Fatalf("write env: %v", err)
-	}
-
-	cfg, err := Load(path)
-	if err != nil {
-		t.Fatalf("Load returned error: %v", err)
-	}
+	cfg := loadEnv(t, "APP_TRUST_FORWARDED_HEADERS=true\nAPP_HSTS_ENABLED=true\nAPP_HSTS_MAX_AGE_SECONDS=123\nAPP_CONTENT_SECURITY_POLICY=default-src 'none'\nAPP_PERMISSIONS_POLICY=geolocation=()\n")
 
 	if !cfg.TrustForwardedHeaders || !cfg.HSTSEnabled {
 		t.Fatalf("security booleans = trust %v hsts %v, want both true", cfg.TrustForwardedHeaders, cfg.HSTSEnabled)
@@ -185,39 +142,16 @@ func TestLoadReadsRequestSecurityConfig(t *testing.T) {
 }
 
 func TestLoadReadsCORSAllowedOrigins(t *testing.T) {
-	path := filepath.Join(t.TempDir(), ".env")
-	contents := "APP_CORS_ALLOWED_ORIGINS=http://localhost:5173, http://127.0.0.1:5173,\n"
-	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
-		t.Fatalf("write env: %v", err)
-	}
-
-	cfg, err := Load(path)
-	if err != nil {
-		t.Fatalf("Load returned error: %v", err)
-	}
+	cfg := loadEnv(t, "APP_CORS_ALLOWED_ORIGINS=http://localhost:5173, http://127.0.0.1:5173,\n")
 
 	want := []string{"http://localhost:5173", "http://127.0.0.1:5173"}
-	if len(cfg.CORSAllowedOrigins) != len(want) {
+	if !slices.Equal(cfg.CORSAllowedOrigins, want) {
 		t.Fatalf("CORSAllowedOrigins = %#v, want %#v", cfg.CORSAllowedOrigins, want)
-	}
-	for index := range want {
-		if cfg.CORSAllowedOrigins[index] != want[index] {
-			t.Fatalf("CORSAllowedOrigins = %#v, want %#v", cfg.CORSAllowedOrigins, want)
-		}
 	}
 }
 
 func TestLoadReadsLoginRateLimitConfig(t *testing.T) {
-	path := filepath.Join(t.TempDir(), ".env")
-	contents := "APP_RATE_LIMIT_ENABLED=true\nAPP_RATE_LIMIT_LOGIN_PERMITS=2\nAPP_RATE_LIMIT_LOGIN_WINDOW_SECONDS=30\n"
-	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
-		t.Fatalf("write env: %v", err)
-	}
-
-	cfg, err := Load(path)
-	if err != nil {
-		t.Fatalf("Load returned error: %v", err)
-	}
+	cfg := loadEnv(t, "APP_RATE_LIMIT_ENABLED=true\nAPP_RATE_LIMIT_LOGIN_PERMITS=2\nAPP_RATE_LIMIT_LOGIN_WINDOW_SECONDS=30\n")
 
 	if !cfg.RateLimitEnabled {
 		t.Fatalf("RateLimitEnabled = false, want true")
@@ -228,16 +162,7 @@ func TestLoadReadsLoginRateLimitConfig(t *testing.T) {
 }
 
 func TestLoadReadsModerationConfig(t *testing.T) {
-	path := filepath.Join(t.TempDir(), ".env")
-	contents := "APP_MODERATION_SUSPENSION_DAYS=14\nAPP_MODERATION_BAN_APPEAL_DAYS=45\nAPP_MODERATION_SUPPORT_EMAIL=appeals@example.com\n"
-	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
-		t.Fatalf("write env: %v", err)
-	}
-
-	cfg, err := Load(path)
-	if err != nil {
-		t.Fatalf("Load returned error: %v", err)
-	}
+	cfg := loadEnv(t, "APP_MODERATION_SUSPENSION_DAYS=14\nAPP_MODERATION_BAN_APPEAL_DAYS=45\nAPP_MODERATION_SUPPORT_EMAIL=appeals@example.com\n")
 
 	if cfg.ModerationSuspensionDays != 14 || cfg.ModerationBanAppealDays != 45 || cfg.ModerationSupportEmail != "appeals@example.com" {
 		t.Fatalf("moderation config = %d/%d/%q, want env values", cfg.ModerationSuspensionDays, cfg.ModerationBanAppealDays, cfg.ModerationSupportEmail)
@@ -245,8 +170,7 @@ func TestLoadReadsModerationConfig(t *testing.T) {
 }
 
 func TestLoadReadsRateLimitAndRedisConfig(t *testing.T) {
-	path := filepath.Join(t.TempDir(), ".env")
-	contents := strings.Join([]string{
+	cfg := loadEnv(t, strings.Join([]string{
 		"APP_RATE_LIMIT_REGISTER_PERMITS=4",
 		"APP_RATE_LIMIT_REGISTER_WINDOW_SECONDS=120",
 		"APP_RATE_LIMIT_PASSWORD_PERMITS=6",
@@ -262,15 +186,7 @@ func TestLoadReadsRateLimitAndRedisConfig(t *testing.T) {
 		"APP_REDIS_ENABLED=true",
 		"UPSTASH_REDIS_URL=rediss://default:secret@example.upstash.io:6379",
 		"",
-	}, "\n")
-	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
-		t.Fatalf("write env: %v", err)
-	}
-
-	cfg, err := Load(path)
-	if err != nil {
-		t.Fatalf("Load returned error: %v", err)
-	}
+	}, "\n"))
 
 	if cfg.RateLimitRegisterPermits != 4 || cfg.RateLimitRegisterWindowSeconds != 120 {
 		t.Fatalf("register rate limit = %d/%d, want 4/120", cfg.RateLimitRegisterPermits, cfg.RateLimitRegisterWindowSeconds)
@@ -303,4 +219,17 @@ func TestLoadRedisDisabledByDefault(t *testing.T) {
 	if cfg.RedisEnabled {
 		t.Fatal("RedisEnabled = true, want false by default")
 	}
+}
+
+func loadEnv(t *testing.T, contents string) Config {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), ".env")
+	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+		t.Fatalf("write env: %v", err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load returned error: %v", err)
+	}
+	return cfg
 }

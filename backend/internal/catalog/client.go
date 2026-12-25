@@ -67,12 +67,6 @@ type TMDBClient struct {
 }
 
 func NewTMDBClient(config TMDBClientConfig, client *http.Client) *TMDBClient {
-	if config.BaseURL == "" {
-		config.BaseURL = "https://api.themoviedb.org/3"
-	}
-	if config.Language == "" {
-		config.Language = "en-US"
-	}
 	if client == nil {
 		transport := http.DefaultTransport.(*http.Transport).Clone()
 		transport.DisableCompression = true
@@ -103,9 +97,6 @@ const topRatedMinVoteCount = 200
 
 func (c *TMDBClient) Discover(ctx context.Context, mediaType string, sort string, genre *int, year *int, page int) (json.RawMessage, error) {
 	values := c.baseParams(page)
-	if sort == "" {
-		sort = "popularity.desc"
-	}
 	values.Set("sort_by", sort)
 	releaseDateKey := "first_air_date"
 	if mediaType == "movie" {
@@ -149,11 +140,7 @@ func (c *TMDBClient) MediaDetail(ctx context.Context, mediaType string, tmdbID i
 // BasicMediaDetail fetches core movie/TV fields (status, seasons, release_date,
 // next_episode_to_air) without the large credits/keywords/ratings sub-payloads.
 func (c *TMDBClient) BasicMediaDetail(ctx context.Context, mediaType string, tmdbID int) (json.RawMessage, error) {
-	values := c.baseParams(0)
-	if mediaType == "movie" {
-		return c.get(ctx, "/movie/"+strconv.Itoa(tmdbID), values)
-	}
-	return c.get(ctx, "/tv/"+strconv.Itoa(tmdbID), values)
+	return c.get(ctx, "/"+mediaType+"/"+strconv.Itoa(tmdbID), c.baseParams(0))
 }
 
 func (c *TMDBClient) CollectionDetail(ctx context.Context, collectionID int) (json.RawMessage, error) {
@@ -173,11 +160,7 @@ func (c *TMDBClient) PersonDetail(ctx context.Context, personID int) (json.RawMe
 func (c *TMDBClient) WatchProviders(ctx context.Context, mediaType string, tmdbID int, watchRegion string) (json.RawMessage, error) {
 	values := c.baseParams(0)
 	values.Set("watch_region", watchRegion)
-	path := "/tv/" + strconv.Itoa(tmdbID) + "/watch/providers"
-	if mediaType == "movie" {
-		path = "/movie/" + strconv.Itoa(tmdbID) + "/watch/providers"
-	}
-	return c.get(ctx, path, values)
+	return c.get(ctx, "/"+mediaType+"/"+strconv.Itoa(tmdbID)+"/watch/providers", values)
 }
 
 func (c *TMDBClient) FindByIMDbID(ctx context.Context, imdbID string) (json.RawMessage, error) {
@@ -203,10 +186,7 @@ func (c *TMDBClient) get(ctx context.Context, path string, values url.Values) (j
 	if c.config.ReadAccessToken == "" {
 		return nil, fmt.Errorf("TMDB read access token is not configured")
 	}
-	requestURL := c.config.BaseURL + path
-	if encoded := values.Encode(); encoded != "" {
-		requestURL += "?" + encoded
-	}
+	requestURL := c.config.BaseURL + path + "?" + values.Encode()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL, nil)
 	if err != nil {
 		return nil, err

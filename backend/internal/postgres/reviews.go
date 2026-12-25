@@ -6,44 +6,18 @@ import (
 	"quacktrack/backend/internal/library"
 	"quacktrack/backend/internal/reviews"
 	"strings"
-	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
 func (s *Store) FindReviewUserByID(ctx context.Context, userID string) (reviews.User, bool, error) {
-	row := s.pool.QueryRow(ctx, `
-		select id::text, username, avatar_url, role::text, is_active
-		from public.users
-		where id = $1::uuid
-		limit 1
-	`, userID)
-	user, err := scanReviewUser(row)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return reviews.User{}, false, nil
-	}
-	if err != nil {
-		return reviews.User{}, false, err
-	}
-	return user, true, nil
+	user, ok, err := s.findActor(ctx, `id = $1::uuid`, userID)
+	return reviews.User(user), ok, err
 }
 
 func (s *Store) FindReviewUserByUsername(ctx context.Context, username string) (reviews.User, bool, error) {
-	row := s.pool.QueryRow(ctx, `
-		select id::text, username, avatar_url, role::text, is_active
-		from public.users
-		where lower(username) = lower($1)
-		limit 1
-	`, strings.TrimSpace(username))
-	user, err := scanReviewUser(row)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return reviews.User{}, false, nil
-	}
-	if err != nil {
-		return reviews.User{}, false, err
-	}
-	return user, true, nil
+	user, ok, err := s.findActor(ctx, `lower(username) = lower($1)`, strings.TrimSpace(username))
+	return reviews.User(user), ok, err
 }
 
 func (s *Store) FindReviewByID(ctx context.Context, reviewID string) (reviews.Review, bool, error) {
@@ -52,14 +26,7 @@ func (s *Store) FindReviewByID(ctx context.Context, reviewID string) (reviews.Re
 			and r.deleted_at is null
 		limit 1
 	`, reviewID)
-	review, err := scanReview(row)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return reviews.Review{}, false, nil
-	}
-	if err != nil {
-		return reviews.Review{}, false, err
-	}
-	return review, true, nil
+	return found(scanReview(row))
 }
 
 func (s *Store) FindExistingReview(ctx context.Context, userID string, mediaID string, target reviews.ReviewTarget) (reviews.Review, bool, error) {
@@ -72,14 +39,7 @@ func (s *Store) FindExistingReview(ctx context.Context, userID string, mediaID s
 			and r.deleted_at is null
 		limit 1
 	`, userID, mediaID, target.TargetType, intPointerValue(target.SeasonNumber), intPointerValue(target.EpisodeNumber))
-	review, err := scanReview(row)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return reviews.Review{}, false, nil
-	}
-	if err != nil {
-		return reviews.Review{}, false, err
-	}
-	return review, true, nil
+	return found(scanReview(row))
 }
 
 func (s *Store) SaveReview(ctx context.Context, review reviews.Review) (reviews.Review, error) {
@@ -98,8 +58,7 @@ func (s *Store) SaveReview(ctx context.Context, review reviews.Review) (reviews.
 		row = s.pool.QueryRow(ctx, `
 			update public.reviews
 			set body = $1,
-				sentiment = $2,
-				updated_at = now()
+				sentiment = $2
 			where id = $3::uuid
 				and deleted_at is null
 			returning id::text, user_id::text, media_id::text, target_type,
@@ -118,34 +77,6 @@ func (s *Store) CreateReviewActivity(ctx context.Context, activity reviews.Revie
 		values ($1::uuid, $2::public.activity_type, $3::uuid, $4::uuid, $5, $6, $7::jsonb)
 	`, activity.ActorID, activity.ActivityType, activity.MediaID, activity.ReviewID, activity.SeasonNumber, activity.EpisodeNumber, activity.Metadata)
 	return err
-}
-
-func (s *Store) ListReviewsByTarget(ctx context.Context, mediaID string, target reviews.ReviewTarget) ([]reviews.Review, error) {
-	rows, err := s.pool.Query(ctx, reviewSelectSQL()+`
-		where r.media_id = $1::uuid
-			and r.target_type = $2
-			and coalesce(r.season_number, 0) = $3
-			and coalesce(r.episode_number, 0) = $4
-			and r.deleted_at is null
-	`, mediaID, target.TargetType, intPointerValue(target.SeasonNumber), intPointerValue(target.EpisodeNumber))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanReviews(rows)
-}
-
-func (s *Store) ListReviewsByUser(ctx context.Context, userID string) ([]reviews.Review, error) {
-	rows, err := s.pool.Query(ctx, reviewSelectSQL()+`
-		where r.user_id = $1::uuid
-			and r.deleted_at is null
-		order by r.updated_at desc, r.created_at desc
-	`, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanReviews(rows)
 }
 
 const reviewWilsonSQL = `
@@ -211,20 +142,8 @@ func (s *Store) ListReviewPageByTarget(ctx context.Context, viewerID *string, me
 	var total int64
 	for rows.Next() {
 		var row reviews.ReviewListRow
-		var createdAt pgtype.Timestamptz
-		var updatedAt pgtype.Timestamptz
-		if err := rows.Scan(
-			&row.Review.ID,
-			&row.Review.UserID,
-			&row.Review.MediaID,
-			&row.Review.TargetType,
-			&row.Review.SeasonNumber,
-			&row.Review.EpisodeNumber,
-			&row.Review.Sentiment,
-			&row.Review.Body,
-			&createdAt,
-			&updatedAt,
-			&row.Review.Visibility,
+		var err error
+		row.Review, err = scanReview(rows,
 			&row.Author.ID,
 			&row.Author.Username,
 			&row.Author.AvatarURL,
@@ -234,17 +153,9 @@ func (s *Store) ListReviewPageByTarget(ctx context.Context, viewerID *string, me
 			&row.DownvoteCount,
 			&row.ViewerVote,
 			&total,
-		); err != nil {
+		)
+		if err != nil {
 			return nil, 0, err
-		}
-		if createdAt.Valid {
-			row.Review.CreatedAt = createdAt.Time
-		}
-		if updatedAt.Valid {
-			row.Review.UpdatedAt = updatedAt.Time
-		}
-		if row.Review.Visibility == "" {
-			row.Review.Visibility = "public"
 		}
 		row.Media = media
 		items = append(items, row)
@@ -277,7 +188,7 @@ func (s *Store) ListReviewPageByUser(ctx context.Context, viewerID *string, auth
 			r.created_at, r.updated_at, coalesce(r.visibility::text, 'public') as visibility,
 			m.id::text, m.media_type::text, m.tmdb_id, m.media_variant::text,
 			m.parent_media_id::text, m.variant_season_number, m.title,
-			m.release_date::text, m.release_year, m.poster_path, m.backdrop_path,
+			m.release_date, m.release_year, m.poster_path, m.backdrop_path,
 			m.rating_10::float8, m.genres,
 			coalesce(v.upvote_count, 0)::bigint,
 			coalesce(v.downvote_count, 0)::bigint,
@@ -309,21 +220,8 @@ func (s *Store) ListReviewPageByUser(ctx context.Context, viewerID *string, auth
 	var total int64
 	for rows.Next() {
 		var row reviews.ReviewListRow
-		var createdAt pgtype.Timestamptz
-		var updatedAt pgtype.Timestamptz
-		var releaseDate *string
-		if err := rows.Scan(
-			&row.Review.ID,
-			&row.Review.UserID,
-			&row.Review.MediaID,
-			&row.Review.TargetType,
-			&row.Review.SeasonNumber,
-			&row.Review.EpisodeNumber,
-			&row.Review.Sentiment,
-			&row.Review.Body,
-			&createdAt,
-			&updatedAt,
-			&row.Review.Visibility,
+		var err error
+		row.Review, err = scanReview(rows,
 			&row.Media.ID,
 			&row.Media.MediaType,
 			&row.Media.TMDBID,
@@ -331,7 +229,7 @@ func (s *Store) ListReviewPageByUser(ctx context.Context, viewerID *string, auth
 			&row.Media.ParentMediaID,
 			&row.Media.VariantSeasonNumber,
 			&row.Media.Title,
-			&releaseDate,
+			&row.Media.ReleaseDate,
 			&row.Media.ReleaseYear,
 			&row.Media.PosterPath,
 			&row.Media.BackdropPath,
@@ -341,25 +239,9 @@ func (s *Store) ListReviewPageByUser(ctx context.Context, viewerID *string, auth
 			&row.DownvoteCount,
 			&row.ViewerVote,
 			&total,
-		); err != nil {
+		)
+		if err != nil {
 			return nil, 0, err
-		}
-		if createdAt.Valid {
-			row.Review.CreatedAt = createdAt.Time
-		}
-		if updatedAt.Valid {
-			row.Review.UpdatedAt = updatedAt.Time
-		}
-		if row.Review.Visibility == "" {
-			row.Review.Visibility = "public"
-		}
-		if releaseDate != nil && *releaseDate != "" {
-			if parsed, err := time.Parse(time.DateOnly, *releaseDate); err == nil {
-				row.Media.ReleaseDate = &parsed
-			}
-		}
-		if row.Media.Genres == nil {
-			row.Media.Genres = []string{}
 		}
 		row.Author = author
 		items = append(items, row)
@@ -439,26 +321,11 @@ func (s *Store) ViewerVote(ctx context.Context, userID string, reviewID string) 
 	return &vote, nil
 }
 
-func scanReviewUser(row rowScanner) (reviews.User, error) {
-	var user reviews.User
-	err := row.Scan(
-		&user.ID,
-		&user.Username,
-		&user.AvatarURL,
-		&user.Role,
-		&user.IsActive,
-	)
-	if err != nil {
-		return reviews.User{}, err
-	}
-	return user, nil
-}
-
-func scanReview(row rowScanner) (reviews.Review, error) {
+// scanReview reads the review columns; extra receives any columns the query
+// selects after them.
+func scanReview(row pgx.Row, extra ...any) (reviews.Review, error) {
 	var review reviews.Review
-	var createdAt pgtype.Timestamptz
-	var updatedAt pgtype.Timestamptz
-	err := row.Scan(
+	err := row.Scan(append([]any{
 		&review.ID,
 		&review.UserID,
 		&review.MediaID,
@@ -467,35 +334,14 @@ func scanReview(row rowScanner) (reviews.Review, error) {
 		&review.EpisodeNumber,
 		&review.Sentiment,
 		&review.Body,
-		&createdAt,
-		&updatedAt,
+		&review.CreatedAt,
+		&review.UpdatedAt,
 		&review.Visibility,
-	)
+	}, extra...)...)
 	if err != nil {
 		return reviews.Review{}, err
 	}
-	if createdAt.Valid {
-		review.CreatedAt = createdAt.Time
-	}
-	if updatedAt.Valid {
-		review.UpdatedAt = updatedAt.Time
-	}
-	if review.Visibility == "" {
-		review.Visibility = "public"
-	}
 	return review, nil
-}
-
-func scanReviews(rows pgx.Rows) ([]reviews.Review, error) {
-	reviewsList := []reviews.Review{}
-	for rows.Next() {
-		review, err := scanReview(rows)
-		if err != nil {
-			return nil, err
-		}
-		reviewsList = append(reviewsList, review)
-	}
-	return reviewsList, rows.Err()
 }
 
 func reviewSelectSQL() string {

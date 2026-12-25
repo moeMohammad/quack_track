@@ -1,47 +1,37 @@
-import { useEffect } from 'react';
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { CatalogPosterCard } from '../components/CatalogPosterCard';
+import { PageState } from '../components/PageState';
 import { usePersonDetail } from '../catalog/queryHooks';
 import { getPersonHref, personProfileImageAlt, tmdbImageDimensions, tmdbImageUrl } from '../catalog/utils';
 import { posterHatch } from '../utils';
 import { Seo } from '../seo/Seo';
 import { NOINDEX_ROBOTS } from '../seo/robots';
 import { parseIdSlug } from '../routing/seoUrls';
+import { useCanonicalRedirect } from '../routing/useCanonicalRedirect';
 
 export function PersonPage() {
   const params = useParams();
-  const location = useLocation();
-  const navigate = useNavigate();
   const parsedPersonSlug = parseIdSlug(params.personId);
   const personId = parsedPersonSlug?.id ?? null;
   const personQuery = usePersonDetail(personId);
   const person = personQuery.data;
   const profileUrl = tmdbImageUrl(person?.profilePath, 'w500');
-  const profileDimensions = tmdbImageDimensions('w500', 'profile');
+  const profileDimensions = tmdbImageDimensions('w500', 'poster');
   const canonicalPath = person ? getPersonHref(person.id, person.name) : null;
 
-  useEffect(() => {
-    if (!canonicalPath) {
-      return;
-    }
-    const current = `${location.pathname}${location.search}${location.hash}`;
-    const canonical = `${canonicalPath}${location.search}${location.hash}`;
-    if (current !== canonical) {
-      navigate(canonical, { replace: true });
-    }
-  }, [canonicalPath, location.hash, location.pathname, location.search, navigate]);
+  useCanonicalRedirect(canonicalPath);
 
   if (!personId) {
-    return <PersonState title="That person page doesn't exist." description="Try the search bar to jump to a real TMDB person result." robots="noindex,noarchive" />;
+    return <PageState title="That person page doesn't exist." description="Try the search bar to jump to a real TMDB person result." robots="noindex,noarchive" />;
   }
 
   if (personQuery.isLoading) {
-    return <PersonState title="Loading person profile…" description="Pulling biography and credits from TMDB." />;
+    return <PageState title="Loading person profile…" description="Pulling biography and credits from TMDB." />;
   }
 
   if (personQuery.isError || !person || !canonicalPath) {
     return (
-      <PersonState
+      <PageState
         title="We couldn't load that person."
         description="The TMDB request failed before we could render their profile."
         robots="noindex,noarchive"
@@ -119,17 +109,5 @@ export function PersonPage() {
         )}
       </section>
     </main>
-  );
-}
-
-function PersonState({ title, description, robots }: { title: string; description: string; robots?: string }) {
-  return (
-    <div className="container page-shell">
-      {robots && <Seo title={`${title} | QuackTrack`} robots={robots} />}
-      <div className="card" style={{ padding: 28, maxWidth: 640, margin: '0 auto', textAlign: 'center' }}>
-        <h1 style={{ margin: 0, fontSize: 28, letterSpacing: '-0.02em' }}>{title}</h1>
-        <p style={{ margin: '10px 0 0', color: 'var(--text-dim)', lineHeight: 1.6 }}>{description}</p>
-      </div>
-    </div>
   );
 }

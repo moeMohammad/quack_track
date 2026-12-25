@@ -99,7 +99,7 @@ describe('JSON-LD builders', () => {
 
   test('maps reviews and nests them inside reviewed media schema', () => {
     const reviewSchema = buildReviewJsonLd(review);
-    const mediaSchema = buildReviewedMediaJsonLd(review, reviewSchema);
+    const mediaSchema = buildReviewedMediaJsonLd(review);
 
     expect(reviewSchema).toMatchObject({
       '@type': 'Review',

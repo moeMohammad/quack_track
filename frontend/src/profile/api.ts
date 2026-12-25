@@ -16,7 +16,6 @@ export interface CompleteProfileMediaUploadInput {
 
 export interface ProfileMediaUploadTarget {
   objectKey: string;
-  publicUrl: string;
   uploadUrl: string;
   uploadHeaders: Record<string, string>;
 }
@@ -24,9 +23,6 @@ export interface ProfileMediaUploadTarget {
 function apiPost<T>(path: string, body: unknown): Promise<T> {
   return apiFetch<T>(path, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
     body: JSON.stringify(body),
   });
 }

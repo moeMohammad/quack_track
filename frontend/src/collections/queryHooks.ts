@@ -3,9 +3,8 @@ import { useMe } from '../auth/queryHooks';
 import type { MediaType, MediaVariant } from '../types';
 import type {
   AddCollectionItemInput,
+  CollectionInput,
   CollectionSummary,
-  CreateCollectionInput,
-  UpdateCollectionInput,
 } from './api';
 import {
   addCollectionItem,
@@ -36,9 +35,8 @@ function invalidateCollections(
   username?: string | null,
   media?: AddCollectionItemInput | null,
 ) {
-  qc.invalidateQueries({ queryKey: ['collections'] });
+  const collectionsRefetched = qc.invalidateQueries({ queryKey: ['collections'] });
   if (username) {
-    qc.invalidateQueries({ queryKey: userCollectionsKey(username) });
     qc.invalidateQueries({ queryKey: ['user-profile', username.toLowerCase()] });
   }
   if (media) {
@@ -50,6 +48,7 @@ function invalidateCollections(
       qc.invalidateQueries({ queryKey: ['user-library'] });
     }
   }
+  return collectionsRefetched;
 }
 
 export function useUserCollections(username: string | null | undefined) {
@@ -79,7 +78,7 @@ export function useMyCollectionsForMedia(
   const me = useMe();
   return useQuery({
     queryKey: myCollectionsKey(mediaType, tmdbId, mediaVariant),
-    queryFn: ({ signal }) => listMyCollections(mediaType, tmdbId, mediaVariant, { signal }),
+    queryFn: ({ signal }) => listMyCollections(mediaType as MediaType, tmdbId as number, mediaVariant, { signal }),
     enabled: enabled && Boolean(me.data) && Boolean(mediaType) && typeof tmdbId === 'number',
     staleTime: 15_000,
   });
@@ -89,8 +88,8 @@ export function useCreateCollection() {
   const qc = useQueryClient();
   const me = useMe();
   return useMutation({
-    mutationFn: (input: CreateCollectionInput) => createCollection(input),
-    onSuccess: () => invalidateCollections(qc, me.data?.username ?? null),
+    mutationFn: (input: CollectionInput) => createCollection(input),
+    onSuccess: () => void invalidateCollections(qc, me.data?.username ?? null),
   });
 }
 
@@ -98,8 +97,8 @@ export function useUpdateCollection(collectionId: string) {
   const qc = useQueryClient();
   const me = useMe();
   return useMutation({
-    mutationFn: (input: UpdateCollectionInput) => updateCollection(collectionId, input),
-    onSuccess: () => invalidateCollections(qc, me.data?.username ?? null),
+    mutationFn: (input: CollectionInput) => updateCollection(collectionId, input),
+    onSuccess: () => void invalidateCollections(qc, me.data?.username ?? null),
   });
 }
 
@@ -108,7 +107,7 @@ export function useDeleteCollection(collectionId: string) {
   const me = useMe();
   return useMutation({
     mutationFn: () => deleteCollection(collectionId),
-    onSuccess: () => invalidateCollections(qc, me.data?.username ?? null),
+    onSuccess: () => void invalidateCollections(qc, me.data?.username ?? null),
   });
 }
 
@@ -118,9 +117,8 @@ export function useAddCollectionItem() {
   return useMutation({
     mutationFn: ({ collectionId, item }: { collectionId: string; item: AddCollectionItemInput }) =>
       addCollectionItem(collectionId, item),
-    onSuccess: (_data, variables) => {
-      invalidateCollections(qc, me.data?.username ?? null, variables.item);
-    },
+    // Pending until the refetch, so the button never flips back to "Add" before the list has the item.
+    onSuccess: (_data, variables) => invalidateCollections(qc, me.data?.username ?? null, variables.item),
   });
 }
 
@@ -129,7 +127,7 @@ export function useRemoveCollectionItem(collectionId: string) {
   const me = useMe();
   return useMutation({
     mutationFn: (itemId: string) => removeCollectionItem(collectionId, itemId),
-    onSuccess: () => invalidateCollections(qc, me.data?.username ?? null),
+    onSuccess: () => void invalidateCollections(qc, me.data?.username ?? null),
   });
 }
 
@@ -153,7 +151,7 @@ export function useRemoveCurrentMediaFromCollection(mediaType: MediaType, tmdbId
       }
       await removeCollectionItem(collection.id, item.id);
     },
-    onSuccess: () => invalidateCollections(qc, me.data?.username ?? null, { mediaType, tmdbId, mediaVariant }),
+    onSuccess: () => void invalidateCollections(qc, me.data?.username ?? null, { mediaType, tmdbId, mediaVariant }),
   });
 }
 

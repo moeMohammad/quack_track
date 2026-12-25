@@ -1,16 +1,17 @@
-import { useEffect } from 'react';
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { useMe } from '../auth/queryHooks';
 import { useEpisodeDetail, useMediaDetail } from '../catalog/queryHooks';
 import { formatRating10, isMediaType, mediaImageAlt, tmdbImageDimensions, tmdbImageUrl } from '../catalog/utils';
 import { isEndOfSeasonEpisode } from '../catalog/episodeTypes';
+import { PageState } from '../components/PageState';
 import { isEpisodeUnaired } from '../library/airDates';
 import { useEpisodeProgress, useSetEpisodeWatched } from '../library/queryHooks';
 import { ReviewSection } from '../reviews/ReviewSection';
 import { useReviews } from '../reviews/queryHooks';
 import type { MediaType, MediaVariant } from '../types';
 import { posterHatch } from '../utils';
-import { buildMediaHrefFromTmdb, buildSpecialsHref, buildTvEpisodeHref, parseIdSlug } from '../routing/seoUrls';
+import { buildMediaHrefFromTmdb, buildTvEpisodeHref, parseIdSlug } from '../routing/seoUrls';
+import { useCanonicalRedirect } from '../routing/useCanonicalRedirect';
 import { JsonLd } from '../seo/JsonLdScript';
 import { buildBreadcrumbJsonLd, buildEpisodeJsonLd } from '../seo/jsonLd';
 import { isPublicVisibility, reviewedMediaRobots } from '../seo/robots';
@@ -23,8 +24,6 @@ interface EpisodePageProps {
 
 export function EpisodePage({ mediaTypeOverride, mediaVariantOverride = 'main' }: EpisodePageProps = {}) {
   const params = useParams();
-  const location = useLocation();
-  const navigate = useNavigate();
   const mediaType = mediaTypeOverride ?? (isMediaType(params.mediaType) ? params.mediaType : null);
   const mediaVariant: MediaVariant = mediaTypeOverride === 'tv' ? mediaVariantOverride : 'main';
   const parsedMediaSlug = parseIdSlug(params.mediaSlug ?? params.tmdbId);
@@ -59,28 +58,22 @@ export function EpisodePage({ mediaTypeOverride, mediaVariantOverride = 'main' }
   const stillUrl = tmdbImageUrl(episode?.stillPath, 'w780');
   const stillDimensions = tmdbImageDimensions('w780', 'backdrop');
 
-  useEffect(() => {
-    if (!detail || !episode || mediaType !== 'tv' || !tmdbId || selectedSeasonNumber === null || !episodeNumber) {
-      return;
-    }
-    const canonicalPath = buildTvEpisodeHref(tmdbId, detail.title, selectedSeasonNumber, episodeNumber, episode.title);
-    const current = `${location.pathname}${location.search}${location.hash}`;
-    const canonical = `${canonicalPath}${location.hash}`;
-    if (current !== canonical) {
-      navigate(canonical, { replace: true });
-    }
-  }, [detail, episode, episodeNumber, location.hash, location.pathname, location.search, mediaType, mediaVariant, navigate, selectedSeasonNumber, tmdbId]);
+  const canonicalPath =
+    detail && episode && mediaType === 'tv' && tmdbId && selectedSeasonNumber !== null && episodeNumber
+      ? buildTvEpisodeHref(tmdbId, detail.title, selectedSeasonNumber, episodeNumber, episode.title)
+      : null;
+  useCanonicalRedirect(canonicalPath, false);
 
   if (mediaType !== 'tv' || !tmdbId || selectedSeasonNumber === null || !episodeNumber) {
-    return <EpisodeState title="That episode page does not exist." robots="noindex,noarchive" />;
+    return <PageState title="That episode page does not exist." robots="noindex,noarchive" />;
   }
 
   if (mediaQuery.isLoading || episodeQuery.isLoading) {
-    return <EpisodeState title="Loading episode…" />;
+    return <PageState title="Loading episode…" />;
   }
 
-  if (mediaQuery.isError || episodeQuery.isError || !detail || !episode) {
-    return <EpisodeState title="We could not load that episode." robots="noindex,noarchive" />;
+  if (mediaQuery.isError || episodeQuery.isError || !detail || !episode || !canonicalPath) {
+    return <PageState title="We could not load that episode." robots="noindex,noarchive" />;
   }
 
   const loggedIn = Boolean(me.data);
@@ -89,11 +82,8 @@ export function EpisodePage({ mediaTypeOverride, mediaVariantOverride = 'main' }
   );
   const unaired = isEpisodeUnaired(episode.airDate);
   const progressDisabled = !loggedIn || unaired || progressQuery.isLoading || setEpisodeWatched.isPending;
-  const canonicalPath = buildTvEpisodeHref(tmdbId, detail.title, selectedSeasonNumber, episodeNumber, episode.title);
   const seoImageUrl = stillUrl || tmdbImageUrl(detail.posterPath, 'w500');
-  const showPath = mediaVariant === 'specials'
-    ? buildSpecialsHref(tmdbId, detail.title)
-    : buildMediaHrefFromTmdb('tv', tmdbId, detail.title);
+  const showPath = buildMediaHrefFromTmdb('tv', tmdbId, detail.title, mediaVariant);
   const publicEpisodeReviews = (episodeReviewsQuery.data?.content ?? []).filter(
     (review) => isPublicVisibility(review.visibility) && review.body.trim().length > 0,
   );
@@ -130,7 +120,7 @@ export function EpisodePage({ mediaTypeOverride, mediaVariantOverride = 'main' }
       />
       <div style={{ marginBottom: 18, fontSize: 12, color: 'var(--text-mute)' }}>
         <Link
-          to={mediaVariant === 'specials' ? buildSpecialsHref(tmdbId, detail.title) : buildMediaHrefFromTmdb('tv', tmdbId, detail.title)}
+          to={showPath}
           style={{ color: 'var(--accent)', textDecoration: 'none', fontWeight: 700 }}
         >
           {detail.title}
@@ -219,7 +209,6 @@ export function EpisodePage({ mediaTypeOverride, mediaVariantOverride = 'main' }
                 aria-label={watched ? 'Mark episode unwatched' : 'Mark episode watched'}
                 disabled={progressDisabled}
                 onClick={() => {
-                  if (progressDisabled) return;
                   setEpisodeWatched.mutate({ episodeNumber, watched: !watched });
                 }}
                 style={{
@@ -253,17 +242,6 @@ export function EpisodePage({ mediaTypeOverride, mediaVariantOverride = 'main' }
           />
         </div>
       )}
-    </main>
-  );
-}
-
-function EpisodeState({ title, robots }: { title: string; robots?: string }) {
-  return (
-    <main className="container page-shell">
-      {robots && <Seo title={`${title} | QuackTrack`} robots={robots} />}
-      <div className="card" style={{ padding: 28, maxWidth: 640, margin: '0 auto', textAlign: 'center' }}>
-        <h1 style={{ margin: 0, fontSize: 28, letterSpacing: '-0.02em' }}>{title}</h1>
-      </div>
     </main>
   );
 }

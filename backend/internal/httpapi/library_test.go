@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"quacktrack/backend/internal/catalog"
 	"quacktrack/backend/internal/library"
 )
 
@@ -17,19 +16,16 @@ func TestLibraryRoutesUseAuthenticatedUserAndVariant(t *testing.T) {
 		item: library.ItemResponse{
 			MediaType:    "movie",
 			TMDBID:       101,
-			Status:       pointer("completed"),
+			Status:       new("completed"),
 			Favorite:     true,
-			Score:        pointer(8.0),
+			Score:        new(8.0),
 			Rewatches:    0,
 			MediaVariant: "main",
 		},
 	}
 	server := NewServer(ServerConfig{App: app, Library: libraryApp, SessionCookieName: "qt_session"})
 
-	request := httptest.NewRequest(http.MethodGet, "/api/library/movie/101?variant=specials", nil)
-	request.AddCookie(&http.Cookie{Name: "qt_session", Value: "session-token"})
-	response := httptest.NewRecorder()
-	server.ServeHTTP(response, request)
+	response := serve(server, signedIn(http.MethodGet, "/api/library/movie/101?variant=specials", ""))
 
 	if response.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d; body=%s", response.Code, http.StatusOK, response.Body.String())
@@ -48,23 +44,18 @@ func TestLibraryFollowingStatusesRoute(t *testing.T) {
 		followingStatuses: []library.FollowingStatusResponse{{
 			UserID:    "friend-1",
 			Username:  "gadwall",
-			AvatarURL: pointer("https://cdn.example.com/gadwall.webp"),
+			AvatarURL: new("https://cdn.example.com/gadwall.webp"),
 			Status:    "watching",
 		}},
 	}
 	server := NewServer(ServerConfig{App: app, Library: libraryApp, SessionCookieName: "qt_session"})
 
-	unauth := httptest.NewRequest(http.MethodGet, "/api/library/tv/101/following", nil)
-	unauthRes := httptest.NewRecorder()
-	server.ServeHTTP(unauthRes, unauth)
+	unauthRes := serve(server, httptest.NewRequest(http.MethodGet, "/api/library/tv/101/following", nil))
 	if unauthRes.Code != http.StatusUnauthorized {
 		t.Fatalf("unauth status = %d, want %d", unauthRes.Code, http.StatusUnauthorized)
 	}
 
-	request := httptest.NewRequest(http.MethodGet, "/api/library/tv/101/following?variant=specials", nil)
-	request.AddCookie(&http.Cookie{Name: "qt_session", Value: "session-token"})
-	response := httptest.NewRecorder()
-	server.ServeHTTP(response, request)
+	response := serve(server, signedIn(http.MethodGet, "/api/library/tv/101/following?variant=specials", ""))
 
 	if response.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d; body=%s", response.Code, http.StatusOK, response.Body.String())
@@ -81,16 +72,13 @@ func TestLibraryFollowingStatusesRoute(t *testing.T) {
 func TestLibraryUpsertAndFavoriteRoutes(t *testing.T) {
 	app := &fakeApp{authUser: AuthUser{ID: "user-id", Email: "duck@example.com", Username: "duck", Role: "user"}}
 	libraryApp := &fakeLibrary{
-		item:     library.ItemResponse{MediaType: "movie", TMDBID: 101, Status: pointer("planning"), MediaVariant: "main"},
+		item:     library.ItemResponse{MediaType: "movie", TMDBID: 101, Status: new("planning"), MediaVariant: "main"},
 		favorite: library.FavoriteResponse{MediaType: "movie", TMDBID: 101, Favorite: true, MediaVariant: "main"},
-		rewatch:  library.RewatchPassResponse{MediaType: "movie", TMDBID: 101, Scope: "movie", Status: "completed", Rewatches: 1, ShowRewatches: 1},
+		rewatch:  library.RewatchPassResponse{MediaType: "movie", TMDBID: 101, Scope: "movie", Status: "completed", Rewatches: 1},
 	}
 	server := NewServer(ServerConfig{App: app, Library: libraryApp, SessionCookieName: "qt_session"})
 
-	upsert := httptest.NewRequest(http.MethodPut, "/api/library/movie/101", strings.NewReader(`{"status":"planning"}`))
-	upsert.AddCookie(&http.Cookie{Name: "qt_session", Value: "session-token"})
-	upsertResponse := httptest.NewRecorder()
-	server.ServeHTTP(upsertResponse, upsert)
+	upsertResponse := serve(server, signedIn(http.MethodPut, "/api/library/movie/101", `{"status":"planning"}`))
 	if upsertResponse.Code != http.StatusOK {
 		t.Fatalf("upsert status = %d, want %d; body=%s", upsertResponse.Code, http.StatusOK, upsertResponse.Body.String())
 	}
@@ -98,10 +86,7 @@ func TestLibraryUpsertAndFavoriteRoutes(t *testing.T) {
 		t.Fatalf("upsert status arg = %#v, want planning", libraryApp.upsertStatus)
 	}
 
-	favorite := httptest.NewRequest(http.MethodPost, "/api/library/movie/101/favorite", nil)
-	favorite.AddCookie(&http.Cookie{Name: "qt_session", Value: "session-token"})
-	favoriteResponse := httptest.NewRecorder()
-	server.ServeHTTP(favoriteResponse, favorite)
+	favoriteResponse := serve(server, signedIn(http.MethodPost, "/api/library/movie/101/favorite", ""))
 	if favoriteResponse.Code != http.StatusOK {
 		t.Fatalf("favorite status = %d, want %d; body=%s", favoriteResponse.Code, http.StatusOK, favoriteResponse.Body.String())
 	}
@@ -109,10 +94,7 @@ func TestLibraryUpsertAndFavoriteRoutes(t *testing.T) {
 		t.Fatalf("favorite body = %s, want favorite true", favoriteResponse.Body.String())
 	}
 
-	rewatch := httptest.NewRequest(http.MethodPost, "/api/library/movie/101/rewatches", nil)
-	rewatch.AddCookie(&http.Cookie{Name: "qt_session", Value: "session-token"})
-	rewatchResponse := httptest.NewRecorder()
-	server.ServeHTTP(rewatchResponse, rewatch)
+	rewatchResponse := serve(server, signedIn(http.MethodPost, "/api/library/movie/101/rewatches", ""))
 	if rewatchResponse.Code != http.StatusOK || !strings.Contains(rewatchResponse.Body.String(), `"rewatches":1`) {
 		t.Fatalf("rewatch status=%d body=%s, want rewatch response", rewatchResponse.Code, rewatchResponse.Body.String())
 	}
@@ -128,18 +110,15 @@ func TestLibraryAiringSoonRouteUsesAuthenticatedUser(t *testing.T) {
 			MediaType:     "tv",
 			TMDBID:        202,
 			Title:         "Northwind",
-			PosterPath:    pointer("/northwind.jpg"),
+			PosterPath:    new("/northwind.jpg"),
 			SeasonNumber:  5,
 			EpisodeNumber: 5,
-			AirDate:       pointer("2026-05-23"),
+			AirDate:       new("2026-05-23"),
 		}},
 	}
 	server := NewServer(ServerConfig{App: app, Library: libraryApp, SessionCookieName: "qt_session"})
 
-	request := httptest.NewRequest(http.MethodGet, "/api/library/airing-soon", nil)
-	request.AddCookie(&http.Cookie{Name: "qt_session", Value: "session-token"})
-	response := httptest.NewRecorder()
-	server.ServeHTTP(response, request)
+	response := serve(server, signedIn(http.MethodGet, "/api/library/airing-soon", ""))
 
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"episodeNumber":5`) {
 		t.Fatalf("status=%d body=%s, want airing soon response", response.Code, response.Body.String())
@@ -175,26 +154,17 @@ func TestLibraryEpisodeProgressRoutes(t *testing.T) {
 	}
 	server := NewServer(ServerConfig{App: app, Library: libraryApp, SessionCookieName: "qt_session"})
 
-	get := httptest.NewRequest(http.MethodGet, "/api/library/tv/202/episodes?season=1", nil)
-	get.AddCookie(&http.Cookie{Name: "qt_session", Value: "session-token"})
-	getResponse := httptest.NewRecorder()
-	server.ServeHTTP(getResponse, get)
+	getResponse := serve(server, signedIn(http.MethodGet, "/api/library/tv/202/episodes?season=1", ""))
 	if getResponse.Code != http.StatusOK || !strings.Contains(getResponse.Body.String(), `"episodeNumber":2`) {
 		t.Fatalf("get response status=%d body=%s, want episode progress", getResponse.Code, getResponse.Body.String())
 	}
 
-	put := httptest.NewRequest(http.MethodPut, "/api/library/tv/202/episodes/1/2", strings.NewReader(`{"watched":true}`))
-	put.AddCookie(&http.Cookie{Name: "qt_session", Value: "session-token"})
-	putResponse := httptest.NewRecorder()
-	server.ServeHTTP(putResponse, put)
+	putResponse := serve(server, signedIn(http.MethodPut, "/api/library/tv/202/episodes/1/2", `{"watched":true}`))
 	if putResponse.Code != http.StatusOK || libraryApp.episodeWatched == nil || !*libraryApp.episodeWatched {
 		t.Fatalf("put status=%d watched=%#v body=%s, want watched true", putResponse.Code, libraryApp.episodeWatched, putResponse.Body.String())
 	}
 
-	batch := httptest.NewRequest(http.MethodPut, "/api/library/tv/202/episodes/1", strings.NewReader(`{"changes":[{"episodeNumber":2,"watched":true}]}`))
-	batch.AddCookie(&http.Cookie{Name: "qt_session", Value: "session-token"})
-	batchResponse := httptest.NewRecorder()
-	server.ServeHTTP(batchResponse, batch)
+	batchResponse := serve(server, signedIn(http.MethodPut, "/api/library/tv/202/episodes/1", `{"changes":[{"episodeNumber":2,"watched":true}]}`))
 	if batchResponse.Code != http.StatusOK || !strings.Contains(batchResponse.Body.String(), `"accepted"`) {
 		t.Fatalf("batch response status=%d body=%s, want accepted batch", batchResponse.Code, batchResponse.Body.String())
 	}
@@ -207,18 +177,15 @@ func TestLibrarySeasonEntryRoutes(t *testing.T) {
 			MediaType:           "tv",
 			TMDBID:              202,
 			SeasonNumber:        1,
-			Status:              pointer("watching"),
-			Score:               pointer(8.5),
+			Status:              new("watching"),
+			Score:               new(8.5),
 			WatchedEpisodeCount: 2,
 			Rewatches:           1,
 		},
 	}
 	server := NewServer(ServerConfig{App: app, Library: libraryApp, SessionCookieName: "qt_session"})
 
-	get := httptest.NewRequest(http.MethodGet, "/api/library/tv/202/seasons/1?variant=specials", nil)
-	get.AddCookie(&http.Cookie{Name: "qt_session", Value: "session-token"})
-	getResponse := httptest.NewRecorder()
-	server.ServeHTTP(getResponse, get)
+	getResponse := serve(server, signedIn(http.MethodGet, "/api/library/tv/202/seasons/1?variant=specials", ""))
 	if getResponse.Code != http.StatusOK || !strings.Contains(getResponse.Body.String(), `"seasonNumber":1`) {
 		t.Fatalf("get response status=%d body=%s, want season entry", getResponse.Code, getResponse.Body.String())
 	}
@@ -226,10 +193,7 @@ func TestLibrarySeasonEntryRoutes(t *testing.T) {
 		t.Fatalf("season get args user=%q media=%q tmdb=%d season=%d variant=%q", libraryApp.userID, libraryApp.mediaType, libraryApp.tmdbID, libraryApp.seasonNumber, libraryApp.variant)
 	}
 
-	put := httptest.NewRequest(http.MethodPut, "/api/library/tv/202/seasons/1", strings.NewReader(`{"status":"watching","score":8.5,"rewatches":1}`))
-	put.AddCookie(&http.Cookie{Name: "qt_session", Value: "session-token"})
-	putResponse := httptest.NewRecorder()
-	server.ServeHTTP(putResponse, put)
+	putResponse := serve(server, signedIn(http.MethodPut, "/api/library/tv/202/seasons/1", `{"status":"watching","score":8.5,"rewatches":1}`))
 	if putResponse.Code != http.StatusOK {
 		t.Fatalf("put status=%d body=%s, want OK", putResponse.Code, putResponse.Body.String())
 	}
@@ -257,10 +221,7 @@ func TestLibraryNextEpisodeRoutes(t *testing.T) {
 	}
 	server := NewServer(ServerConfig{App: app, Library: libraryApp, SessionCookieName: "qt_session"})
 
-	get := httptest.NewRequest(http.MethodGet, "/api/library/tv/202/next-episode?variant=specials", nil)
-	get.AddCookie(&http.Cookie{Name: "qt_session", Value: "session-token"})
-	getResponse := httptest.NewRecorder()
-	server.ServeHTTP(getResponse, get)
+	getResponse := serve(server, signedIn(http.MethodGet, "/api/library/tv/202/next-episode?variant=specials", ""))
 	if getResponse.Code != http.StatusOK || !strings.Contains(getResponse.Body.String(), `"canAdvance":true`) || !strings.Contains(getResponse.Body.String(), `"nextEpisode":{"seasonNumber":1,"episodeNumber":2}`) {
 		t.Fatalf("get response status=%d body=%s, want next episode info", getResponse.Code, getResponse.Body.String())
 	}
@@ -268,19 +229,13 @@ func TestLibraryNextEpisodeRoutes(t *testing.T) {
 		t.Fatalf("next args user=%q media=%q tmdb=%d variant=%q", libraryApp.userID, libraryApp.mediaType, libraryApp.tmdbID, libraryApp.variant)
 	}
 
-	post := httptest.NewRequest(http.MethodPost, "/api/library/tv/202/mark-next-episode", nil)
-	post.AddCookie(&http.Cookie{Name: "qt_session", Value: "session-token"})
-	postResponse := httptest.NewRecorder()
-	server.ServeHTTP(postResponse, post)
+	postResponse := serve(server, signedIn(http.MethodPost, "/api/library/tv/202/mark-next-episode", ""))
 	if postResponse.Code != http.StatusOK || !strings.Contains(postResponse.Body.String(), `"episodeNumber":2`) {
 		t.Fatalf("post response status=%d body=%s, want marked episode", postResponse.Code, postResponse.Body.String())
 	}
 
 	libraryApp.markNextOK = false
-	postNone := httptest.NewRequest(http.MethodPost, "/api/library/tv/202/mark-next-episode", nil)
-	postNone.AddCookie(&http.Cookie{Name: "qt_session", Value: "session-token"})
-	postNoneResponse := httptest.NewRecorder()
-	server.ServeHTTP(postNoneResponse, postNone)
+	postNoneResponse := serve(server, signedIn(http.MethodPost, "/api/library/tv/202/mark-next-episode", ""))
 	if postNoneResponse.Code != http.StatusNoContent {
 		t.Fatalf("post none status=%d body=%s, want 204", postNoneResponse.Code, postNoneResponse.Body.String())
 	}
@@ -293,9 +248,8 @@ func TestLibrarySeasonRewatchRoutes(t *testing.T) {
 			MediaType:       "tv",
 			TMDBID:          202,
 			SeasonNumber:    1,
-			Status:          pointer("active"),
+			Status:          new("active"),
 			SeasonRewatches: 0,
-			ShowRewatches:   0,
 			Episodes:        []library.EpisodeProgressItem{{EpisodeNumber: 2, Watched: true}},
 		},
 		rewatchEpisode: library.RewatchEpisodeProgressEntry{
@@ -315,10 +269,7 @@ func TestLibrarySeasonRewatchRoutes(t *testing.T) {
 	}
 	server := NewServer(ServerConfig{App: app, Library: libraryApp, SessionCookieName: "qt_session"})
 
-	get := httptest.NewRequest(http.MethodGet, "/api/library/tv/202/seasons/1/rewatch?variant=specials", nil)
-	get.AddCookie(&http.Cookie{Name: "qt_session", Value: "session-token"})
-	getResponse := httptest.NewRecorder()
-	server.ServeHTTP(getResponse, get)
+	getResponse := serve(server, signedIn(http.MethodGet, "/api/library/tv/202/seasons/1/rewatch?variant=specials", ""))
 	if getResponse.Code != http.StatusOK || !strings.Contains(getResponse.Body.String(), `"episodes"`) {
 		t.Fatalf("get status=%d body=%s, want rewatch progress", getResponse.Code, getResponse.Body.String())
 	}
@@ -326,26 +277,17 @@ func TestLibrarySeasonRewatchRoutes(t *testing.T) {
 		t.Fatalf("get args variant=%q season=%d, want specials season 1", libraryApp.variant, libraryApp.seasonNumber)
 	}
 
-	start := httptest.NewRequest(http.MethodPost, "/api/library/tv/202/seasons/1/rewatch/start", nil)
-	start.AddCookie(&http.Cookie{Name: "qt_session", Value: "session-token"})
-	startResponse := httptest.NewRecorder()
-	server.ServeHTTP(startResponse, start)
+	startResponse := serve(server, signedIn(http.MethodPost, "/api/library/tv/202/seasons/1/rewatch/start", ""))
 	if startResponse.Code != http.StatusOK || !strings.Contains(startResponse.Body.String(), `"status":"active"`) {
 		t.Fatalf("start status=%d body=%s, want active rewatch", startResponse.Code, startResponse.Body.String())
 	}
 
-	put := httptest.NewRequest(http.MethodPut, "/api/library/tv/202/seasons/1/rewatch/episodes/2", strings.NewReader(`{"watched":true}`))
-	put.AddCookie(&http.Cookie{Name: "qt_session", Value: "session-token"})
-	putResponse := httptest.NewRecorder()
-	server.ServeHTTP(putResponse, put)
+	putResponse := serve(server, signedIn(http.MethodPut, "/api/library/tv/202/seasons/1/rewatch/episodes/2", `{"watched":true}`))
 	if putResponse.Code != http.StatusOK || libraryApp.rewatchWatched == nil || !*libraryApp.rewatchWatched {
 		t.Fatalf("put status=%d watched=%#v body=%s, want watched true", putResponse.Code, libraryApp.rewatchWatched, putResponse.Body.String())
 	}
 
-	batch := httptest.NewRequest(http.MethodPut, "/api/library/tv/202/seasons/1/rewatch/episodes", strings.NewReader(`{"changes":[{"episodeNumber":2,"watched":true}]}`))
-	batch.AddCookie(&http.Cookie{Name: "qt_session", Value: "session-token"})
-	batchResponse := httptest.NewRecorder()
-	server.ServeHTTP(batchResponse, batch)
+	batchResponse := serve(server, signedIn(http.MethodPut, "/api/library/tv/202/seasons/1/rewatch/episodes", `{"changes":[{"episodeNumber":2,"watched":true}]}`))
 	if batchResponse.Code != http.StatusOK || !strings.Contains(batchResponse.Body.String(), `"accepted"`) {
 		t.Fatalf("batch status=%d body=%s, want accepted batch", batchResponse.Code, batchResponse.Body.String())
 	}
@@ -355,7 +297,7 @@ func TestUserLibraryProfileRoutesResolveUserAndDelegateToLibrary(t *testing.T) {
 	app := &fakeApp{authUser: AuthUser{ID: "profile-user-id", Email: "duck@example.com", Username: "mohammad", Role: "user"}}
 	libraryApp := &fakeLibrary{
 		list: []library.LibraryItemDetailResponse{
-			{MediaType: "movie", TMDBID: 101, Title: "The Quiet Hour", Status: pointer("completed"), Seasons: []library.LibrarySeasonSummary{}, Genres: []string{}, MediaVariant: "main"},
+			{MediaType: "movie", TMDBID: 101, Title: "The Quiet Hour", Status: new("completed"), Seasons: []library.LibrarySeasonSummary{}, Genres: []string{}, MediaVariant: "main"},
 		},
 		counts: library.LibraryStatusCountsResponse{All: 1, Completed: 1},
 		page: library.PagedResponse[library.LibraryItemDetailResponse]{
@@ -369,9 +311,7 @@ func TestUserLibraryProfileRoutesResolveUserAndDelegateToLibrary(t *testing.T) {
 	}
 	server := NewServer(ServerConfig{App: app, Library: libraryApp})
 
-	list := httptest.NewRequest(http.MethodGet, "/api/users/mohammad/library?mediaType=movie&status=completed", nil)
-	listResponse := httptest.NewRecorder()
-	server.ServeHTTP(listResponse, list)
+	listResponse := serve(server, httptest.NewRequest(http.MethodGet, "/api/users/mohammad/library?mediaType=movie&status=completed", nil))
 	if listResponse.Code != http.StatusOK || !strings.Contains(listResponse.Body.String(), `"title":"The Quiet Hour"`) {
 		t.Fatalf("list status=%d body=%s, want library item detail", listResponse.Code, listResponse.Body.String())
 	}
@@ -379,16 +319,17 @@ func TestUserLibraryProfileRoutesResolveUserAndDelegateToLibrary(t *testing.T) {
 		t.Fatalf("list args username=%q user=%q media=%q status=%q", app.publicUsername, libraryApp.userID, libraryApp.mediaType, libraryApp.status)
 	}
 
-	counts := httptest.NewRequest(http.MethodGet, "/api/users/mohammad/library/counts?mediaType=movie", nil)
-	countsResponse := httptest.NewRecorder()
-	server.ServeHTTP(countsResponse, counts)
+	inProgressResponse := serve(server, httptest.NewRequest(http.MethodGet, "/api/users/mohammad/library?inProgress=true", nil))
+	if inProgressResponse.Code != http.StatusOK || libraryApp.inProgressUserID != "profile-user-id" {
+		t.Fatalf("in progress status=%d user=%q, want profile-user-id", inProgressResponse.Code, libraryApp.inProgressUserID)
+	}
+
+	countsResponse := serve(server, httptest.NewRequest(http.MethodGet, "/api/users/mohammad/library/counts?mediaType=movie", nil))
 	if countsResponse.Code != http.StatusOK || !strings.Contains(countsResponse.Body.String(), `"completed":1`) {
 		t.Fatalf("counts status=%d body=%s, want counts JSON", countsResponse.Code, countsResponse.Body.String())
 	}
 
-	page := httptest.NewRequest(http.MethodGet, "/api/users/mohammad/library/page?mediaType=movie&status=completed&page=0&size=25&sort=rating&direction=desc", nil)
-	pageResponse := httptest.NewRecorder()
-	server.ServeHTTP(pageResponse, page)
+	pageResponse := serve(server, httptest.NewRequest(http.MethodGet, "/api/users/mohammad/library/page?mediaType=movie&status=completed&page=0&size=25&sort=rating&direction=desc", nil))
 	if pageResponse.Code != http.StatusOK || !strings.Contains(pageResponse.Body.String(), `"totalElements":1`) {
 		t.Fatalf("page status=%d body=%s, want paged JSON", pageResponse.Code, pageResponse.Body.String())
 	}
@@ -431,6 +372,7 @@ type fakeLibrary struct {
 	rewatchMediaType string
 	rewatchTMDBID    int64
 	rewatchWatched   *bool
+	inProgressUserID string
 	pageSort         string
 	pageDirection    string
 	pageNumber       int
@@ -602,6 +544,11 @@ func (f *fakeLibrary) ListForUser(_ context.Context, userID string, mediaType st
 	return f.list, nil
 }
 
+func (f *fakeLibrary) ListInProgressForUser(_ context.Context, userID string) ([]library.LibraryItemDetailResponse, error) {
+	f.inProgressUserID = userID
+	return f.list, nil
+}
+
 func (f *fakeLibrary) CountsForUser(_ context.Context, userID string, mediaType string) (library.LibraryStatusCountsResponse, error) {
 	f.userID = userID
 	f.mediaType = mediaType
@@ -617,52 +564,4 @@ func (f *fakeLibrary) PageForUser(_ context.Context, userID string, mediaType st
 	f.pageNumber = page
 	f.pageSize = size
 	return f.page, nil
-}
-
-var _ CatalogApp = (*fakeProfileCatalog)(nil)
-
-type fakeProfileCatalog struct{}
-
-func (f *fakeProfileCatalog) SearchMulti(context.Context, string, int) (catalog.PagedResponse[catalog.SearchResult], error) {
-	return catalog.PagedResponse[catalog.SearchResult]{}, nil
-}
-
-func (f *fakeProfileCatalog) Trending(context.Context, string, string, int) (catalog.PagedResponse[catalog.MediaSummary], error) {
-	return catalog.PagedResponse[catalog.MediaSummary]{}, nil
-}
-
-func (f *fakeProfileCatalog) Discover(context.Context, string, string, *int, *int, int) (catalog.PagedResponse[catalog.MediaSummary], error) {
-	return catalog.PagedResponse[catalog.MediaSummary]{}, nil
-}
-
-func (f *fakeProfileCatalog) MediaDetail(context.Context, string, int) (catalog.MediaDetail, error) {
-	return catalog.MediaDetail{}, nil
-}
-
-func (f *fakeProfileCatalog) WatchProviders(context.Context, string, int, string) (catalog.WatchProviders, error) {
-	return catalog.WatchProviders{}, nil
-}
-
-func (f *fakeProfileCatalog) SpecialsDetail(context.Context, int) (catalog.MediaDetail, error) {
-	return catalog.MediaDetail{}, nil
-}
-
-func (f *fakeProfileCatalog) SeasonEpisodes(context.Context, string, int, int) ([]catalog.SeasonEpisode, error) {
-	return nil, nil
-}
-
-func (f *fakeProfileCatalog) FindByIMDbID(context.Context, string) (catalog.ExternalMatch, bool, error) {
-	return catalog.ExternalMatch{}, false, nil
-}
-
-func (f *fakeProfileCatalog) MatchTitle(context.Context, string, string, *int) (int, bool, error) {
-	return 0, false, nil
-}
-
-func (f *fakeProfileCatalog) SeasonEpisode(context.Context, string, int, int, int) (catalog.EpisodeDetail, error) {
-	return catalog.EpisodeDetail{}, nil
-}
-
-func (f *fakeProfileCatalog) PersonDetail(context.Context, int) (catalog.PersonDetail, error) {
-	return catalog.PersonDetail{}, nil
 }

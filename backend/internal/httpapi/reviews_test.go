@@ -39,9 +39,7 @@ func TestReviewRoutesDelegateAndEncodeResponses(t *testing.T) {
 	}
 	server := NewServer(ServerConfig{App: app, Reviews: reviewApp, SessionCookieName: "qt_session"})
 
-	list := httptest.NewRequest(http.MethodGet, "/api/media/movie/101/reviews?target=media&sort=recent&page=0&size=20", nil)
-	listResponse := httptest.NewRecorder()
-	server.ServeHTTP(listResponse, list)
+	listResponse := serve(server, httptest.NewRequest(http.MethodGet, "/api/media/movie/101/reviews?target=media&sort=recent&page=0&size=20", nil))
 	if listResponse.Code != http.StatusOK || !strings.Contains(listResponse.Body.String(), `"totalElements":1`) {
 		t.Fatalf("list status=%d body=%s, want review page", listResponse.Code, listResponse.Body.String())
 	}
@@ -49,33 +47,22 @@ func TestReviewRoutesDelegateAndEncodeResponses(t *testing.T) {
 		t.Fatalf("list args media=%q tmdb=%d sort=%q", reviewApp.mediaType, reviewApp.tmdbID, reviewApp.sort)
 	}
 
-	upsert := httptest.NewRequest(http.MethodPut, "/api/media/movie/101/reviews", strings.NewReader(`{"body":"Great pacing.","sentiment":"good"}`))
-	upsert.AddCookie(&http.Cookie{Name: "qt_session", Value: "session-token"})
-	upsertResponse := httptest.NewRecorder()
-	server.ServeHTTP(upsertResponse, upsert)
+	upsertResponse := serve(server, signedIn(http.MethodPut, "/api/media/movie/101/reviews", `{"body":"Great pacing.","sentiment":"good"}`))
 	if upsertResponse.Code != http.StatusOK || reviewApp.upsertBody != "Great pacing." || reviewApp.userID != "viewer-id" {
 		t.Fatalf("upsert status=%d bodyArg=%q user=%q response=%s", upsertResponse.Code, reviewApp.upsertBody, reviewApp.userID, upsertResponse.Body.String())
 	}
 
-	get := httptest.NewRequest(http.MethodGet, "/api/reviews/review-id", nil)
-	getResponse := httptest.NewRecorder()
-	server.ServeHTTP(getResponse, get)
+	getResponse := serve(server, httptest.NewRequest(http.MethodGet, "/api/reviews/review-id", nil))
 	if getResponse.Code != http.StatusOK || !strings.Contains(getResponse.Body.String(), `"id":"review-id"`) {
 		t.Fatalf("get status=%d body=%s, want review", getResponse.Code, getResponse.Body.String())
 	}
 
-	vote := httptest.NewRequest(http.MethodPut, "/api/reviews/review-id/vote", strings.NewReader(`{"vote":"upvote"}`))
-	vote.AddCookie(&http.Cookie{Name: "qt_session", Value: "session-token"})
-	voteResponse := httptest.NewRecorder()
-	server.ServeHTTP(voteResponse, vote)
+	voteResponse := serve(server, signedIn(http.MethodPut, "/api/reviews/review-id/vote", `{"vote":"upvote"}`))
 	if voteResponse.Code != http.StatusOK || reviewApp.vote != "upvote" {
 		t.Fatalf("vote status=%d vote=%q body=%s", voteResponse.Code, reviewApp.vote, voteResponse.Body.String())
 	}
 
-	clear := httptest.NewRequest(http.MethodDelete, "/api/reviews/review-id/vote", nil)
-	clear.AddCookie(&http.Cookie{Name: "qt_session", Value: "session-token"})
-	clearResponse := httptest.NewRecorder()
-	server.ServeHTTP(clearResponse, clear)
+	clearResponse := serve(server, signedIn(http.MethodDelete, "/api/reviews/review-id/vote", ""))
 	if clearResponse.Code != http.StatusNoContent || reviewApp.clearedReviewID != "review-id" {
 		t.Fatalf("clear status=%d cleared=%q", clearResponse.Code, reviewApp.clearedReviewID)
 	}
@@ -86,14 +73,12 @@ func TestUserReviewRouteResolvesProfileUser(t *testing.T) {
 	reviewApp := &fakeReviews{page: reviews.PagedResponse[reviews.ReviewResponse]{Content: []reviews.ReviewResponse{}, Page: 0, Size: 20, Last: true}}
 	server := NewServer(ServerConfig{App: app, Reviews: reviewApp})
 
-	request := httptest.NewRequest(http.MethodGet, "/api/users/mohammad/reviews?page=0&size=20", nil)
-	response := httptest.NewRecorder()
-	server.ServeHTTP(response, request)
+	response := serve(server, httptest.NewRequest(http.MethodGet, "/api/users/mohammad/reviews?page=0&size=20", nil))
 	if response.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s, want OK", response.Code, response.Body.String())
 	}
-	if reviewApp.username != "mohammad" || app.publicUsername != "mohammad" {
-		t.Fatalf("username args review=%q app=%q", reviewApp.username, app.publicUsername)
+	if reviewApp.author.ID != "profile-id" || reviewApp.author.Username != "mohammad" || app.publicUsername != "mohammad" {
+		t.Fatalf("author review=%#v app=%q", reviewApp.author, app.publicUsername)
 	}
 }
 
@@ -103,19 +88,16 @@ type fakeReviews struct {
 	userID          string
 	mediaType       string
 	tmdbID          int64
-	targetType      string
 	sort            string
 	upsertBody      string
-	reviewID        string
 	vote            string
 	clearedReviewID string
-	username        string
+	author          reviews.User
 }
 
 func (f *fakeReviews) ListReviews(_ context.Context, viewerID *string, mediaType string, tmdbID int64, variant string, targetType string, seasonNumber *int, episodeNumber *int, sort string, page int, size int) (reviews.PagedResponse[reviews.ReviewResponse], error) {
 	f.mediaType = mediaType
 	f.tmdbID = tmdbID
-	f.targetType = targetType
 	f.sort = sort
 	return f.page, nil
 }
@@ -124,19 +106,16 @@ func (f *fakeReviews) UpsertReview(_ context.Context, userID string, mediaType s
 	f.userID = userID
 	f.mediaType = mediaType
 	f.tmdbID = tmdbID
-	f.targetType = targetType
 	f.upsertBody = request.Body
 	return f.review, nil
 }
 
 func (f *fakeReviews) GetReview(_ context.Context, viewerID *string, reviewID string) (reviews.ReviewResponse, error) {
-	f.reviewID = reviewID
 	return f.review, nil
 }
 
 func (f *fakeReviews) VoteReview(_ context.Context, userID string, reviewID string, vote string) (reviews.ReviewResponse, error) {
 	f.userID = userID
-	f.reviewID = reviewID
 	f.vote = vote
 	return f.review, nil
 }
@@ -147,7 +126,7 @@ func (f *fakeReviews) ClearVote(_ context.Context, userID string, reviewID strin
 	return nil
 }
 
-func (f *fakeReviews) ListUserReviews(_ context.Context, viewerID *string, username string, page int, size int) (reviews.PagedResponse[reviews.ReviewResponse], error) {
-	f.username = username
+func (f *fakeReviews) ListUserReviewsForAuthor(_ context.Context, viewerID *string, author reviews.User, page int, size int) (reviews.PagedResponse[reviews.ReviewResponse], error) {
+	f.author = author
 	return f.page, nil
 }

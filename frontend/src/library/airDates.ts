@@ -2,26 +2,15 @@ type ParsedAirDate =
   | { precision: 'date'; date: Date }
   | { precision: 'dateTime'; date: Date };
 
-const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
 const CATALOG_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 function parseAirDate(airDate: string | null | undefined): ParsedAirDate | null {
   if (!airDate) return null;
 
-  const match = CATALOG_DATE_PATTERN.exec(airDate);
-  if (match) {
-    const [, year, month, day] = match;
-    const parsed = new Date(Number(year), Number(month) - 1, Number(day));
-    if (
-      Number.isNaN(parsed.getTime()) ||
-      parsed.getFullYear() !== Number(year) ||
-      parsed.getMonth() !== Number(month) - 1 ||
-      parsed.getDate() !== Number(day)
-    ) {
-      return null;
-    }
-    return { precision: 'date', date: parsed };
+  if (CATALOG_DATE_PATTERN.test(airDate)) {
+    if (!normalizeCatalogDate(airDate)) return null;
+    const [year, month, day] = airDate.split('-').map(Number);
+    return { precision: 'date', date: new Date(year, month - 1, day) };
   }
 
   const parsed = new Date(airDate);
@@ -73,19 +62,14 @@ export function isTvEndedStatus(status: string | null | undefined): boolean {
   return value === 'ended' || value === 'canceled';
 }
 
-function sameLocalDay(a: Date, b: Date): boolean {
-  return (
-    a.getFullYear() === b.getFullYear() &&
-    a.getMonth() === b.getMonth() &&
-    a.getDate() === b.getDate()
-  );
-}
-
 function calendarDateLabel(date: Date, now: Date): string {
-  if (sameLocalDay(date, now)) return 'Today';
+  if (date.toDateString() === now.toDateString()) return 'Today';
 
-  const label = `${MONTH_LABELS[date.getMonth()]} ${date.getDate()}`;
-  return date.getFullYear() === now.getFullYear() ? label : `${label}, ${date.getFullYear()}`;
+  return date.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: date.getFullYear() === now.getFullYear() ? undefined : 'numeric',
+  });
 }
 
 function preciseTimeUntil(target: Date, now: Date): string {
@@ -138,7 +122,6 @@ export function isAiringHorizon(value: string): value is AiringHorizon {
 }
 
 export function readStoredAiringHorizon(): AiringHorizon {
-  if (typeof window === 'undefined') return DEFAULT_AIRING_HORIZON;
   try {
     const stored = window.localStorage.getItem(AIRING_HORIZON_STORAGE_KEY);
     return stored && isAiringHorizon(stored) ? stored : DEFAULT_AIRING_HORIZON;
@@ -148,7 +131,6 @@ export function readStoredAiringHorizon(): AiringHorizon {
 }
 
 export function writeStoredAiringHorizon(horizon: AiringHorizon): void {
-  if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(AIRING_HORIZON_STORAGE_KEY, horizon);
   } catch {
@@ -171,8 +153,7 @@ export function isAiringWithinHorizon(
       new Date(now.getFullYear(), now.getMonth(), now.getDate()),
       horizon,
     );
-    const candidate = new Date(target.date.getFullYear(), target.date.getMonth(), target.date.getDate());
-    return candidate.getTime() <= deadline.getTime();
+    return target.date.getTime() <= deadline.getTime();
   }
 
   return target.date.getTime() <= addHorizon(new Date(now.getTime()), horizon).getTime();

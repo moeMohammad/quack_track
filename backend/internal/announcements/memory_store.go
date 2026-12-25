@@ -2,6 +2,7 @@ package announcements
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -52,7 +53,7 @@ func (s *MemoryStore) ListAllAnnouncements(_ context.Context) ([]Announcement, e
 func (s *MemoryStore) CreateAnnouncement(_ context.Context, _ string, input Input) (Announcement, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := s.currentNow()
+	now := s.now
 	id := s.nextID
 	if id == "" {
 		id = "announcement-" + time.Now().UTC().Format("20060102150405.000000000")
@@ -94,18 +95,16 @@ func (s *MemoryStore) UpdateAnnouncement(_ context.Context, _ string, id string,
 		}
 		s.announcements[index].StartsAt = input.StartsAt
 		s.announcements[index].ExpiresAt = input.ExpiresAt
-		s.announcements[index].UpdatedAt = s.currentNow()
+		s.announcements[index].UpdatedAt = s.now
 		return s.announcements[index], true, nil
 	}
 	return Announcement{}, false, nil
 }
 
-func (s *MemoryStore) UpdateAnnouncementStatus(_ context.Context, _ string, id string, status string, now time.Time) (Announcement, bool, error) {
+func (s *MemoryStore) UpdateAnnouncementStatus(_ context.Context, _ string, id string, status string, _ time.Time) (Announcement, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.now.IsZero() {
-		now = s.now
-	}
+	now := s.now
 	for index := range s.announcements {
 		if s.announcements[index].ID != id {
 			continue
@@ -125,77 +124,16 @@ func (s *MemoryStore) UpdateAnnouncementStatus(_ context.Context, _ string, id s
 	return Announcement{}, false, nil
 }
 
-func (s *MemoryStore) ListActiveAnnouncements(_ context.Context, placement string, now time.Time) ([]Announcement, error) {
+func (s *MemoryStore) ListActiveAnnouncements(_ context.Context, placement string, _ time.Time) ([]Announcement, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.now.IsZero() {
-		now = s.now
-	}
 	rows := []Announcement{}
 	for _, announcement := range s.announcements {
-		if announcement.Status != "published" {
-			continue
+		if slices.Contains(announcement.Placements, placement) {
+			rows = append(rows, announcement)
 		}
-		if !hasPlacement(announcement.Placements, placement) {
-			continue
-		}
-		if announcement.StartsAt != nil && announcement.StartsAt.After(now) {
-			continue
-		}
-		if announcement.ExpiresAt != nil && !announcement.ExpiresAt.After(now) {
-			continue
-		}
-		if announcement.UnpublishedAt != nil {
-			continue
-		}
-		rows = append(rows, announcement)
 	}
-	sort.SliceStable(rows, func(i, j int) bool {
-		leftPublished := rows[i].PublishedAt
-		rightPublished := rows[j].PublishedAt
-		if leftPublished != nil || rightPublished != nil {
-			if leftPublished == nil {
-				return false
-			}
-			if rightPublished == nil {
-				return true
-			}
-			if !leftPublished.Equal(*rightPublished) {
-				return leftPublished.After(*rightPublished)
-			}
-		}
-		leftStarts := rows[i].StartsAt
-		rightStarts := rows[j].StartsAt
-		if leftStarts != nil || rightStarts != nil {
-			if leftStarts == nil {
-				return false
-			}
-			if rightStarts == nil {
-				return true
-			}
-			if !leftStarts.Equal(*rightStarts) {
-				return leftStarts.After(*rightStarts)
-			}
-		}
-		return rows[i].CreatedAt.After(rows[j].CreatedAt)
-	})
 	return rows, nil
-}
-
-func (s *MemoryStore) currentNow() time.Time {
-	if !s.now.IsZero() {
-		return s.now
-	}
-	return time.Now().UTC()
-}
-
-func hasPlacement(placements []string, placement string) bool {
-	for _, item := range placements {
-		if item == placement {
-			return true
-		}
-	}
-	return false
 }
 
 func pointerString(value *string) string {

@@ -1,3 +1,14 @@
+import { BulletList, Section } from '../legal/LegalSection';
+import {
+  effectiveStyle,
+  eyebrowStyle,
+  headerStyle,
+  leadStyle,
+  linkStyle,
+  pageStyle,
+  paragraphStyle,
+  titleStyle,
+} from '../legal/styles';
 import { Seo } from '../seo/Seo';
 
 export function TermsPage() {
@@ -137,90 +148,3 @@ export function TermsPage() {
     </main>
   );
 }
-
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <section style={sectionStyle}>
-      <h2 style={sectionTitleStyle}>{title}</h2>
-      <div style={{ display: 'grid', gap: 12 }}>{children}</div>
-    </section>
-  );
-}
-
-function BulletList({ items }: { items: string[] }) {
-  return (
-    <ul style={listStyle}>
-      {items.map((item) => (
-        <li key={item}>{item}</li>
-      ))}
-    </ul>
-  );
-}
-
-const pageStyle: React.CSSProperties = {
-  maxWidth: 900,
-};
-
-const headerStyle: React.CSSProperties = {
-  marginBottom: 34,
-};
-
-const eyebrowStyle: React.CSSProperties = {
-  margin: 0,
-  marginBottom: 8,
-  color: 'var(--accent)',
-  fontSize: 12,
-  fontWeight: 700,
-  textTransform: 'uppercase',
-  letterSpacing: 0,
-};
-
-const titleStyle: React.CSSProperties = {
-  margin: 0,
-  fontSize: 34,
-  lineHeight: 1.1,
-};
-
-const effectiveStyle: React.CSSProperties = {
-  margin: '10px 0 0',
-  color: 'var(--text-mute)',
-  fontSize: 13,
-};
-
-const leadStyle: React.CSSProperties = {
-  maxWidth: 760,
-  margin: '16px 0 0',
-  color: 'var(--text-dim)',
-  fontSize: 15,
-  lineHeight: 1.65,
-};
-
-const sectionStyle: React.CSSProperties = {
-  marginTop: 30,
-};
-
-const sectionTitleStyle: React.CSSProperties = {
-  margin: 0,
-  marginBottom: 12,
-  fontSize: 20,
-};
-
-const paragraphStyle: React.CSSProperties = {
-  margin: 0,
-  color: 'var(--text-dim)',
-  fontSize: 14,
-  lineHeight: 1.7,
-};
-
-const listStyle: React.CSSProperties = {
-  margin: 0,
-  paddingLeft: 20,
-  color: 'var(--text-dim)',
-  fontSize: 14,
-  lineHeight: 1.7,
-};
-
-const linkStyle: React.CSSProperties = {
-  color: 'var(--accent)',
-  fontWeight: 600,
-};

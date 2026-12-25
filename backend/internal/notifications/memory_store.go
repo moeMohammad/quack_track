@@ -5,6 +5,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"quacktrack/backend/internal/paging"
 )
 
 type MemoryStore struct {
@@ -29,16 +31,20 @@ func (s *MemoryStore) Notification(id string) (Notification, bool) {
 	return notification, ok
 }
 
-func (s *MemoryStore) CountNotifications(_ context.Context, viewerID string) (int64, error) {
+func (s *MemoryStore) NotificationCounts(_ context.Context, viewerID string) (int64, int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var count int64
+	var total, unread int64
 	for _, notification := range s.notifications {
-		if notification.RecipientID == viewerID {
-			count++
+		if notification.RecipientID != viewerID {
+			continue
+		}
+		total++
+		if notification.ReadAt == nil {
+			unread++
 		}
 	}
-	return count, nil
+	return total, unread, nil
 }
 
 func (s *MemoryStore) CountUnreadNotifications(_ context.Context, viewerID string) (int64, error) {
@@ -68,14 +74,7 @@ func (s *MemoryStore) ListNotifications(_ context.Context, viewerID string, limi
 		}
 		return rows[i].ID > rows[j].ID
 	})
-	if offset > len(rows) {
-		return []Notification{}, nil
-	}
-	end := offset + limit
-	if end > len(rows) {
-		end = len(rows)
-	}
-	return append([]Notification{}, rows[offset:end]...), nil
+	return paging.Window(rows, limit, offset), nil
 }
 
 func (s *MemoryStore) MarkNotificationRead(_ context.Context, viewerID string, notificationID string, now time.Time) (bool, error) {

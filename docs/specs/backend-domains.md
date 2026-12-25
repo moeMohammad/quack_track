@@ -1,6 +1,6 @@
 # Backend Domain Services & Postgres Store Spec
 
-Authoritative reference for the 18 Go packages under `backend/internal/` outside `config` and `httpapi` (17 domain/integration packages + `postgres`; `config` and `httpapi` are documented in [`architecture.md`](architecture.md) and [`backend-api.md`](backend-api.md)): domain invariants, algorithms, `*postgres.Store` patterns, and Go test conventions.
+Authoritative reference for the 22 Go packages under `backend/internal/` outside `config` and `httpapi` (17 domain/integration packages + `postgres` + the shared `paging`, `timefmt`, and `ttlcache` helpers + the test-only `testutil` helper; `config` and `httpapi` are documented in [`architecture.md`](architecture.md) and [`backend-api.md`](backend-api.md)): domain invariants, algorithms, `*postgres.Store` patterns, and Go test conventions.
 
 ---
 
@@ -8,6 +8,7 @@ Authoritative reference for the 18 Go packages under `backend/internal/` outside
 
 - **Dependency direction**: `httpapi` imports domain packages (`library`, `reviews`, `collections`, etc.); domain packages do **not** import `httpapi` (except `app`, which uses `httpapi` request/response DTOs and `httpapi.NewHTTPError`).
 - **Package-local HTTP errors**: 12 domain packages (`library`, `reviews`, `collections`, `feed`, `notifications`, `profilemedia`, `recommendations`, `reports`, `moderation`, `admin`, `announcements`, `seo`) define `HTTPError{Status, Message}` in `errors.go` implementing `HTTPStatus() int` and `HTTPMessage() string` so `httpapi.writeError` maps them automatically without circular imports. `catalog` uses `APIError` and `NotFoundError` with the same interface; `calendar` exposes sentinel `ErrFeedNotFound`.
+- **Shared paging (`paging/`)**: `Page[T]` JSON envelope (aliased as each package's `PagedResponse`), `Clamp`, `New`, and `Window`. Per-package default/max sizes stay with the callers.
 - **Unified Postgres store + in-memory test doubles**:
   - Production wires a single `*postgres.Store` (`backend/internal/postgres/`) satisfying all **16** domain store interfaces structurally.
   - 11 domain packages (`app`, `library`, `reviews`, `collections`, `feed`, `notifications`, `recommendations`, `reports`, `moderation`, `admin`, `announcements`) ship thread-safe `memory_store.go` implementations for zero-infra unit tests. The remaining packages (`calendar`, `profilemedia`, `seo`, `catalog`, `email`) use inline fakes or custom `http.RoundTripper` doubles in `*_test.go`.
@@ -16,9 +17,10 @@ Authoritative reference for the 18 Go packages under `backend/internal/` outside
 
 ## 2. Domain Packages
 
-### `internal/auth/` (`password.go`)
+### `internal/auth/` (`password.go`, `token.go`)
 - `HashPassword(password, pepper)`: computes `base64.RawURLEncoding(SHA-256(pepper || 0x00 || password))` to avoid bcrypt's 72-byte truncation limit, hashes with `bcrypt.DefaultCost`, and prefixes with `"{qt-sha256-bcrypt}"`.
 - `CheckPassword(password, storedHash, pepper)`: verifies `{qt-sha256-bcrypt}` hashes against the SHA-256 prehash; falls back to legacy unprefixed `bcrypt(password + pepper)`.
+- `NewToken()` / `HashToken(token)`: the opaque-token format (32 random bytes, `base64.RawURLEncoding`; stored as `base64.RawURLEncoding(SHA-256(token))`) shared by session, reset, verification, calendar feed, and CSRF tokens (CSRF tokens are not stored).
 
 ### `internal/app/` (`service.go`, `memory_store.go`)
 - **Sentinel errors** (preserve 500 on DB outage instead of 401/400/404): `ErrUserNotFound`, `ErrSessionNotFound`, `ErrCredentialNotFound`, `ErrPasswordResetTokenNotFound`, `ErrEmailVerificationTokenNotFound`.
@@ -30,8 +32,8 @@ Authoritative reference for the 18 Go packages under `backend/internal/` outside
 - **Export (`ExportMe`)**: wraps `store.ExportUserData` sections with `{"format":"quacktrack-export","version":1,"exportedAt":...}`.
 - **Deletion & Ban Purge Order Invariant**: `DeleteMe` (requires password confirmation) and `PurgeExpiredBans` (batch size `50`) pass `ctx` into `ProfileMedia.DeleteUserMedia` and delete R2 profile media **before** deleting the `public.users` row so object-storage failures remain retryable.
 
-### `internal/catalog/` (`client.go`, `cache.go`, `service.go`, `media_refresh.go`, `search.go`, `match.go`, `watch_providers.go`)
-- **TMDB Gateway (`client.go`, `cache.go`)**: 10s HTTP timeout, pooled transport (`MaxIdleConnsPerHost: 32`), manual gzip handling, Bearer auth. Maps TMDB 404 -> 404, other 4xx -> 400, 5xx -> 502. Bounded in-memory TTL + singleflight caches (`cache.go`, coalescing concurrent identical lookups) cache detail/season/episode/trending/discover/search/person/watch-provider/collection payloads with short TTLs; optional `WithCommunityStats` enriches QuackTrack ratings and `WithMediaCacheRefresher` best-effort syncs existing `public.media` rows (`title`, `release_date`, `release_year`, `poster_path`, `backdrop_path`, `rating_10`, `genres`) on detail/specials fetches (deduplicated 15m in memory) plus batched `poster_path`/`backdrop_path` updates on `Trending`/`Discover`/`SearchMulti`.
+### `internal/catalog/` (`client.go`, `service.go`, `media_refresh.go`, `search.go`, `match.go`, `watch_providers.go`)
+- **TMDB Gateway (`client.go`)**: 10s HTTP timeout, pooled transport (`MaxIdleConnsPerHost: 32`), manual gzip handling, Bearer auth. Maps TMDB 404 -> 404, other 4xx -> 400, 5xx -> 502. Bounded in-memory TTL + singleflight caches (`internal/ttlcache/`, shared with `seo`, coalescing concurrent identical lookups) cache detail/season/episode/trending/discover/search/person/watch-provider/collection payloads with short TTLs; optional `WithCommunityStats` enriches QuackTrack ratings and `WithMediaCacheRefresher` best-effort syncs existing `public.media` rows (`title`, `release_date`, `release_year`, `poster_path`, `backdrop_path`, `rating_10`, `genres`) on detail/specials fetches (deduplicated 15m in memory) plus batched `poster_path`/`backdrop_path` updates on `Trending`/`Discover`/`SearchMulti`.
 - **Stale-media background refresh (`media_refresh.go`)**: `RefreshStaleMedia` refreshes up to `40` `public.media` rows whose `metadata_synced_at` is `NULL` or older than `7d` via bounded concurrency (`4`) using lightweight `MediaMetadata`/`SpecialsMetadata`, updating posters/metadata in place (`SyncMediaAndMarkChecked`), marking 404 titles checked (`MarkMediaMetadataSynced`), and halting early on TMDB `429`.
 - **Lighter detail variants**: `MediaMetadata` skips credits/recommendations/collection fetches (used by `library` release-date & airing checks, including `NextEpisodeToAir.AirDate`); `MediaDetailWithoutCollection` skips collection fetches (used by `seo` snapshots); full `MediaDetail` fetches community stats and movie collection parts concurrently.
 - **Discover guards**: `vote_average.*` enforces `vote_count.gte=200` and `<release_date>.lte=<today UTC>`; release-date desc sorts enforce `<= today UTC`.
@@ -42,7 +44,7 @@ Authoritative reference for the 18 Go packages under `backend/internal/` outside
 
 ### `internal/library/` (`service.go`, `batch.go`, `import.go`)
 - **Valid states**: `status` in `{"watching","completed","planning","paused","dropped"}`; movies forbid `"watching"`. `variant`: `"main"` or `"specials"` (TV-only; maps season numbers to `0`). Scores rounded to 1 decimal (`0..10` enforced by DB CHECK / import sanitizer).
-- **Batched reads & writes (`batch.go`, `postgres/library_batch.go`)**: Uses optional `batchLibraryStore` fast paths when backed by Postgres (falling back to generic `Store` methods for `MemoryStore`): SQL `GROUP BY` status counts (`CountEntriesByStatus`), joined `ListEntriesWithMedia` (supporting `?inProgress=true` for `watching` + active rewatch passes), SQL-sorted/paginated `PageEntriesWithMedia`, 1-round-trip `pgx.Batch` `BatchEnrichEntries` (eliminating per-entry season/episode/rewatch N+1 queries), and bulk `unnest` writes for batch episode progress (`SaveEpisodeProgressBatch`) and rewatch episodes (`SaveRewatchEpisodeProgressBatch`).
+- **Batched reads & writes (`batch.go`, `postgres/library_batch.go`)**: `library.Store` includes set-based methods, which `MemoryStore` also implements so offline tests run the production service path: SQL `GROUP BY` status counts (`CountEntriesByStatus`), joined `ListEntriesWithMedia` (supporting `?inProgress=true` for `watching` + active rewatch passes), SQL-sorted/paginated `PageEntriesWithMedia`, 1-round-trip `pgx.Batch` `BatchEnrichEntries` (eliminating per-entry season/episode/rewatch N+1 queries), and bulk `unnest` writes for batch episode progress (`SaveEpisodeProgressBatch`) and rewatch episodes (`SaveRewatchEpisodeProgressBatch`).
 - **Status inference**: When `UpsertItem` omits `status` and supplies `score`, movies default to `"completed"` and TV defaults to existing status or `"watching"`.
 - **Release-date gating (UTC today)**:
   - **Rating**: movies/TV require `ReleaseDate <= todayUTC`; specials/seasons require `season.AirDate <= todayUTC` or at least one aired episode. Catalog errors propagate.
@@ -53,13 +55,13 @@ Authoritative reference for the 18 Go packages under `backend/internal/` outside
 - **Activity coalescing**: `createEpisodeRangeActivity` merges `episode_watched`/`episode_rewatched` posts for the same entry & season within **2 minutes** via `store.UpsertEpisodeRangeActivity` (serialized in Postgres with `pg_advisory_xact_lock`). Single-episode watch suppresses the episode post if that episode triggers season completion; batch watch emits the episode range post first.
 - **Rewatch passes**:
   - Movies: `LogMovieRewatch` requires `status == "completed"`, creates completed `scope="movie"` pass + `movie_rewatched` activity.
-  - TV Seasons: `StartSeasonRewatch` requires completed season, reuses or creates active `scope="season"` pass. When all aired episodes of the season are marked watched on the active pass, auto-completes the pass, emits `season_rewatched`, and emits `show_rewatched` when `showRewatches` (`min` completed pass count across seasons `> 0`) advances.
+  - TV Seasons: `StartSeasonRewatch` requires completed season, reuses or creates active `scope="season"` pass. When all aired episodes of the season are marked watched on the active pass, auto-completes the pass, emits `season_rewatched`, and emits `show_rewatched` when the show-wide rewatch count (`min` completed pass count across seasons `> 0`) advances.
 - **Airing soon vs Calendar**: Loads only `watching` TV rows (`ListWatchingTVMedia`), concurrently inspects up to `8` shows using `MediaMetadata`, skips ended/canceled shows, and uses `NextEpisodeToAir.AirDate` as a fast path for `AiringSoon` (skipping full season fetches when the next episode's date is already known). `AiringSoon` collects `1` upcoming episode per show; `UpcomingEpisodes` (for iCal) collects up to `30` per show.
-- **Batch import (`import.go`)**: Limits `25` items and `3000` episodes per request. Resolves up to `4` items concurrently against TMDB with a per-request catalog cache while applying DB mutations in input order. Never emits feed activities; never overwrites existing entries (except resuming unwatched episodes on non-completed TV shows). Resolution order: `(MediaType + TMDBID)` -> `IMDbID` -> `(MediaType + Title + Year)`. Unreleased titles forced to `"planning"`; Season 0 episodes skipped on main show import.
+- **Batch import (`import.go`)**: Limits `25` items and `3000` episodes per request. Resolves up to `4` items concurrently against TMDB while applying DB mutations in input order. Never emits feed activities; never overwrites existing entries (except resuming unwatched episodes on non-completed TV shows). Resolution order: `(MediaType + TMDBID)` -> `IMDbID` -> `(MediaType + Title + Year)`. Unreleased titles forced to `"planning"`; Season 0 episodes skipped on main show import.
 
 ### `internal/reviews/` (`service.go`)
 - One live review per `(user, media, targetType, season, episode)` via upsert. `maxReviewLength = 5000` bytes; optional `sentiment` (`bad`, `meh`, `good`).
-- `TargetType`: `"media"` (default), `"season"` (TV-only, `season >= 0`), `"episode"` (TV-only, `season >= 0`, `episode > 0`). For `variant == "specials"`, non-nil `seasonNumber` is forced to `0`.
+- `TargetType`: `"media"` (default), `"season"` (TV-only, `season >= 0`), `"episode"` (TV-only, `season >= 0`, `episode > 0`). For `variant == "specials"`, non-nil `seasonNumber` is forced to `0`. Media rows are created through `library.ResolveOrCreateMedia`, which rejects movie specials with `400`.
 - `validateTargetExists` checks TMDB target existence (returns `404` if missing) — **does not** check release dates (frontend disables/hides composers for unreleased targets; backend release gating lives in `library`).
 - Ranking & pagination: `"recent"` sorts by `UpdatedAt` desc; default `"top"` sorts by 95% **Wilson lower bound** (`z = 1.96`), tie-broken by `UpvoteCount` desc then `UpdatedAt` desc. Postgres executes both Wilson ranking and `LIMIT/OFFSET` pagination directly in SQL (`ListReviewPageByTarget`, `ListReviewPageByUser`) instead of loading all reviews into Go.
 - Voting: `"upvote"` / `"downvote"`, self-voting forbidden (`400`); Postgres persists votes atomically in a single CTE statement (`SetReviewVote`).
@@ -74,7 +76,7 @@ Authoritative reference for the 18 Go packages under `backend/internal/` outside
 
 ### `internal/feed/` & `internal/notifications/`
 - **Feed (`feed/service.go`)**: Manual posts `<= 280` runes; comments `<= 1000` runes; previews `<= 160` runes (`…`). Type filter tokens: `all`, `status`, `review`, `post` (blank string = all; whitespace-only = none). Signed-out `scope=following` returns an empty page without querying the DB. Feed paging avoids `COUNT(*)` (`Last = len(items) < size`) and pushes `LIMIT/OFFSET` inside a CTE before joining actor/media/counts so only the visible page is enriched.
-- **Notifications**: Likes emit `post_liked` only when newly inserted. Comments emit `post_commented` (to post author unless author is commenter or already the reply target) and `comment_replied` (to parent comment author unless self). `ListNotifications` defaults to `size=10` (max `50`) and embeds `UnreadCount`.
+- **Notifications**: Likes emit `post_liked` only when newly inserted. Comments emit `post_commented` (to post author unless author is commenter or already the reply target) and `comment_replied` (to parent comment author unless self). A failed insert is logged and never fails the like or comment. `ListNotifications` defaults to `size=10` (max `50`) and embeds `UnreadCount`.
 
 ### `internal/profilemedia/` (`service.go`, `r2.go`)
 - Slots: `"avatar"` (default max `2 MiB`), `"banner"` (default max `5 MiB`). Allowed MIME types: `image/webp` (`.webp`), `image/png` (`.png`), `image/jpeg` (`.jpg`).
@@ -88,7 +90,7 @@ Authoritative reference for the 18 Go packages under `backend/internal/` outside
   1. **Taste weights**: `LoadRecommendationTasteAndLibrary` loads taste profile + excluded library keys in one query; sums `scoreSignal` (`>=9:+4`, `>=7:+2.5`, `>=6:+1`, `<=4:-3`, `<=5.5:-1`), `statusSignal` (`completed:+1.5`, `watching:+1`, `planning:+0.5`, `dropped:-2`), and `Favorite:+4.0` per genre (clamped `>= 0`). Any genre from a `dropped` or `score <= 4` item enters `suppressedGenres`; candidates whose genres are **all** suppressed are excluded.
   2. **Candidate pools (personal)**:
      - Content: up to `320` local catalog items matching top `5` genres (or top `80` popular items for cold-start users), backed by dedicated partial rank and GIN genre indexes.
-     - Collaborative: up to `80` item-KNN neighbors from `public.recommendation_item_neighbors` seeded via a static `unnest($1::uuid[], $2::double precision[])` join (library + positive telemetry events `open`, `add_to_library`, `favorite`).
+     - Collaborative: up to `80` item-KNN neighbors from `public.recommendation_item_neighbors` seeded via a static `unnest($1::text[], $2::bigint[])` join on `(media_type, tmdb_id)` (library + positive telemetry events `open`, `add_to_library`, `favorite`).
      - TMDB fallback: triggered when `len(personalPool) < 18`; discovers across top 3 genres × `{movie, tv}` (or popular if cold-start), tagging every 6th item as `exploration: true`.
   3. **Social pool (`followed_watched`)**: positively engaged entries from followed users, normalized to `min(1, rawSocialScore/600)`.
   4. **Hybrid score**:
@@ -107,19 +109,18 @@ Authoritative reference for the 18 Go packages under `backend/internal/` outside
 - **Moderation (`moderation/service.go`)**:
   - Handles post & review soft-deletions (`DELETE /api/posts/{id}`, `DELETE /api/reviews/{id}`). Generated posts cannot be deleted.
   - **Self-delete**: reason optional, no notification, no warning/escalation.
-  - **Staff delete** (`moderator`, `admin`, `owner`): reason required (`1..1000` bytes); always creates `post_deleted`/`review_deleted` notification; if `warnUser == true`, records warning, best-effort emails user, and **auto-escalates**:
+  - **Staff delete** (`moderator`, `admin`, `owner`): `warnUser` requires outranking the author (`RoleRank`), checked before anything is deleted; reason required (`1..1000` bytes); always creates `post_deleted`/`review_deleted` notification; if `warnUser == true`, records warning, best-effort emails user (failures are only logged), and **auto-escalates**:
     - `>= 3` warnings -> suspend for `ModerationSuspensionDays` (default 7d) + revoke sessions + email.
     - `>= 5` warnings -> ban with `ModerationBanAppealDays` (default 30d) deletion deadline + revoke sessions + email.
 - **Admin (`admin/service.go`)**:
   - Role hierarchy `roleRank`: `owner (3) > admin (2) > moderator (1) > user (0)`. `ensureCanAct` strictly requires `actorRank > targetRank`. `ChangeRole` requires `owner` and only assigns `user`/`moderator`/`admin`.
-  - `AuditLog`: strips `IPAddress` and `UserAgent` unless actor is `owner`.
   - *Differences from `moderation.Service`*: `admin.SuspendUser` defaults to hardcoded 7d (accepts custom future `SuspendedUntil`), `admin.BanUser` hardcodes 30d, and `admin.WarnUser` does **not** auto-escalate (and passes `warningCount = 1` to the warning email).
   - `AnonymizeAfterBan`: requires `account_status == "banned"`, replaces username/email with `deleted_<prefix>` / `deleted-<uuid>@quacktrack.local`, clears profile fields, deactivates account, revokes sessions.
   - `RefreshRecommendationNeighbors`: requires `admin`/`owner`, calls `public.refresh_recommendation_item_neighbors()`, logs audit event.
 - **Announcements**: placements `home`, `social` (default both on create); statuses `draft`, `scheduled`, `published`, `unpublished`; title `<= 120` bytes, body `<= 3000` bytes; `expiresAt > startsAt`. Active query requires `status='published'`, within window, `unpublished_at IS NULL`, and is cached in memory per placement for `60s` (`activeCacheTTL`, invalidated on any admin write).
 
 ### `internal/calendar/` & `internal/email/`
-- **Calendar (`calendar/service.go`, `ics.go`)**: 32-byte random token stored as SHA-256 hash in `private.calendar_feeds` (rotating overwrites prior hash). Renders RFC 5545 CRLF `.ics` with `PT6H` refresh interval, all-day `TRANSPARENT` events, stable `UID:<tmdbId>-s<SS>e<EE>@quacktrack.tv`, and canonical show/episode URLs; HTTP handler emits strong `ETag` and `304 Not Modified` on `If-None-Match`.
+- **Calendar (`calendar/service.go`, `ics.go`)**: 32-byte random token stored as SHA-256 hash in `private.calendar_feeds` (rotating overwrites prior hash). Renders RFC 5545 CRLF `.ics` with `PT6H` refresh interval, all-day `TRANSPARENT` events, stable `UID:<tmdbId>-s<SS>e<EE>@quacktrack.tv`, and the show URL (`/tv/<tmdbId>`); HTTP handler emits strong `ETag` and `304 Not Modified` on `If-None-Match`.
 - **Email (`email/resend.go`)**: Resend REST `POST /emails` over a dedicated 10s pooled `http.Client` with 5 dark-themed HTML + plain-text templates (password reset, email verification, warning, suspension, ban), escaping all user strings with `html.EscapeString`.
 
 ### `internal/seo/`
@@ -132,20 +133,20 @@ Documented in full in [`docs/specs/seo-and-edge.md`](seo-and-edge.md).
 - **Connection pool (`store.go`)**: `pgxpool.NewWithConfig` applying `APP_DB_MAX_CONNS` (default `10`) and Cloud Run-safe defaults unless overridden in `DATABASE_URL`: `MaxConnIdleTime=5m`, `MaxConnLifetime=30m`, `MaxConnLifetimeJitter=2m`, `HealthCheckPeriod=30s`, `ConnectTimeout=5s`, `statement_timeout=15000` (ms), and `idle_in_transaction_session_timeout=30000` (ms).
 - **Error mapping**:
   - `23505` unique violations mapped in `mapCreateUserError` (`users.go`): `users_email_lower_unique_idx` -> `409`, `users_username_lower_unique_idx` -> `409`. Other upserts/idempotent writes rely on `ON CONFLICT`.
-  - `22021` invalid text encoding (e.g., NUL bytes) treated as lookup miss (`ErrUserNotFound`) in `users.go` so malformed identifiers return 404/401 instead of 500.
+  - `22021` invalid text encoding (e.g., NUL bytes) treated as lookup miss (`ErrUserNotFound`) in `users.go`, and as not found in `findActor` (`feed.go`), so malformed identifiers return 404/401 instead of 500.
   - `pgx.ErrNoRows` mapped to domain sentinels (`app.Err*`, `calendar.ErrFeedNotFound`) or `(zero, false, nil)`.
 - **Transactions (4 total) & atomic single-statement writes**:
   - Explicit transactions: `UpsertEpisodeRangeActivity` (serializes coalescing with `pg_advisory_xact_lock(hashtextextended($1, 0))`), `ReplaceRecommendationCache` (deletes + `unnest` bulk insert), `RefreshRecommendationItemNeighbors` (sets `SET LOCAL statement_timeout = '120s'` before calling the rebuild function), and `ExportUserData` (`pgx.ReadOnly` snapshot transaction).
   - Single-statement atomic CTE / `unnest` writes (no transaction round-trip overhead): `CreateUser`, `CreateLibraryActivity`, `SetReviewVote`, `PersistCollectionItems`, `CreateCollectionActivity`, `CreateModerationWarning`.
-- **Batching (`pgx.Batch`)**: Used to collapse multi-query reads into single network round trips in `AdminStats` (29 queries -> 1 batch), `ProfileStats` (1 batch), `ExportUserData` (16 queries -> 1 read-only batch), `BatchEnrichEntries` (TV seasons/episodes/rewatches + movie rewatches -> 1 batch), and `CountSitemapIndexCtx` (5 sitemap counts -> 1 batch). Report group queries use sargable `target_type` / target FK filters and `BatchListReportEntries`.
+- **Batching (`pgx.Batch`)**: Used to collapse multi-query reads into single network round trips in `AdminStats` (1 batch), `ProfileStats` (1 batch), `ExportUserData` (16 queries -> 1 read-only batch), `BatchEnrichEntries` (TV seasons/episodes/rewatches + movie rewatches -> 1 batch), and `CountSitemapIndexCtx` (5 sitemap counts -> 1 batch). Report group queries use sargable `target_type` / target FK filters and `BatchListReportEntries`.
 - **Pagination**: `LIMIT / OFFSET` pushed into SQL across `feed` (CTE-paginated before enrichment), `library` (`PageEntriesWithMedia`), `reviews` (SQL Wilson lower-bound ranking in `ListReviewPageByTarget` and `ListReviewPageByUser`), and `admin`.
 - **Soft vs Hard Delete**:
   - Soft-deleted (`deleted_at`, `deleted_by`, `deletion_reason`): `posts`, `reviews`, `comments`. All public queries filter `deleted_at IS NULL`.
   - Hard-deleted: `users` (cascades), `follows`, `library_entries`, `collections`, `collection_items`, `reactions`, `calendar_feeds`, `recommendation_cache_items`.
 - **Account export (`export.go`)**: Runs 16 queries (`profile` + 15 `json_agg` arrays) inside a single `pgx.ReadOnly` transaction batch, explicitly enumerating safe columns to exclude password hashes, token hashes, and moderation actor identities.
 - **Known Invariants**:
-  - `seo.go`: `CountSitemapIndexCtx` and `ListSitemap*Ctx` propagate request `ctx` and keep `ListSitemapReviewsCtx` lean (selecting only `id`, `updated_at`, `created_at`); legacy non-`ctx` methods remain only for test-store interface compatibility.
-  - `media.go`: `SyncMedia`, `SyncMediaArtworkBatch`, `SyncMediaAndMarkChecked`, `MarkMediaMetadataSynced`, and `UpdateMediaReleaseDate` intentionally `UPDATE` existing rows only (`WHERE ... IS DISTINCT FROM ...` on passive syncs to avoid no-op write amplification) and never `INSERT` on crawls/visits.
+  - `seo.go`: `CountSitemapIndexCtx` and `ListSitemap*Ctx` propagate request `ctx` and keep `ListSitemapReviewsCtx` lean (selecting only `id`, `updated_at`, `created_at`).
+  - `media.go`: `SyncMedia`, `SyncMediaArtworkBatch`, `SyncMediaAndMarkChecked`, and `MarkMediaMetadataSynced` intentionally `UPDATE` existing rows only (`WHERE ... IS DISTINCT FROM ...` on passive syncs to avoid no-op write amplification) and never `INSERT` on crawls/visits.
 
 ---
 
@@ -154,4 +155,4 @@ Documented in full in [`docs/specs/seo-and-edge.md`](seo-and-edge.md).
 - **100% offline default suite**: `cd backend && go test -race ./...` requires no Postgres, Redis, R2, Resend, or TMDB connectivity.
 - **White-box tests**: Tests share the package (`package library`, `package httpapi`, etc.) to inspect internals and override test seams (`MemoryStore.SetNow`, `SetNextID`, `service.newID`).
 - **HTTP & Redis mocking**: `httpapi/*_test.go` uses `httptest.NewRequest`/`NewRecorder` with per-domain fake structs; `rate_limit_test.go` uses `github.com/alicebob/miniredis/v2` (`miniredis.RunT(t)`) + unreachable-port fallback test; `catalog`, `email`, and `profilemedia/r2` inject custom `http.RoundTripper` fakes.
-- **Live Postgres smoke test (`postgres/local_smoke_test.go`)**: Most `postgres/*_test.go` tests only exercise `poolConfig`, compile-time interface checks, SQL string builders, and `rowScanner` error-mapping fakes. `TestLocalPostgresSmoke` (gated on `QUACKTRACK_LOCAL_PG_URL`, skipped offline) exercises real SQL paths (CTEs, `pgx.Batch`, Wilson reviews, sitemaps, recommendations, statement-level triggers, calendar RLS) against local Supabase PostgreSQL 17. Always verify SQL/migration changes with `npx supabase db reset` and `TestLocalPostgresSmoke`.
+- **Live Postgres smoke test (`postgres/local_smoke_test.go`)**: Most `postgres/*_test.go` tests only exercise `poolConfig` and row-scanner error-mapping fakes. `TestLocalPostgresSmoke` (gated on `QUACKTRACK_LOCAL_PG_URL`, skipped offline) exercises real SQL paths (CTEs, `pgx.Batch`, Wilson reviews, sitemaps, recommendations, statement-level triggers, calendar RLS) against local Supabase PostgreSQL 17. Always verify SQL/migration changes with `npx supabase db reset` and `TestLocalPostgresSmoke`.

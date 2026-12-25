@@ -123,8 +123,8 @@ function NotificationCopy({ item }: { item: DisplayNotificationItem }) {
         {notificationLabel(item)}
       </span>
       {item.preview && (
-        <div className="notification-preview" style={{ color: 'var(--text-dim)', fontSize: 12, marginTop: 4, lineHeight: 1.4 }}>
-          <MarkdownContent className="notification-preview-markdown" content={item.preview} />
+        <div style={{ color: 'var(--text-dim)', fontSize: 12, marginTop: 4, lineHeight: 1.4 }}>
+          <MarkdownContent className="comment-body-markdown-inline" content={item.preview} />
         </div>
       )}
       <span style={{ display: 'block', color: 'var(--text-mute)', fontSize: 11, marginTop: 5 }}>

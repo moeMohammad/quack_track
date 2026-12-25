@@ -2,46 +2,20 @@ package postgres
 
 import (
 	"context"
-	"errors"
 	"quacktrack/backend/internal/collections"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
 func (s *Store) FindCollectionUserByUsername(ctx context.Context, username string) (collections.User, bool, error) {
-	row := s.pool.QueryRow(ctx, `
-		select id::text, username, avatar_url, role::text, is_active
-		from public.users
-		where lower(username) = lower($1)
-		limit 1
-	`, strings.TrimSpace(username))
-	user, err := scanCollectionUser(row)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return collections.User{}, false, nil
-	}
-	if err != nil {
-		return collections.User{}, false, err
-	}
-	return user, true, nil
+	user, ok, err := s.findActor(ctx, `lower(username) = lower($1)`, strings.TrimSpace(username))
+	return collections.User(user), ok, err
 }
 
 func (s *Store) FindCollectionUserByID(ctx context.Context, userID string) (collections.User, bool, error) {
-	row := s.pool.QueryRow(ctx, `
-		select id::text, username, avatar_url, role::text, is_active
-		from public.users
-		where id = $1::uuid
-		limit 1
-	`, userID)
-	user, err := scanCollectionUser(row)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return collections.User{}, false, nil
-	}
-	if err != nil {
-		return collections.User{}, false, err
-	}
-	return user, true, nil
+	user, ok, err := s.findActor(ctx, `id = $1::uuid`, userID)
+	return collections.User(user), ok, err
 }
 
 func (s *Store) ListCollectionsByUser(ctx context.Context, userID string) ([]collections.Collection, error) {
@@ -51,11 +25,7 @@ func (s *Store) ListCollectionsByUser(ctx context.Context, userID string) ([]col
 		where user_id = $1::uuid
 		order by created_at desc
 	`, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanCollections(rows)
+	return collect(rows, err, scanCollection)
 }
 
 func (s *Store) FindCollectionByUserAndSlug(ctx context.Context, userID string, slug string) (collections.Collection, bool, error) {
@@ -66,14 +36,7 @@ func (s *Store) FindCollectionByUserAndSlug(ctx context.Context, userID string, 
 			and slug = $2
 		limit 1
 	`, userID, strings.TrimSpace(slug))
-	collection, err := scanCollection(row)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return collections.Collection{}, false, nil
-	}
-	if err != nil {
-		return collections.Collection{}, false, err
-	}
-	return collection, true, nil
+	return found(scanCollection(row))
 }
 
 func (s *Store) FindCollectionByID(ctx context.Context, collectionID string) (collections.Collection, bool, error) {
@@ -83,41 +46,20 @@ func (s *Store) FindCollectionByID(ctx context.Context, collectionID string) (co
 		where id = $1::uuid
 		limit 1
 	`, collectionID)
-	collection, err := scanCollection(row)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return collections.Collection{}, false, nil
-	}
-	if err != nil {
-		return collections.Collection{}, false, err
-	}
-	return collection, true, nil
-}
-
-func (s *Store) CollectionSlugExists(ctx context.Context, userID string, slug string) (bool, error) {
-	var exists bool
-	err := s.pool.QueryRow(ctx, `
-		select exists (
-			select 1
-			from public.collections
-			where user_id = $1::uuid
-				and slug = $2
-		)
-	`, userID, slug).Scan(&exists)
-	return exists, err
+	return found(scanCollection(row))
 }
 
 func (s *Store) PersistCollection(ctx context.Context, collection collections.Collection) (collections.Collection, error) {
 	row := s.pool.QueryRow(ctx, `
 		insert into public.collections (id, user_id, name, slug, description, visibility, created_at, updated_at)
-		values ($1::uuid, $2::uuid, $3, $4, $5, $6::public.content_visibility, coalesce($7::timestamptz, now()), coalesce($8::timestamptz, now()))
+		values ($1::uuid, $2::uuid, $3, $4, $5, $6::public.content_visibility, $7, $8)
 		on conflict (id)
 		do update set
 			name = excluded.name,
 			slug = excluded.slug,
-			description = excluded.description,
-			updated_at = now()
+			description = excluded.description
 		returning id::text, user_id::text, name, slug, description, visibility::text, created_at, updated_at
-	`, collection.ID, collection.UserID, collection.Name, collection.Slug, collection.Description, defaultString(collection.Visibility, "public"), nullableTime(collection.CreatedAt), nullableTime(collection.UpdatedAt))
+	`, collection.ID, collection.UserID, collection.Name, collection.Slug, collection.Description, defaultString(collection.Visibility, "public"), collection.CreatedAt, collection.UpdatedAt)
 	return scanCollection(row)
 }
 
@@ -139,25 +81,7 @@ func (s *Store) ListCollectionItemsByCollectionIDs(ctx context.Context, collecti
 		where collection_id = any($1::uuid[])
 		order by collection_id asc, position asc, added_at asc
 	`, collectionIDs)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanCollectionItems(rows)
-}
-
-func (s *Store) ListCollectionItems(ctx context.Context, collectionID string) ([]collections.CollectionItem, error) {
-	rows, err := s.pool.Query(ctx, `
-		select id::text, collection_id::text, media_id::text, position, added_at
-		from public.collection_items
-		where collection_id = $1::uuid
-		order by position asc, added_at asc
-	`, collectionID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanCollectionItems(rows)
+	return collect(rows, err, scanCollectionItem)
 }
 
 func (s *Store) FindCollectionItemByCollectionAndMedia(ctx context.Context, collectionID string, mediaID string) (collections.CollectionItem, bool, error) {
@@ -168,14 +92,7 @@ func (s *Store) FindCollectionItemByCollectionAndMedia(ctx context.Context, coll
 			and media_id = $2::uuid
 		limit 1
 	`, collectionID, mediaID)
-	item, err := scanCollectionItem(row)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return collections.CollectionItem{}, false, nil
-	}
-	if err != nil {
-		return collections.CollectionItem{}, false, err
-	}
-	return item, true, nil
+	return found(scanCollectionItem(row))
 }
 
 func (s *Store) FindCollectionItemByIDAndCollection(ctx context.Context, itemID string, collectionID string) (collections.CollectionItem, bool, error) {
@@ -186,14 +103,7 @@ func (s *Store) FindCollectionItemByIDAndCollection(ctx context.Context, itemID 
 			and collection_id = $2::uuid
 		limit 1
 	`, itemID, collectionID)
-	item, err := scanCollectionItem(row)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return collections.CollectionItem{}, false, nil
-	}
-	if err != nil {
-		return collections.CollectionItem{}, false, err
-	}
-	return item, true, nil
+	return found(scanCollectionItem(row))
 }
 
 func (s *Store) NextCollectionItemPosition(ctx context.Context, collectionID string) (int, error) {
@@ -209,11 +119,11 @@ func (s *Store) NextCollectionItemPosition(ctx context.Context, collectionID str
 func (s *Store) PersistCollectionItem(ctx context.Context, item collections.CollectionItem) (collections.CollectionItem, error) {
 	row := s.pool.QueryRow(ctx, `
 		insert into public.collection_items (id, collection_id, media_id, position, added_at)
-		values ($1::uuid, $2::uuid, $3::uuid, $4, coalesce($5::timestamptz, now()))
+		values ($1::uuid, $2::uuid, $3::uuid, $4, $5)
 		on conflict (collection_id, media_id)
 		do update set position = public.collection_items.position
 		returning id::text, collection_id::text, media_id::text, position, added_at
-	`, item.ID, item.CollectionID, item.MediaID, item.Position, nullableTime(item.AddedAt))
+	`, item.ID, item.CollectionID, item.MediaID, item.Position, item.AddedAt)
 	return scanCollectionItem(row)
 }
 
@@ -236,11 +146,7 @@ func (s *Store) PersistCollectionItems(ctx context.Context, items []collections.
 			and ci.collection_id = $3::uuid
 		returning ci.id::text, ci.collection_id::text, ci.media_id::text, ci.position, ci.added_at
 	`, ids, positions, collectionID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	updated, err := scanCollectionItems(rows)
+	updated, err := collect(rows, err, scanCollectionItem)
 	if err != nil {
 		return nil, err
 	}
@@ -268,19 +174,7 @@ func (s *Store) ListCollectionMediaByIDs(ctx context.Context, ids []string) ([]c
 		from public.media
 		where id = any($1::uuid[])
 	`, ids)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	mediaItems := []collections.Media{}
-	for rows.Next() {
-		media, err := scanCollectionMedia(rows)
-		if err != nil {
-			return nil, err
-		}
-		mediaItems = append(mediaItems, media)
-	}
-	return mediaItems, rows.Err()
+	return collect(rows, err, scanCollectionMedia)
 }
 
 func (s *Store) FindCollectionMedia(ctx context.Context, mediaType string, tmdbID int64, variant string) (collections.Media, bool, error) {
@@ -293,14 +187,7 @@ func (s *Store) FindCollectionMedia(ctx context.Context, mediaType string, tmdbI
 			and media_variant = $3::public.media_variant
 		limit 1
 	`, mediaType, tmdbID, variant)
-	media, err := scanCollectionMedia(row)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return collections.Media{}, false, nil
-	}
-	if err != nil {
-		return collections.Media{}, false, err
-	}
-	return media, true, nil
+	return found(scanCollectionMedia(row))
 }
 
 func (s *Store) PersistCollectionMedia(ctx context.Context, media collections.Media) (collections.Media, error) {
@@ -373,24 +260,8 @@ func (s *Store) CreateCollectionActivity(ctx context.Context, activity collectio
 	return err
 }
 
-func scanCollectionUser(row rowScanner) (collections.User, error) {
-	var user collections.User
-	if err := row.Scan(
-		&user.ID,
-		&user.Username,
-		&user.AvatarURL,
-		&user.Role,
-		&user.IsActive,
-	); err != nil {
-		return collections.User{}, err
-	}
-	return user, nil
-}
-
-func scanCollection(row rowScanner) (collections.Collection, error) {
+func scanCollection(row pgx.Row) (collections.Collection, error) {
 	var collection collections.Collection
-	var createdAt pgtype.Timestamptz
-	var updatedAt pgtype.Timestamptz
 	if err := row.Scan(
 		&collection.ID,
 		&collection.UserID,
@@ -398,63 +269,29 @@ func scanCollection(row rowScanner) (collections.Collection, error) {
 		&collection.Slug,
 		&collection.Description,
 		&collection.Visibility,
-		&createdAt,
-		&updatedAt,
+		&collection.CreatedAt,
+		&collection.UpdatedAt,
 	); err != nil {
 		return collections.Collection{}, err
-	}
-	if createdAt.Valid {
-		collection.CreatedAt = createdAt.Time
-	}
-	if updatedAt.Valid {
-		collection.UpdatedAt = updatedAt.Time
 	}
 	return collection, nil
 }
 
-func scanCollections(rows pgx.Rows) ([]collections.Collection, error) {
-	collectionList := []collections.Collection{}
-	for rows.Next() {
-		collection, err := scanCollection(rows)
-		if err != nil {
-			return nil, err
-		}
-		collectionList = append(collectionList, collection)
-	}
-	return collectionList, rows.Err()
-}
-
-func scanCollectionItem(row rowScanner) (collections.CollectionItem, error) {
+func scanCollectionItem(row pgx.Row) (collections.CollectionItem, error) {
 	var item collections.CollectionItem
-	var addedAt pgtype.Timestamptz
 	if err := row.Scan(
 		&item.ID,
 		&item.CollectionID,
 		&item.MediaID,
 		&item.Position,
-		&addedAt,
+		&item.AddedAt,
 	); err != nil {
 		return collections.CollectionItem{}, err
-	}
-	if addedAt.Valid {
-		item.AddedAt = addedAt.Time
 	}
 	return item, nil
 }
 
-func scanCollectionItems(rows pgx.Rows) ([]collections.CollectionItem, error) {
-	items := []collections.CollectionItem{}
-	for rows.Next() {
-		item, err := scanCollectionItem(rows)
-		if err != nil {
-			return nil, err
-		}
-		items = append(items, item)
-	}
-	return items, rows.Err()
-}
-
-func scanCollectionMedia(row rowScanner) (collections.Media, error) {
+func scanCollectionMedia(row pgx.Row) (collections.Media, error) {
 	var media collections.Media
 	if err := row.Scan(
 		&media.ID,

@@ -1,10 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   actionReportGroup,
-  anonymizeAfterBan,
-  banUser,
   changeRole,
-  clearRestriction,
   createAnnouncement,
   getAdminStats,
   listAdminAnnouncements,
@@ -12,18 +9,32 @@ import {
   listReportGroups,
   lookupAdminUser,
   publishAnnouncement,
-  suspendUser,
   unpublishAnnouncement,
-  updateAnnouncement,
-  warnUser,
+  userAction,
 } from './api';
 import type {
   AdminAnnouncementInput,
   AdminPeriod,
   AdminReportActionInput,
   AdminReportTargetType,
+  AdminUserAction,
   AdminUserActionInput,
 } from './types';
+
+const announcementKeys = [['admin', 'announcements'], ['announcements']];
+
+function useAdminMutation<TData, TVariables>(
+  mutationFn: (variables: TVariables) => Promise<TData>,
+  ...queryKeys: string[][]
+) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn,
+    onSuccess: () => {
+      queryKeys.forEach((queryKey) => qc.invalidateQueries({ queryKey }));
+    },
+  });
+}
 
 export function useAdminStats(period: AdminPeriod) {
   return useQuery({
@@ -47,13 +58,7 @@ export function useAdminReportGroups(filters: {
 }
 
 export function useActionReportGroup() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (input: AdminReportActionInput) => actionReportGroup(input),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['admin'] });
-    },
-  });
+  return useAdminMutation((input: AdminReportActionInput) => actionReportGroup(input), ['admin']);
 }
 
 export function useAdminUserLookup(identifier: string | null) {
@@ -65,39 +70,19 @@ export function useAdminUserLookup(identifier: string | null) {
   });
 }
 
-export function useAdminUserAction(action: 'warn' | 'suspend' | 'ban' | 'clear' | 'anonymize') {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ userId, input }: { userId: string; input: AdminUserActionInput }) => {
-      switch (action) {
-        case 'warn':
-          return warnUser(userId, input);
-        case 'suspend':
-          return suspendUser(userId, input);
-        case 'ban':
-          return banUser(userId, input);
-        case 'anonymize':
-          return anonymizeAfterBan(userId, input);
-        case 'clear':
-        default:
-          return clearRestriction(userId, input);
-      }
-    },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['admin'] });
-    },
-  });
+export function useAdminUserAction(action: AdminUserAction) {
+  return useAdminMutation(
+    ({ userId, input }: { userId: string; input: AdminUserActionInput }) => userAction(userId, action, input),
+    ['admin'],
+  );
 }
 
 export function useRoleChange() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ userId, role, reason }: { userId: string; role: 'user' | 'moderator' | 'admin'; reason: string }) =>
+  return useAdminMutation(
+    ({ userId, role, reason }: { userId: string; role: 'user' | 'moderator' | 'admin'; reason: string }) =>
       changeRole(userId, role, reason),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['admin'] });
-    },
-  });
+    ['admin'],
+  );
 }
 
 export function useAdminAnnouncements() {
@@ -108,47 +93,15 @@ export function useAdminAnnouncements() {
 }
 
 export function useCreateAnnouncement() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (input: AdminAnnouncementInput) => createAnnouncement(input),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['admin', 'announcements'] });
-      qc.invalidateQueries({ queryKey: ['announcements'] });
-    },
-  });
-}
-
-export function useUpdateAnnouncement() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, input }: { id: string; input: AdminAnnouncementInput }) => updateAnnouncement(id, input),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['admin', 'announcements'] });
-      qc.invalidateQueries({ queryKey: ['announcements'] });
-    },
-  });
+  return useAdminMutation((input: AdminAnnouncementInput) => createAnnouncement(input), ...announcementKeys);
 }
 
 export function usePublishAnnouncement() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: publishAnnouncement,
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['admin', 'announcements'] });
-      qc.invalidateQueries({ queryKey: ['announcements'] });
-    },
-  });
+  return useAdminMutation(publishAnnouncement, ...announcementKeys);
 }
 
 export function useUnpublishAnnouncement() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: unpublishAnnouncement,
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['admin', 'announcements'] });
-      qc.invalidateQueries({ queryKey: ['announcements'] });
-    },
-  });
+  return useAdminMutation(unpublishAnnouncement, ...announcementKeys);
 }
 
 export function useAdminAuditLog(filters: {

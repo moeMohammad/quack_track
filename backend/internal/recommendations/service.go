@@ -1,9 +1,13 @@
 package recommendations
 
 import (
+	"cmp"
 	"context"
+	"maps"
 	"math"
 	"net/http"
+	"quacktrack/backend/internal/timefmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -46,10 +50,9 @@ var fallbackMediaTypes = []string{"movie", "tv"}
 
 type Store interface {
 	FindRecommendationRun(context.Context, string) (CachedRun, bool, error)
-	FindRecommendationItems(context.Context, string, string) ([]RecommendationItem, error)
+	FindAllRecommendationItems(context.Context, string) ([]RecommendationItem, []RecommendationItem, error)
 	LoadRecentRecommendationEvents(context.Context, string, time.Time) ([]RecommendationEventSignal, error)
-	LoadRecommendationTasteItems(context.Context, string) ([]TasteItem, error)
-	LoadRecommendationViewerLibraryKeys(context.Context, string) ([]MediaKey, error)
+	LoadRecommendationTasteAndLibrary(context.Context, string) ([]TasteItem, []MediaKey, error)
 	LoadRecommendationCatalogCandidates(context.Context, int) ([]CandidateItem, error)
 	LoadRecommendationGenreCandidates(context.Context, []string, int) ([]CandidateItem, error)
 	LoadRecommendationCollaborativeCandidates(context.Context, []MediaKey, map[string]bool, int) ([]CollaborativeCandidate, error)
@@ -58,19 +61,12 @@ type Store interface {
 	RecommendationTasteFingerprint(context.Context, string) (string, error)
 	RecommendationFollowFingerprint(context.Context, string) (string, error)
 	ReplaceRecommendationCache(context.Context, string, time.Time, time.Time, string, string, []CacheItem) error
-	DuplicateRecommendationEventExists(context.Context, string, RecommendationEvent) (bool, error)
-	SaveRecommendationEvent(context.Context, string, RecommendationEvent) error
+	SaveRecommendationEventsBatch(context.Context, string, []RecommendationEvent) error
 }
 
 type CandidateProvider interface {
 	Discover(context.Context, string, string) ([]CandidateItem, error)
 	DiscoverPopular(context.Context, string) ([]CandidateItem, error)
-}
-
-type fastRecommendationStore interface {
-	FindAllRecommendationItems(context.Context, string) ([]RecommendationItem, []RecommendationItem, error)
-	LoadRecommendationTasteAndLibrary(context.Context, string) ([]TasteItem, []MediaKey, error)
-	SaveRecommendationEventsBatch(context.Context, string, []RecommendationEvent) error
 }
 
 type browseFlight struct {
@@ -150,23 +146,18 @@ func (s *Service) browseUncoalesced(ctx context.Context, userID string) (BrowseR
 		runErr            error
 		wg                sync.WaitGroup
 	)
-	wg.Add(4)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		tasteFingerprint, tasteErr = s.store.RecommendationTasteFingerprint(ctx, userID)
-	}()
-	go func() {
-		defer wg.Done()
+	})
+	wg.Go(func() {
 		followFingerprint, followErr = s.store.RecommendationFollowFingerprint(ctx, userID)
-	}()
-	go func() {
-		defer wg.Done()
+	})
+	wg.Go(func() {
 		events, eventsErr = s.store.LoadRecentRecommendationEvents(ctx, userID, now.AddDate(0, 0, -180))
-	}()
-	go func() {
-		defer wg.Done()
+	})
+	wg.Go(func() {
 		run, runOK, runErr = s.store.FindRecommendationRun(ctx, userID)
-	}()
+	})
 	wg.Wait()
 
 	if tasteErr != nil {
@@ -183,35 +174,12 @@ func (s *Service) browseUncoalesced(ctx context.Context, userID string) (BrowseR
 	}
 	rejected := rejectedKeysFromEvents(events)
 	if runOK && isFresh(run, now, tasteFingerprint, followFingerprint) {
-		var personal, social []RecommendationItem
-		if fastStore, ok := s.store.(fastRecommendationStore); ok {
-			var err error
-			personal, social, err = fastStore.FindAllRecommendationItems(ctx, userID)
-			if err != nil {
-				return BrowseResponse{}, err
-			}
-		} else {
-			var personalErr, socialErr error
-			var itemsWG sync.WaitGroup
-			itemsWG.Add(2)
-			go func() {
-				defer itemsWG.Done()
-				personal, personalErr = s.store.FindRecommendationItems(ctx, userID, "personal")
-			}()
-			go func() {
-				defer itemsWG.Done()
-				social, socialErr = s.store.FindRecommendationItems(ctx, userID, "followed_watched")
-			}()
-			itemsWG.Wait()
-			if personalErr != nil {
-				return BrowseResponse{}, personalErr
-			}
-			if socialErr != nil {
-				return BrowseResponse{}, socialErr
-			}
+		personal, social, err := s.store.FindAllRecommendationItems(ctx, userID)
+		if err != nil {
+			return BrowseResponse{}, err
 		}
 		return BrowseResponse{
-			GeneratedAt:            formatTime(run.GeneratedAt),
+			GeneratedAt:            timefmt.RFC3339(run.GeneratedAt),
 			RecommendedForYou:      filterRejectedItems(personal, rejected),
 			PeopleYouFollowWatched: filterRejectedItems(social, rejected),
 		}, nil
@@ -234,27 +202,14 @@ func (s *Service) browseUncoalesced(ctx context.Context, userID string) (BrowseR
 		}
 	}
 	return BrowseResponse{
-		GeneratedAt:            formatTime(now),
+		GeneratedAt:            timefmt.RFC3339(now),
 		RecommendedForYou:      personal,
 		PeopleYouFollowWatched: social,
 	}, nil
 }
 
 func (s *Service) RecordEvent(ctx context.Context, userID string, request RecommendationEventRequest) error {
-	event, err := normalizeEvent(request)
-	if err != nil {
-		return err
-	}
-	if event.EventType == "impression" && event.RequestID != nil && event.Rank != nil {
-		exists, err := s.store.DuplicateRecommendationEventExists(ctx, userID, event)
-		if err != nil {
-			return err
-		}
-		if exists {
-			return nil
-		}
-	}
-	return s.store.SaveRecommendationEvent(ctx, userID, event)
+	return s.RecordEventsBatch(ctx, userID, []RecommendationEventRequest{request})
 }
 
 func (s *Service) RecordEventsBatch(ctx context.Context, userID string, requests []RecommendationEventRequest) error {
@@ -283,24 +238,7 @@ func (s *Service) RecordEventsBatch(ctx context.Context, userID string, requests
 	if len(events) == 0 {
 		return nil
 	}
-	if fastStore, ok := s.store.(fastRecommendationStore); ok {
-		return fastStore.SaveRecommendationEventsBatch(ctx, userID, events)
-	}
-	for _, event := range events {
-		if event.EventType == "impression" && event.RequestID != nil && event.Rank != nil {
-			exists, err := s.store.DuplicateRecommendationEventExists(ctx, userID, event)
-			if err != nil {
-				return err
-			}
-			if exists {
-				continue
-			}
-		}
-		if err := s.store.SaveRecommendationEvent(ctx, userID, event); err != nil {
-			return err
-		}
-	}
-	return nil
+	return s.store.SaveRecommendationEventsBatch(ctx, userID, events)
 }
 
 func rejectedKeysFromEvents(events []RecommendationEventSignal) map[string]bool {
@@ -335,38 +273,12 @@ func (s *Service) globalAverageRating(ctx context.Context) (float64, error) {
 }
 
 func (s *Service) generate(ctx context.Context, userID string, events []RecommendationEventSignal, rejected map[string]bool, now time.Time) ([]CacheItem, error) {
-	var (
-		tasteItems  []TasteItem
-		libraryKeys []MediaKey
-		err         error
-	)
-	if fastStore, ok := s.store.(fastRecommendationStore); ok {
-		tasteItems, libraryKeys, err = fastStore.LoadRecommendationTasteAndLibrary(ctx, userID)
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		var tasteErr, keysErr error
-		var wg sync.WaitGroup
-		wg.Add(2)
-		go func() {
-			defer wg.Done()
-			tasteItems, tasteErr = s.store.LoadRecommendationTasteItems(ctx, userID)
-		}()
-		go func() {
-			defer wg.Done()
-			libraryKeys, keysErr = s.store.LoadRecommendationViewerLibraryKeys(ctx, userID)
-		}()
-		wg.Wait()
-		if tasteErr != nil {
-			return nil, tasteErr
-		}
-		if keysErr != nil {
-			return nil, keysErr
-		}
+	tasteItems, libraryKeys, err := s.store.LoadRecommendationTasteAndLibrary(ctx, userID)
+	if err != nil {
+		return nil, err
 	}
 	weights := buildGenreWeights(tasteItems)
-	hasTaste := hasPositiveWeights(weights)
+	hasTaste := maxWeight(weights) > 0
 	suppressedGenres := suppressedGenres(tasteItems)
 
 	excluded := make(map[string]bool, len(libraryKeys)+len(rejected))
@@ -388,10 +300,6 @@ func (s *Service) generate(ctx context.Context, userID string, events []Recommen
 	engagedKeys := map[string]bool{}
 	for _, event := range events {
 		key := mediaKey(event.MediaType, event.TMDBID)
-		if negativeEventTypes[event.EventType] {
-			excluded[key] = true
-			continue
-		}
 		if event.EventType == "impression" && !event.CreatedAt.Before(impressionWindow) {
 			impressionCounts[key]++
 			continue
@@ -408,7 +316,6 @@ func (s *Service) generate(ctx context.Context, userID string, events []Recommen
 		weights:          weights,
 		suppressedGenres: suppressedGenres,
 		negativeKeys:     excluded,
-		likedKeys:        likedKeys,
 		maxWeight:        maxWeight(weights),
 		impressionCounts: impressionCounts,
 		engagedKeys:      engagedKeys,
@@ -425,23 +332,18 @@ func (s *Service) generate(ctx context.Context, userID string, events []Recommen
 		socialErr        error
 		fetchWG          sync.WaitGroup
 	)
-	fetchWG.Add(4)
-	go func() {
-		defer fetchWG.Done()
+	fetchWG.Go(func() {
 		candidates, candErr = s.loadContentCandidates(ctx, weights)
-	}()
-	go func() {
-		defer fetchWG.Done()
+	})
+	fetchWG.Go(func() {
 		globalMean, meanErr = s.globalAverageRating(ctx)
-	}()
-	go func() {
-		defer fetchWG.Done()
+	})
+	fetchWG.Go(func() {
 		collaborative, collabErr = s.store.LoadRecommendationCollaborativeCandidates(ctx, likedKeys, excluded, 80)
-	}()
-	go func() {
-		defer fetchWG.Done()
+	})
+	fetchWG.Go(func() {
 		socialCandidates, socialErr = s.store.LoadRecommendationSocialCandidates(ctx, userID)
-	}()
+	})
 	fetchWG.Wait()
 
 	if candErr != nil {
@@ -462,7 +364,7 @@ func (s *Service) generate(ctx context.Context, userID string, events []Recommen
 		reason := "Popular with QuackTrack viewers"
 		reasonCode := "because_popular"
 		if hasTaste {
-			reason = "Because you like " + defaultString(strongestGenre(candidate.GenreNames, weights), "your taste")
+			reason = "Because you like " + cmp.Or(strongestGenre(candidate.GenreNames, weights), "your taste")
 			reasonCode = "because_genre"
 		}
 		putBestHybrid(personalPool, hybridCandidate{
@@ -492,9 +394,6 @@ func (s *Service) generate(ctx context.Context, userID string, events []Recommen
 	personal := rankAndCacheHybrid("personal", personalPool, profile, globalMean)
 	socialPool := map[string]hybridCandidate{}
 	for _, candidate := range socialCandidates {
-		if excluded[mediaKey(candidate.Item.MediaType, candidate.Item.TMDBID)] {
-			continue
-		}
 		rawSocialScore := socialScore(candidate, weights, now)
 		putBestHybrid(socialPool, hybridCandidate{
 			item:           candidate.Item,
@@ -607,7 +506,6 @@ type tasteProfile struct {
 	weights          map[string]float64
 	suppressedGenres map[string]bool
 	negativeKeys     map[string]bool
-	likedKeys        []MediaKey
 	maxWeight        float64
 	impressionCounts map[string]int
 	engagedKeys      map[string]bool
@@ -661,15 +559,6 @@ func isPositiveEventType(eventType string) bool {
 	return eventType == "open" || eventType == "add_to_library" || eventType == "favorite"
 }
 
-func mediaKeyIn(keys []MediaKey, mediaType string, tmdbID int64) bool {
-	for _, key := range keys {
-		if key.MediaType == mediaType && key.TMDBID == tmdbID {
-			return true
-		}
-	}
-	return false
-}
-
 func (s *Service) addProviderFallbackCandidates(ctx context.Context, pool map[string]hybridCandidate, profile tasteProfile) error {
 	genres := topGenres(profile.weights, 3)
 	if len(genres) == 0 {
@@ -689,11 +578,9 @@ func (s *Service) addProviderFallbackCandidates(ctx context.Context, pool map[st
 	errs := make([]error, len(tasks))
 	var wg sync.WaitGroup
 	for i, t := range tasks {
-		wg.Add(1)
-		go func(idx int, item task) {
-			defer wg.Done()
-			results[idx], errs[idx] = s.provider.Discover(ctx, item.mediaType, item.genre)
-		}(i, t)
+		wg.Go(func() {
+			results[i], errs[i] = s.provider.Discover(ctx, t.mediaType, t.genre)
+		})
 	}
 	wg.Wait()
 	now := s.now()
@@ -703,7 +590,7 @@ func (s *Service) addProviderFallbackCandidates(ctx context.Context, pool map[st
 		}
 		for _, candidate := range results[i] {
 			exploration := len(pool)%6 == 0
-			reasonGenre := defaultString(strongestGenre(candidate.GenreNames, profile.weights), t.genre)
+			reasonGenre := cmp.Or(strongestGenre(candidate.GenreNames, profile.weights), t.genre)
 			reasonCode := "because_quality_fallback"
 			explorationScore := 0.0
 			if exploration {
@@ -729,11 +616,9 @@ func (s *Service) addProviderPopularCandidates(ctx context.Context, pool map[str
 	errs := make([]error, len(fallbackMediaTypes))
 	var wg sync.WaitGroup
 	for i, mediaType := range fallbackMediaTypes {
-		wg.Add(1)
-		go func(idx int, mt string) {
-			defer wg.Done()
-			results[idx], errs[idx] = s.provider.DiscoverPopular(ctx, mt)
-		}(i, mediaType)
+		wg.Go(func() {
+			results[i], errs[i] = s.provider.DiscoverPopular(ctx, mediaType)
+		})
 	}
 	wg.Wait()
 	now := s.now()
@@ -755,9 +640,6 @@ func (s *Service) addProviderPopularCandidates(ctx context.Context, pool map[str
 }
 
 func topGenres(weights map[string]float64, limit int) []string {
-	if limit <= 0 {
-		return []string{}
-	}
 	type weightedGenre struct {
 		name   string
 		weight float64
@@ -798,13 +680,8 @@ func putBestHybrid(pool map[string]hybridCandidate, candidate hybridCandidate, p
 }
 
 func mergeHybrid(left hybridCandidate, right hybridCandidate) hybridCandidate {
-	sourceTypes := map[string]bool{}
-	for sourceType := range left.sourceTypes {
-		sourceTypes[sourceType] = true
-	}
-	for sourceType := range right.sourceTypes {
-		sourceTypes[sourceType] = true
-	}
+	sourceTypes := maps.Clone(left.sourceTypes)
+	maps.Copy(sourceTypes, right.sourceTypes)
 	betterReason := left
 	if right.collaborativeScore+right.socialScore > left.collaborativeScore+left.socialScore {
 		betterReason = right
@@ -819,16 +696,13 @@ func mergeHybrid(left hybridCandidate, right hybridCandidate) hybridCandidate {
 		exploration:        left.exploration || right.exploration,
 		reason:             betterReason.reason,
 		reasonCode:         betterReason.reasonCode,
-		sourceCount:        maxInt(left.sourceCount, right.sourceCount),
+		sourceCount:        max(left.sourceCount, right.sourceCount),
 	}
 }
 
 func rankAndCacheHybrid(section string, pool map[string]hybridCandidate, profile tasteProfile, globalMean float64) []CacheItem {
 	ranked := make([]rankedHybridCandidate, 0, len(pool))
 	for _, candidate := range pool {
-		if isExcludedHybrid(candidate, profile) {
-			continue
-		}
 		ranked = append(ranked, rankedHybridCandidate{candidate: candidate, score: hybridScore(candidate, profile, globalMean)})
 	}
 	reranked := diversityRerank(ranked, 10)
@@ -840,7 +714,6 @@ func rankAndCacheHybrid(section string, pool map[string]hybridCandidate, profile
 }
 
 func hybridCacheItem(section string, rank int, candidate hybridCandidate, score float64) CacheItem {
-	sourceTypes := sortedSourceTypes(candidate.sourceTypes)
 	reasonCode := candidate.reasonCode
 	item := RecommendationItem{
 		ID:                int(candidate.item.TMDBID),
@@ -854,19 +727,17 @@ func hybridCacheItem(section string, rank int, candidate hybridCandidate, score 
 		CommunityScore100: candidate.item.CommunityScore100,
 		VoteCount:         candidate.item.VoteCount,
 		Reason:            candidate.reason,
-		SourceCount:       candidate.sourceCount,
 		ReasonCode:        &reasonCode,
-		SourceTypes:       sourceTypes,
-		Exploration:       candidate.exploration,
 	}
 	return CacheItem{
-		Section:  section,
-		Rank:     rank,
-		Response: item,
-		Score:    score,
+		Section:     section,
+		Rank:        rank,
+		Response:    item,
+		Score:       score,
+		SourceCount: candidate.sourceCount,
 		Metadata: map[string]any{
 			"reasonCode":  reasonCode,
-			"sourceTypes": sourceTypes,
+			"sourceTypes": slices.Sorted(maps.Keys(candidate.sourceTypes)),
 			"exploration": candidate.exploration,
 		},
 	}
@@ -949,9 +820,6 @@ func lowConfidencePenalty(voteCount *int) float64 {
 }
 
 func diversityRerank(candidates []rankedHybridCandidate, limit int) []rankedHybridCandidate {
-	if limit <= 0 || len(candidates) == 0 {
-		return []rankedHybridCandidate{}
-	}
 	sorted := append([]rankedHybridCandidate{}, candidates...)
 	// Candidates arrive from map iteration, so equal scores need an explicit
 	// tie-break to keep selection deterministic across runs.
@@ -975,7 +843,7 @@ func diversityRerank(candidates []rankedHybridCandidate, limit int) []rankedHybr
 		if len(selected) >= limit {
 			break
 		}
-		if fitsDiversity(candidate, len(selected), genreCounts, mediaTypeCounts, sourceCounts, mixedMediaTypes) {
+		if fitsDiversity(candidate, genreCounts, mediaTypeCounts, sourceCounts, mixedMediaTypes) {
 			addDiversityCandidate(candidate, &selected, selectedKeys, genreCounts, mediaTypeCounts, sourceCounts)
 		}
 	}
@@ -984,7 +852,7 @@ func diversityRerank(candidates []rankedHybridCandidate, limit int) []rankedHybr
 			break
 		}
 		key := mediaKey(candidate.candidate.item.MediaType, candidate.candidate.item.TMDBID)
-		if !selectedKeys[key] && fitsPrimaryGenre(candidate, len(selected), genreCounts) {
+		if !selectedKeys[key] && fitsPrimaryGenre(candidate, genreCounts) {
 			addDiversityCandidate(candidate, &selected, selectedKeys, genreCounts, mediaTypeCounts, sourceCounts)
 		}
 	}
@@ -997,17 +865,10 @@ func diversityRerank(candidates []rankedHybridCandidate, limit int) []rankedHybr
 			addDiversityCandidate(candidate, &selected, selectedKeys, genreCounts, mediaTypeCounts, sourceCounts)
 		}
 	}
-	selected = ensureExploreCandidate(sorted, selected, selectedKeys, limit)
-	if len(selected) > limit {
-		return selected[:limit]
-	}
-	return selected
+	return ensureExploreCandidate(sorted, selected, selectedKeys)
 }
 
-func fitsDiversity(candidate rankedHybridCandidate, selectedSize int, genreCounts map[string]int, mediaTypeCounts map[string]int, sourceCounts map[string]int, mixedMediaTypes bool) bool {
-	if selectedSize >= 10 {
-		return true
-	}
+func fitsDiversity(candidate rankedHybridCandidate, genreCounts map[string]int, mediaTypeCounts map[string]int, sourceCounts map[string]int, mixedMediaTypes bool) bool {
 	primary := primaryGenre(candidate)
 	if primary != "" && genreCounts[primary] >= 3 {
 		return false
@@ -1024,10 +885,7 @@ func fitsDiversity(candidate rankedHybridCandidate, selectedSize int, genreCount
 	return true
 }
 
-func fitsPrimaryGenre(candidate rankedHybridCandidate, selectedSize int, genreCounts map[string]int) bool {
-	if selectedSize >= 10 {
-		return true
-	}
+func fitsPrimaryGenre(candidate rankedHybridCandidate, genreCounts map[string]int) bool {
 	primary := primaryGenre(candidate)
 	return primary == "" || genreCounts[primary] < 3
 }
@@ -1044,8 +902,8 @@ func addDiversityCandidate(candidate rankedHybridCandidate, selected *[]rankedHy
 	}
 }
 
-func ensureExploreCandidate(sorted []rankedHybridCandidate, selected []rankedHybridCandidate, selectedKeys map[string]bool, limit int) []rankedHybridCandidate {
-	if limit < 1 || len(selected) == 0 {
+func ensureExploreCandidate(sorted []rankedHybridCandidate, selected []rankedHybridCandidate, selectedKeys map[string]bool) []rankedHybridCandidate {
+	if len(selected) == 0 {
 		return selected
 	}
 	for _, candidate := range selected {
@@ -1053,15 +911,12 @@ func ensureExploreCandidate(sorted []rankedHybridCandidate, selected []rankedHyb
 			return selected
 		}
 	}
-	thresholdIndex := minInt(len(selected), minInt(10, limit)) - 1
-	threshold := selected[thresholdIndex]
+	last := len(selected) - 1
+	threshold := selected[last]
 	for _, candidate := range sorted {
 		key := mediaKey(candidate.candidate.item.MediaType, candidate.candidate.item.TMDBID)
 		if candidate.candidate.exploration && !selectedKeys[key] && candidate.score >= threshold.score*0.85 {
-			if len(selected) < limit {
-				return append(selected, candidate)
-			}
-			selected[limit-1] = candidate
+			selected[last] = candidate
 			return selected
 		}
 	}
@@ -1084,15 +939,6 @@ func primaryGenre(candidate rankedHybridCandidate) string {
 		return ""
 	}
 	return candidate.candidate.item.GenreNames[0]
-}
-
-func sortedSourceTypes(sourceTypes map[string]bool) []string {
-	values := make([]string, 0, len(sourceTypes))
-	for sourceType := range sourceTypes {
-		values = append(values, sourceType)
-	}
-	sort.Strings(values)
-	return values
 }
 
 func coUserBoost(count int) float64 {
@@ -1146,112 +992,6 @@ func clamp01(value float64) float64 {
 	return math.Max(0, math.Min(1, value))
 }
 
-func buildPersonalRecommendations(candidates []CandidateItem, weights map[string]float64, excluded map[string]bool) []CacheItem {
-	scored := []scoredCandidate{}
-	for _, candidate := range candidates {
-		if excluded[mediaKey(candidate.MediaType, candidate.TMDBID)] {
-			continue
-		}
-		affinity := genreAffinity(candidate.GenreNames, weights)
-		if affinity <= 0 {
-			continue
-		}
-		reasonGenre := strongestGenre(candidate.GenreNames, weights)
-		if reasonGenre == "" {
-			reasonGenre = "your taste"
-		}
-		scored = append(scored, scoredCandidate{
-			item:        candidate,
-			score:       personalScore(candidate, weights),
-			reason:      "Because you like " + reasonGenre,
-			sourceCount: 0,
-		})
-	}
-	sort.SliceStable(scored, func(i, j int) bool {
-		return scored[i].score > scored[j].score
-	})
-	if len(scored) > 10 {
-		scored = scored[:10]
-	}
-	return rankedCacheItems("personal", scored)
-}
-
-func buildSocialRecommendations(candidates []SocialCandidate, weights map[string]float64, excluded map[string]bool, now time.Time) []CacheItem {
-	scored := []scoredCandidate{}
-	for _, candidate := range candidates {
-		if excluded[mediaKey(candidate.Item.MediaType, candidate.Item.TMDBID)] {
-			continue
-		}
-		if genreAffinity(candidate.Item.GenreNames, weights) <= 0 {
-			continue
-		}
-		scored = append(scored, scoredCandidate{
-			item:        candidate.Item,
-			score:       socialScore(candidate, weights, now),
-			reason:      socialReason(candidate),
-			sourceCount: len(candidate.Sources),
-		})
-	}
-	sort.SliceStable(scored, func(i, j int) bool {
-		return scored[i].score > scored[j].score
-	})
-	if len(scored) > 10 {
-		scored = scored[:10]
-	}
-	return rankedCacheItems("followed_watched", scored)
-}
-
-func rankedCacheItems(section string, scored []scoredCandidate) []CacheItem {
-	items := make([]CacheItem, 0, len(scored))
-	for i, candidate := range scored {
-		items = append(items, CacheItem{
-			Section:  section,
-			Rank:     i + 1,
-			Response: candidate.toResponse(),
-			Score:    candidate.score,
-			Metadata: map[string]any{},
-		})
-	}
-	return items
-}
-
-type scoredCandidate struct {
-	item        CandidateItem
-	score       float64
-	reason      string
-	sourceCount int
-}
-
-func (s scoredCandidate) toResponse() RecommendationItem {
-	return RecommendationItem{
-		ID:                int(s.item.TMDBID),
-		MediaType:         s.item.MediaType,
-		Title:             s.item.Title,
-		ReleaseYear:       s.item.ReleaseYear,
-		PosterPath:        s.item.PosterPath,
-		BackdropPath:      s.item.BackdropPath,
-		GenreNames:        nonNilStrings(s.item.GenreNames),
-		Rating10:          s.item.Rating10,
-		CommunityScore100: s.item.CommunityScore100,
-		VoteCount:         s.item.VoteCount,
-		Reason:            s.reason,
-		SourceCount:       s.sourceCount,
-		SourceTypes:       []string{},
-	}
-}
-
-func personalScore(candidate CandidateItem, weights map[string]float64) float64 {
-	ratingQuality := 0.0
-	if candidate.Rating10 != nil {
-		ratingQuality = *candidate.Rating10
-	}
-	voteConfidence := 0.0
-	if candidate.VoteCount != nil && *candidate.VoteCount > 0 {
-		voteConfidence = math.Log10(float64(*candidate.VoteCount) + 1.0)
-	}
-	return genreAffinity(candidate.GenreNames, weights)*100.0 + ratingQuality*12.0 + voteConfidence*6.0
-}
-
 func socialScore(candidate SocialCandidate, weights map[string]float64, now time.Time) float64 {
 	followerSupport := math.Min(math.Max(float64(len(candidate.Sources)), 0), 3) * 10.0
 	scoreBoost := 0.0
@@ -1283,15 +1023,6 @@ func strongestGenre(genres []string, weights map[string]float64) string {
 		}
 	}
 	return bestGenre
-}
-
-func hasPositiveWeights(weights map[string]float64) bool {
-	for _, weight := range weights {
-		if weight > 0 {
-			return true
-		}
-	}
-	return false
 }
 
 func scoreSignal(score *float64) float64 {
@@ -1372,12 +1103,6 @@ func filterRejectedItems(items []RecommendationItem, rejected map[string]bool) [
 		if rejected[mediaKey(item.MediaType, int64(item.ID))] {
 			continue
 		}
-		if item.GenreNames == nil {
-			item.GenreNames = []string{}
-		}
-		if item.SourceTypes == nil {
-			item.SourceTypes = []string{}
-		}
 		filtered = append(filtered, item)
 	}
 	return filtered
@@ -1385,32 +1110,4 @@ func filterRejectedItems(items []RecommendationItem, rejected map[string]bool) [
 
 func mediaKey(mediaType string, tmdbID int64) string {
 	return mediaType + ":" + strconv.FormatInt(tmdbID, 10)
-}
-
-func defaultString(value string, fallback string) string {
-	if value == "" {
-		return fallback
-	}
-	return value
-}
-
-func maxInt(left int, right int) int {
-	if left > right {
-		return left
-	}
-	return right
-}
-
-func minInt(left int, right int) int {
-	if left < right {
-		return left
-	}
-	return right
-}
-
-func formatTime(value time.Time) string {
-	if value.IsZero() {
-		return ""
-	}
-	return value.UTC().Format(time.RFC3339)
 }

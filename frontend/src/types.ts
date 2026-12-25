@@ -4,21 +4,6 @@ import type { ContentVisibility } from './seo/robots';
 export type MediaType = 'movie' | 'tv';
 export type MediaVariant = 'main' | 'specials';
 
-export interface ActivityItem {
-  id: number;
-  user: string;
-  avatar: string;
-  avatarHue: number;
-  action: string;
-  target: string;
-  showId: number;
-  time: string;
-  likes: number;
-  replies: number;
-  detail?: string;
-  review?: string;
-}
-
 export interface PagedResponse<T> {
   content: T[];
   page: number;
@@ -195,7 +180,6 @@ export type PageId =
   | 'notifications'
   | 'login'
   | 'signup'
-  | 'legal'
   | 'settings';
 export type Theme = 'dark' | 'light';
 

@@ -1,9 +1,7 @@
+import type { NotificationItem } from './api';
 import { isEmailVerificationNotification, type DisplayNotificationItem } from './emailVerification';
 
-export function notificationHref(item: DisplayNotificationItem) {
-  if (isEmailVerificationNotification(item)) {
-    return '/notifications';
-  }
+export function notificationHref(item: NotificationItem) {
   if (
     item.notificationType === 'post_deleted' ||
     item.notificationType === 'review_deleted' ||

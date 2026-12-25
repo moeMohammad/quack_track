@@ -1,15 +1,13 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import type { PagedResponse } from '../types';
 import { ALL_FEED_TYPES, createPost, listFeed, type FeedItem, type FeedScope, type FeedType } from './api';
 
 const FEED_PAGE_SIZE = 20;
 
-export function useFeed(scope: FeedScope, types: readonly FeedType[] = ALL_FEED_TYPES) {
-  return useQuery<PagedResponse<FeedItem>>({
-    queryKey: ['feed', scope, feedTypesKey(types)],
-    queryFn: ({ signal }) => listFeed(scope, 0, FEED_PAGE_SIZE, types, { signal }),
-    staleTime: 15_000,
-  });
+export type FeedCache = InfiniteData<PagedResponse<FeedItem>>;
+
+export function mapFeedItems(data: FeedCache | undefined, update: (items: FeedItem[]) => FeedItem[]): FeedCache | undefined {
+  return data && { ...data, pages: data.pages.map((page) => ({ ...page, content: update(page.content) })) };
 }
 
 export function useInfiniteFeed(scope: FeedScope, types: readonly FeedType[] = ALL_FEED_TYPES) {

@@ -1,33 +1,36 @@
 package postgres
 
 import (
+	"errors"
 	"strings"
-	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5"
 )
 
-type rowScanner interface {
-	Scan(dest ...any) error
+// collect passes on a failed query, or scans every row and closes rows.
+func collect[T any](rows pgx.Rows, err error, scan func(pgx.Row) (T, error)) ([]T, error) {
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (T, error) {
+		return scan(row)
+	})
 }
 
-func timePointer(value pgtype.Timestamptz) *time.Time {
-	if !value.Valid {
-		return nil
+// found reports a missing row as (zero, false, nil) and passes on other errors.
+func found[T any](value T, err error) (T, bool, error) {
+	if err == nil {
+		return value, true, nil
 	}
-	t := value.Time
-	return &t
+	var zero T
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = nil
+	}
+	return zero, false, err
 }
 
 func nullableString(value string) *string {
 	if value == "" {
-		return nil
-	}
-	return &value
-}
-
-func nullableTime(value time.Time) *time.Time {
-	if value.IsZero() {
 		return nil
 	}
 	return &value
@@ -45,12 +48,4 @@ func pointerString(value *string) string {
 		return ""
 	}
 	return *value
-}
-
-func float8Pointer(value pgtype.Float8) *float64 {
-	if !value.Valid {
-		return nil
-	}
-	converted := value.Float64
-	return &converted
 }

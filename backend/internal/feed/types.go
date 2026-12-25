@@ -1,6 +1,10 @@
 package feed
 
-import "time"
+import (
+	"time"
+
+	"quacktrack/backend/internal/paging"
+)
 
 type Actor struct {
 	ID        string
@@ -22,33 +26,28 @@ type MediaSummary struct {
 type Post struct {
 	ID        string
 	UserID    string
-	MediaID   *string
 	Body      string
 	CreatedAt time.Time
 }
 
 type PostTarget struct {
-	ID       string
 	AuthorID string
-	Body     string
 }
 
 type FeedItem struct {
-	ID             string
-	FeedItemType   string
-	Actor          Actor
-	Media          *MediaSummary
-	Body           *string
-	ActivityType   *string
-	ReviewID       *string
-	SeasonNumber   *int
-	EpisodeNumber  *int
-	CreatedAt      time.Time
-	LikeCount      int64
-	CommentCount   int64
-	LikedByViewer  bool
-	GeneratedPost  bool
-	UnderlyingPost *string
+	ID            string
+	FeedItemType  string
+	Actor         Actor
+	Media         *MediaSummary
+	Body          *string
+	ActivityType  *string
+	ReviewID      *string
+	SeasonNumber  *int
+	EpisodeNumber *int
+	CreatedAt     time.Time
+	LikeCount     int64
+	CommentCount  int64
+	LikedByViewer bool
 }
 
 type Comment struct {
@@ -112,14 +111,7 @@ type PostCommentResponse struct {
 	CreatedAt       string                `json:"createdAt"`
 }
 
-type PagedResponse[T any] struct {
-	Content       []T   `json:"content"`
-	Page          int   `json:"page"`
-	Size          int   `json:"size"`
-	TotalElements int64 `json:"totalElements"`
-	TotalPages    int   `json:"totalPages"`
-	Last          bool  `json:"last"`
-}
+type PagedResponse[T any] = paging.Page[T]
 
 type CreatePostRequest struct {
 	Body string `json:"body"`
@@ -138,12 +130,4 @@ type FeedTypeSet struct {
 
 func allFeedTypes() FeedTypeSet {
 	return FeedTypeSet{Status: true, Review: true, Post: true}
-}
-
-func noFeedTypes() FeedTypeSet {
-	return FeedTypeSet{}
-}
-
-func stringPointer(value string) *string {
-	return &value
 }

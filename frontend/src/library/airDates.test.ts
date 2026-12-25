@@ -15,7 +15,7 @@ describe('airDates', () => {
   afterEach(() => {
     localStorage.removeItem(AIRING_HORIZON_STORAGE_KEY);
   });
-  test('treats episodes airing today as already aired for local calendar-day gating', () => {
+  test('treats episodes airing today as already aired', () => {
     const now = new Date(2026, 3, 22, 23, 0, 0);
 
     expect(isEpisodeUnaired('2026-04-22', now)).toBe(false);

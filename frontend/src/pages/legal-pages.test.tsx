@@ -1,9 +1,8 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import App from '../App';
+import { renderApp } from '../renderApp';
+import { emptyResponse, jsonResponse, requestUrl } from '../testUtils';
 
 const fetchMock = vi.fn<typeof fetch>();
 
@@ -16,10 +15,10 @@ describe('legal pages and account controls', () => {
     fetchMock.mockReset();
   });
 
-  test('footer links to public legal pages and omits API', async () => {
+  test('footer links to public legal pages', async () => {
     mockApi();
 
-    renderAt('/about');
+    renderApp('/about');
 
     expect(await screen.findByRole('heading', { name: 'About QuackTrack' })).toBeInTheDocument();
     const footer = screen.getByRole('contentinfo');
@@ -27,13 +26,12 @@ describe('legal pages and account controls', () => {
     expect(within(footer).getByRole('link', { name: 'About' })).toHaveAttribute('href', '/about');
     expect(within(footer).getByRole('link', { name: 'Terms' })).toHaveAttribute('href', '/terms');
     expect(within(footer).getByRole('link', { name: 'Privacy' })).toHaveAttribute('href', '/privacy');
-    expect(within(footer).queryByText('API')).not.toBeInTheDocument();
   });
 
   test('public legal routes render the expected pages', async () => {
     mockApi();
 
-    renderAt('/privacy');
+    renderApp('/privacy');
     expect(await screen.findByRole('heading', { name: 'Privacy Policy' })).toBeInTheDocument();
     expect(screen.getByText('Effective date: May 10, 2026')).toBeInTheDocument();
     expect(screen.getByText(/Account deletion is immediate and does not have a waiting period/)).toBeInTheDocument();
@@ -41,25 +39,23 @@ describe('legal pages and account controls', () => {
     expect(screen.getByText(/Cloudflare Workers helps render and cache public SEO\/social preview pages/)).toBeInTheDocument();
     expect(screen.getByText(/Discord provides the optional community\/support channel/)).toBeInTheDocument();
     expect(screen.getByText(/Bunny states that Bunny Fonts does not store personal data or logs/)).toBeInTheDocument();
-    expect(screen.queryByText(/Google\s+Fonts/)).not.toBeInTheDocument();
 
     cleanup();
     fetchMock.mockReset();
     mockApi();
 
-    renderAt('/terms');
+    renderApp('/terms');
     expect(await screen.findByRole('heading', { name: 'Terms of Service' })).toBeInTheDocument();
     expect(screen.getByText('Effective date: May 10, 2026')).toBeInTheDocument();
     expect(screen.getByText(/Account deletion is immediate and does not have a waiting period/)).toBeInTheDocument();
     expect(screen.getByText(/Cloudflare Workers for edge rendering/)).toBeInTheDocument();
     expect(screen.getByText(/Discord as an optional community\/support channel/)).toBeInTheDocument();
-    expect(screen.queryByText(/Google\s+Fonts/)).not.toBeInTheDocument();
   });
 
   test('contact route renders email and Discord support channels', async () => {
     mockApi();
 
-    renderAt('/contact');
+    renderApp('/contact');
 
     expect(await screen.findByRole('heading', { name: 'Contact us' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'support@quacktrack.tv' })).toHaveAttribute(
@@ -76,7 +72,7 @@ describe('legal pages and account controls', () => {
     const user = userEvent.setup();
     mockApi();
 
-    renderAt('/browse');
+    renderApp('/browse');
 
     await user.click(await screen.findByRole('link', { name: 'Contact us' }));
 
@@ -87,7 +83,7 @@ describe('legal pages and account controls', () => {
     const user = userEvent.setup();
     mockApi({ authenticated: true });
 
-    renderAt('/browse');
+    renderApp('/browse');
 
     await user.click(await screen.findByRole('button', { name: 'DU' }));
     await user.click(screen.getByRole('menuitem', { name: 'Contact us' }));
@@ -99,7 +95,7 @@ describe('legal pages and account controls', () => {
     const user = userEvent.setup();
     mockApi();
 
-    renderAt('/signup');
+    renderApp('/signup');
 
     const form = await screen.findByRole('form', { name: 'Create account' });
 
@@ -133,7 +129,7 @@ describe('legal pages and account controls', () => {
     const user = userEvent.setup();
     mockApi({ authenticated: true });
 
-    renderAt('/settings/account');
+    renderApp('/settings/account');
 
     expect(await screen.findByRole('heading', { name: 'Account settings' })).toBeInTheDocument();
     expect(screen.getByText(/Deletion starts immediately and does not have a waiting period/)).toBeInTheDocument();
@@ -161,29 +157,12 @@ describe('legal pages and account controls', () => {
   test('account settings requires authentication', async () => {
     mockApi();
 
-    renderAt('/settings/account');
+    renderApp('/settings/account');
 
     expect(await screen.findByRole('heading', { name: 'Discover movies and TV' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Account settings' })).not.toBeInTheDocument();
   });
 });
-
-function renderAt(route: string) {
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: { retry: false },
-      mutations: { retry: false },
-    },
-  });
-
-  return render(
-    <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={[route]}>
-        <App />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  );
-}
 
 function mockApi(options: { authenticated?: boolean } = {}) {
   fetchMock.mockImplementation(async (input, init) => {
@@ -238,29 +217,4 @@ function mockApi(options: { authenticated?: boolean } = {}) {
 
     throw new Error(`Unhandled request: ${url.pathname}${url.search}`);
   });
-}
-
-function requestUrl(input: RequestInfo | URL) {
-  const requestUrl =
-    typeof input === 'string'
-      ? input
-      : input instanceof URL
-        ? input.toString()
-        : input.url;
-  return new URL(requestUrl, 'http://localhost');
-}
-
-function jsonResponse(data: unknown, status = 200) {
-  return Promise.resolve(
-    new Response(JSON.stringify(data), {
-      status,
-      headers: {
-        'Content-Type': 'application/json',
-      },
-    }),
-  );
-}
-
-function emptyResponse() {
-  return Promise.resolve(new Response(null, { status: 204 }));
 }

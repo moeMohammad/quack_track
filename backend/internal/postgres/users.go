@@ -11,7 +11,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // pgInvalidTextEncoding is SQLSTATE character_not_in_repertoire.
@@ -29,8 +28,7 @@ func (s *Store) CreateUser(ctx context.Context, user app.User, passwordHash stri
 			insert into private.user_credentials (user_id, password_hash)
 			select id, $6 from created
 		)
-		select id::text, email, username, role::text, bio, avatar_url, banner_url,
-			email_verified_at, is_active, account_status::text, created_at, profile_visibility::text
+		select `+userColumns+`
 		from created
 	`, user.Email, user.Username, user.Bio, user.AvatarURL, user.BannerURL, passwordHash)
 	created, err := scanUser(row)
@@ -64,8 +62,7 @@ func (s *Store) FindUserByIdentifier(ctx context.Context, identifier string) (ap
 
 func (s *Store) FindUserByEmail(ctx context.Context, email string) (app.User, error) {
 	row := s.pool.QueryRow(ctx, `
-		select id::text, email, username, role::text, bio, avatar_url, banner_url,
-			email_verified_at, is_active, account_status::text, created_at, profile_visibility::text
+		select `+userColumns+`
 		from public.users
 		where lower(email) = lower($1)
 		limit 1
@@ -75,8 +72,7 @@ func (s *Store) FindUserByEmail(ctx context.Context, email string) (app.User, er
 
 func (s *Store) FindUserByID(ctx context.Context, userID string) (app.User, error) {
 	row := s.pool.QueryRow(ctx, `
-		select id::text, email, username, role::text, bio, avatar_url, banner_url,
-			email_verified_at, is_active, account_status::text, created_at, profile_visibility::text
+		select `+userColumns+`
 		from public.users
 		where id = $1::uuid
 		limit 1
@@ -101,8 +97,7 @@ func profileMediaLookup(user app.User, err error) (profilemedia.User, bool, erro
 
 func (s *Store) FindUserByUsername(ctx context.Context, username string) (app.User, error) {
 	row := s.pool.QueryRow(ctx, `
-		select id::text, email, username, role::text, bio, avatar_url, banner_url,
-			email_verified_at, is_active, account_status::text, created_at, profile_visibility::text
+		select `+userColumns+`
 		from public.users
 		where lower(username) = lower($1)
 		limit 1
@@ -119,7 +114,7 @@ func (s *Store) FindCredentialByUserID(ctx context.Context, userID string) (app.
 	return scanCredential(row)
 }
 
-func scanCredential(row rowScanner) (app.Credential, error) {
+func scanCredential(row pgx.Row) (app.Credential, error) {
 	var credential app.Credential
 	err := row.Scan(&credential.UserID, &credential.PasswordHash)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -143,39 +138,28 @@ func (s *Store) UpsertCredential(ctx context.Context, credential app.Credential)
 func (s *Store) UpdateUserProfile(ctx context.Context, userID string, bio *string) (app.User, error) {
 	row := s.pool.QueryRow(ctx, `
 		update public.users
-		set bio = coalesce($2, bio),
-			updated_at = now()
+		set bio = coalesce($2, bio)
 		where id = $1::uuid
-		returning id::text, email, username, role::text, bio, avatar_url, banner_url,
-			email_verified_at, is_active, account_status::text, created_at, profile_visibility::text
+		returning `+userColumns+`
 	`, userID, bio)
 	return scanUser(row)
 }
 
 func (s *Store) UpdateAvatarURL(ctx context.Context, userID string, publicURL string) (profilemedia.User, error) {
-	row := s.pool.QueryRow(ctx, `
-		update public.users
-		set avatar_url = $2,
-			updated_at = now()
-		where id = $1::uuid
-		returning id::text, email, username, role::text, bio, avatar_url, banner_url,
-			email_verified_at, is_active, account_status::text, created_at, profile_visibility::text
-	`, userID, publicURL)
-	user, err := scanUser(row)
-	if err != nil {
-		return profilemedia.User{}, err
-	}
-	return profileMediaUserFromApp(user), nil
+	return s.updateProfileImage(ctx, "avatar_url", userID, publicURL)
 }
 
 func (s *Store) UpdateBannerURL(ctx context.Context, userID string, publicURL string) (profilemedia.User, error) {
+	return s.updateProfileImage(ctx, "banner_url", userID, publicURL)
+}
+
+// updateProfileImage concatenates column into the statement: pass only fixed names.
+func (s *Store) updateProfileImage(ctx context.Context, column string, userID string, publicURL string) (profilemedia.User, error) {
 	row := s.pool.QueryRow(ctx, `
 		update public.users
-		set banner_url = $2,
-			updated_at = now()
+		set `+column+` = $2
 		where id = $1::uuid
-		returning id::text, email, username, role::text, bio, avatar_url, banner_url,
-			email_verified_at, is_active, account_status::text, created_at, profile_visibility::text
+		returning `+userColumns+`
 	`, userID, publicURL)
 	user, err := scanUser(row)
 	if err != nil {
@@ -187,8 +171,7 @@ func (s *Store) UpdateBannerURL(ctx context.Context, userID string, publicURL st
 func (s *Store) MarkUserEmailVerified(ctx context.Context, userID string, verifiedAt time.Time) error {
 	_, err := s.pool.Exec(ctx, `
 		update public.users
-		set email_verified_at = coalesce(email_verified_at, $2),
-			updated_at = now()
+		set email_verified_at = coalesce(email_verified_at, $2)
 		where id = $1::uuid
 	`, userID, verifiedAt)
 	return err
@@ -204,27 +187,14 @@ func (s *Store) DeleteUser(ctx context.Context, userID string) error {
 
 func (s *Store) FindUsersPastBanDeadline(ctx context.Context, now time.Time, limit int) ([]app.User, error) {
 	rows, err := s.pool.Query(ctx, `
-		select id::text, email, username, role::text, bio, avatar_url, banner_url,
-			email_verified_at, is_active, account_status::text, created_at, profile_visibility::text
+		select `+userColumns+`
 		from public.users
 		where account_status = 'banned'::public.account_status
 			and ban_delete_after <= $1
 		order by ban_delete_after
 		limit $2
 	`, now, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	users := []app.User{}
-	for rows.Next() {
-		user, err := scanUser(rows)
-		if err != nil {
-			return nil, err
-		}
-		users = append(users, user)
-	}
-	return users, rows.Err()
+	return scanUsers(rows, err)
 }
 
 // DeleteBannedUser rechecks the ban so an appeal granted after the account was
@@ -242,11 +212,31 @@ func (s *Store) DeleteBannedUser(ctx context.Context, userID string, now time.Ti
 	return tag.RowsAffected() > 0, nil
 }
 
-func scanUser(row rowScanner) (app.User, error) {
+func (s *Store) LiftExpiredSuspensions(ctx context.Context, now time.Time) (int64, error) {
+	tag, err := s.pool.Exec(ctx, `
+		update public.users
+		set account_status = 'active'::public.account_status,
+			suspended_until = null,
+			moderation_reason = null,
+			restriction_started_at = null,
+			restriction_actioned_by = null
+		where account_status = 'suspended'::public.account_status
+			and suspended_until <= $1
+	`, now)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
+const userColumns = `id::text, email, username, role::text, bio, avatar_url, banner_url,
+	email_verified_at, is_active, account_status::text, created_at, profile_visibility::text`
+
+// scanUser reads userColumns; extra receives any columns the query selects
+// after them.
+func scanUser(row pgx.Row, extra ...any) (app.User, error) {
 	var user app.User
-	var emailVerifiedAt pgtype.Timestamptz
-	var createdAt pgtype.Timestamptz
-	err := row.Scan(
+	err := row.Scan(append([]any{
 		&user.ID,
 		&user.Email,
 		&user.Username,
@@ -254,28 +244,22 @@ func scanUser(row rowScanner) (app.User, error) {
 		&user.Bio,
 		&user.AvatarURL,
 		&user.BannerURL,
-		&emailVerifiedAt,
+		&user.EmailVerifiedAt,
 		&user.IsActive,
 		&user.AccountStatus,
-		&createdAt,
+		&user.CreatedAt,
 		&user.ProfileVisibility,
-	)
+	}, extra...)...)
 	if err != nil {
 		return app.User{}, err
-	}
-	if emailVerifiedAt.Valid {
-		user.EmailVerifiedAt = &emailVerifiedAt.Time
-	}
-	if createdAt.Valid {
-		user.CreatedAt = createdAt.Time
 	}
 	return user, nil
 }
 
 // scanUserLookup is for finding a user, where no match is a normal outcome.
-// scanUser itself stays neutral because its other callers give a missing row
-// their own meaning.
-func scanUserLookup(row rowScanner) (app.User, error) {
+// scanUser itself stays neutral: an insert or update that returns no row is not
+// a lookup miss.
+func scanUserLookup(row pgx.Row) (app.User, error) {
 	user, err := scanUser(row)
 	if isUserLookupMiss(err) {
 		return app.User{}, app.ErrUserNotFound
@@ -294,40 +278,14 @@ func isUserLookupMiss(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == pgInvalidTextEncoding
 }
 
-func scanUserCredential(row rowScanner) (app.User, app.Credential, error) {
-	var user app.User
+func scanUserCredential(row pgx.Row) (app.User, app.Credential, error) {
 	var credential app.Credential
-	var emailVerifiedAt pgtype.Timestamptz
-	var createdAt pgtype.Timestamptz
-	err := row.Scan(
-		&user.ID,
-		&user.Email,
-		&user.Username,
-		&user.Role,
-		&user.Bio,
-		&user.AvatarURL,
-		&user.BannerURL,
-		&emailVerifiedAt,
-		&user.IsActive,
-		&user.AccountStatus,
-		&createdAt,
-		&user.ProfileVisibility,
-		&credential.PasswordHash,
-	)
+	user, err := scanUser(row, &credential.PasswordHash)
 	if isUserLookupMiss(err) {
 		return app.User{}, app.Credential{}, app.ErrUserNotFound
 	}
-	if err != nil {
-		return app.User{}, app.Credential{}, err
-	}
-	if emailVerifiedAt.Valid {
-		user.EmailVerifiedAt = &emailVerifiedAt.Time
-	}
-	if createdAt.Valid {
-		user.CreatedAt = createdAt.Time
-	}
 	credential.UserID = user.ID
-	return user, credential, nil
+	return user, credential, err
 }
 
 func profileMediaUserFromApp(user app.User) profilemedia.User {
@@ -343,16 +301,10 @@ func profileMediaUserFromApp(user app.User) profilemedia.User {
 	}
 }
 
-func scanUsers(rows pgx.Rows) ([]app.User, error) {
-	users := []app.User{}
-	for rows.Next() {
-		user, err := scanUser(rows)
-		if err != nil {
-			return nil, err
-		}
-		users = append(users, user)
-	}
-	return users, rows.Err()
+func scanUsers(rows pgx.Rows, err error) ([]app.User, error) {
+	return collect(rows, err, func(row pgx.Row) (app.User, error) {
+		return scanUser(row)
+	})
 }
 
 func mapCreateUserError(err error) error {
@@ -364,9 +316,6 @@ func mapCreateUserError(err error) error {
 		case "users_username_lower_unique_idx":
 			return httpapi.NewHTTPError(409, "Username is already taken")
 		}
-	}
-	if errors.Is(err, pgx.ErrNoRows) {
-		return err
 	}
 	return err
 }

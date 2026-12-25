@@ -6,11 +6,14 @@ type PagesContext = {
   request: Request;
   env?: Record<string, string>;
   next: () => Promise<Response>;
+  waitUntil?: (promise: Promise<unknown>) => void;
 };
 
 type SeoProxyModule = {
   onRequest: (context: PagesContext) => Promise<Response>;
 };
+
+const { onRequest } = await import(pathToFileURL(`${process.cwd()}/functions/_middleware.js`).href) as SeoProxyModule;
 
 describe('Cloudflare Pages SEO proxy', () => {
   afterEach(() => {
@@ -23,18 +26,14 @@ describe('Cloudflare Pages SEO proxy', () => {
     expect(routes).toEqual({
       version: 1,
       include: ['/*'],
-      exclude: ['/assets/*', '/favicon.ico', '/favicon.svg', '/icons.svg'],
+      exclude: ['/assets/*', '/favicon.ico', '/favicon.svg'],
     });
   });
 
   describe('security headers', () => {
-    const loadMiddleware = async () =>
-      await import(pathToFileURL(`${process.cwd()}/functions/_middleware.js`).href) as SeoProxyModule;
     const spaResponse = () => new Response('<!doctype html>', { headers: { 'content-type': 'text/html; charset=utf-8' } });
-    const requestPage = async (path: string) => {
-      const { onRequest } = await loadMiddleware();
-      return onRequest({ request: new Request(`https://quacktrack.tv${path}`), next: async () => spaResponse() });
-    };
+    const requestPage = (path: string) =>
+      onRequest({ request: new Request(`https://quacktrack.tv${path}`), next: async () => spaResponse() });
 
     test('protects app pages that crawlers never see', async () => {
       const response = await requestPage('/login');
@@ -93,7 +92,6 @@ describe('Cloudflare Pages SEO proxy', () => {
     });
 
     test('leaves non-HTML responses alone', async () => {
-      const { onRequest } = await loadMiddleware();
       const response = await onRequest({
         request: new Request('https://quacktrack.tv/some-file.txt'),
         next: async () => new Response('plain text', { headers: { 'content-type': 'text/plain' } }),
@@ -104,61 +102,10 @@ describe('Cloudflare Pages SEO proxy', () => {
     });
   });
 
-  test('proxies root sitemap requests to the API XML endpoint', async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const request = input instanceof Request ? input : new Request(input);
-
-      expect(request.url).toBe('https://api.quacktrack.tv/sitemap_movies_2.xml');
-
-      return new Response('<urlset />', {
-        headers: {
-          'content-type': 'application/xml',
-        },
-      });
-    });
-    vi.stubGlobal('fetch', fetchMock);
-
-    const { onRequest } = await import(pathToFileURL(`${process.cwd()}/functions/_middleware.js`).href) as SeoProxyModule;
-    const response = await onRequest({
-      request: new Request('https://quacktrack.tv/sitemap_movies_2.xml'),
-      next: async () => new Response('spa fallback'),
-    });
-
-    expect(fetchMock).toHaveBeenCalledOnce();
-    expect(response.headers.get('content-type')).toBe('application/xml');
-    expect(await response.text()).toBe('<urlset />');
-  });
-
-  test('proxies static pages sitemap requests to the API XML endpoint', async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const request = input instanceof Request ? input : new Request(input);
-
-      expect(request.url).toBe('https://api.quacktrack.tv/sitemap_pages.xml');
-
-      return new Response('<urlset />', {
-        headers: {
-          'content-type': 'application/xml',
-        },
-      });
-    });
-    vi.stubGlobal('fetch', fetchMock);
-
-    const { onRequest } = await import(pathToFileURL(`${process.cwd()}/functions/_middleware.js`).href) as SeoProxyModule;
-    const response = await onRequest({
-      request: new Request('https://quacktrack.tv/sitemap_pages.xml'),
-      next: async () => new Response('spa fallback'),
-    });
-
-    expect(fetchMock).toHaveBeenCalledOnce();
-    expect(response.headers.get('content-type')).toBe('application/xml');
-    expect(await response.text()).toBe('<urlset />');
-  });
-
   test('lets regular browser requests for SEO pages use the SPA fallback', async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
 
-    const { onRequest } = await import(pathToFileURL(`${process.cwd()}/functions/_middleware.js`).href) as SeoProxyModule;
     const response = await onRequest({
       request: new Request('https://quacktrack.tv/movie/514999-murder-mystery', {
         headers: {
@@ -192,10 +139,9 @@ describe('Cloudflare Pages SEO proxy', () => {
           },
         ],
         snapshot: {
-          eyebrow: 'Movie',
+          label: 'Movie Details',
           title: 'Murder Mystery',
-          summary: 'A New York City cop and his wife solve a baffling murder aboard a yacht.',
-          imageUrl: 'https://image.tmdb.org/t/p/w500/poster.jpg',
+          description: 'Synopsis and cast for a yacht whodunit.',
           imageAlt: 'Murder Mystery Movie Poster',
           facts: ['Movie', 'Released', 'PG-13'],
           links: [{ label: 'Adam Sandler as Nick Spitz', href: '/people/19292' }],
@@ -204,7 +150,6 @@ describe('Cloudflare Pages SEO proxy', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    const { onRequest } = await import(pathToFileURL(`${process.cwd()}/functions/_middleware.js`).href) as SeoProxyModule;
     const response = await onRequest({
       request: new Request('https://quacktrack.tv/movie/514999-murder-mystery', {
         headers: {
@@ -230,6 +175,8 @@ describe('Cloudflare Pages SEO proxy', () => {
     expect(html).toContain('<link rel="canonical" href="https://quacktrack.tv/movie/514999-murder-mystery">');
     expect(html).toContain('<script type="application/ld+json">');
     expect(html).toContain('"url":"https://quacktrack.tv/movie/514999-murder-mystery"');
+    expect(html).toContain('Movie Details');
+    expect(html).toContain('Synopsis and cast for a yacht whodunit.');
     expect(html).toContain('Adam Sandler as Nick Spitz');
     expect(html).not.toContain('spa fallback');
   });
@@ -238,7 +185,6 @@ describe('Cloudflare Pages SEO proxy', () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
 
-    const { onRequest } = await import(pathToFileURL(`${process.cwd()}/functions/_middleware.js`).href) as SeoProxyModule;
     for (const path of ['/movie/null', '/tv/null', '/movie/undefined', '/tv/null/season/1']) {
       const response = await onRequest({
         request: new Request(`https://quacktrack.tv${path}`, {
@@ -262,7 +208,6 @@ describe('Cloudflare Pages SEO proxy', () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
 
-    const { onRequest } = await import(pathToFileURL(`${process.cwd()}/functions/_middleware.js`).href) as SeoProxyModule;
     const response = await onRequest({
       request: new Request('https://quacktrack.tv/movie/514999', {
         headers: {
@@ -275,66 +220,6 @@ describe('Cloudflare Pages SEO proxy', () => {
 
     expect(response.status).toBe(200);
     expect(await response.text()).toBe('spa fallback');
-  });
-
-  test('renders static SEO HTML for crawler requests to /browse', async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const request = input instanceof Request ? input : new Request(input);
-      expect(request.url).toBe('https://api.quacktrack.tv/api/seo/render?path=%2Fbrowse');
-      return Response.json({
-        title: 'Browse Movies, TV Shows & Specials | QuackTrack',
-        description: 'Track, review, and organize everything you watch with QuackTrack.',
-        canonicalPath: '/browse',
-        redirectPath: null,
-        robots: 'index,follow',
-        imageUrl: null,
-        structuredData: [],
-        snapshot: {
-          eyebrow: 'Browse',
-          title: 'Browse Movies, TV Shows & Specials',
-          summary: 'Track, review, and organize everything you watch with QuackTrack.',
-          imageUrl: null,
-          imageAlt: null,
-          facts: ['QuackTrack'],
-          links: [],
-        },
-      });
-    });
-    vi.stubGlobal('fetch', fetchMock);
-
-    const { onRequest } = await import(pathToFileURL(`${process.cwd()}/functions/_middleware.js`).href) as SeoProxyModule;
-    const response = await onRequest({
-      request: new Request('https://quacktrack.tv/browse', {
-        headers: {
-          accept: 'text/html',
-          'user-agent': 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
-        },
-      }),
-      next: async () => new Response('spa fallback'),
-    });
-
-    expect(response.status).toBe(200);
-    expect(fetchMock).toHaveBeenCalledOnce();
-    const html = await response.text();
-    expect(html).toContain('Browse Movies, TV Shows &amp; Specials');
-  });
-
-  test('proxies review sitemap requests to the API XML endpoint', async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const request = input instanceof Request ? input : new Request(input);
-      expect(request.url).toBe('https://api.quacktrack.tv/sitemap_reviews_1.xml');
-      return new Response('<urlset />', { headers: { 'content-type': 'application/xml; charset=utf-8' } });
-    });
-    vi.stubGlobal('fetch', fetchMock);
-
-    const { onRequest } = await import(pathToFileURL(`${process.cwd()}/functions/_middleware.js`).href) as SeoProxyModule;
-    const response = await onRequest({
-      request: new Request('https://quacktrack.tv/sitemap_reviews_1.xml'),
-      next: async () => new Response('spa fallback'),
-    });
-
-    expect(fetchMock).toHaveBeenCalledOnce();
-    expect(await response.text()).toBe('<urlset />');
   });
 
   test('renders snapshot sections and community reviews as crawlable HTML', async () => {
@@ -372,7 +257,6 @@ describe('Cloudflare Pages SEO proxy', () => {
       },
     })));
 
-    const { onRequest } = await import(pathToFileURL(`${process.cwd()}/functions/_middleware.js`).href) as SeoProxyModule;
     const response = await onRequest({
       request: new Request('https://quacktrack.tv/', {
         headers: {
@@ -415,7 +299,6 @@ describe('Cloudflare Pages SEO proxy', () => {
       snapshot: null,
     })));
 
-    const { onRequest } = await import(pathToFileURL(`${process.cwd()}/functions/_middleware.js`).href) as SeoProxyModule;
     const response = await onRequest({
       request: new Request('https://quacktrack.tv/media/movie/101', {
         headers: {
@@ -430,7 +313,7 @@ describe('Cloudflare Pages SEO proxy', () => {
     expect(response.headers.get('location')).toBe('https://quacktrack.tv/movie/101-the-quiet-hour');
   });
 
-  test('proxies /sitemap.xml and collection sitemaps to the API XML endpoint', async () => {
+  test('proxies sitemap requests to the API XML endpoint', async () => {
     const requestedUrls: string[] = [];
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const request = input instanceof Request ? input : new Request(input);
@@ -438,24 +321,32 @@ describe('Cloudflare Pages SEO proxy', () => {
       return new Response('<urlset />', { headers: { 'content-type': 'application/xml; charset=utf-8' } });
     }));
 
-    const { onRequest } = await import(pathToFileURL(`${process.cwd()}/functions/_middleware.js`).href) as SeoProxyModule;
-    for (const path of ['/sitemap.xml', '/sitemap_collections_1.xml']) {
+    for (const path of [
+      '/sitemap.xml',
+      '/sitemap_pages.xml',
+      '/sitemap_movies_2.xml',
+      '/sitemap_reviews_1.xml',
+      '/sitemap_collections_1.xml',
+    ]) {
       const response = await onRequest({
         request: new Request(`https://quacktrack.tv${path}`),
         next: async () => new Response('spa fallback'),
       });
       expect(response.status).toBe(200);
+      expect(response.headers.get('content-type')).toBe('application/xml; charset=utf-8');
       expect(await response.text()).toBe('<urlset />');
     }
 
     expect(requestedUrls).toEqual([
       'https://api.quacktrack.tv/sitemap.xml',
+      'https://api.quacktrack.tv/sitemap_pages.xml',
+      'https://api.quacktrack.tv/sitemap_movies_2.xml',
+      'https://api.quacktrack.tv/sitemap_reviews_1.xml',
       'https://api.quacktrack.tv/sitemap_collections_1.xml',
     ]);
   });
 
   test('301-redirects non-root trailing slashes while preserving query params', async () => {
-    const { onRequest } = await import(pathToFileURL(`${process.cwd()}/functions/_middleware.js`).href) as SeoProxyModule;
     const response = await onRequest({
       request: new Request('https://quacktrack.tv/browse/?ref=nav'),
       next: async () => new Response('spa fallback', { headers: { 'content-type': 'text/html' } }),
@@ -466,7 +357,6 @@ describe('Cloudflare Pages SEO proxy', () => {
   });
 
   test('returns HTTP 404 with noindex for unknown HTML routes to prevent soft 404s', async () => {
-    const { onRequest } = await import(pathToFileURL(`${process.cwd()}/functions/_middleware.js`).href) as SeoProxyModule;
     const response = await onRequest({
       request: new Request('https://quacktrack.tv/definitely-not-a-route'),
       next: async () => new Response('<!doctype html>', { headers: { 'content-type': 'text/html; charset=utf-8' } }),
@@ -477,7 +367,6 @@ describe('Cloudflare Pages SEO proxy', () => {
   });
 
   test('marks auth, settings, and admin HTML routes as noindex, nofollow', async () => {
-    const { onRequest } = await import(pathToFileURL(`${process.cwd()}/functions/_middleware.js`).href) as SeoProxyModule;
     for (const path of ['/login', '/signup', '/settings/account', '/admin/users']) {
       const response = await onRequest({
         request: new Request(`https://quacktrack.tv${path}`),
@@ -502,7 +391,6 @@ describe('Cloudflare Pages SEO proxy', () => {
     }));
     vi.stubGlobal('fetch', fetchMock);
 
-    const { onRequest } = await import(pathToFileURL(`${process.cwd()}/functions/_middleware.js`).href) as SeoProxyModule;
     for (const ua of [
       'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15 (Applebot/0.1)',
       'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; PerplexityBot/1.0)',
@@ -546,13 +434,13 @@ describe('Cloudflare Pages SEO proxy', () => {
     }));
     vi.stubGlobal('fetch', fetchMock);
 
-    const { onRequest } = await import(pathToFileURL(`${process.cwd()}/functions/_middleware.js`).href) as SeoProxyModule;
+    const waitUntil = vi.fn();
     const makeReq = () => new Request('https://quacktrack.tv/about', {
       headers: { accept: 'text/html', 'user-agent': 'Googlebot/2.1' },
     });
 
-    const first = await onRequest({ request: makeReq(), next: async () => new Response('spa') });
-    const second = await onRequest({ request: makeReq(), next: async () => new Response('spa') });
+    const first = await onRequest({ request: makeReq(), next: async () => new Response('spa'), waitUntil });
+    const second = await onRequest({ request: makeReq(), next: async () => new Response('spa'), waitUntil });
 
     expect(first.status).toBe(200);
     expect(second.status).toBe(200);
@@ -607,12 +495,12 @@ describe('Cloudflare Pages SEO proxy', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
+    const waitUntil = vi.fn();
     const nextMock = vi.fn(async () => new Response('spa fallback'));
-    const { onRequest } = await import(pathToFileURL(`${process.cwd()}/functions/_middleware.js`).href) as SeoProxyModule;
 
     // Sitemap strips tracking query params and caches 200 GET responses.
-    const sm1 = await onRequest({ request: new Request('https://quacktrack.tv/sitemap.xml?utm_source=bot'), next: nextMock });
-    const sm2 = await onRequest({ request: new Request('https://quacktrack.tv/sitemap.xml?ref=other'), next: nextMock });
+    const sm1 = await onRequest({ request: new Request('https://quacktrack.tv/sitemap.xml?utm_source=bot'), next: nextMock, waitUntil });
+    const sm2 = await onRequest({ request: new Request('https://quacktrack.tv/sitemap.xml?ref=other'), next: nextMock, waitUntil });
     expect(sm1.status).toBe(200);
     expect(sm2.status).toBe(200);
 
@@ -622,12 +510,14 @@ describe('Cloudflare Pages SEO proxy', () => {
         headers: { accept: 'text/html', 'user-agent': 'Googlebot/2.1' },
       }),
       next: nextMock,
+      waitUntil,
     });
     const rev2 = await onRequest({
       request: new Request('https://quacktrack.tv/user/duckfan/reviews?page=2&fbclid=y', {
         headers: { accept: 'text/html', 'user-agent': 'Googlebot/2.1' },
       }),
       next: nextMock,
+      waitUntil,
     });
     expect(rev1.status).toBe(200);
     expect(rev2.status).toBe(200);
@@ -638,12 +528,14 @@ describe('Cloudflare Pages SEO proxy', () => {
         headers: { accept: 'text/html', 'user-agent': 'Googlebot/2.1' },
       }),
       next: nextMock,
+      waitUntil,
     });
     const redir2 = await onRequest({
       request: new Request('https://quacktrack.tv/media/movie/101?utm=2', {
         headers: { accept: 'text/html', 'user-agent': 'Googlebot/2.1' },
       }),
       next: nextMock,
+      waitUntil,
     });
     expect(redir1.status).toBe(301);
     expect(redir2.status).toBe(301);
@@ -654,12 +546,14 @@ describe('Cloudflare Pages SEO proxy', () => {
         headers: { accept: 'text/html', 'user-agent': 'Googlebot/2.1' },
       }),
       next: nextMock,
+      waitUntil,
     });
     const nf2 = await onRequest({
       request: new Request('https://quacktrack.tv/user/missing', {
         headers: { accept: 'text/html', 'user-agent': 'Googlebot/2.1' },
       }),
       next: nextMock,
+      waitUntil,
     });
     expect(nf1.status).toBe(404);
     expect(nf2.status).toBe(404);

@@ -3,7 +3,6 @@ import { useEffect, useId, useState, type FormEvent } from 'react';
 interface Props {
   title: string;
   submitLabel: string;
-  reasonLabel?: string;
   pending?: boolean;
   error?: string | null;
   warnOption?: boolean;
@@ -16,7 +15,6 @@ interface Props {
 export function ReasonDialog({
   title,
   submitLabel,
-  reasonLabel = 'Reason (required)',
   pending = false,
   error = null,
   warnOption = false,
@@ -57,7 +55,7 @@ export function ReasonDialog({
       >
         <h2 id={titleId}>{title}</h2>
         <label className="reason-dialog-field">
-          <span>{reasonLabel}</span>
+          <span>Reason (required)</span>
           <textarea
             autoFocus
             value={reason}

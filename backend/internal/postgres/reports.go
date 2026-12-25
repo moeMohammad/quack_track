@@ -2,10 +2,7 @@ package postgres
 
 import (
 	"context"
-	"errors"
 	"quacktrack/backend/internal/reports"
-
-	"github.com/jackc/pgx/v5"
 )
 
 func (s *Store) FindReportPostTarget(ctx context.Context, postID string) (reports.PostTarget, bool, error) {
@@ -24,12 +21,8 @@ func (s *Store) FindReportPostTarget(ctx context.Context, postID string) (report
 			and u.is_active = true
 	`, postID)
 	var target reports.PostTarget
-	if err := row.Scan(&target.AuthorID, &target.Generated); errors.Is(err, pgx.ErrNoRows) {
-		return reports.PostTarget{}, false, nil
-	} else if err != nil {
-		return reports.PostTarget{}, false, err
-	}
-	return target, true, nil
+	err := row.Scan(&target.AuthorID, &target.Generated)
+	return found(target, err)
 }
 
 func (s *Store) FindReviewAuthor(ctx context.Context, reviewID string) (string, bool, error) {
@@ -42,12 +35,8 @@ func (s *Store) FindReviewAuthor(ctx context.Context, reviewID string) (string, 
 			and u.is_active = true
 	`, reviewID)
 	var authorID string
-	if err := row.Scan(&authorID); errors.Is(err, pgx.ErrNoRows) {
-		return "", false, nil
-	} else if err != nil {
-		return "", false, err
-	}
-	return authorID, true, nil
+	err := row.Scan(&authorID)
+	return found(authorID, err)
 }
 
 func (s *Store) FindCommentAuthor(ctx context.Context, commentID string) (string, bool, error) {
@@ -60,12 +49,8 @@ func (s *Store) FindCommentAuthor(ctx context.Context, commentID string) (string
 			and u.is_active = true
 	`, commentID)
 	var authorID string
-	if err := row.Scan(&authorID); errors.Is(err, pgx.ErrNoRows) {
-		return "", false, nil
-	} else if err != nil {
-		return "", false, err
-	}
-	return authorID, true, nil
+	err := row.Scan(&authorID)
+	return found(authorID, err)
 }
 
 func (s *Store) FindActiveUser(ctx context.Context, userID string) (string, bool, error) {
@@ -76,45 +61,19 @@ func (s *Store) FindActiveUser(ctx context.Context, userID string) (string, bool
 			and is_active = true
 	`, userID)
 	var id string
-	if err := row.Scan(&id); errors.Is(err, pgx.ErrNoRows) {
-		return "", false, nil
-	} else if err != nil {
-		return "", false, err
-	}
-	return id, true, nil
+	err := row.Scan(&id)
+	return found(id, err)
 }
 
 func (s *Store) PersistReport(ctx context.Context, report reports.Report) error {
-	switch report.TargetType {
-	case "post":
-		_, err := s.pool.Exec(ctx, `
-			insert into private.reports (reporter_id, target_type, post_id, reason)
-			values ($1::uuid, 'post', $2::uuid, $3)
-			on conflict do nothing
-		`, report.ReporterID, report.TargetID, report.Reason)
-		return err
-	case "review":
-		_, err := s.pool.Exec(ctx, `
-			insert into private.reports (reporter_id, target_type, review_id, reason)
-			values ($1::uuid, 'review', $2::uuid, $3)
-			on conflict do nothing
-		`, report.ReporterID, report.TargetID, report.Reason)
-		return err
-	case "comment":
-		_, err := s.pool.Exec(ctx, `
-			insert into private.reports (reporter_id, target_type, comment_id, reason)
-			values ($1::uuid, 'comment', $2::uuid, $3)
-			on conflict do nothing
-		`, report.ReporterID, report.TargetID, report.Reason)
-		return err
-	case "user":
-		_, err := s.pool.Exec(ctx, `
-			insert into private.reports (reporter_id, target_type, reported_user_id, reason)
-			values ($1::uuid, 'user', $2::uuid, $3)
-			on conflict do nothing
-		`, report.ReporterID, report.TargetID, report.Reason)
-		return err
-	default:
+	col, ok := reportTargetColumn(report.TargetType)
+	if !ok {
 		return reports.NewHTTPError(400, "Unsupported report target")
 	}
+	_, err := s.pool.Exec(ctx, `
+		insert into private.reports (reporter_id, target_type, `+col+`, reason)
+		values ($1::uuid, $2, $3::uuid, $4)
+		on conflict do nothing
+	`, report.ReporterID, report.TargetType, report.TargetID, report.Reason)
+	return err
 }

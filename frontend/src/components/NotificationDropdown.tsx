@@ -112,7 +112,6 @@ export function NotificationDropdown({
                 </span>
                 {item.preview && (
                   <div
-                    className="notification-preview"
                     style={{
                       color: 'var(--text-dim)',
                       fontSize: 11.5,
@@ -123,7 +122,7 @@ export function NotificationDropdown({
                       textOverflow: 'ellipsis',
                     }}
                   >
-                    <MarkdownContent className="notification-preview-markdown" content={item.preview} />
+                    <MarkdownContent className="comment-body-markdown-inline" content={item.preview} />
                   </div>
                 )}
                 <span style={{ display: 'block', color: 'var(--text-mute)', fontSize: 10.5, marginTop: 4 }}>

@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
 func (s *Store) CountEntriesByStatus(ctx context.Context, userID string, mediaType string) (library.LibraryStatusCountsResponse, error) {
@@ -55,10 +54,9 @@ const entryWithMediaSelectSQL = `
 	select
 		le.id::text, le.user_id::text, le.media_id::text, le.status::text, le.score::float8,
 		le.is_favorite, le.favorited_at, le.started_at, le.completed_at, le.last_interacted_at,
-		le.created_at, le.updated_at,
 		m.id::text, m.media_type::text, m.tmdb_id, m.media_variant::text,
 		m.parent_media_id::text, m.variant_season_number, m.title,
-		m.release_date::text, m.release_year, m.poster_path, m.backdrop_path,
+		m.release_date, m.release_year, m.poster_path, m.backdrop_path,
 		m.rating_10::float8, m.genres
 `
 
@@ -69,16 +67,13 @@ func (s *Store) ListEntriesWithMedia(ctx context.Context, userID string, mediaTy
 		where le.user_id = $1::uuid
 	`
 	args := []any{userID}
-	argIndex := 2
 	if mediaType != "" {
-		query += ` and m.media_type = $` + strconv.Itoa(argIndex) + `::public.media_type`
 		args = append(args, mediaType)
-		argIndex++
+		query += ` and m.media_type = $` + strconv.Itoa(len(args)) + `::public.media_type`
 	}
 	if status != "" {
-		query += ` and le.status = $` + strconv.Itoa(argIndex) + `::public.library_status`
 		args = append(args, status)
-		argIndex++
+		query += ` and le.status = $` + strconv.Itoa(len(args)) + `::public.library_status`
 	}
 	if inProgressOnly {
 		query += ` and (
@@ -95,20 +90,9 @@ func (s *Store) ListEntriesWithMedia(ctx context.Context, userID string, mediaTy
 	query += ` order by le.last_interacted_at desc nulls last, m.tmdb_id desc`
 
 	rows, err := s.pool.Query(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	out := []library.EntryWithMedia{}
-	for rows.Next() {
-		item, err := scanEntryWithMedia(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, item)
-	}
-	return out, rows.Err()
+	return collect(rows, err, func(row pgx.Row) (library.EntryWithMedia, error) {
+		return scanEntryWithMedia(row)
+	})
 }
 
 func (s *Store) PageEntriesWithMedia(ctx context.Context, userID string, mediaType string, status string, sortField string, direction string, limit int, offset int) ([]library.EntryWithMedia, int64, error) {
@@ -146,11 +130,10 @@ func (s *Store) PageEntriesWithMedia(ctx context.Context, userID string, mediaTy
 	out := []library.EntryWithMedia{}
 	var total int64
 	for rows.Next() {
-		item, count, err := scanEntryWithMediaAndCount(rows)
+		item, err := scanEntryWithMedia(rows, &total)
 		if err != nil {
 			return nil, 0, err
 		}
-		total = count
 		out = append(out, item)
 	}
 	if err := rows.Err(); err != nil {
@@ -179,42 +162,64 @@ func (s *Store) BatchEnrichEntries(ctx context.Context, tvEntryIDs []string, mov
 		ActiveRewatchByEntry:  map[string]library.RewatchPass{},
 		RewatchEpisodesByPass: map[string][]library.RewatchEpisodeProgress{},
 	}
-	if len(tvEntryIDs) == 0 && len(movieEntryIDs) == 0 {
-		return result, nil
-	}
 
 	var batch pgx.Batch
-	hasTV := len(tvEntryIDs) > 0
-	hasMovies := len(movieEntryIDs) > 0
-	if hasTV {
+	var activePassIDs []string
+	if len(tvEntryIDs) > 0 {
 		batch.Queue(`
-			select id::text, library_entry_id::text, season_number, watched_episode_count,
-				total_episode_count, is_completed, last_watched_episode_number,
-				first_watched_at, last_watched_at, started_at_override, completed_at_override,
-				status::text, score::float8, rewatches, created_at, updated_at
+			select `+seasonProgressColumns+`
 			from public.season_progress
 			where library_entry_id = any($1::uuid[])
 			order by library_entry_id asc, season_number asc
-		`, tvEntryIDs)
+		`, tvEntryIDs).Query(func(rows pgx.Rows) error {
+			for rows.Next() {
+				season, err := scanSeasonProgress(rows)
+				if err != nil {
+					return err
+				}
+				result.SeasonsByEntry[season.LibraryEntryID] = append(result.SeasonsByEntry[season.LibraryEntryID], season)
+			}
+			return rows.Err()
+		})
 		batch.Queue(`
 			select library_entry_id::text, count(*)::int
 			from public.episode_progress
 			where library_entry_id = any($1::uuid[])
 				and watched = true
 			group by library_entry_id
-		`, tvEntryIDs)
+		`, tvEntryIDs).Query(func(rows pgx.Rows) error {
+			for rows.Next() {
+				var entryID string
+				var count int
+				if err := rows.Scan(&entryID, &count); err != nil {
+					return err
+				}
+				result.WatchedCountsByEntry[entryID] = count
+			}
+			return rows.Err()
+		})
 		batch.Queue(`
 			select distinct on (library_entry_id)
 				id::text, library_entry_id::text, media_type::text, scope::text,
-				season_number, status::text, started_at, completed_at, created_at, updated_at
+				season_number, status::text, started_at, completed_at
 			from public.rewatch_passes
 			where library_entry_id = any($1::uuid[])
 				and scope = 'season'::public.rewatch_scope
 				and status = 'active'::public.rewatch_status
 			order by library_entry_id, started_at desc
-		`, tvEntryIDs)
+		`, tvEntryIDs).Query(func(rows pgx.Rows) error {
+			for rows.Next() {
+				pass, err := scanRewatchPass(rows)
+				if err != nil {
+					return err
+				}
+				result.ActiveRewatchByEntry[pass.LibraryEntryID] = pass
+				activePassIDs = append(activePassIDs, pass.ID)
+			}
+			return rows.Err()
+		})
 	}
-	if hasMovies {
+	if len(movieEntryIDs) > 0 {
 		batch.Queue(`
 			select library_entry_id::text, count(*)::int
 			from public.rewatch_passes
@@ -222,108 +227,27 @@ func (s *Store) BatchEnrichEntries(ctx context.Context, tvEntryIDs []string, mov
 				and scope = 'movie'::public.rewatch_scope
 				and status = 'completed'::public.rewatch_status
 			group by library_entry_id
-		`, movieEntryIDs)
+		`, movieEntryIDs).Query(func(rows pgx.Rows) error {
+			for rows.Next() {
+				var entryID string
+				var count int
+				if err := rows.Scan(&entryID, &count); err != nil {
+					return err
+				}
+				result.MovieRewatchesByEntry[entryID] = count
+			}
+			return rows.Err()
+		})
 	}
 
-	br := s.pool.SendBatch(ctx, &batch)
-	var activePassIDs []string
-	if hasTV {
-		rows, err := br.Query()
-		if err != nil {
-			_ = br.Close()
-			return library.BatchEntryEnrichment{}, err
-		}
-		for rows.Next() {
-			season, err := scanSeasonProgress(rows)
-			if err != nil {
-				rows.Close()
-				_ = br.Close()
-				return library.BatchEntryEnrichment{}, err
-			}
-			result.SeasonsByEntry[season.LibraryEntryID] = append(result.SeasonsByEntry[season.LibraryEntryID], season)
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			_ = br.Close()
-			return library.BatchEntryEnrichment{}, err
-		}
-		rows.Close()
-
-		rows, err = br.Query()
-		if err != nil {
-			_ = br.Close()
-			return library.BatchEntryEnrichment{}, err
-		}
-		for rows.Next() {
-			var entryID string
-			var count int
-			if err := rows.Scan(&entryID, &count); err != nil {
-				rows.Close()
-				_ = br.Close()
-				return library.BatchEntryEnrichment{}, err
-			}
-			result.WatchedCountsByEntry[entryID] = count
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			_ = br.Close()
-			return library.BatchEntryEnrichment{}, err
-		}
-		rows.Close()
-
-		rows, err = br.Query()
-		if err != nil {
-			_ = br.Close()
-			return library.BatchEntryEnrichment{}, err
-		}
-		for rows.Next() {
-			pass, err := scanRewatchPass(rows)
-			if err != nil {
-				rows.Close()
-				_ = br.Close()
-				return library.BatchEntryEnrichment{}, err
-			}
-			result.ActiveRewatchByEntry[pass.LibraryEntryID] = pass
-			activePassIDs = append(activePassIDs, pass.ID)
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			_ = br.Close()
-			return library.BatchEntryEnrichment{}, err
-		}
-		rows.Close()
-	}
-	if hasMovies {
-		rows, err := br.Query()
-		if err != nil {
-			_ = br.Close()
-			return library.BatchEntryEnrichment{}, err
-		}
-		for rows.Next() {
-			var entryID string
-			var count int
-			if err := rows.Scan(&entryID, &count); err != nil {
-				rows.Close()
-				_ = br.Close()
-				return library.BatchEntryEnrichment{}, err
-			}
-			result.MovieRewatchesByEntry[entryID] = count
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			_ = br.Close()
-			return library.BatchEntryEnrichment{}, err
-		}
-		rows.Close()
-	}
-	if err := br.Close(); err != nil {
+	if err := s.pool.SendBatch(ctx, &batch).Close(); err != nil {
 		return library.BatchEntryEnrichment{}, err
 	}
 
 	if len(activePassIDs) > 0 {
 		rows, err := s.pool.Query(ctx, `
 			select id::text, rewatch_pass_id::text, season_number, episode_number,
-				watched, watched_at, created_at, updated_at
+				watched, watched_at
 			from public.rewatch_episode_progress
 			where rewatch_pass_id = any($1::uuid[])
 			order by rewatch_pass_id asc, episode_number asc
@@ -351,7 +275,7 @@ func (s *Store) ListWatchingTVMedia(ctx context.Context, userID string) ([]libra
 	rows, err := s.pool.Query(ctx, `
 		select m.id::text, m.media_type::text, m.tmdb_id, m.media_variant::text,
 			m.parent_media_id::text, m.variant_season_number, m.title,
-			m.release_date::text, m.release_year, m.poster_path, m.backdrop_path,
+			m.release_date, m.release_year, m.poster_path, m.backdrop_path,
 			m.rating_10::float8, m.genres
 		from public.library_entries le
 		join public.media m on m.id = le.media_id
@@ -360,20 +284,7 @@ func (s *Store) ListWatchingTVMedia(ctx context.Context, userID string) ([]libra
 			and m.media_type = 'tv'::public.media_type
 		order by le.last_interacted_at desc, le.id desc
 	`, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	shows := []library.Media{}
-	for rows.Next() {
-		media, err := scanLibraryMedia(rows)
-		if err != nil {
-			return nil, err
-		}
-		shows = append(shows, media)
-	}
-	return shows, rows.Err()
+	return collect(rows, err, scanLibraryMedia)
 }
 
 func (s *Store) CountCompletedSeasonRewatchesByEntry(ctx context.Context, libraryEntryID string) (map[int]int, error) {
@@ -404,9 +315,6 @@ func (s *Store) CountCompletedSeasonRewatchesByEntry(ctx context.Context, librar
 }
 
 func (s *Store) SaveEpisodeProgressBatch(ctx context.Context, libraryEntryID string, items []library.EpisodeBatchUpsertItem, now time.Time) ([]int, error) {
-	if len(items) == 0 {
-		return nil, nil
-	}
 	seasons := make([]int, len(items))
 	episodes := make([]int, len(items))
 	watched := make([]bool, len(items))
@@ -461,8 +369,7 @@ func (s *Store) SaveEpisodeProgressBatch(ctx context.Context, libraryEntryID str
 					when excluded.watched
 					then excluded.last_watched_at
 					else public.episode_progress.last_watched_at
-				end,
-				updated_at = now()
+				end
 			returning season_number, episode_number, watched
 		)
 		select u.episode_number
@@ -477,23 +384,10 @@ func (s *Store) SaveEpisodeProgressBatch(ctx context.Context, libraryEntryID str
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-
-	var newlyWatched []int
-	for rows.Next() {
-		var episodeNumber int
-		if err := rows.Scan(&episodeNumber); err != nil {
-			return nil, err
-		}
-		newlyWatched = append(newlyWatched, episodeNumber)
-	}
-	return newlyWatched, rows.Err()
+	return pgx.CollectRows(rows, pgx.RowTo[int])
 }
 
 func (s *Store) SaveRewatchEpisodeProgressBatch(ctx context.Context, rewatchPassID string, seasonNumber int, items []library.RewatchEpisodeBatchUpsertItem, now time.Time) ([]int, error) {
-	if len(items) == 0 {
-		return nil, nil
-	}
 	episodes := make([]int, len(items))
 	watched := make([]bool, len(items))
 	for i, item := range items {
@@ -528,8 +422,7 @@ func (s *Store) SaveRewatchEpisodeProgressBatch(ctx context.Context, rewatchPass
 			on conflict (rewatch_pass_id, season_number, episode_number)
 			do update set
 				watched = excluded.watched,
-				watched_at = excluded.watched_at,
-				updated_at = now()
+				watched_at = excluded.watched_at
 			returning episode_number, watched
 		)
 		select u.episode_number
@@ -542,41 +435,24 @@ func (s *Store) SaveRewatchEpisodeProgressBatch(ctx context.Context, rewatchPass
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-
-	var newlyWatched []int
-	for rows.Next() {
-		var episodeNumber int
-		if err := rows.Scan(&episodeNumber); err != nil {
-			return nil, err
-		}
-		newlyWatched = append(newlyWatched, episodeNumber)
-	}
-	return newlyWatched, rows.Err()
+	return pgx.CollectRows(rows, pgx.RowTo[int])
 }
 
-func scanEntryWithMedia(row rowScanner) (library.EntryWithMedia, error) {
+// scanEntryWithMedia reads entryWithMediaSelectSQL; extra receives any columns
+// the query selects after it.
+func scanEntryWithMedia(row pgx.Row, extra ...any) (library.EntryWithMedia, error) {
 	var item library.EntryWithMedia
-	var favoritedAt pgtype.Timestamptz
-	var startedAt pgtype.Timestamptz
-	var completedAt pgtype.Timestamptz
-	var lastInteractedAt pgtype.Timestamptz
-	var createdAt pgtype.Timestamptz
-	var updatedAt pgtype.Timestamptz
-	var releaseDate *string
-	err := row.Scan(
+	err := row.Scan(append([]any{
 		&item.Entry.ID,
 		&item.Entry.UserID,
 		&item.Entry.MediaID,
 		&item.Entry.Status,
 		&item.Entry.Score,
 		&item.Entry.Favorite,
-		&favoritedAt,
-		&startedAt,
-		&completedAt,
-		&lastInteractedAt,
-		&createdAt,
-		&updatedAt,
+		&item.Entry.FavoritedAt,
+		&item.Entry.StartedAt,
+		&item.Entry.CompletedAt,
+		&item.Entry.LastInteractedAt,
 		&item.Media.ID,
 		&item.Media.MediaType,
 		&item.Media.TMDBID,
@@ -584,93 +460,15 @@ func scanEntryWithMedia(row rowScanner) (library.EntryWithMedia, error) {
 		&item.Media.ParentMediaID,
 		&item.Media.VariantSeasonNumber,
 		&item.Media.Title,
-		&releaseDate,
+		&item.Media.ReleaseDate,
 		&item.Media.ReleaseYear,
 		&item.Media.PosterPath,
 		&item.Media.BackdropPath,
 		&item.Media.Rating10,
 		&item.Media.Genres,
-	)
+	}, extra...)...)
 	if err != nil {
 		return library.EntryWithMedia{}, err
 	}
-	populateEntryMediaTimestamps(&item, favoritedAt, startedAt, completedAt, lastInteractedAt, createdAt, updatedAt, releaseDate)
 	return item, nil
-}
-
-func scanEntryWithMediaAndCount(row rowScanner) (library.EntryWithMedia, int64, error) {
-	var item library.EntryWithMedia
-	var favoritedAt pgtype.Timestamptz
-	var startedAt pgtype.Timestamptz
-	var completedAt pgtype.Timestamptz
-	var lastInteractedAt pgtype.Timestamptz
-	var createdAt pgtype.Timestamptz
-	var updatedAt pgtype.Timestamptz
-	var releaseDate *string
-	var total int64
-	err := row.Scan(
-		&item.Entry.ID,
-		&item.Entry.UserID,
-		&item.Entry.MediaID,
-		&item.Entry.Status,
-		&item.Entry.Score,
-		&item.Entry.Favorite,
-		&favoritedAt,
-		&startedAt,
-		&completedAt,
-		&lastInteractedAt,
-		&createdAt,
-		&updatedAt,
-		&item.Media.ID,
-		&item.Media.MediaType,
-		&item.Media.TMDBID,
-		&item.Media.Variant,
-		&item.Media.ParentMediaID,
-		&item.Media.VariantSeasonNumber,
-		&item.Media.Title,
-		&releaseDate,
-		&item.Media.ReleaseYear,
-		&item.Media.PosterPath,
-		&item.Media.BackdropPath,
-		&item.Media.Rating10,
-		&item.Media.Genres,
-		&total,
-	)
-	if err != nil {
-		return library.EntryWithMedia{}, 0, err
-	}
-	populateEntryMediaTimestamps(&item, favoritedAt, startedAt, completedAt, lastInteractedAt, createdAt, updatedAt, releaseDate)
-	return item, total, nil
-}
-
-func populateEntryMediaTimestamps(
-	item *library.EntryWithMedia,
-	favoritedAt pgtype.Timestamptz,
-	startedAt pgtype.Timestamptz,
-	completedAt pgtype.Timestamptz,
-	lastInteractedAt pgtype.Timestamptz,
-	createdAt pgtype.Timestamptz,
-	updatedAt pgtype.Timestamptz,
-	releaseDate *string,
-) {
-	item.Entry.FavoritedAt = timePointer(favoritedAt)
-	item.Entry.StartedAt = timePointer(startedAt)
-	item.Entry.CompletedAt = timePointer(completedAt)
-	if lastInteractedAt.Valid {
-		item.Entry.LastInteractedAt = lastInteractedAt.Time
-	}
-	if createdAt.Valid {
-		item.Entry.CreatedAt = createdAt.Time
-	}
-	if updatedAt.Valid {
-		item.Entry.UpdatedAt = updatedAt.Time
-	}
-	if releaseDate != nil && *releaseDate != "" {
-		if parsed, err := time.Parse(time.DateOnly, *releaseDate); err == nil {
-			item.Media.ReleaseDate = &parsed
-		}
-	}
-	if item.Media.Genres == nil {
-		item.Media.Genres = []string{}
-	}
 }

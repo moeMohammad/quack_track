@@ -22,8 +22,6 @@ export function pathForPage(page: PageId) {
       return '/login';
     case 'signup':
       return '/signup';
-    case 'legal':
-      return '/about';
     case 'settings':
       return '/settings/account';
     case 'home':

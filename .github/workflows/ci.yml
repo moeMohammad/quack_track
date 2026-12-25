@@ -22,26 +22,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      frontend: ${{ steps.default.outputs.frontend || steps.diff.outputs.frontend }}
-      backend: ${{ steps.default.outputs.backend || steps.diff.outputs.backend }}
+      frontend: ${{ steps.diff.outputs.frontend }}
+      backend: ${{ steps.diff.outputs.backend }}
 
     steps:
-      - name: Run all stacks on manual runs
-        id: default
-        if: github.event_name == 'workflow_dispatch'
-        run: |
-          echo "frontend=true" >> "$GITHUB_OUTPUT"
-          echo "backend=true" >> "$GITHUB_OUTPUT"
-
       - name: Checkout for diff
-        if: github.event_name != 'workflow_dispatch'
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       - name: Filter changed paths
         id: diff
-        if: github.event_name != 'workflow_dispatch'
         env:
           PUSH_BEFORE: ${{ github.event.before }}
         run: |
@@ -50,7 +41,7 @@ jobs:
           else
             base="$PUSH_BEFORE"
           fi
-          # Unknown base (new branch, force push): run everything.
+          # Unknown base (manual run, new branch, force push): run everything.
           if ! git rev-parse --verify --quiet "${base}^{commit}" >/dev/null; then
             echo "frontend=true" >> "$GITHUB_OUTPUT"
             echo "backend=true" >> "$GITHUB_OUTPUT"
@@ -151,9 +142,7 @@ jobs:
         run: go test -race ./...
 
       - name: Build
-        run: |
-          mkdir -p dist
-          CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o dist/quacktrack ./cmd/quacktrack
+        run: CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o dist/quacktrack ./cmd/quacktrack
 
       # Only main saves: PR runs can read its cache, and PR-scoped copies would
       # just use up the repository's cache quota.

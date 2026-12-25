@@ -3,7 +3,6 @@ package catalog
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,7 +21,6 @@ type WatchProviders struct {
 }
 
 type tmdbWatchProvidersResponse struct {
-	ID      int                                    `json:"id"`
 	Results map[string]tmdbWatchProvidersByRegion `json:"results"`
 }
 
@@ -72,16 +70,7 @@ func parseWatchProviders(payload json.RawMessage, region string) (WatchProviders
 		return WatchProviders{}, err
 	}
 
-	byRegion, ok := root.Results[region]
-	result := WatchProviders{
-		Region:   region,
-		Flatrate: []WatchProvider{},
-	}
-	if !ok {
-		supplementDisneyPlusForRegion(&result, root.Results, tmdbWatchProvidersByRegion{})
-		return result, nil
-	}
-
+	byRegion := root.Results[region]
 	flatrate := make([]WatchProvider, 0, len(byRegion.Flatrate))
 	for _, item := range byRegion.Flatrate {
 		if item.ProviderName == "" {
@@ -95,7 +84,7 @@ func parseWatchProviders(payload json.RawMessage, region string) (WatchProviders
 	}
 	sortFlatrateProviders(flatrate, byRegion.Flatrate)
 
-	result.Flatrate = flatrate
+	result := WatchProviders{Region: region, Flatrate: flatrate}
 	if byRegion.Link != "" {
 		result.Link = stringPointer(byRegion.Link)
 	}
@@ -125,18 +114,6 @@ func isDisneyPlusProvider(provider tmdbWatchProvider) bool {
 		return true
 	}
 	return strings.Contains(strings.ToLower(provider.ProviderName), "disney")
-}
-
-func flatrateHasDisneyPlus(flatrate []WatchProvider) bool {
-	for _, provider := range flatrate {
-		if _, ok := disneyPlusProviderIDs[provider.ProviderID]; ok {
-			return true
-		}
-		if strings.Contains(strings.ToLower(provider.Name), "disney") {
-			return true
-		}
-	}
-	return false
 }
 
 func findDisneyPlusProvider(results map[string]tmdbWatchProvidersByRegion) (WatchProvider, []tmdbWatchProvider, bool) {
@@ -171,7 +148,7 @@ func supplementDisneyPlusForRegion(result *WatchProviders, results map[string]tm
 	if _, ok := disneyPlusFallbackRegions[result.Region]; !ok {
 		return
 	}
-	if flatrateHasDisneyPlus(result.Flatrate) {
+	if _, _, ok := disneyPlusProviderFromRegion(byRegion); ok {
 		return
 	}
 	disneyPlus, sourceFlatrate, ok := findDisneyPlusProvider(results)
@@ -183,16 +160,10 @@ func supplementDisneyPlusForRegion(result *WatchProviders, results map[string]tm
 }
 
 func (s *Service) WatchProviders(ctx context.Context, mediaType string, tmdbID int, region string) (WatchProviders, error) {
-	if mediaType != "movie" && mediaType != "tv" {
-		return WatchProviders{}, fmt.Errorf("unsupported media type %q", mediaType)
-	}
-	if region == "" {
-		return WatchProviders{}, fmt.Errorf("watch region is required")
-	}
 	// TMDB's watch/providers response contains every region in a single payload,
 	// so caching by (mediaType, tmdbID) serves all countries from one fetch.
 	cacheKey := mediaType + ":" + strconv.Itoa(tmdbID)
-	payload, err := s.watchCache.getOrLoad(ctx, cacheKey, watchProviderCacheTTL, func(loadCtx context.Context) (json.RawMessage, error) {
+	payload, err := s.watchCache.GetOrLoad(ctx, cacheKey, watchProviderCacheTTL, func(loadCtx context.Context) (json.RawMessage, error) {
 		return s.gateway.WatchProviders(loadCtx, mediaType, tmdbID, region)
 	})
 	if err != nil {

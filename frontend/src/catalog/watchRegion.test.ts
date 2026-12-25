@@ -1,16 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  clearStoredWatchRegion,
   getStoredWatchRegion,
   listWatchRegionCodes,
-  regionFromTimeZone,
   resolveBrowserWatchRegion,
   setStoredWatchRegion,
 } from './watchRegion';
 
 describe('watch region storage', () => {
   afterEach(() => {
-    clearStoredWatchRegion();
+    localStorage.clear();
   });
 
   it('persists explicit user overrides', () => {
@@ -20,22 +18,9 @@ describe('watch region storage', () => {
   });
 });
 
-describe('regionFromTimeZone', () => {
-  it('maps Asia/Dubai to AE using packaged tz data', () => {
-    vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({
-      locale: 'en-US',
-      calendar: 'gregory',
-      numberingSystem: 'latn',
-      timeZone: 'Asia/Dubai',
-    } as Intl.ResolvedDateTimeFormatOptions);
-
-    expect(regionFromTimeZone()).toBe('AE');
-  });
-});
-
 describe('resolveBrowserWatchRegion', () => {
   afterEach(() => {
-    clearStoredWatchRegion();
+    localStorage.clear();
   });
 
   it('uses time zone before en-US locale', () => {

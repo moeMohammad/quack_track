@@ -3,6 +3,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import './index.css';
+import { markReload } from './api/challengeRecovery';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { markClientBuild } from './buildInfo';
@@ -13,19 +14,8 @@ import { markClientBuild } from './buildInfo';
 // once to pick up the new build; the sessionStorage stamp prevents a loop
 // when the failure is persistent.
 window.addEventListener('vite:preloadError', (event) => {
-  let reloadedAt = 0;
-  try {
-    reloadedAt = Number(sessionStorage.getItem('chunk-reload-at') || 0);
-  } catch {
-    // sessionStorage unavailable; fall through and reload once per page life.
-  }
-  if (Date.now() - reloadedAt < 60_000) {
+  if (!markReload('chunk-reload-at')) {
     return;
-  }
-  try {
-    sessionStorage.setItem('chunk-reload-at', String(Date.now()));
-  } catch {
-    // Ignore storage failures; the reload below still recovers this view.
   }
   event.preventDefault();
   window.location.reload();

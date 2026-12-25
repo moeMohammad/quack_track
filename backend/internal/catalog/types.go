@@ -1,13 +1,8 @@
 package catalog
 
-type PagedResponse[T any] struct {
-	Content       []T   `json:"content"`
-	Page          int   `json:"page"`
-	Size          int   `json:"size"`
-	TotalElements int64 `json:"totalElements"`
-	TotalPages    int   `json:"totalPages"`
-	Last          bool  `json:"last"`
-}
+import "quacktrack/backend/internal/paging"
+
+type PagedResponse[T any] = paging.Page[T]
 
 type SearchResult struct {
 	ResultType         string   `json:"resultType"`

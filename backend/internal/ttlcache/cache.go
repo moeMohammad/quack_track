@@ -1,4 +1,5 @@
-package catalog
+// Package ttlcache provides the in-memory cache shared by catalog and seo.
+package ttlcache
 
 import (
 	"context"
@@ -17,28 +18,25 @@ type inflightCall[V any] struct {
 	err   error
 }
 
-// ttlCache is a bounded in-memory TTL cache with singleflight request coalescing.
+// Cache is a bounded in-memory TTL cache with singleflight request coalescing.
 // It keeps memory strictly capped for small Cloud Run containers while ensuring
-// concurrent identical TMDB lookups share a single upstream call.
-type ttlCache[V any] struct {
+// concurrent identical lookups share a single upstream call.
+type Cache[V any] struct {
 	mu         sync.Mutex
 	maxEntries int
 	entries    map[string]cacheEntry[V]
 	inflight   map[string]*inflightCall[V]
 }
 
-func newTTLCache[V any](maxEntries int) *ttlCache[V] {
-	if maxEntries <= 0 {
-		maxEntries = 128
-	}
-	return &ttlCache[V]{
+func New[V any](maxEntries int) *Cache[V] {
+	return &Cache[V]{
 		maxEntries: maxEntries,
 		entries:    make(map[string]cacheEntry[V]),
 		inflight:   make(map[string]*inflightCall[V]),
 	}
 }
 
-func (c *ttlCache[V]) get(key string) (V, bool) {
+func (c *Cache[V]) Get(key string) (V, bool) {
 	now := time.Now()
 	c.mu.Lock()
 	entry, ok := c.entries[key]
@@ -54,17 +52,14 @@ func (c *ttlCache[V]) get(key string) (V, bool) {
 	return zero, false
 }
 
-func (c *ttlCache[V]) set(key string, value V, ttl time.Duration) {
-	if ttl <= 0 {
-		return
-	}
+func (c *Cache[V]) Set(key string, value V, ttl time.Duration) {
 	now := time.Now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.putLocked(key, value, now, now.Add(ttl))
 }
 
-func (c *ttlCache[V]) putLocked(key string, value V, now time.Time, expiresAt time.Time) {
+func (c *Cache[V]) putLocked(key string, value V, now time.Time, expiresAt time.Time) {
 	if _, exists := c.entries[key]; !exists && len(c.entries) >= c.maxEntries {
 		for existingKey, existing := range c.entries {
 			if !now.Before(existing.expiresAt) {
@@ -80,15 +75,13 @@ func (c *ttlCache[V]) putLocked(key string, value V, now time.Time, expiresAt ti
 					oldestExpiry = existing.expiresAt
 				}
 			}
-			if oldestKey != "" {
-				delete(c.entries, oldestKey)
-			}
+			delete(c.entries, oldestKey)
 		}
 	}
 	c.entries[key] = cacheEntry[V]{value: value, expiresAt: expiresAt}
 }
 
-func (c *ttlCache[V]) getOrLoad(ctx context.Context, key string, ttl time.Duration, loader func(context.Context) (V, error)) (V, error) {
+func (c *Cache[V]) GetOrLoad(ctx context.Context, key string, ttl time.Duration, loader func(context.Context) (V, error)) (V, error) {
 	var zero V
 	if err := ctx.Err(); err != nil {
 		return zero, err
@@ -126,7 +119,7 @@ func (c *ttlCache[V]) getOrLoad(ctx context.Context, key string, ttl time.Durati
 		c.mu.Lock()
 		call.value = value
 		call.err = err
-		if err == nil && ttl > 0 {
+		if err == nil {
 			c.putLocked(key, value, finishedAt, finishedAt.Add(ttl))
 		}
 		delete(c.inflight, key)

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { buildUserHref } from '../routing/seoUrls';
 import { useMe } from '../auth/queryHooks';
+import { timeAgo } from '../notifications/utils';
 import { useCreatePostComment, usePostComments } from '../posts/queryHooks';
 import type { PostComment } from '../posts/api';
 import { Avatar } from './Avatar';
@@ -27,7 +28,7 @@ export function PostCommentsPanel({
   fullThread = false,
 }: Props) {
   const me = useMe();
-  const commentsQuery = usePostComments(postId, { enabled: true, size: pageSize, sort });
+  const commentsQuery = usePostComments(postId, pageSize, sort);
   const createComment = useCreatePostComment();
   const [draft, setDraft] = useState('');
   const [replyTarget, setReplyTarget] = useState<PostComment | null>(null);
@@ -275,44 +276,10 @@ function CommentRow({
 
 function groupRepliesUnderRoots(comments: PostComment[]) {
   const byId = new Map(comments.map((comment) => [comment.id, comment]));
-  const rootById = new Map<string, string | null>();
-
-  for (const comment of comments) {
-    rootById.set(comment.id, findRootCommentId(comment, byId));
-  }
-
-  const repliesByRoot = new Map<string, PostComment[]>();
-  for (const comment of comments) {
-    const rootId = rootById.get(comment.id);
-    if (!rootId || rootId === comment.id) continue;
-    const replies = repliesByRoot.get(rootId) ?? [];
-    replies.push(comment);
-    repliesByRoot.set(rootId, replies);
-  }
-
-  const displayed: PostComment[] = [];
-  const displayedIds = new Set<string>();
-  const pushComment = (comment: PostComment) => {
-    if (displayedIds.has(comment.id)) return;
-    displayed.push(comment);
-    displayedIds.add(comment.id);
-  };
-
-  for (const comment of comments) {
-    const rootId = rootById.get(comment.id);
-    if (rootId && rootId !== comment.id) continue;
-
-    pushComment(comment);
-    for (const reply of repliesByRoot.get(comment.id) ?? []) {
-      pushComment(reply);
-    }
-  }
-
-  for (const comment of comments) {
-    pushComment(comment);
-  }
-
-  return displayed;
+  const rootIds = new Map(comments.map((comment) => [comment.id, findRootCommentId(comment, byId) ?? comment.id]));
+  return comments
+    .filter(({ id }) => rootIds.get(id) === id)
+    .flatMap((root) => [root, ...comments.filter(({ id }) => id !== root.id && rootIds.get(id) === root.id)]);
 }
 
 function findRootCommentId(comment: PostComment, commentsById: Map<string, PostComment>) {
@@ -333,20 +300,4 @@ function findRootCommentId(comment: PostComment, commentsById: Map<string, PostC
 
 function hasMarkdownSyntax(value: string) {
   return /(\*\*|\*[^*\s]|~~|\|\||`|^#{1,6}\s|^>\s|^\s*[-*+]\s|^\s*\d+\.\s|\[[^\]]+\]\([^)]+\))/m.test(value);
-}
-
-function timeAgo(iso: string): string {
-  const then = new Date(iso).getTime();
-  if (Number.isNaN(then)) return '';
-  const seconds = Math.max(0, Math.floor((Date.now() - then) / 1000));
-  if (seconds < 60) return `${seconds}s`;
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h`;
-  const days = Math.floor(hours / 24);
-  if (days < 30) return `${days}d`;
-  const months = Math.floor(days / 30);
-  if (months < 12) return `${months}mo`;
-  return `${Math.floor(months / 12)}y`;
 }

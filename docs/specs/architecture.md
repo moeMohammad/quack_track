@@ -53,6 +53,7 @@ Google Cloud Run — Go 1.27 API (quacktrack-api, europe-west3, 512Mi / 1 CPU / 
    - `seoService` -> receives `Catalog`, `seoProfileProvider{service}`, `Reviews`, `Collections`.
 7. **HTTP server**: `apiServer := httpapi.NewServer(...)` (`defer apiServer.Close()` closes the Redis client on shutdown) wrapped in `&http.Server{Addr: cfg.Addr, Handler: apiServer, Protocols: h1+h2c, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 120 * time.Second}` using Go 1.27's native `http.Protocols` (`SetHTTP1(true)` + `SetUnencryptedHTTP2(true)` for Cloud Run `--use-http2`).
 8. **Background jobs**:
+   - **Suspension expiry**: the same hourly run first calls `service.LiftExpiredSuspensions`, which reactivates accounts whose `suspended_until` has passed.
    - **Expired-ban purge**: `go runPeriodically(ctx, time.Minute, time.Hour, ...)` calls `service.PurgeExpiredBans(ctx, time.Now().UTC())` with a `2 * time.Minute` timeout. Runs 1 minute after boot (designed for Cloud Run freeze/restart lifecycles) and hourly thereafter; overlapping runs across instances are safe because `DeleteBannedUser` rechecks `account_status = 'banned' AND ban_delete_after <= now`.
    - **Stale media metadata refresh**: when `TMDB_READ_ACCESS_TOKEN` is configured, `go runPeriodically(ctx, 2*time.Minute, 30*time.Minute, ...)` calls `catalogService.RefreshStaleMedia(ctx, store, 7*24*time.Hour, 40)` with a `2 * time.Minute` timeout so posters and display metadata in `public.media` (and user libraries) stay current even for titles nobody opens directly.
 9. **Graceful shutdown**: On `SIGINT`/`SIGTERM`, runs `server.Shutdown` with a 10-second timeout, then closes `apiServer` (Redis) and the DB pool.
@@ -80,7 +81,7 @@ Google Cloud Run — Go 1.27 API (quacktrack-api, europe-west3, 512Mi / 1 CPU / 
 | `APP_AUTH_COOKIE_NAME` | `qt_session` | `qt_session` | HttpOnly session cookie |
 | `APP_AUTH_COOKIE_SECURE` | `false` | `true` | Must be `true` over HTTPS |
 | `APP_AUTH_COOKIE_SAME_SITE` | `Lax` | `Lax` | `Lax`, `Strict`, or `None` |
-| `APP_AUTH_SESSION_DAYS` | `7` | `7` | Sliding session lifetime (`app.NewService` & `httpapi.NewServer` default `0` to `14`; `.env.*.example` show `14`) |
+| `APP_AUTH_SESSION_DAYS` | `7` | `7` | Sliding session lifetime (`app.NewService` & `httpapi.NewServer` default `0` to `14`; `.env.example` and `.env.development.example` show `14`) |
 | `APP_CSRF_ENABLED` | `true` | `true` | Double-submit HttpOnly cookie CSRF |
 | `APP_CSRF_COOKIE_NAME` | `qt_csrf` | `qt_csrf` | |
 | `APP_CSRF_HEADER_NAME` | `X-XSRF-TOKEN` | `X-XSRF-TOKEN` | |
@@ -96,7 +97,7 @@ Google Cloud Run — Go 1.27 API (quacktrack-api, europe-west3, 512Mi / 1 CPU / 
 | `APP_RATE_LIMIT_ADMIN_{PERMITS,WINDOW_SECONDS}` | `120` / `60` | `120` / `60` | Session-keyed (IP fallback); all `/api/admin/*` methods |
 | `APP_REDIS_ENABLED` | `false` | `true` | Enables shared Redis rate limiter |
 | `UPSTASH_REDIS_URL` | `""` | Secret `upstash-redis-url` | `rediss://...` Redis protocol URL |
-| `APP_TRUST_FORWARDED_HEADERS` | `false` | `true` | Trusts `X-Forwarded-For`, `X-Real-IP`, `X-Forwarded-Proto`, `CF-IPCountry` |
+| `APP_TRUST_FORWARDED_HEADERS` | `false` | `true` | Trusts `X-Forwarded-For` (rightmost entries only), `X-Forwarded-Proto`, `CF-IPCountry` |
 | `APP_HSTS_ENABLED` / `APP_HSTS_MAX_AGE_SECONDS` | `false` / `31536000` | `true` / `31536000` | Emitted only on TLS or trusted `X-Forwarded-Proto: https` |
 | `APP_CONTENT_SECURITY_POLICY` | Restrictive self policy | Same | Applied to API responses |
 | `APP_PERMISSIONS_POLICY` | `camera=(), ...` | Same | Applied to API responses |
@@ -121,10 +122,8 @@ Google Cloud Run — Go 1.27 API (quacktrack-api, europe-west3, 512Mi / 1 CPU / 
 | `TMDB_WATCH_REGION` / `TMDB_WATCH_REGION_OVERRIDE` | `US` / `false` | `US` / `false` (default) | Fallback watch-provider region |
 | `APP_MODERATION_{SUSPENSION_DAYS,BAN_APPEAL_DAYS,SUPPORT_EMAIL}` | `7` / `30` / `support@quacktrack.tv` | `7` / `30` / `support@quacktrack.tv` | Used by `moderation.Service` (`SupportEmail` also used by `admin.Service`) |
 
-> **Unused legacy env vars:** `APP_AUTH_COOKIE_DOMAIN`, `APP_RECOMMENDATIONS_HYBRID_V1_ENABLED`, and `APP_RECOMMENDATIONS_SHADOW_COMPARE` still appear in `.env.*.example` (`APP_AUTH_COOKIE_DOMAIN=` also remains empty in `cloudbuild.yaml`), but are not read by `backend/internal/config/config.go`.
-
 ### Frontend Environment Variables
-- `VITE_API_BASE_URL`: Public Go API base URL (e.g., `http://localhost:8080` locally, `https://api.quacktrack.tv` in prod). Also used by `frontend/vite.config.ts` to proxy `/api` in dev (forwarding `CF-IPCountry`).
+- `VITE_API_BASE_URL`: Public Go API base URL (e.g., `http://localhost:8080` locally, `https://api.quacktrack.tv` in prod). When unset, the app calls same-origin `/api`, which the Vite dev server proxies to `http://localhost:8080`.
 - `VITE_PUBLIC_SITE_URL`: Canonical site origin used for Open Graph, canonical `<link>`, and JSON-LD URLs (`http://localhost:5173` locally, `https://quacktrack.tv` in prod).
 - `SEO_BACKEND_ORIGIN` (Cloudflare Pages runtime env, not `VITE_*`): Upstream Go API origin for `frontend/functions/_middleware.js` (defaults to `https://api.quacktrack.tv`).
 - `VITE_TEST_ENABLE_CSRF` (Vitest only): Opts in to CSRF enforcement inside `apiFetch` during unit tests.
@@ -139,7 +138,7 @@ Google Cloud Run — Go 1.27 API (quacktrack-api, europe-west3, 512Mi / 1 CPU / 
   - `backend` job (Go version from `backend/go.mod`, i.e., 1.27): restores the newest Go module/build cache saved by `main` (keyed per commit, since `setup-go`'s own cache only refreshes when `go.sum` changes) -> `go test -race ./...` -> `CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o dist/quacktrack ./cmd/quacktrack` -> uploads binary (7-day retention on `workflow_dispatch` only).
 - **Backend Docker (`backend/Dockerfile` & `backend/.dockerignore`)**: Multi-stage build from `golang:1.27-alpine` (`CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH}`) into `gcr.io/distroless/static-debian13:nonroot`, exposing port `8080`. `.dockerignore` excludes local `.env*`, `dist/`, tests, and IDE/OS junk from the build context.
 - **Cloud Build (`cloudbuild.yaml`)**: Builds the Docker image (no `--cache-from`: the pushed image holds only the final stage, so it cannot supply the Go build layers) tagged `:$COMMIT_SHA` and `:latest`, pushes `:$COMMIT_SHA` (`Push`) and `:latest` (`Push-Latest`, running in parallel with `Deploy` once `Push` completes) to `europe-west3-docker.pkg.dev/quacktrack-495916/cloud-run-source-deploy/$REPO_NAME/quacktrack-api`, then deploys to Cloud Run (`--memory=512Mi --cpu=1 --cpu-boost --concurrency=80 --timeout=150 --max-instances=3 --use-http2 --allow-unauthenticated`, `GOMEMLIMIT=400MiB`) with 7 GCP Secret Manager bindings.
-- **Root dev runner (`scripts/run-go-backend.cjs`)**: Runs `go run ./cmd/quacktrack` inside `backend/` with default `GOCACHE=/tmp/quacktrack-go-build` and `GOMODCACHE=/tmp/quacktrack-go-mod`.
+- **Root dev runner (`npm run backend`)**: Runs `go run ./cmd/quacktrack` inside `backend/`.
 - **Deploy trigger paths**: `ops/cloud-build/set-trigger-paths.sh` limits the trigger to pushes touching `backend/**` or `cloudbuild.yaml` (the filter is stored on the trigger in GCP, so it must be run once by a project admin). Skipped pushes do not deploy, so use "Run trigger" in Cloud Build to redeploy without a backend change, e.g. to pick up a rotated secret.
 
 ---

@@ -12,6 +12,7 @@ type Target struct {
 	UserID    string
 	Email     string
 	Username  string
+	Role      string
 	Generated bool
 }
 

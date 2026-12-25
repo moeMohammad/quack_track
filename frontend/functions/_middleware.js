@@ -80,9 +80,6 @@ function withSecurityHeaders(response) {
   if (!response.headers.get('content-type')?.includes('text/html')) {
     return response;
   }
-  if (response.headers.has('content-security-policy-report-only')) {
-    return response;
-  }
   const secured = new Response(response.body, response);
   applySecurityHeaders(secured.headers);
   return secured;
@@ -138,7 +135,6 @@ async function routeRequest(context) {
   if (NOINDEX_APP_PATH_PATTERN.test(url.pathname)) {
     const headers = new Headers(response.headers);
     headers.set('x-robots-tag', 'noindex, nofollow');
-    applySecurityHeaders(headers);
     return new Response(response.body, {
       status: response.status,
       statusText: response.statusText,
@@ -156,9 +152,6 @@ function isKnownSpaRoute(pathname) {
 function withNotFoundHtmlHeaders(response) {
   const headers = new Headers(response.headers);
   headers.set('x-robots-tag', 'noindex');
-  if (headers.get('content-type')?.includes('text/html')) {
-    applySecurityHeaders(headers);
-  }
   return new Response(response.body, {
     status: 404,
     headers,
@@ -168,21 +161,6 @@ function withNotFoundHtmlHeaders(response) {
 async function notFoundSpaFallback(context) {
   const response = await context.next();
   return withNotFoundHtmlHeaders(response);
-}
-
-function fetchTimeoutSignal() {
-  return typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
-    ? AbortSignal.timeout(UPSTREAM_FETCH_TIMEOUT_MS)
-    : undefined;
-}
-
-async function storeInCache(context, cache, cacheKey, response) {
-  const putPromise = cache.put(cacheKey, response);
-  if (typeof context.waitUntil === 'function') {
-    context.waitUntil(putPromise);
-  } else {
-    await putPromise;
-  }
 }
 
 async function proxySeoAsset(context, url) {
@@ -215,9 +193,9 @@ async function proxySeoAsset(context, url) {
     upstreamResponse = await fetch(
       new Request(upstreamUrl, {
         method: context.request.method,
-        headers: proxiedHeaders(context.request.headers),
+        headers: pickHeaders(context.request.headers, PROXIED_REQUEST_HEADERS),
       }),
-      { signal: fetchTimeoutSignal() },
+      { signal: AbortSignal.timeout(UPSTREAM_FETCH_TIMEOUT_MS) },
     );
   } catch {
     return new Response('SEO asset temporarily unavailable', {
@@ -233,16 +211,8 @@ async function proxySeoAsset(context, url) {
     const response = new Response(upstreamResponse.body, upstreamResponse);
     const cacheCopy = response.clone();
     const cacheHeaders = new Headers(cacheCopy.headers);
-    if (!cacheHeaders.has('cache-control')) {
-      cacheHeaders.set('cache-control', 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400');
-    }
     cacheHeaders.set('vary', 'Accept-Encoding');
-    await storeInCache(
-      context,
-      cache,
-      cacheKey,
-      new Response(cacheCopy.body, { status: 200, headers: cacheHeaders }),
-    );
+    context.waitUntil(cache.put(cacheKey, new Response(cacheCopy.body, { status: 200, headers: cacheHeaders })));
     return response;
   }
 
@@ -267,9 +237,6 @@ async function renderCrawlerSnapshot(context, url) {
     if (cached) {
       const headers = new Headers(cached.headers);
       headers.set('vary', 'Accept, User-Agent');
-      if (headers.get('content-type')?.includes('text/html')) {
-        applySecurityHeaders(headers);
-      }
       return new Response(context.request.method === 'HEAD' ? null : cached.body, {
         status: cached.status,
         headers,
@@ -288,9 +255,8 @@ async function renderCrawlerSnapshot(context, url) {
     if (cache && cacheKey) {
       const cacheHeaders = new Headers(headers);
       cacheHeaders.set('vary', 'Accept-Encoding');
-      await storeInCache(context, cache, cacheKey, new Response(CRAWLER_NOT_FOUND_HTML, { status: 404, headers: cacheHeaders }));
+      context.waitUntil(cache.put(cacheKey, new Response(CRAWLER_NOT_FOUND_HTML, { status: 404, headers: cacheHeaders })));
     }
-    applySecurityHeaders(headers);
     return new Response(context.request.method === 'HEAD' ? null : CRAWLER_NOT_FOUND_HTML, {
       status: 404,
       headers,
@@ -316,7 +282,7 @@ async function renderCrawlerSnapshot(context, url) {
     if (cache && cacheKey) {
       const cacheHeaders = new Headers(headers);
       cacheHeaders.set('vary', 'Accept-Encoding');
-      await storeInCache(context, cache, cacheKey, new Response(null, { status: 301, headers: cacheHeaders }));
+      context.waitUntil(cache.put(cacheKey, new Response(null, { status: 301, headers: cacheHeaders })));
     }
     return new Response(null, {
       status: 301,
@@ -339,10 +305,9 @@ async function renderCrawlerSnapshot(context, url) {
     // Cloudflare Cache API refuses to store responses with Vary: User-Agent;
     // the synthetic cacheKey already scopes entries strictly to crawler snapshots.
     cacheHeaders.set('vary', 'Accept-Encoding');
-    await storeInCache(context, cache, cacheKey, new Response(html, { status: 200, headers: cacheHeaders }));
+    context.waitUntil(cache.put(cacheKey, new Response(html, { status: 200, headers: cacheHeaders })));
   }
 
-  applySecurityHeaders(headers);
   return new Response(
     context.request.method === 'HEAD' ? null : html,
     {
@@ -380,9 +345,9 @@ async function fetchSeoPayload(context, canonicalPath) {
     const upstreamResponse = await fetch(
       new Request(upstreamUrl, {
         method: 'GET',
-        headers: seoRenderHeaders(context.request.headers),
+        headers: pickHeaders(context.request.headers, SEO_RENDER_REQUEST_HEADERS, { accept: 'application/json' }),
       }),
-      { signal: fetchTimeoutSignal() },
+      { signal: AbortSignal.timeout(UPSTREAM_FETCH_TIMEOUT_MS) },
     );
     if (upstreamResponse.status === 404 || upstreamResponse.status === 410) {
       return { status: 'not-found' };
@@ -519,7 +484,6 @@ function renderLinkItems(links, origin) {
       }
       return `<li><a href="${escapeAttribute(absoluteUrl(link.href, origin))}">${escapeHtml(link.label)}</a></li>`;
     })
-    .filter(Boolean)
     .join('');
 }
 
@@ -563,7 +527,6 @@ function renderReviews(reviews, heading, origin) {
         : '';
       return `<article><p class="meta">${escapeHtml(byline)}</p><blockquote>${escapeHtml(review.body)}</blockquote>${link}</article>`;
     })
-    .filter(Boolean)
     .join('');
   return items ? `<section><h2>${escapeHtml(heading || 'Community reviews')}</h2>${items}</section>` : '';
 }
@@ -600,32 +563,15 @@ function seoBackendOrigin(env) {
   return (env?.SEO_BACKEND_ORIGIN || DEFAULT_SEO_BACKEND_ORIGIN).replace(/\/$/, '');
 }
 
-function proxiedHeaders(headers) {
-  const proxied = new Headers();
-
-  for (const header of PROXIED_REQUEST_HEADERS) {
-    const value = headers.get(header);
+function pickHeaders(headers, names, initial) {
+  const picked = new Headers(initial);
+  for (const name of names) {
+    const value = headers.get(name);
     if (value) {
-      proxied.set(header, value);
+      picked.set(name, value);
     }
   }
-
-  return proxied;
-}
-
-function seoRenderHeaders(headers) {
-  const proxied = new Headers({
-    accept: 'application/json',
-  });
-
-  for (const header of SEO_RENDER_REQUEST_HEADERS) {
-    const value = headers.get(header);
-    if (value) {
-      proxied.set(header, value);
-    }
-  }
-
-  return proxied;
+  return picked;
 }
 
 function absoluteUrl(value, origin) {

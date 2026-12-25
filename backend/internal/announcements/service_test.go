@@ -3,21 +3,21 @@ package announcements
 import (
 	"context"
 	"net/http"
+	"quacktrack/backend/internal/testutil"
 	"testing"
 	"time"
 )
 
-func TestActiveAnnouncementsFiltersPlacementWindowAndSorts(t *testing.T) {
+func TestActiveAnnouncementsNormalizesPlacementAndMapsRows(t *testing.T) {
 	now := time.Date(2026, 5, 16, 12, 0, 0, 0, time.UTC)
 	store := NewMemoryStore()
-	store.SetNow(now)
 	store.SaveAnnouncement(Announcement{
 		ID:          "home-latest",
 		Title:       "Latest",
 		Body:        "Latest body",
 		Placements:  []string{"home", "social"},
 		Status:      "published",
-		PublishedAt: timePointer(now.Add(-time.Hour)),
+		PublishedAt: new(now.Add(-time.Hour)),
 		CreatedAt:   now.Add(-3 * time.Hour),
 	})
 	store.SaveAnnouncement(Announcement{
@@ -26,14 +26,10 @@ func TestActiveAnnouncementsFiltersPlacementWindowAndSorts(t *testing.T) {
 		Body:        "Older body",
 		Placements:  []string{"home"},
 		Status:      "published",
-		StartsAt:    timePointer(now.Add(-2 * time.Hour)),
-		PublishedAt: timePointer(now.Add(-2 * time.Hour)),
+		StartsAt:    new(now.Add(-2 * time.Hour)),
+		PublishedAt: new(now.Add(-2 * time.Hour)),
 		CreatedAt:   now.Add(-4 * time.Hour),
 	})
-	store.SaveAnnouncement(Announcement{ID: "draft", Placements: []string{"home"}, Status: "draft", CreatedAt: now})
-	store.SaveAnnouncement(Announcement{ID: "future", Placements: []string{"home"}, Status: "published", StartsAt: timePointer(now.Add(time.Hour)), CreatedAt: now})
-	store.SaveAnnouncement(Announcement{ID: "expired", Placements: []string{"home"}, Status: "published", ExpiresAt: timePointer(now.Add(-time.Second)), CreatedAt: now})
-	store.SaveAnnouncement(Announcement{ID: "unpublished", Placements: []string{"home"}, Status: "published", UnpublishedAt: timePointer(now), CreatedAt: now})
 	store.SaveAnnouncement(Announcement{ID: "social-only", Placements: []string{"social"}, Status: "published", CreatedAt: now})
 	service := NewService(store)
 
@@ -42,18 +38,60 @@ func TestActiveAnnouncementsFiltersPlacementWindowAndSorts(t *testing.T) {
 		t.Fatalf("Active returned error: %v", err)
 	}
 	if len(results) != 2 || results[0].ID != "home-latest" || results[1].ID != "home-older" {
-		t.Fatalf("results = %#v, want latest then older home announcements", results)
+		t.Fatalf("results = %#v, want both home announcements in store order", results)
 	}
 	if results[0].StartsAt != nil || results[0].PublishedAt == nil || *results[0].PublishedAt != "2026-05-16T11:00:00Z" {
 		t.Fatalf("time mapping = %#v", results[0])
 	}
 }
 
+func TestAdminWritesInvalidateTheActiveCache(t *testing.T) {
+	ctx := context.Background()
+	store := NewMemoryStore()
+	store.SetNextID("announcement-id")
+	service := NewService(store)
+	assertActive := func(want string) {
+		t.Helper()
+		results, err := service.Active(ctx, "home")
+		if err != nil {
+			t.Fatalf("Active returned error: %v", err)
+		}
+		got := ""
+		for _, result := range results {
+			got += result.Title + ":" + result.Status
+		}
+		if got != want {
+			t.Fatalf("active announcements = %q, want %q", got, want)
+		}
+	}
+	assertActive("")
+
+	for _, step := range []struct {
+		write func() (Response, error)
+		want  string
+	}{
+		{func() (Response, error) { return service.Create(ctx, "admin-id", Request{Title: "New", Body: "Body"}) }, "New:draft"},
+		{func() (Response, error) {
+			return service.Update(ctx, "admin-id", "announcement-id", Request{Title: "Renamed"})
+		}, "Renamed:draft"},
+		{func() (Response, error) { return service.Publish(ctx, "admin-id", "announcement-id") }, "Renamed:published"},
+		{func() (Response, error) { return service.Unpublish(ctx, "admin-id", "announcement-id") }, "Renamed:unpublished"},
+	} {
+		if _, err := step.write(); err != nil {
+			t.Fatalf("write before %q returned error: %v", step.want, err)
+		}
+		assertActive(step.want)
+	}
+
+	store.SaveAnnouncement(Announcement{Title: "Uncached", Placements: []string{"home"}})
+	assertActive("Renamed:unpublished")
+}
+
 func TestActiveAnnouncementsRejectsUnsupportedPlacement(t *testing.T) {
 	service := NewService(NewMemoryStore())
 
 	_, err := service.Active(context.Background(), "profile")
-	assertHTTPError(t, err, http.StatusBadRequest, "Unsupported announcement placement")
+	testutil.AssertHTTPError(t, err, http.StatusBadRequest, "Unsupported announcement placement")
 }
 
 func TestCreateAnnouncementDefaultsAndNormalizesInput(t *testing.T) {
@@ -137,30 +175,13 @@ func TestAnnouncementAdminValidation(t *testing.T) {
 	service := NewService(NewMemoryStore())
 
 	_, err := service.Create(context.Background(), "admin-id", Request{Body: "Body"})
-	assertHTTPError(t, err, http.StatusBadRequest, "Title is required")
+	testutil.AssertHTTPError(t, err, http.StatusBadRequest, "Title is required")
 
 	_, err = service.Create(context.Background(), "admin-id", Request{Title: "Title", Body: "Body", Placements: []string{"profile"}})
-	assertHTTPError(t, err, http.StatusBadRequest, "Unsupported announcement placement")
+	testutil.AssertHTTPError(t, err, http.StatusBadRequest, "Unsupported announcement placement")
 
 	startsAt := time.Date(2026, 5, 16, 12, 0, 0, 0, time.UTC)
 	expiresAt := startsAt
 	_, err = service.Create(context.Background(), "admin-id", Request{Title: "Title", Body: "Body", StartsAt: &startsAt, ExpiresAt: &expiresAt})
-	assertHTTPError(t, err, http.StatusBadRequest, "Expiration must be after start time")
-}
-
-func assertHTTPError(t *testing.T, err error, status int, message string) {
-	t.Helper()
-	if err == nil {
-		t.Fatalf("expected error")
-	}
-	httpErr, ok := err.(interface {
-		HTTPStatus() int
-		HTTPMessage() string
-	})
-	if !ok {
-		t.Fatalf("error %T does not expose HTTP status", err)
-	}
-	if httpErr.HTTPStatus() != status || httpErr.HTTPMessage() != message {
-		t.Fatalf("error = (%d, %q), want (%d, %q)", httpErr.HTTPStatus(), httpErr.HTTPMessage(), status, message)
-	}
+	testutil.AssertHTTPError(t, err, http.StatusBadRequest, "Expiration must be after start time")
 }

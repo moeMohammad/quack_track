@@ -1,4 +1,4 @@
-// Shared components — Navbar, Poster, Avatar, Sparkline, etc.
+// Shared components — Navbar, Poster, Avatar
 
 function Avatar({ name, hue = 28, size = 32, onClick }) {
   const initials = (name || '??').slice(0, 2).toUpperCase();
@@ -24,17 +24,16 @@ function Avatar({ name, hue = 28, size = 32, onClick }) {
   );
 }
 
-function Poster({ show, onClick, width = null, showTitle = false, showProgress = true }) {
-  const w = width ? { width } : {};
+function Poster({ show, onClick, showTitle = false }) {
   return (
-    <div className="poster" style={w} onClick={() => onClick && onClick(show)}>
+    <div className="poster" onClick={() => onClick && onClick(show)}>
       <div className="poster-placeholder" style={{ ...posterHatch(show.hue), position: 'absolute', inset: 0 }}>
         <div className="label">{show.label || show.title}</div>
       </div>
       {show.status && <div className={`status-dot status-${show.status}`} />}
       <div className="overlay" />
       <div className="title">{show.title}</div>
-      {showProgress && show.total > 1 && show.progress > 0 && show.progress < show.total && (
+      {show.total > 1 && show.progress > 0 && show.progress < show.total && (
         <div className="progress"><div className="bar" style={{ width: `${(show.progress / show.total) * 100}%` }} /></div>
       )}
       {showTitle && (
@@ -176,22 +175,4 @@ function Navbar({ current, onNav, theme, onToggleTheme }) {
   );
 }
 
-// Tiny sparkline for stats
-function Sparkline({ data, height = 32, color = 'var(--accent)' }) {
-  const max = Math.max(...data);
-  const min = Math.min(...data);
-  const range = max - min || 1;
-  const w = 100;
-  const pts = data.map((v, i) => {
-    const x = (i / (data.length - 1)) * w;
-    const y = height - ((v - min) / range) * (height - 2) - 1;
-    return `${x},${y}`;
-  }).join(' ');
-  return (
-    <svg width="100%" height={height} viewBox={`0 0 ${w} ${height}`} preserveAspectRatio="none">
-      <polyline points={pts} fill="none" stroke={color} strokeWidth="1.5" vectorEffect="non-scaling-stroke" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-Object.assign(window, { Avatar, Poster, Navbar, Sparkline });
+Object.assign(window, { Avatar, Poster, Navbar });

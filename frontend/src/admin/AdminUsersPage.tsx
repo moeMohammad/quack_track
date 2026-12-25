@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { useAdminUserAction, useAdminUserLookup } from './queryHooks';
-import type { AdminUserDetail } from './types';
+import type { AdminUserAction, AdminUserDetail } from './types';
 
 export function AdminUsersPage() {
   const [draft, setDraft] = useState('');
@@ -77,8 +77,8 @@ function UserPanel({ user }: { user: AdminUserDetail }) {
         <UserActionForm userId={user.id} action="warn" label="Warn" />
         <UserActionForm userId={user.id} action="suspend" label="Suspend" suspension />
         <UserActionForm userId={user.id} action="ban" label="Ban" />
-        <UserActionForm userId={user.id} action="clear" label="Unban / unsuspend" />
-        <UserActionForm userId={user.id} action="anonymize" label="Cleanup banned account" />
+        <UserActionForm userId={user.id} action="clear-restriction" label="Unban / unsuspend" />
+        <UserActionForm userId={user.id} action="anonymize-after-ban" label="Cleanup banned account" />
       </div>
     </section>
   );
@@ -91,7 +91,7 @@ function UserActionForm({
   suspension = false,
 }: {
   userId: string;
-  action: 'warn' | 'suspend' | 'ban' | 'clear' | 'anonymize';
+  action: AdminUserAction;
   label: string;
   suspension?: boolean;
 }) {

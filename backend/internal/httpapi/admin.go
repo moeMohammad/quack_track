@@ -24,194 +24,77 @@ type AdminApp interface {
 	AnonymizeAfterBan(context.Context, string, string, string, string) error
 	ChangeRole(context.Context, string, string, string, string, string) error
 	ReportGroups(context.Context, string, string, int, int) (admin.PagedResponse[admin.ReportGroupResponse], error)
-	AuditLog(context.Context, string, string, string, int, int) (admin.PagedResponse[admin.AuditLogResponse], error)
+	AuditLog(context.Context, string, string, int, int) (admin.PagedResponse[admin.AuditLogResponse], error)
 	RefreshRecommendationNeighbors(context.Context, string, string) (admin.RecommendationNeighborsRefreshResponse, error)
 }
 
-func (s *Server) handleAdminStats(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.requireAdminUser(w, r); !ok {
-		return
-	}
-	response, err := s.requireAdmin().Stats(r.Context(), r.URL.Query().Get("period"))
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+func (s *Server) handleAdminStats(w http.ResponseWriter, r *http.Request, _ AuthUser) {
+	response, err := s.config.Admin.Stats(r.Context(), r.URL.Query().Get("period"))
+	writeResult(w, http.StatusOK, response, err)
 }
 
-func (s *Server) handleAdminRefreshRecommendationNeighbors(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireAdminUser(w, r)
-	if !ok {
-		return
-	}
-	response, err := s.requireAdmin().RefreshRecommendationNeighbors(r.Context(), user.ID, user.Role)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+func (s *Server) handleAdminRefreshRecommendationNeighbors(w http.ResponseWriter, r *http.Request, user AuthUser) {
+	response, err := s.config.Admin.RefreshRecommendationNeighbors(r.Context(), user.ID, user.Role)
+	writeResult(w, http.StatusOK, response, err)
 }
 
-func (s *Server) handleAdminReportGroupAction(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireAdminUser(w, r)
-	if !ok {
-		return
-	}
+func (s *Server) handleAdminReportGroupAction(w http.ResponseWriter, r *http.Request, user AuthUser) {
 	var request admin.ReportGroupActionRequest
 	if !decodeJSON(w, r, &request) {
 		return
 	}
-	if err := s.requireAdmin().ActionReportGroup(r.Context(), user.ID, user.Role, request); err != nil {
-		writeError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	writeNoContent(w, s.config.Admin.ActionReportGroup(r.Context(), user.ID, user.Role, request))
 }
 
-func (s *Server) handleAdminUserLookup(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireAdminUser(w, r)
-	if !ok {
-		return
-	}
-	response, err := s.requireAdmin().LookupUser(r.Context(), r.URL.Query().Get("identifier"), user.Role)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+func (s *Server) handleAdminUserLookup(w http.ResponseWriter, r *http.Request, user AuthUser) {
+	response, err := s.config.Admin.LookupUser(r.Context(), r.URL.Query().Get("identifier"), user.Role)
+	writeResult(w, http.StatusOK, response, err)
 }
 
-func (s *Server) handleAdminWarnUser(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireAdminUser(w, r)
-	if !ok {
-		return
+func (s *Server) handleAdminUserAction(action func(AdminApp, context.Context, string, string, string, string) error) func(http.ResponseWriter, *http.Request, AuthUser) {
+	return func(w http.ResponseWriter, r *http.Request, user AuthUser) {
+		var request admin.UserActionRequest
+		if !decodeJSON(w, r, &request) {
+			return
+		}
+		writeNoContent(w, action(s.config.Admin, r.Context(), user.ID, user.Role, r.PathValue("userID"), request.Reason))
 	}
+}
+
+func (s *Server) handleAdminSuspendUser(w http.ResponseWriter, r *http.Request, user AuthUser) {
 	var request admin.UserActionRequest
 	if !decodeJSON(w, r, &request) {
 		return
 	}
-	if err := s.requireAdmin().WarnUser(r.Context(), user.ID, user.Role, r.PathValue("userID"), request.Reason); err != nil {
-		writeError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	writeNoContent(w, s.config.Admin.SuspendUser(r.Context(), user.ID, user.Role, r.PathValue("userID"), request.Reason, request.SuspendedUntil))
 }
 
-func (s *Server) handleAdminSuspendUser(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireAdminUser(w, r)
-	if !ok {
-		return
-	}
-	var request admin.UserActionRequest
-	if !decodeJSON(w, r, &request) {
-		return
-	}
-	if err := s.requireAdmin().SuspendUser(r.Context(), user.ID, user.Role, r.PathValue("userID"), request.Reason, request.SuspendedUntil); err != nil {
-		writeError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func (s *Server) handleAdminBanUser(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireAdminUser(w, r)
-	if !ok {
-		return
-	}
-	var request admin.UserActionRequest
-	if !decodeJSON(w, r, &request) {
-		return
-	}
-	if err := s.requireAdmin().BanUser(r.Context(), user.ID, user.Role, r.PathValue("userID"), request.Reason); err != nil {
-		writeError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func (s *Server) handleAdminClearRestriction(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireAdminUser(w, r)
-	if !ok {
-		return
-	}
-	var request admin.UserActionRequest
-	if !decodeJSON(w, r, &request) {
-		return
-	}
-	if err := s.requireAdmin().ClearRestriction(r.Context(), user.ID, user.Role, r.PathValue("userID"), request.Reason); err != nil {
-		writeError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func (s *Server) handleAdminAnonymizeAfterBan(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireAdminUser(w, r)
-	if !ok {
-		return
-	}
-	var request admin.UserActionRequest
-	if !decodeJSON(w, r, &request) {
-		return
-	}
-	if err := s.requireAdmin().AnonymizeAfterBan(r.Context(), user.ID, user.Role, r.PathValue("userID"), request.Reason); err != nil {
-		writeError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func (s *Server) handleAdminChangeRole(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireOwnerUser(w, r)
-	if !ok {
-		return
-	}
+func (s *Server) handleAdminChangeRole(w http.ResponseWriter, r *http.Request, user AuthUser) {
 	var request admin.RoleChangeRequest
 	if !decodeJSON(w, r, &request) {
 		return
 	}
-	if err := s.requireAdmin().ChangeRole(r.Context(), user.ID, user.Role, r.PathValue("userID"), request.Role, request.Reason); err != nil {
-		writeError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	writeNoContent(w, s.config.Admin.ChangeRole(r.Context(), user.ID, user.Role, r.PathValue("userID"), request.Role, request.Reason))
 }
 
-func (s *Server) handleAdminReportGroups(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.requireAdminUser(w, r); !ok {
-		return
-	}
-	response, err := s.requireAdmin().ReportGroups(
+func (s *Server) handleAdminReportGroups(w http.ResponseWriter, r *http.Request, _ AuthUser) {
+	response, err := s.config.Admin.ReportGroups(
 		r.Context(),
 		r.URL.Query().Get("status"),
 		r.URL.Query().Get("targetType"),
 		queryInt(r, "page", 0),
 		queryInt(r, "size", 20),
 	)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+	writeResult(w, http.StatusOK, response, err)
 }
 
-func (s *Server) handleAdminAuditLog(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireAdminUser(w, r)
-	if !ok {
-		return
-	}
-	response, err := s.requireAdmin().AuditLog(
+func (s *Server) handleAdminAuditLog(w http.ResponseWriter, r *http.Request, _ AuthUser) {
+	response, err := s.config.Admin.AuditLog(
 		r.Context(),
-		user.Role,
 		r.URL.Query().Get("actionType"),
 		r.URL.Query().Get("targetType"),
 		queryInt(r, "page", 0),
 		queryInt(r, "size", 25),
 	)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+	writeResult(w, http.StatusOK, response, err)
 }

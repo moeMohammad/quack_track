@@ -1,5 +1,6 @@
 import type { Announcement, AnnouncementPlacement, AnnouncementStatus } from '../announcements/api';
 import type { PagedResponse } from '../types';
+import type { UserSummary } from '../users/api';
 import type { UserRole } from '../users/roles';
 
 export type AdminPeriod = 'lifetime' | '365d' | '30d' | '7d';
@@ -85,12 +86,7 @@ export interface AdminUserDetail {
   activeSessionCount: number;
 }
 
-export interface AdminActor {
-  id: string;
-  username: string;
-  role?: UserRole;
-  avatarUrl: string | null;
-}
+export type AdminActor = UserSummary;
 
 export interface AdminReportEntry {
   id: string;
@@ -132,7 +128,6 @@ export interface AdminReportGroup {
   latestReportedAt: string;
   targetPreview: string | null;
   target: AdminReportTarget | null;
-  targetOwner: AdminActor | null;
   reports: AdminReportEntry[];
 }
 
@@ -146,10 +141,10 @@ export interface AdminAuditLog {
   targetId: string | null;
   reason: string | null;
   metadata: Record<string, unknown>;
-  ipAddress: string | null;
-  userAgent: string | null;
   createdAt: string;
 }
+
+export type AdminUserAction = 'warn' | 'suspend' | 'ban' | 'clear-restriction' | 'anonymize-after-ban';
 
 export interface AdminUserActionInput {
   reason: string;

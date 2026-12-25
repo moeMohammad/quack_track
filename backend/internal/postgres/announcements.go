@@ -2,12 +2,10 @@ package postgres
 
 import (
 	"context"
-	"errors"
 	"quacktrack/backend/internal/announcements"
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
 func (s *Store) ListAllAnnouncements(ctx context.Context) ([]announcements.Announcement, error) {
@@ -17,19 +15,7 @@ func (s *Store) ListAllAnnouncements(ctx context.Context) ([]announcements.Annou
 		from public.announcements
 		order by updated_at desc, created_at desc
 	`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []announcements.Announcement{}
-	for rows.Next() {
-		announcement, err := scanAnnouncement(rows)
-		if err != nil {
-			return nil, err
-		}
-		items = append(items, announcement)
-	}
-	return items, rows.Err()
+	return collect(rows, err, scanAnnouncement)
 }
 
 func (s *Store) CreateAnnouncement(ctx context.Context, actorID string, input announcements.Input) (announcements.Announcement, error) {
@@ -57,20 +43,12 @@ func (s *Store) UpdateAnnouncement(ctx context.Context, actorID string, announce
 			status = coalesce($5::public.announcement_status, status),
 			starts_at = $6,
 			expires_at = $7,
-			updated_by = $8::uuid,
-			updated_at = now()
+			updated_by = $8::uuid
 		where id = $1::uuid
 		returning id::text, title, body, placements, status::text,
 			starts_at, expires_at, published_at, unpublished_at, created_at, updated_at
 	`, announcementID, input.Title, input.Body, placements, input.Status, input.StartsAt, input.ExpiresAt, actorID)
-	announcement, err := scanAnnouncement(row)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return announcements.Announcement{}, false, nil
-	}
-	if err != nil {
-		return announcements.Announcement{}, false, err
-	}
-	return announcement, true, nil
+	return found(scanAnnouncement(row))
 }
 
 func (s *Store) UpdateAnnouncementStatus(ctx context.Context, actorID string, announcementID string, status string, now time.Time) (announcements.Announcement, bool, error) {
@@ -80,20 +58,12 @@ func (s *Store) UpdateAnnouncementStatus(ctx context.Context, actorID string, an
 		set status = $2::public.announcement_status,
 			published_at = case when $3 then coalesce(published_at, $5) else published_at end,
 			unpublished_at = case when $3 then null else $5 end,
-			updated_by = $4::uuid,
-			updated_at = now()
+			updated_by = $4::uuid
 		where id = $1::uuid
 		returning id::text, title, body, placements, status::text,
 			starts_at, expires_at, published_at, unpublished_at, created_at, updated_at
 	`, announcementID, status, publishing, actorID, now)
-	announcement, err := scanAnnouncement(row)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return announcements.Announcement{}, false, nil
-	}
-	if err != nil {
-		return announcements.Announcement{}, false, err
-	}
-	return announcement, true, nil
+	return found(scanAnnouncement(row))
 }
 
 func (s *Store) ListActiveAnnouncements(ctx context.Context, placement string, now time.Time) ([]announcements.Announcement, error) {
@@ -108,56 +78,25 @@ func (s *Store) ListActiveAnnouncements(ctx context.Context, placement string, n
 			and unpublished_at is null
 		order by published_at desc nulls last, starts_at desc nulls last, created_at desc
 	`, placement, now)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []announcements.Announcement{}
-	for rows.Next() {
-		announcement, err := scanAnnouncement(rows)
-		if err != nil {
-			return nil, err
-		}
-		items = append(items, announcement)
-	}
-	return items, rows.Err()
+	return collect(rows, err, scanAnnouncement)
 }
 
-func scanAnnouncement(row rowScanner) (announcements.Announcement, error) {
+func scanAnnouncement(row pgx.Row) (announcements.Announcement, error) {
 	var announcement announcements.Announcement
-	var startsAt pgtype.Timestamptz
-	var expiresAt pgtype.Timestamptz
-	var publishedAt pgtype.Timestamptz
-	var unpublishedAt pgtype.Timestamptz
-	var createdAt pgtype.Timestamptz
-	var updatedAt pgtype.Timestamptz
 	if err := row.Scan(
 		&announcement.ID,
 		&announcement.Title,
 		&announcement.Body,
 		&announcement.Placements,
 		&announcement.Status,
-		&startsAt,
-		&expiresAt,
-		&publishedAt,
-		&unpublishedAt,
-		&createdAt,
-		&updatedAt,
+		&announcement.StartsAt,
+		&announcement.ExpiresAt,
+		&announcement.PublishedAt,
+		&announcement.UnpublishedAt,
+		&announcement.CreatedAt,
+		&announcement.UpdatedAt,
 	); err != nil {
 		return announcements.Announcement{}, err
-	}
-	announcement.StartsAt = timePointer(startsAt)
-	announcement.ExpiresAt = timePointer(expiresAt)
-	announcement.PublishedAt = timePointer(publishedAt)
-	announcement.UnpublishedAt = timePointer(unpublishedAt)
-	if createdAt.Valid {
-		announcement.CreatedAt = createdAt.Time
-	}
-	if updatedAt.Valid {
-		announcement.UpdatedAt = updatedAt.Time
-	}
-	if announcement.Placements == nil {
-		announcement.Placements = []string{}
 	}
 	return announcement, nil
 }
