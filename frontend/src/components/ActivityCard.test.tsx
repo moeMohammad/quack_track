@@ -85,6 +85,16 @@ describe('ActivityCard', () => {
     expect(tag.querySelector('.user-role-tag-bill')).toBeInTheDocument();
   });
 
+  test('renders the critic badge beside critic post actors', () => {
+    renderCard(feedItem({
+      id: 'post-critic-1',
+      actor: { id: 'user-6', username: 'criticfan', avatarUrl: null, role: 'user', isCritic: true },
+      body: 'Critic badge check',
+    }));
+
+    expect(within(screen.getByLabelText('Critic badge')).getByText('Critic')).toBeInTheDocument();
+  });
+
   test('hides the role tag for regular post actors', () => {
     renderCard(feedItem({
       id: 'post-role-2',
@@ -93,6 +103,7 @@ describe('ActivityCard', () => {
     }));
 
     expect(screen.queryByText('User')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Critic badge')).not.toBeInTheDocument();
   });
 
   test('shows share and report actions for another user written post', () => {

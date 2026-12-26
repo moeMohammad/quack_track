@@ -11,7 +11,7 @@ import (
 
 func (s *Store) FindUserBySessionHash(ctx context.Context, sessionHash string, now time.Time) (app.User, time.Time, error) {
 	row := s.pool.QueryRow(ctx, `
-		select u.id::text, u.email, u.username, u.role::text, u.bio, u.avatar_url, u.banner_url,
+		select u.id::text, u.email, u.username, u.role::text, u.is_critic, u.bio, u.avatar_url, u.banner_url,
 			u.email_verified_at, u.is_active, u.account_status::text, u.created_at,
 			u.profile_visibility::text, s.last_seen_at
 		from private.user_sessions s

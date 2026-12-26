@@ -112,6 +112,7 @@ export interface ReviewAuthor {
   id: string;
   username: string;
   role?: UserRole;
+  isCritic?: boolean;
   avatarUrl?: string | null;
 }
 

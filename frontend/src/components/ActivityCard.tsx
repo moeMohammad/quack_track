@@ -16,6 +16,7 @@ import { FlagIcon, ShareIcon, TrashIcon } from './CardActionIcons';
 import { MarkdownContent } from './MarkdownContent';
 import { PostCommentsPanel } from './PostCommentsPanel';
 import { PosterImage } from './PosterImage';
+import { CriticBadge } from './CriticBadge';
 import { UserRoleTag } from './UserRoleTag';
 
 interface Props {
@@ -155,6 +156,7 @@ export function ActivityCard({
               {item.actor.username}
             </Link>
             <UserRoleTag role={item.actor.role} />
+            <CriticBadge isCritic={item.actor.isCritic} />
           </div>
 
           <div style={{ fontSize: 13, color: 'var(--text-dim)', lineHeight: 1.4 }}>

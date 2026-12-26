@@ -20,6 +20,7 @@ export interface UserProfile {
   id: string;
   username: string;
   role?: UserRole;
+  isCritic?: boolean;
   bio: string | null;
   avatarUrl: string | null;
   bannerUrl: string | null;
@@ -37,6 +38,7 @@ export interface UserSummary {
   id: string;
   username: string;
   role?: UserRole;
+  isCritic?: boolean;
   avatarUrl: string | null;
 }
 

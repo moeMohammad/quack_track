@@ -1,6 +1,6 @@
 # Database Schema, Security & Migration Spec
 
-Authoritative specification of QuackTrack's **PostgreSQL 17** database (`supabase/config.toml` `major_version = 17`), reconstructed from all **43** migrations in `supabase/migrations/` (`20260419234300` through `20261225120000`).
+Authoritative specification of QuackTrack's **PostgreSQL 17** database (`supabase/config.toml` `major_version = 17`), reconstructed from all **44** migrations in `supabase/migrations/` (`20260419234300` through `20261226201703`).
 
 ---
 
@@ -38,7 +38,7 @@ Authoritative specification of QuackTrack's **PostgreSQL 17** database (`supabas
 
 | Table | Primary Key / Unique Keys | Key Columns & Notable Constraints |
 |---|---|---|
-| `public.users` | PK `id uuid`; UNIQUE `(lower(email))`, `(lower(username))` | `email`, `username` (3..30 chars, `^[A-Za-z0-9_. ]+$`, trimmed, no double space), `bio` (`<=280`), `avatar_url`, `banner_url`, `is_active`, `age_confirmed_at`, `terms_accepted_at`, `email_verified_at`, `role`, `account_status`, `suspended_until`, `moderation_reason` (`1..1000`), `restriction_started_at`, `restriction_actioned_by` (FK `users SET NULL`), `ban_delete_after`, `profile_visibility`. Paired CHECKs enforce exact nullability of restriction columns per `account_status`. Trigram GIN index on `lower(username)`. |
+| `public.users` | PK `id uuid`; UNIQUE `(lower(email))`, `(lower(username))` | `email`, `username` (3..30 chars, `^[A-Za-z0-9_. ]+$`, trimmed, no double space), `bio` (`<=280`), `avatar_url`, `banner_url`, `is_active`, `age_confirmed_at`, `terms_accepted_at`, `email_verified_at`, `role`, `is_critic` (cosmetic critic badge, default `false`, grants no permissions; set by SQL only), `account_status`, `suspended_until`, `moderation_reason` (`1..1000`), `restriction_started_at`, `restriction_actioned_by` (FK `users SET NULL`), `ban_delete_after`, `profile_visibility`. Paired CHECKs enforce exact nullability of restriction columns per `account_status`. Trigram GIN index on `lower(username)`. |
 | `public.media` | PK `id`; UNIQUE `(media_type, tmdb_id, media_variant)` | `media_type`, `tmdb_id (>0)`, `title`, `original_title`, `overview`, `release_year (1800..2100)`, `release_date (date)`, `poster_path`, `backdrop_path`, `rating_10 (0..10)`, `vote_count (>=0)`, `popularity`, `is_adult`, `metadata (jsonb)`, `genres (text[])`, `runtime_minutes`, `media_variant`, `parent_media_id` (FK `media CASCADE`), `variant_season_number`, `metadata_synced_at (timestamptz)`. CHECK `media_variant_shape`: `main` requires parent/season NULL; `specials` requires `media_type='tv'`, `parent_media_id IS NOT NULL`, `variant_season_number=0`. Indexed on `(metadata_synced_at asc nulls first, updated_at asc)` for periodic TMDB refresh. |
 | `public.tags` | PK `id`; UNIQUE `slug`, `(lower(name))` | `slug` (kebab-case), `name (1..80)`. |
 | `public.media_tags` | PK `(media_id, tag_id)` | Both FKs `ON DELETE CASCADE`; index on `(tag_id)`. |

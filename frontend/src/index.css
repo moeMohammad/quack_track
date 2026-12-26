@@ -1411,6 +1411,30 @@ img {
   fill: #cfe5f7;
 }
 
+.critic-badge {
+  border-color: transparent;
+  background: linear-gradient(135deg, #2563eb, #1e40af) border-box;
+  color: #fff;
+}
+
+.critic-badge-beret {
+  fill: #dbeafe;
+}
+
+.critic-badge-beret-stem {
+  fill: none;
+  stroke: #dbeafe;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+}
+
+.critic-badge-monocle {
+  fill: none;
+  stroke: #1e3a8a;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+}
+
 .review-composer-footer {
   display: flex;
   justify-content: space-between;

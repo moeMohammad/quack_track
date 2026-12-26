@@ -68,7 +68,7 @@ quack_track/
 │   └── src/                    # Feature-modular SPA (`api/`, `pages/`, `components/`, domain dirs)
 ├── supabase/
 │   ├── config.toml             # Local Supabase CLI config (PostgreSQL 17, port 54322)
-│   └── migrations/             # 43 sequential SQL migrations (source of truth for DB schema)
+│   └── migrations/             # 44 sequential SQL migrations (source of truth for DB schema)
 ├── ops/cloud-build/            # Path filter for the production Cloud Build trigger
 ├── ops/db-backup/              # Nightly Cloud Run Job `pg_dump` to GCS, atomic restore, alert script
 └── docs/
@@ -202,6 +202,7 @@ Violating any of these will cause silent security regressions, SEO de-indexing, 
 ## 6. Known Quirks & Subtle Details to Watch Out For
 
 - **Email verification is informational, not write-gated**: `emailVerified` displays a badge and a synthetic notification prompt (`frontend/src/notifications/emailVerification.ts`), but no backend route rejects unverified users.
+- **The critic badge is not a role**: `public.users.is_critic` only shows `CriticBadge.tsx` beside the username and grants no permissions. There is no endpoint or admin control for it; grant or revoke it with a SQL update.
 - **Release-date gating scope**: `library/service.go` enforces release/air dates on ratings, completions, and episode progress; `MediaPage.tsx` and `EpisodePage.tsx` also disable/hide review composers for unreleased targets, while `reviews/service.go` validates TMDB target existence without checking release dates.
 - **`admin` vs `moderation` sanction defaults**: `moderation.Service` reads `APP_MODERATION_SUSPENSION_DAYS` / `APP_MODERATION_BAN_APPEAL_DAYS` and auto-escalates at 3 warnings (suspend) and 5 warnings (ban). `admin.Service` hardcodes default 7d suspend / 30d ban durations and `admin.WarnUser` does not auto-escalate.
 - **Announcement title prefix typo**: `frontend/src/announcements/format.ts` intentionally uses `'Announcment: '` (missing the second `e`, asserted by tests) — do not rename casually without checking UI tests.

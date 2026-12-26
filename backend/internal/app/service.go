@@ -125,6 +125,7 @@ type User struct {
 	Email             string
 	Username          string
 	Role              string
+	IsCritic          bool
 	Bio               string
 	AvatarURL         *string
 	BannerURL         *string
@@ -647,6 +648,7 @@ func (s *Service) toProfileResponse(ctx context.Context, user User, viewerID *st
 		ID:             user.ID,
 		Username:       user.Username,
 		Role:           user.Role,
+		IsCritic:       user.IsCritic,
 		Bio:            user.Bio,
 		AvatarURL:      user.AvatarURL,
 		BannerURL:      user.BannerURL,
@@ -708,6 +710,7 @@ func toAuthUser(user User) httpapi.AuthUser {
 		Email:         user.Email,
 		Username:      user.Username,
 		Role:          user.Role,
+		IsCritic:      user.IsCritic,
 		Bio:           user.Bio,
 		AvatarURL:     user.AvatarURL,
 		BannerURL:     user.BannerURL,

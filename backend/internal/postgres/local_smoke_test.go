@@ -452,8 +452,14 @@ func TestLocalPostgresSmoke(t *testing.T) {
 	if err != nil || vVote == nil || *vVote != "downvote" {
 		t.Fatalf("ViewerVote: %v err=%v", vVote, err)
 	}
+	if _, err := store.pool.Exec(ctx, `update public.users set is_critic = true where id = $1::uuid`, u1.ID); err != nil {
+		t.Fatalf("grant critic badge: %v", err)
+	}
+	if critic, err := store.FindUserByID(ctx, u1.ID); err != nil || !critic.IsCritic {
+		t.Fatalf("FindUserByID critic = %v, %v, want true", critic.IsCritic, err)
+	}
 	revRows, revTotal, err := store.ListReviewPageByTarget(ctx, &u2.ID, movieMedia, reviews.ReviewTarget{TargetType: "media"}, "top", 20, 0)
-	if err != nil || revTotal != 1 || len(revRows) != 1 || revRows[0].DownvoteCount != 1 {
+	if err != nil || revTotal != 1 || len(revRows) != 1 || revRows[0].DownvoteCount != 1 || !revRows[0].Author.IsCritic {
 		t.Fatalf("ListReviewPageByTarget(top): rows=%+v total=%d err=%v", revRows, revTotal, err)
 	}
 	if _, _, err := store.ListReviewPageByTarget(ctx, &u2.ID, movieMedia, reviews.ReviewTarget{TargetType: "media"}, "recent", 20, 0); err != nil {
@@ -549,6 +555,12 @@ func TestLocalPostgresSmoke(t *testing.T) {
 	comment, err := store.PersistComment(ctx, feed.Comment{ID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaab2", PostID: post.ID, Author: feed.Actor{ID: u2.ID}, Body: "smoke comment", CreatedAt: now})
 	if err != nil {
 		t.Fatalf("PersistComment: %v", err)
+	}
+	if item, ok, err := store.GetPost(ctx, &u2.ID, post.ID); !ok || err != nil || !item.Actor.IsCritic {
+		t.Fatalf("GetPost: item=%+v ok=%v err=%v, want a critic actor", item, ok, err)
+	}
+	if comments, err := store.ListPostComments(ctx, post.ID, 20, 0, false); err != nil || len(comments) != 1 || comments[0].Author.IsCritic {
+		t.Fatalf("ListPostComments: %+v err=%v, want one comment by a non-critic", comments, err)
 	}
 	for range 2 {
 		for _, notification := range []feed.Notification{

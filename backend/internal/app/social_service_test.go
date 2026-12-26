@@ -34,13 +34,13 @@ func TestProfileFollowUnfollowAndFollowerLists(t *testing.T) {
 	store := NewMemoryStore()
 	service := NewService(ServiceConfig{}, store)
 	store.mustSaveUser(t, User{ID: "viewer-id", Email: "viewer@example.com", Username: "Viewer", Role: "user", IsActive: true, AccountStatus: "active"})
-	store.mustSaveUser(t, User{ID: "target-id", Email: "target@example.com", Username: "Target", Role: "moderator", Bio: "queue curator", IsActive: true, AccountStatus: "active"})
+	store.mustSaveUser(t, User{ID: "target-id", Email: "target@example.com", Username: "Target", Role: "moderator", IsCritic: true, Bio: "queue curator", IsActive: true, AccountStatus: "active"})
 
 	profile, err := service.GetProfile(context.Background(), "Target", new("viewer-id"))
 	if err != nil {
 		t.Fatalf("GetProfile returned error: %v", err)
 	}
-	if profile.ID != "target-id" || profile.Role != "moderator" || profile.Bio != "queue curator" || profile.IsSelf || profile.IsFollowing {
+	if profile.ID != "target-id" || profile.Role != "moderator" || !profile.IsCritic || profile.Bio != "queue curator" || profile.IsSelf || profile.IsFollowing {
 		t.Fatalf("profile = %#v, want target profile not followed by viewer", profile)
 	}
 

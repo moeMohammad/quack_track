@@ -112,6 +112,7 @@ func (s *Server) handleUserReviews(w http.ResponseWriter, r *http.Request) {
 		Username:  user.Username,
 		AvatarURL: user.AvatarURL,
 		Role:      user.Role,
+		IsCritic:  user.IsCritic,
 		IsActive:  true,
 	}, queryInt(r, "page", 0), queryInt(r, "size", 20))
 	writeResult(w, http.StatusOK, response, err)

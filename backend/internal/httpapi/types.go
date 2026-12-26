@@ -43,6 +43,7 @@ type AuthUser struct {
 	Email         string  `json:"email"`
 	Username      string  `json:"username"`
 	Role          string  `json:"role"`
+	IsCritic      bool    `json:"isCritic"`
 	Bio           string  `json:"bio"`
 	AvatarURL     *string `json:"avatarUrl"`
 	BannerURL     *string `json:"bannerUrl"`
@@ -74,6 +75,7 @@ type UserProfileResponse struct {
 	ID             string               `json:"id"`
 	Username       string               `json:"username"`
 	Role           string               `json:"role"`
+	IsCritic       bool                 `json:"isCritic"`
 	Bio            string               `json:"bio"`
 	AvatarURL      *string              `json:"avatarUrl"`
 	BannerURL      *string              `json:"bannerUrl"`

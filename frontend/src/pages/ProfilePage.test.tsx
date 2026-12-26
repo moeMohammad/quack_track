@@ -401,6 +401,17 @@ describe('ProfilePage media editing', () => {
     expect(tag.querySelector('.user-role-tag-crown-gem')).toBeInTheDocument();
   });
 
+  test('shows the critic badge alongside a role tag on the profile', async () => {
+    mockProfileApi({ profileRole: 'moderator', profileIsCritic: true });
+
+    renderProfilePage();
+
+    const heading = await screen.findByRole('heading', { name: 'duckfan' });
+    const titleRow = within(heading.closest('.profile-title-row') as HTMLElement);
+    expect(await titleRow.findByLabelText('Critic badge')).toBeInTheDocument();
+    expect(titleRow.getByLabelText('Moderator role')).toBeInTheDocument();
+  });
+
   test('shows saved bio immediately on the profile without refreshing', async () => {
     const user = userEvent.setup();
 
@@ -1095,6 +1106,7 @@ function mockProfileApi(options: {
   canAdvance?: boolean;
   profileRole?: 'user' | 'moderator' | 'admin' | 'owner';
   profileEmailVerified?: boolean;
+  profileIsCritic?: boolean;
   pendingGooseProfile?: boolean;
   pendingLibrary?: boolean;
   pendingCounts?: boolean;
@@ -1127,6 +1139,7 @@ function mockProfileApi(options: {
         username: 'duckfan',
         bio: selfBio,
         role: options.profileRole ?? 'user',
+        isCritic: options.profileIsCritic ?? false,
         avatarUrl: null,
         bannerUrl: null,
         emailVerified: options.profileEmailVerified ?? false,
@@ -1139,6 +1152,7 @@ function mockProfileApi(options: {
         username: 'duckfan',
         bio: selfBio,
         role: options.profileRole ?? 'user',
+        isCritic: options.profileIsCritic ?? false,
         avatarUrl: null,
         bannerUrl: null,
         emailVerified: options.profileEmailVerified ?? false,
