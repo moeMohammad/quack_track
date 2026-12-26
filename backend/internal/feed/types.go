@@ -11,6 +11,7 @@ type Actor struct {
 	Username  string
 	AvatarURL *string
 	Role      string
+	IsCritic  bool
 	IsActive  bool
 }
 
@@ -75,6 +76,7 @@ type ActorSummaryResponse struct {
 	Username  string  `json:"username"`
 	AvatarURL *string `json:"avatarUrl"`
 	Role      string  `json:"role"`
+	IsCritic  bool    `json:"isCritic"`
 }
 
 type FeedMediaSummaryResponse struct {

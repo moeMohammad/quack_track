@@ -5,6 +5,7 @@ import type { NavFn } from '../types';
 import { MarkdownContent } from '../components/MarkdownContent';
 import { LoadError } from '../components/LoadError';
 import { Skeleton } from '../components/Skeleton';
+import { CriticBadge } from '../components/CriticBadge';
 import { UserRoleTag } from '../components/UserRoleTag';
 import { VerifiedBadge } from '../components/VerifiedBadge';
 import { isNotFoundError } from '../api/client';
@@ -432,6 +433,7 @@ export function ProfilePage({ onNav, username, tab: tabProp }: Props) {
                   {displayName}
                 </h1>
                 <UserRoleTag role={user?.role} />
+                <CriticBadge isCritic={user?.isCritic} />
               </div>
               {user && (isSelf ? <EditableBio bio={user.bio} /> : <ReadOnlyBio bio={user.bio} />)}
               {isSelf && mediaError && !editor && (

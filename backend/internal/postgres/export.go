@@ -21,7 +21,7 @@ var exportSections = []struct {
 	query string
 }{
 	{"profile", `select row_to_json(t)::text from (
-		select id, email, username, bio, avatar_url, banner_url, role, account_status,
+		select id, email, username, bio, avatar_url, banner_url, role, is_critic, account_status,
 			profile_visibility, email_verified_at, age_confirmed_at, terms_accepted_at,
 			created_at, updated_at
 		from public.users where id = $1::uuid

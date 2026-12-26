@@ -22,6 +22,7 @@ type ActorSummary struct {
 	Username  string  `json:"username"`
 	AvatarURL *string `json:"avatarUrl,omitempty"`
 	Role      string  `json:"role,omitempty"`
+	IsCritic  bool    `json:"isCritic"`
 }
 
 type MediaSummary struct {
@@ -57,6 +58,7 @@ type User struct {
 	Username  string
 	AvatarURL *string
 	Role      string
+	IsCritic  bool
 	IsActive  bool
 }
 

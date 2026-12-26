@@ -7,6 +7,7 @@ type User struct {
 	Username  string
 	AvatarURL *string
 	Role      string
+	IsCritic  bool
 	IsActive  bool
 }
 

@@ -14,7 +14,7 @@ import (
 
 func TestUpsertListGetAndVoteReview(t *testing.T) {
 	store := NewMemoryStore()
-	store.SaveUser(User{ID: "author-id", Username: "author", Role: "user", IsActive: true})
+	store.SaveUser(User{ID: "author-id", Username: "author", Role: "user", IsCritic: true, IsActive: true})
 	store.SaveUser(User{ID: "voter-id", Username: "voter", Role: "user", IsActive: true})
 	service := NewService(store, &fakeCatalog{
 		details: map[string]catalog.MediaDetail{
@@ -38,7 +38,7 @@ func TestUpsertListGetAndVoteReview(t *testing.T) {
 	if created.ID == "" || created.Body != "Great pacing." || created.Sentiment == nil || *created.Sentiment != "good" || !created.OwnedByViewer {
 		t.Fatalf("created = %#v, want trimmed owned good review", created)
 	}
-	if created.Author.Username != "author" || created.Media.Title != "The Quiet Hour" {
+	if created.Author.Username != "author" || !created.Author.IsCritic || created.Media.Title != "The Quiet Hour" {
 		t.Fatalf("created author/media = %#v/%#v, want mapped author and media", created.Author, created.Media)
 	}
 	if got := store.ReviewActivities(); len(got) != 1 || got[0].ReviewID != created.ID || got[0].ActivityType != "review_published" || got[0].Metadata != `{"scope":"media"}` {

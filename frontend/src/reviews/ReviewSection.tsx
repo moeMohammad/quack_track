@@ -17,6 +17,7 @@ import { FlagIcon, ShareIcon, TrashIcon } from '../components/CardActionIcons';
 import { LoadError } from '../components/LoadError';
 import { MarkdownContent } from '../components/MarkdownContent';
 import { MarkdownToolbar } from '../components/MarkdownToolbar';
+import { CriticBadge } from '../components/CriticBadge';
 import { UserRoleTag } from '../components/UserRoleTag';
 import { useAutosizeTextarea } from '../components/useAutosizeTextarea';
 import { ConfirmDialog } from '../moderation/ConfirmDialog';
@@ -469,6 +470,7 @@ export function ReviewCard({
                 {review.author.username}
               </Link>
               <UserRoleTag role={review.author.role} />
+              <CriticBadge isCritic={review.author.isCritic} />
             </div>
             <div style={{ fontSize: 11, color: 'var(--text-mute)', marginTop: 2 }}>
               {formatShortDate(review.updatedAt)}

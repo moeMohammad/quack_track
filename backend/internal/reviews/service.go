@@ -280,6 +280,7 @@ func toReviewResponse(review Review, author User, media library.Media, upvotes i
 			Username:  author.Username,
 			AvatarURL: author.AvatarURL,
 			Role:      author.Role,
+			IsCritic:  author.IsCritic,
 		},
 		Media: MediaSummary{
 			MediaType:    media.MediaType,

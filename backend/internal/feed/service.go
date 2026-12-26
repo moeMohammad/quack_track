@@ -319,6 +319,7 @@ func toActorSummary(actor Actor) ActorSummaryResponse {
 		Username:  actor.Username,
 		AvatarURL: actor.AvatarURL,
 		Role:      actor.Role,
+		IsCritic:  actor.IsCritic,
 	}
 }
 

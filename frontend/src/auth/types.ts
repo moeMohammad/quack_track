@@ -5,6 +5,7 @@ export interface AuthUser {
   email: string;
   username: string;
   role?: UserRole;
+  isCritic?: boolean;
   bio: string | null;
   avatarUrl: string | null;
   bannerUrl: string | null;

@@ -21,7 +21,7 @@ func (s *Store) CreateUser(ctx context.Context, user app.User, passwordHash stri
 		with created as (
 			insert into public.users (email, username, bio, avatar_url, banner_url, age_confirmed_at, terms_accepted_at)
 			values ($1, $2, $3, $4, $5, now(), now())
-			returning id, email, username, role, bio, avatar_url, banner_url,
+			returning id, email, username, role, is_critic, bio, avatar_url, banner_url,
 				email_verified_at, is_active, account_status, created_at, profile_visibility
 		),
 		creds as (
@@ -45,7 +45,7 @@ func (s *Store) FindUserByIdentifier(ctx context.Context, identifier string) (ap
 		column = "email"
 	}
 	row := s.pool.QueryRow(ctx, `
-		select u.id::text, u.email, u.username, u.role::text, u.bio, u.avatar_url, u.banner_url,
+		select u.id::text, u.email, u.username, u.role::text, u.is_critic, u.bio, u.avatar_url, u.banner_url,
 			u.email_verified_at, u.is_active, u.account_status::text, u.created_at,
 			u.profile_visibility::text, c.password_hash
 		from public.users u
@@ -243,7 +243,7 @@ func (s *Store) LiftExpiredSuspensions(ctx context.Context, now time.Time) (int6
 	return tag.RowsAffected(), nil
 }
 
-const userColumns = `id::text, email, username, role::text, bio, avatar_url, banner_url,
+const userColumns = `id::text, email, username, role::text, is_critic, bio, avatar_url, banner_url,
 	email_verified_at, is_active, account_status::text, created_at, profile_visibility::text`
 
 // scanUser reads userColumns; extra receives any columns the query selects
@@ -255,6 +255,7 @@ func scanUser(row pgx.Row, extra ...any) (app.User, error) {
 		&user.Email,
 		&user.Username,
 		&user.Role,
+		&user.IsCritic,
 		&user.Bio,
 		&user.AvatarURL,
 		&user.BannerURL,
@@ -308,6 +309,7 @@ func profileMediaUserFromApp(user app.User) profilemedia.User {
 		Email:         user.Email,
 		Username:      user.Username,
 		Role:          defaultString(user.Role, "user"),
+		IsCritic:      user.IsCritic,
 		Bio:           user.Bio,
 		AvatarURL:     user.AvatarURL,
 		BannerURL:     user.BannerURL,

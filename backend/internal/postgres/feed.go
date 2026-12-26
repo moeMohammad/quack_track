@@ -17,7 +17,7 @@ func (s *Store) FindActor(ctx context.Context, userID string) (feed.Actor, bool,
 // stores, whose user types all convert from feed.Actor.
 func (s *Store) findActor(ctx context.Context, condition string, arg string) (feed.Actor, bool, error) {
 	row := s.pool.QueryRow(ctx, `
-		select id::text, username, avatar_url, role::text, is_active
+		select id::text, username, avatar_url, role::text, is_critic, is_active
 		from public.users
 		where `+condition+`
 		limit 1
@@ -84,7 +84,7 @@ func (s *Store) ListFeed(ctx context.Context, viewerID *string, following bool, 
 				f.feed_item_id, f.feed_item_type, f.actor_id, f.media_id, f.post_id,
 				f.activity_event_id, f.body, f.activity_type, f.metadata,
 				f.season_number, f.episode_number, f.created_at,
-				u.username as actor_username, u.avatar_url as actor_avatar, u.role::text as actor_role,
+				u.username as actor_username, u.avatar_url as actor_avatar, u.role::text as actor_role, u.is_critic as actor_is_critic,
 				ae.review_id
 			from public.feed_items_v f
 			join public.users u on u.id = f.actor_id
@@ -101,7 +101,7 @@ func (s *Store) ListFeed(ctx context.Context, viewerID *string, following bool, 
 		)
 		select
 			f.feed_item_id::text, f.feed_item_type, f.actor_id::text,
-			f.actor_username, f.actor_avatar, f.actor_role,
+			f.actor_username, f.actor_avatar, f.actor_role, f.actor_is_critic,
 			m.media_type::text as m_type, m.tmdb_id as m_tmdb, m.title as m_title, m.poster_path as m_poster,
 			m.media_variant::text as m_variant,
 			f.body,
@@ -157,7 +157,7 @@ func (s *Store) GetPost(ctx context.Context, viewerID *string, postID string) (f
 	row := s.pool.QueryRow(ctx, `
 		select
 			p.id::text as feed_item_id, 'post' as feed_item_type, p.user_id::text as actor_id,
-			u.username as actor_username, u.avatar_url as actor_avatar, u.role::text as actor_role,
+			u.username as actor_username, u.avatar_url as actor_avatar, u.role::text as actor_role, u.is_critic as actor_is_critic,
 			m.media_type::text as m_type, m.tmdb_id as m_tmdb, m.title as m_title, m.poster_path as m_poster,
 			m.media_variant::text as m_variant,
 			p.body, generated_post_activity.activity_type::text as activity_type,
@@ -254,8 +254,8 @@ func (s *Store) ListPostComments(ctx context.Context, postID string, limit int, 
 	rows, err := s.pool.Query(ctx, `
 		select
 			c.id::text, c.parent_comment_id::text, c.body, c.created_at,
-			a.id::text as author_id, a.username as author_username, a.avatar_url as author_avatar, a.role::text as author_role,
-			r.id::text as reply_to_id, r.username as reply_to_username, r.avatar_url as reply_to_avatar, r.role::text as reply_to_role
+			a.id::text as author_id, a.username as author_username, a.avatar_url as author_avatar, a.role::text as author_role, a.is_critic as author_is_critic,
+			r.id::text as reply_to_id, r.username as reply_to_username, r.avatar_url as reply_to_avatar, r.role::text as reply_to_role, r.is_critic as reply_to_is_critic
 		from public.comments c
 		join public.users a on a.id = c.author_id
 		left join public.users r on r.id = c.reply_to_user_id
@@ -270,7 +270,7 @@ func (s *Store) ListPostComments(ctx context.Context, postID string, limit int, 
 
 func (s *Store) FindCommentReplyTarget(ctx context.Context, postID string, commentID string) (feed.Actor, bool, error) {
 	row := s.pool.QueryRow(ctx, `
-		select u.id::text, u.username, u.avatar_url, u.role::text, u.is_active
+		select u.id::text, u.username, u.avatar_url, u.role::text, u.is_critic, u.is_active
 		from public.comments c
 		join public.users u on u.id = c.author_id
 		where c.id = $1::uuid
@@ -324,6 +324,7 @@ func scanFeedActor(row pgx.Row) (feed.Actor, error) {
 		&actor.Username,
 		&actor.AvatarURL,
 		&actor.Role,
+		&actor.IsCritic,
 		&actor.IsActive,
 	); err != nil {
 		return feed.Actor{}, err
@@ -358,6 +359,7 @@ func scanFeedItem(row pgx.Row) (feed.FeedItem, error) {
 		&item.Actor.Username,
 		&item.Actor.AvatarURL,
 		&item.Actor.Role,
+		&item.Actor.IsCritic,
 		&mediaType,
 		&mediaTMDB,
 		&mediaTitle,
@@ -396,6 +398,7 @@ func scanFeedComment(row pgx.Row) (feed.Comment, error) {
 	var replyUsername *string
 	var replyAvatar *string
 	var replyRole *string
+	var replyIsCritic *bool
 	if err := row.Scan(
 		&comment.ID,
 		&comment.ParentCommentID,
@@ -405,10 +408,12 @@ func scanFeedComment(row pgx.Row) (feed.Comment, error) {
 		&comment.Author.Username,
 		&comment.Author.AvatarURL,
 		&comment.Author.Role,
+		&comment.Author.IsCritic,
 		&replyID,
 		&replyUsername,
 		&replyAvatar,
 		&replyRole,
+		&replyIsCritic,
 	); err != nil {
 		return feed.Comment{}, err
 	}
@@ -420,6 +425,7 @@ func scanFeedComment(row pgx.Row) (feed.Comment, error) {
 			Username:  pointerString(replyUsername),
 			AvatarURL: replyAvatar,
 			Role:      defaultString(pointerString(replyRole), "user"),
+			IsCritic:  replyIsCritic != nil && *replyIsCritic,
 			IsActive:  true,
 		}
 	}

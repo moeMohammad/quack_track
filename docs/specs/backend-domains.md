@@ -29,6 +29,7 @@ Authoritative reference for the 22 Go packages under `backend/internal/` outside
 - **Password Reset**: `RequestPasswordReset` silently returns `nil` on unknown email (no user enumeration) and propagates `EmailSender` errors. `ResetPassword` validates password match/strength, unused & unexpired token, upserts credential, marks all user reset tokens used, and revokes all user sessions.
 - **Email Verification**: `VerifyEmail` is idempotent (returns `nil` immediately if already verified before checking token expiry/use), marks user verified, and marks all user verification tokens used. `ResendVerificationEmail` rejects already-verified users with `400`.
 - **Profile & Social**: bio trimmed (`<= 280` characters); user search matches the text literally and requires `>= 2` chars (limit `12`); follower/following lists cap at `12`; self-follow rejected (`400`); `toProfileResponse` fetches `ProfileStats` and `IsFollowing` concurrently.
+- **Critic badge**: `users.is_critic` is returned as `isCritic` on the signed-in user, profiles, review authors, and feed and comment actors. It is cosmetic, separate from `role`, and has no write endpoint.
 - **Export (`ExportMe`)**: wraps `store.ExportUserData` sections with `{"format":"quacktrack-export","version":1,"exportedAt":...}`.
 - **Deletion & Ban Purge Order Invariant**: `DeleteMe` (requires password confirmation) and `PurgeExpiredBans` (batch size `50`) pass `ctx` into `ProfileMedia.DeleteUserMedia` and delete R2 profile media **before** deleting the `public.users` row so object-storage failures remain retryable.
 

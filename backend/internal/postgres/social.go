@@ -29,7 +29,7 @@ func (s *Store) SearchActiveUsers(ctx context.Context, query string, limit int) 
 
 func (s *Store) ListFollowingUsers(ctx context.Context, userID string, limit int) ([]app.User, error) {
 	rows, err := s.pool.Query(ctx, `
-		select u.id::text, u.email, u.username, u.role::text, u.bio, u.avatar_url, u.banner_url,
+		select u.id::text, u.email, u.username, u.role::text, u.is_critic, u.bio, u.avatar_url, u.banner_url,
 			u.email_verified_at, u.is_active, u.account_status::text, u.created_at, u.profile_visibility::text
 		from public.users u
 		join public.follows f on f.followee_id = u.id
@@ -43,7 +43,7 @@ func (s *Store) ListFollowingUsers(ctx context.Context, userID string, limit int
 
 func (s *Store) ListFollowerUsers(ctx context.Context, userID string, limit int) ([]app.User, error) {
 	rows, err := s.pool.Query(ctx, `
-		select u.id::text, u.email, u.username, u.role::text, u.bio, u.avatar_url, u.banner_url,
+		select u.id::text, u.email, u.username, u.role::text, u.is_critic, u.bio, u.avatar_url, u.banner_url,
 			u.email_verified_at, u.is_active, u.account_status::text, u.created_at, u.profile_visibility::text
 		from public.users u
 		join public.follows f on f.follower_id = u.id

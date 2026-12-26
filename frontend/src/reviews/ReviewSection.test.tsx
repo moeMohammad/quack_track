@@ -109,6 +109,16 @@ describe('ReviewCard moderation actions', () => {
     );
   });
 
+  test('shows the critic badge beside critic authors only', () => {
+    const author = { id: 'critic-1', username: 'criticfan', avatarUrl: null };
+    const { unmount } = renderReviewCard(review({ id: 'review-critic-1', author: { ...author, isCritic: true } }));
+    expect(screen.getByLabelText('Critic badge')).toHaveTextContent('Critic');
+    unmount();
+
+    renderReviewCard(review({ id: 'review-critic-2', author }));
+    expect(screen.queryByLabelText('Critic badge')).not.toBeInTheDocument();
+  });
+
   test('lets staff delete a review with a reason and a warning', async () => {
     const user = userEvent.setup();
     fetchMock.mockResolvedValueOnce(emptyResponse());
