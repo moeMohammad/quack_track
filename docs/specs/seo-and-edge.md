@@ -16,6 +16,7 @@ Authoritative specification for QuackTrack's edge middleware (`frontend/function
 ```
 - All favicons, OG default image (`/assets/og-default.png`), and PWA assets live under `/assets/` so Cloudflare challenges and Functions middleware do not interfere with them.
 - Root `/favicon.svg` stays excluded from Functions so `frontend/src/api/challengeRecovery.ts` can probe `HEAD /favicon.svg` directly against Cloudflare's edge for `cf-mitigated: challenge`.
+- Cloudflare zone rules (dashboard-only, not in this repo) send a Managed Challenge to page loads on `quacktrack.tv` outside `/assets/` and to calls on `api.quacktrack.tv`, except verified bots. How often a visitor is re-verified is set by **Security > Settings > Challenge passage**, which is `1 week` (raised from `30 minutes` on 2026-12-26, when expiry kept reloading open tabs).
 - `frontend/public/_headers` sets non-overlapping static caching headers: `public, max-age=31536000, immutable` on `/assets/*.js` and `/assets/*.css`, and `public, max-age=86400, stale-while-revalidate=604800` on `/assets/*.png`, `/assets/*.svg`, `/assets/*.ico`, and `/assets/pwa/manifest.webmanifest` (all with `X-Content-Type-Options: nosniff`).
 
 ### Middleware Request Pipeline (`frontend/functions/_middleware.js`)
@@ -42,6 +43,7 @@ Every matched request runs `withSecurityHeaders(await routeRequest(context))`. U
      - `200` -> `renderSeoHtml(payload, url.origin)`: full semantic HTML (`<header>`, `<main>`, `<footer>`, facts, sections, community reviews, links, canonical, OG/Twitter, absolutized JSON-LD) + `x-robots-tag` matching `payload.robots`.
 5. **SPA Pass-Through & Soft-404 Prevention**:
    - Calls `context.next()`; non-HTML passes through untouched.
+   - App HTML (including the 404 fallbacks) is sent with `cache-control: no-store` (`serveApp`). Browsers may reuse stored HTML for restored tabs even with `must-revalidate`; the app would then boot without `cf_clearance`, have its API calls challenged, and reload into the page challenge. Crawler snapshots keep their own cache headers.
    - Any path not matching `KNOWN_SPA_ROUTE_PATTERNS` is rewritten to **HTTP `404`** + `x-robots-tag: noindex`.
    - App-only routes matching `NOINDEX_APP_PATH_PATTERN` (`/login`, `/signup`, `/forgot-password`, `/reset-password`, `/notifications`, `/settings/*`, `/admin/*`, `/profile/*`, `/search`) receive `x-robots-tag: noindex, nofollow`.
 

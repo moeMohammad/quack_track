@@ -26,7 +26,16 @@ export function isNotFoundError(error: unknown) {
 let csrfToken: CsrfTokenPayload | null = null;
 let csrfTokenPromise: Promise<CsrfTokenPayload> | null = null;
 
-export async function apiFetch<T>(path: string, init: Omit<RequestInit, 'headers'> = {}): Promise<T> {
+interface ApiRequestInit extends Omit<RequestInit, 'headers'> {
+  // Set on polls the visitor did not ask for, so that a failed one never
+  // reloads the page they are reading.
+  background?: boolean;
+}
+
+export async function apiFetch<T>(
+  path: string,
+  { background = false, ...init }: ApiRequestInit = {},
+): Promise<T> {
   const method = (init.method ?? 'GET').toUpperCase();
   const attachCsrf = shouldAttachCsrf(path, method);
 
@@ -47,7 +56,7 @@ export async function apiFetch<T>(path: string, init: Omit<RequestInit, 'headers
       ...init,
       credentials: 'include',
       headers,
-    });
+    }, background);
 
     if (!response.ok) {
       // The cached token can drift from the qt_csrf cookie: another tab
@@ -141,13 +150,13 @@ async function getCsrfToken(): Promise<CsrfTokenPayload> {
   return csrfTokenPromise;
 }
 
-async function fetchApi(url: string, init: RequestInit): Promise<Response> {
+async function fetchApi(url: string, init: RequestInit, background = false): Promise<Response> {
   try {
     return await fetch(url, init);
   } catch (error) {
     // fetch() rejects with a TypeError both when the network is down and when
     // Cloudflare challenges the request; only the latter is recoverable.
-    if (error instanceof TypeError && (await recoverFromExpiredClearance())) {
+    if (!background && error instanceof TypeError && (await recoverFromExpiredClearance())) {
       throw new ApiError('Security check expired. Reload the page to continue.', 403);
     }
     throw error;
