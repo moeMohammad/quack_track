@@ -123,7 +123,7 @@ async function routeRequest(context) {
     return renderCrawlerSnapshot(context, url);
   }
 
-  const response = await context.next();
+  const response = await serveApp(context);
   if (!response.headers.get('content-type')?.includes('text/html')) {
     return response;
   }
@@ -145,6 +145,24 @@ async function routeRequest(context) {
   return response;
 }
 
+// A restored tab may reuse cached HTML without asking the server, even when it
+// is marked must-revalidate. Its API calls are then challenged and the app has
+// to reload to pass. Without a stored copy the page request itself is
+// challenged, so the visitor is checked once, before the app starts.
+async function serveApp(context) {
+  const response = await context.next();
+  if (!response.headers.get('content-type')?.includes('text/html')) {
+    return response;
+  }
+  const headers = new Headers(response.headers);
+  headers.set('cache-control', 'no-store');
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
 function isKnownSpaRoute(pathname) {
   return KNOWN_SPA_ROUTE_PATTERNS.some((pattern) => pattern.test(pathname));
 }
@@ -159,7 +177,7 @@ function withNotFoundHtmlHeaders(response) {
 }
 
 async function notFoundSpaFallback(context) {
-  const response = await context.next();
+  const response = await serveApp(context);
   return withNotFoundHtmlHeaders(response);
 }
 

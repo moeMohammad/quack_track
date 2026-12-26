@@ -36,7 +36,7 @@ export function listNotifications(page = 0, size = 10, init?: RequestInit) {
 }
 
 export function getUnreadNotificationCount(init?: RequestInit) {
-  return apiFetch<UnreadCountResponse>('/api/notifications/unread-count', init);
+  return apiFetch<UnreadCountResponse>('/api/notifications/unread-count', { ...init, background: true });
 }
 
 export function markNotificationRead(notificationId: string) {

@@ -122,6 +122,15 @@ describe('apiFetch', () => {
     });
   });
 
+  test('does not reload the page for a background request', async () => {
+    global.fetch = vi.fn(async () => {
+      throw new TypeError('Failed to fetch');
+    }) as typeof fetch;
+
+    await expect(apiFetch('/api/feed', { background: true })).rejects.toBeInstanceOf(TypeError);
+    expect(recoverFromExpiredClearance).not.toHaveBeenCalled();
+  });
+
   test('rethrows network failures that are not a challenge', async () => {
     global.fetch = vi.fn(async () => {
       throw new TypeError('Failed to fetch');

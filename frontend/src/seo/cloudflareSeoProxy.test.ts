@@ -102,6 +102,20 @@ describe('Cloudflare Pages SEO proxy', () => {
     });
   });
 
+  test('keeps app HTML out of the browser cache so page loads always reach the Cloudflare challenge', async () => {
+    for (const path of ['/', '/browse', '/login', '/unknown-page', '/movie/not-a-real-title']) {
+      const response = await onRequest({
+        request: new Request(`https://quacktrack.tv${path}`),
+        next: async () =>
+          new Response('<!doctype html>', {
+            headers: { 'content-type': 'text/html', 'cache-control': 'public, max-age=0, must-revalidate' },
+          }),
+      });
+
+      expect(response.headers.get('cache-control')).toBe('no-store');
+    }
+  });
+
   test('lets regular browser requests for SEO pages use the SPA fallback', async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
