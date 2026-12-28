@@ -1412,27 +1412,33 @@ img {
 }
 
 .critic-badge {
-  border-color: transparent;
-  background: linear-gradient(135deg, #2563eb, #1e40af) border-box;
-  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+  color: #86abff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
 }
 
-.critic-badge-beret {
-  fill: #dbeafe;
+[data-theme='light'] .critic-badge {
+  color: #1f4fd8;
 }
 
-.critic-badge-beret-stem {
-  fill: none;
-  stroke: #dbeafe;
-  stroke-width: 2.6;
-  stroke-linecap: round;
+.critic-badge-nib {
+  width: 1.3em;
+  height: 1.3em;
+  flex: 0 0 auto;
 }
 
-.critic-badge-monocle {
-  fill: none;
-  stroke: #1e3a8a;
-  stroke-width: 2.4;
-  stroke-linecap: round;
+/* The profile name sits on the user's banner, so this one needs its own backing. */
+.profile-title-row .critic-badge {
+  padding: 4px 7px 4px 5px;
+  border-radius: 4px;
+  background: rgba(15, 20, 25, 0.78);
+  color: #9dbaff;
+  font-size: 13px;
 }
 
 .review-composer-footer {

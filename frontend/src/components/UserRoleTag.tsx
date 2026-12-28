@@ -72,7 +72,7 @@ function RoleTagIcon({ role }: { role: PrivilegedUserRole }) {
   );
 }
 
-export function DuckFace({ transform }: { transform?: string }) {
+function DuckFace({ transform }: { transform?: string }) {
   return (
     <g className="user-role-tag-duck-face" transform={transform}>
       <circle className="user-role-tag-face-shadow" cx="23.4" cy="27.5" r="13.4" />
