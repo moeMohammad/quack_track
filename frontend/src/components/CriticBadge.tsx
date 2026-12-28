@@ -1,5 +1,3 @@
-import { DuckFace } from './UserRoleTag';
-
 interface Props {
   isCritic?: boolean;
 }
@@ -10,21 +8,15 @@ export function CriticBadge({ isCritic }: Props) {
   }
 
   return (
-    <span className="user-role-tag critic-badge" aria-label="Critic badge">
-      <span className="user-role-tag-icon" aria-hidden="true">
-        <svg className="user-role-tag-svg" viewBox="0 0 48 48" fill="none" aria-hidden="true">
-          <DuckFace />
-          <g className="critic-badge-beret" transform="rotate(-10 23 14)">
-            <path d="M12 19.8C6.6 19.6 4.4 16.8 5.6 13.8 7.8 8.6 14.8 6.2 22.6 6.4c8.4.2 14.8 3.8 14.6 8.8-.1 3.4-3.6 4.6-7.6 4.6Z" />
-            <path className="critic-badge-beret-stem" d="M23.4 6.8c-.3-1.8.2-3.2 1.6-4.2" />
-          </g>
-          <g className="critic-badge-monocle">
-            <circle cx="18.9" cy="25.6" r="5.4" />
-            <path d="M14.6 29c-2.6 3.4-3 7.6-1.2 11.6" />
-          </g>
-        </svg>
-      </span>
-      <span className="user-role-tag-label">Critic</span>
+    <span className="critic-badge" aria-label="Critic badge">
+      <svg className="critic-badge-nib" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+        <path
+          fillRule="evenodd"
+          transform="rotate(42 8 8)"
+          d="M8 16 3.4 8.6C3.2 5.8 4.6 3 5.2.4h5.6c.6 2.6 2 5.4 1.8 8.2ZM7.6 8.9v4.3h.8V8.9a1.5 1.5 0 1 0-.8 0Z"
+        />
+      </svg>
+      Critic
     </span>
   );
 }
