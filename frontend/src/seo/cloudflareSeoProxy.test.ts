@@ -20,6 +20,10 @@ describe('Cloudflare Pages SEO proxy', () => {
     vi.unstubAllGlobals();
   });
 
+  test('missing assets have their own 404 page, so Pages does not cache the app shell under their URL', () => {
+    expect(readFileSync('public/assets/404.html', 'utf8')).toContain('<title>File not found</title>');
+  });
+
   test('runs the middleware on every page but not on static assets', () => {
     const routes = JSON.parse(readFileSync('public/_routes.json', 'utf8')) as unknown;
 
