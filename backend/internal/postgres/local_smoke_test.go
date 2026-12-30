@@ -306,6 +306,10 @@ func TestLocalPostgresSmoke(t *testing.T) {
 	if _, err := store.SaveEntry(ctx, library.Entry{UserID: u2.ID, MediaID: movieMedia.ID, Status: "completed", Score: &score9, LastInteractedAt: now}); err != nil {
 		t.Fatalf("SaveEntry u2 movie: %v", err)
 	}
+	followingStatuses, err := store.ListFollowingStatuses(ctx, u1.ID, "tv", 990001, "main", 50)
+	if err != nil || len(followingStatuses) != 1 || followingStatuses[0].UserID != u2.ID || followingStatuses[0].Status != "completed" || followingStatuses[0].Score == nil || *followingStatuses[0].Score != score9 {
+		t.Fatalf("ListFollowingStatuses = %+v err=%v", followingStatuses, err)
+	}
 
 	// Test SaveEpisodeProgressBatch + statement-level INSERT/UPDATE/DELETE triggers!
 	epNums, err := store.SaveEpisodeProgressBatch(ctx, tvEntry.ID, []library.EpisodeBatchUpsertItem{

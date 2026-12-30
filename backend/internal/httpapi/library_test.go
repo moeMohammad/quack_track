@@ -45,7 +45,8 @@ func TestLibraryFollowingStatusesRoute(t *testing.T) {
 			UserID:    "friend-1",
 			Username:  "gadwall",
 			AvatarURL: new("https://cdn.example.com/gadwall.webp"),
-			Status:    "watching",
+			Status:    "completed",
+			Score:     new(8.5),
 		}},
 	}
 	server := NewServer(ServerConfig{App: app, Library: libraryApp, SessionCookieName: "qt_session"})
@@ -64,8 +65,8 @@ func TestLibraryFollowingStatusesRoute(t *testing.T) {
 		t.Fatalf("args user=%q media=%q tmdb=%d variant=%q", libraryApp.userID, libraryApp.mediaType, libraryApp.tmdbID, libraryApp.variant)
 	}
 	body := response.Body.String()
-	if !strings.Contains(body, `"username":"gadwall"`) || !strings.Contains(body, `"status":"watching"`) {
-		t.Fatalf("body = %s, want following statuses JSON", body)
+	if !strings.Contains(body, `"username":"gadwall"`) || !strings.Contains(body, `"status":"completed"`) || !strings.Contains(body, `"score":8.5`) {
+		t.Fatalf("body = %s, want following statuses JSON with score", body)
 	}
 }
 

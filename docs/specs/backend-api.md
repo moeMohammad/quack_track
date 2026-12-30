@@ -145,7 +145,7 @@ Auth legend: **Public** | **Public (token)** | **Optional auth** | **Auth** | **
 | `DELETE` | `/api/library/calendar-feed` | Auth | `204`; disables feed |
 | `GET` | `/api/calendar/{file}` | Public (`<token>.ics`) | `text/calendar; charset=utf-8`, `Cache-Control: private, max-age=3600`, `ETag` (`304` on `If-None-Match`) |
 | `GET` | `/api/library/{mediaType}/{tmdbID}` | Auth | `?variant=main` |
-| `GET` | `/api/library/{mediaType}/{tmdbID}/following` | Auth | Followed active public users' statuses for this title (`?variant=main`, max 50) |
+| `GET` | `/api/library/{mediaType}/{tmdbID}/following` | Auth | Followed active public users' statuses and nullable scores for this title (`?variant=main`, max 50) |
 | `PUT` | `/api/library/{mediaType}/{tmdbID}` | Auth | `?variant=main` |
 | `DELETE` | `/api/library/{mediaType}/{tmdbID}` | Auth | `204`; `?variant=main` |
 | `POST` | `/api/library/{mediaType}/{tmdbID}/favorite` | Auth | `?variant=main`; creates `planning` entry if absent |

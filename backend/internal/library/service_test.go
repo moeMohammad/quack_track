@@ -1660,9 +1660,10 @@ func TestListFollowingStatusesForMediaFiltersAndOrders(t *testing.T) {
 
 	t1 := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
 	t2 := t1.Add(-time.Hour)
+	score9 := 9.0
 	for _, entry := range []Entry{
 		{UserID: "u-1", MediaID: media.ID, Status: "watching", LastInteractedAt: t1},
-		{UserID: "u-2", MediaID: media.ID, Status: "completed", LastInteractedAt: t2},
+		{UserID: "u-2", MediaID: media.ID, Status: "completed", Score: &score9, LastInteractedAt: t2},
 		{UserID: "u-3", MediaID: media.ID, Status: "planning", LastInteractedAt: t1.Add(time.Minute)},
 		{UserID: "u-4", MediaID: media.ID, Status: "watching", LastInteractedAt: t1.Add(time.Minute)},
 		{UserID: "u-5", MediaID: media.ID, Status: "watching", LastInteractedAt: t1.Add(time.Minute)},
@@ -1680,11 +1681,11 @@ func TestListFollowingStatusesForMediaFiltersAndOrders(t *testing.T) {
 	if len(items) != 2 {
 		t.Fatalf("len(items) = %d, want 2: %+v", len(items), items)
 	}
-	if items[0].Username != "gadwall" || items[0].Status != "watching" || items[0].AvatarURL == nil || *items[0].AvatarURL != avatar {
-		t.Fatalf("items[0] = %+v, want gadwall watching with avatar", items[0])
+	if items[0].Username != "gadwall" || items[0].Status != "watching" || items[0].AvatarURL == nil || *items[0].AvatarURL != avatar || items[0].Score != nil {
+		t.Fatalf("items[0] = %+v, want gadwall watching with avatar and nil score", items[0])
 	}
-	if items[1].Username != "older" || items[1].Status != "completed" {
-		t.Fatalf("items[1] = %+v, want older completed", items[1])
+	if items[1].Username != "older" || items[1].Status != "completed" || items[1].Score == nil || *items[1].Score != 9.0 {
+		t.Fatalf("items[1] = %+v, want older completed with score 9.0", items[1])
 	}
 
 	specialsItems, err := service.ListFollowingStatusesForMedia(context.Background(), "viewer", "tv", 555, "specials")

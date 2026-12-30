@@ -630,11 +630,16 @@ func (s *MemoryStore) ListFollowingStatuses(_ context.Context, viewerID string, 
 	}
 	out := make([]FollowingStatusResponse, 0, len(matches))
 	for _, m := range matches {
+		var score *float64
+		if m.entry.Score != nil {
+			score = new(*m.entry.Score)
+		}
 		out = append(out, FollowingStatusResponse{
 			UserID:    m.user.ID,
 			Username:  m.user.Username,
 			AvatarURL: m.user.AvatarURL,
 			Status:    m.entry.Status,
+			Score:     score,
 		})
 	}
 	return out, nil

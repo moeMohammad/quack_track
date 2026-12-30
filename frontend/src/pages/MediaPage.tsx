@@ -95,6 +95,10 @@ function watchedEpisodes(progress: { episodes: EpisodeProgressItem[] } | undefin
   return new Set((progress?.episodes ?? []).filter((e) => e.watched).map((e) => e.episodeNumber));
 }
 
+function formatFollowingScore(score: number): string {
+  return Number.isInteger(score) ? String(score) : score.toFixed(1);
+}
+
 interface MediaPageProps {
   mediaTypeOverride?: MediaType;
   mediaVariantOverride?: MediaVariant;
@@ -780,20 +784,39 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
               <div className="card media-following-card" style={{ padding: 18, marginTop: 16, gridColumn: '1 / -1' }}>
                 <div style={{ color: 'var(--text-mute)', fontSize: 12, marginBottom: 10 }}>Following</div>
                 <div className="media-following-list">
-                  {followingStatusesQuery.data!.map((person) => (
-                    <Link
-                      key={person.userId}
-                      to={buildUserHref(person.username)}
-                      className="media-following-row"
-                    >
-                      <Avatar name={person.username} imageUrl={person.avatarUrl} size={28} />
-                      <span className="media-following-name">{person.username}</span>
-                      <span className="media-following-status">
-                        <span className={`media-following-status-dot status-${person.status}`} aria-hidden="true" />
-                        <span>{STATUS_OPTIONS.find((opt) => opt.value === person.status)?.label ?? person.status}</span>
-                      </span>
-                    </Link>
-                  ))}
+                  {followingStatusesQuery.data!.map((person) => {
+                    const formattedScore =
+                      person.status === 'completed' && person.score != null
+                        ? formatFollowingScore(person.score)
+                        : null;
+                    return (
+                      <Link
+                        key={person.userId}
+                        to={buildUserHref(person.username)}
+                        className="media-following-row"
+                      >
+                        <Avatar name={person.username} imageUrl={person.avatarUrl} size={28} />
+                        <span className="media-following-name">{person.username}</span>
+                        <span className="media-following-meta">
+                          <span className="media-following-status">
+                            <span className={`media-following-status-dot status-${person.status}`} aria-hidden="true" />
+                            <span>{STATUS_OPTIONS.find((opt) => opt.value === person.status)?.label ?? person.status}</span>
+                          </span>
+                          {formattedScore && (
+                            <span
+                              className="media-following-rating"
+                              aria-label={`Rated ${formattedScore} out of 10`}
+                            >
+                              <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                                <path d="M12 17.3l-6.2 3.7 1.7-7-5.5-4.8 7.2-.6L12 2l2.8 6.6 7.2.6-5.5 4.8 1.7 7z" />
+                              </svg>
+                              <span>{formattedScore}</span>
+                            </span>
+                          )}
+                        </span>
+                      </Link>
+                    );
+                  })}
                 </div>
               </div>
             )}

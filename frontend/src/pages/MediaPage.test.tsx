@@ -41,12 +41,28 @@ describe('MediaPage library status release gates', () => {
         username: 'gadwall',
         avatarUrl: 'https://cdn.example.com/gadwall.webp',
         status: 'watching',
+        score: 8,
       },
       {
         userId: 'friend-2',
         username: 'duckpal',
         avatarUrl: null,
         status: 'completed',
+        score: null,
+      },
+      {
+        userId: 'friend-3',
+        username: 'criticduck',
+        avatarUrl: null,
+        status: 'completed',
+        score: 9,
+      },
+      {
+        userId: 'friend-4',
+        username: 'decimalfan',
+        avatarUrl: null,
+        status: 'completed',
+        score: 8.5,
       },
     ]);
 
@@ -63,10 +79,24 @@ describe('MediaPage library status release gates', () => {
     const friendLink = screen.getByRole('link', { name: /gadwall/i });
     expect(friendLink).toHaveAttribute('href', '/user/gadwall');
     expect(friendLink).toHaveTextContent('Watching');
+    expect(friendLink.querySelector('.media-following-rating')).toBeNull();
 
     const secondLink = screen.getByRole('link', { name: /duckpal/i });
     expect(secondLink).toHaveAttribute('href', '/user/duckpal');
     expect(secondLink).toHaveTextContent('Completed');
+    expect(secondLink.querySelector('.media-following-rating')).toBeNull();
+
+    const ratedLink = screen.getByRole('link', { name: /criticduck/i });
+    expect(ratedLink).toHaveAttribute('href', '/user/criticduck');
+    expect(ratedLink).toHaveTextContent('Completed');
+    const ratingBadge = ratedLink.querySelector('.media-following-rating');
+    expect(ratingBadge).toBeInTheDocument();
+    expect(ratingBadge).toHaveTextContent('9');
+    expect(ratingBadge).toHaveAttribute('aria-label', 'Rated 9 out of 10');
+    expect(ratingBadge?.querySelector('svg')).toBeInTheDocument();
+
+    const decimalRatedLink = screen.getByRole('link', { name: /decimalfan/i });
+    expect(decimalRatedLink.querySelector('.media-following-rating')).toHaveTextContent('8.5');
   });
 
   test('does not offer completed for a future movie even when TMDB status is released', async () => {
@@ -185,6 +215,7 @@ function mockWatchProvidersMovieApi(
     username: string;
     avatarUrl: string | null;
     status: string;
+    score?: number | null;
   }> = [],
   movie: Record<string, unknown> = {},
 ) {

@@ -34,10 +34,11 @@ type FavoriteResponse struct {
 }
 
 type FollowingStatusResponse struct {
-	UserID    string  `json:"userId"`
-	Username  string  `json:"username"`
-	AvatarURL *string `json:"avatarUrl"`
-	Status    string  `json:"status"`
+	UserID    string   `json:"userId"`
+	Username  string   `json:"username"`
+	AvatarURL *string  `json:"avatarUrl"`
+	Status    string   `json:"status"`
+	Score     *float64 `json:"score"`
 }
 
 type EpisodeProgressRequest struct {

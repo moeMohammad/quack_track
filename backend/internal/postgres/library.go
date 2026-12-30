@@ -70,7 +70,7 @@ func (s *Store) DeleteEntry(ctx context.Context, userID string, mediaID string) 
 
 func (s *Store) ListFollowingStatuses(ctx context.Context, viewerID string, mediaType string, tmdbID int64, variant string, limit int) ([]library.FollowingStatusResponse, error) {
 	rows, err := s.pool.Query(ctx, `
-		select u.id::text, u.username, u.avatar_url, le.status::text
+		select u.id::text, u.username, u.avatar_url, le.status::text, le.score::float8
 		from public.follows f
 		join public.users u on u.id = f.followee_id
 		join public.library_entries le on le.user_id = f.followee_id
@@ -87,7 +87,7 @@ func (s *Store) ListFollowingStatuses(ctx context.Context, viewerID string, medi
 	`, viewerID, mediaType, tmdbID, variant, limit)
 	return collect(rows, err, func(row pgx.Row) (library.FollowingStatusResponse, error) {
 		var item library.FollowingStatusResponse
-		err := row.Scan(&item.UserID, &item.Username, &item.AvatarURL, &item.Status)
+		err := row.Scan(&item.UserID, &item.Username, &item.AvatarURL, &item.Status, &item.Score)
 		return item, err
 	})
 }

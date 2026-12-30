@@ -46,6 +46,7 @@ export interface FollowingStatusItem {
   username: string;
   avatarUrl: string | null;
   status: LibraryStatus;
+  score: number | null;
 }
 
 export interface EpisodeProgressItem {
