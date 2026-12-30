@@ -1,4 +1,11 @@
-import { keepPreviousData, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import {
+  keepPreviousData,
+  queryOptions,
+  useQuery,
+  useQueryClient,
+  usePrefetchQuery,
+  type QueryClient,
+} from '@tanstack/react-query';
 import {
   discoverMedia,
   getEpisodeDetail,
@@ -81,25 +88,40 @@ export function useCatalogSearch(query: string, page = 1, options?: { keepPrevio
   });
 }
 
-export function useTrendingCatalog(type: MediaType) {
-  return useQuery({
+function trendingOptions(type: MediaType) {
+  return queryOptions({
     queryKey: ['catalog', 'trending', type],
     queryFn: ({ signal }) => getTrendingMedia(type, { signal }),
     staleTime: 10 * 60_000,
   });
 }
 
-export function useDiscoveredCatalog(type: MediaType, sort: string) {
-  return useQuery({
+export function useTrendingCatalog(type: MediaType) {
+  return useQuery(trendingOptions(type));
+}
+
+function discoverOptions(type: MediaType, sort: string) {
+  return queryOptions({
     queryKey: ['catalog', 'discover', type, sort],
     queryFn: ({ signal }) => discoverMedia(type, sort, { signal }),
     staleTime: 10 * 60_000,
   });
 }
 
-export function useMediaDetail(mediaType: MediaType | null, tmdbId: number | null) {
-  const queryClient = useQueryClient();
-  return useQuery({
+export function useDiscoveredCatalog(type: MediaType, sort: string) {
+  return useQuery(discoverOptions(type, sort));
+}
+
+/** Starts the four rails BrowsePage shows. Keep the arguments in step with that page. */
+export function usePrefetchBrowseCatalog() {
+  usePrefetchQuery(trendingOptions('movie'));
+  usePrefetchQuery(discoverOptions('movie', 'vote_average.desc'));
+  usePrefetchQuery(discoverOptions('movie', 'primary_release_date.desc'));
+  usePrefetchQuery(discoverOptions('tv', 'popularity.desc'));
+}
+
+function mediaDetailOptions(queryClient: QueryClient, mediaType: MediaType | null, tmdbId: number | null) {
+  return queryOptions({
     queryKey: ['catalog', 'detail', mediaType, tmdbId],
     queryFn: async ({ signal }) => {
       const detail = await getMediaDetail(mediaType as MediaType, tmdbId as number, { signal });
@@ -111,9 +133,12 @@ export function useMediaDetail(mediaType: MediaType | null, tmdbId: number | nul
   });
 }
 
-export function useSpecialsDetail(tmdbId: number | null) {
-  const queryClient = useQueryClient();
-  return useQuery({
+export function useMediaDetail(mediaType: MediaType | null, tmdbId: number | null) {
+  return useQuery(mediaDetailOptions(useQueryClient(), mediaType, tmdbId));
+}
+
+function specialsDetailOptions(queryClient: QueryClient, tmdbId: number | null) {
+  return queryOptions({
     queryKey: ['catalog', 'detail', 'tv', tmdbId, 'specials'],
     queryFn: async ({ signal }) => {
       const detail = await getSpecialsDetail(tmdbId as number, { signal });
@@ -123,6 +148,32 @@ export function useSpecialsDetail(tmdbId: number | null) {
     enabled: tmdbId !== null && Number.isFinite(tmdbId),
     staleTime: 15 * 60_000,
   });
+}
+
+export function useSpecialsDetail(tmdbId: number | null) {
+  return useQuery(specialsDetailOptions(useQueryClient(), tmdbId));
+}
+
+/** Starts a title's detail request during render, before its page can mount. */
+export function usePrefetchMediaDetail(
+  mediaType: MediaType | null,
+  tmdbId: number | null,
+  mediaVariant: MediaVariant = 'main',
+) {
+  const queryClient = useQueryClient();
+  if (mediaType === null || tmdbId === null) return;
+  if (mediaVariant === 'specials') {
+    prefetchOnce(queryClient, specialsDetailOptions(queryClient, tmdbId));
+  } else {
+    prefetchOnce(queryClient, mediaDetailOptions(queryClient, mediaType, tmdbId));
+  }
+}
+
+// usePrefetchQuery, for a query that only sometimes applies.
+function prefetchOnce(queryClient: QueryClient, options: ReturnType<typeof mediaDetailOptions>) {
+  if (!queryClient.getQueryState(options.queryKey)) {
+    void queryClient.prefetchQuery(options);
+  }
 }
 
 export function useSeasonEpisodes(mediaType: MediaType | null, tmdbId: number | null, season: number | null) {

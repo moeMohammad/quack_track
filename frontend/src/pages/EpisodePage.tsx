@@ -22,7 +22,7 @@ interface EpisodePageProps {
   mediaVariantOverride?: MediaVariant;
 }
 
-export function EpisodePage({ mediaTypeOverride, mediaVariantOverride = 'main' }: EpisodePageProps = {}) {
+export function EpisodePage({ mediaTypeOverride, mediaVariantOverride = 'main' }: EpisodePageProps) {
   const params = useParams();
   const mediaType = mediaTypeOverride ?? (isMediaType(params.mediaType) ? params.mediaType : null);
   const mediaVariant: MediaVariant = mediaTypeOverride === 'tv' ? mediaVariantOverride : 'main';

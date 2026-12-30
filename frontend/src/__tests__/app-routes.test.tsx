@@ -35,6 +35,24 @@ describe('catalog routes', () => {
     expect(trendingGrid).toHaveClass('catalog-grid');
   });
 
+  test.each([
+    ['/browse', 'The Quiet Hour', ['/api/media/trending', '/api/media/discover']],
+    ['/movie/101-the-quiet-hour', 'The Quiet Hour', ['/api/media/movie/101']],
+  ])('%s requests its prefetched catalog data only once', async (route, title, paths) => {
+    mockApi();
+
+    renderApp(route);
+
+    expect((await screen.findAllByText(title)).length).toBeGreaterThan(0);
+    await waitFor(() => expect(screen.queryByText('Loading…')).not.toBeInTheDocument());
+    const urls = fetchMock.mock.calls
+      .map(([input]) => requestUrl(input))
+      .filter((url) => paths.includes(url.pathname))
+      .map((url) => url.href);
+    expect(urls.length).toBeGreaterThan(0);
+    expect(new Set(urls).size).toBe(urls.length);
+  });
+
   test('authenticated browse route renders personalized recommendation sections with reasons', async () => {
     mockApi({ authenticated: true, recommendations: true });
 

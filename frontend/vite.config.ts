@@ -1,5 +1,6 @@
 import { globSync, readFileSync } from 'node:fs';
 import react from '@vitejs/plugin-react';
+import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
 
 const testFiles = 'src/**/*.test.{ts,tsx}';
@@ -10,9 +11,49 @@ const moduleMockingTests = globSync(testFiles, { cwd: import.meta.dirname }).fil
   /\bvi\.(mock|doMock)\(/.test(readFileSync(new URL(file, import.meta.url), 'utf8')),
 );
 
+// Every route waits for the signed-in user, so request it alongside the bundle
+// instead of after it has run. apiFetch's identical request reuses the response.
+function preloadSession(): Plugin {
+  let apiBaseUrl = '';
+  return {
+    name: 'quacktrack:preload-session',
+    configResolved(config) {
+      apiBaseUrl = String(config.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '');
+    },
+    transformIndexHtml: () => [
+      {
+        tag: 'link',
+        attrs: {
+          rel: 'preload',
+          as: 'fetch',
+          href: `${apiBaseUrl}/api/auth/me`,
+          crossorigin: 'use-credentials',
+        },
+        injectTo: 'head',
+      },
+    ],
+  };
+}
+
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), preloadSession()],
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          // Libraries change far less often than the app, so keep them in files
+          // that stay cached in visitors' browsers across deploys.
+          groups: [
+            {
+              name: 'vendor',
+              test: /node_modules[\\/](react|react-dom|scheduler|react-router|react-router-dom|@tanstack)[\\/]/,
+            },
+          ],
+        },
+      },
+    },
+  },
   server: {
     proxy: {
       '/api': {

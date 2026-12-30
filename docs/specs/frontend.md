@@ -12,13 +12,17 @@ Authoritative specification for `frontend/`: React 19 / TypeScript 6 / Vite 8 SP
   - Favicons and PWA assets (`favicon.ico`, `favicon-48x48.png`, `favicon-96x96.png`, `favicon.svg`, `pwa/icon-192.png`, `pwa/apple-touch-icon.png`, `pwa/manifest.webmanifest`) live under `/assets/` so Cloudflare's page challenge cannot block them.
   - Pre-populates static homepage `<title>`, `description`, Open Graph (`og:image` = `/assets/og-default.png`, `1200×630`), and Twitter tags.
   - Preconnects to `fonts.bunny.net`, `cdn.jsdelivr.net` (`crossorigin`), `image.tmdb.org`, and `api.quacktrack.tv`, plus `dns-prefetch` to `cdn.quacktrack.tv`. Loads **Geist** and **Geist Mono** from Bunny Fonts (never Google Fonts).
+  - The `preloadSession` plugin in `vite.config.ts` adds `<link rel="preload" as="fetch" crossorigin="use-credentials">` for `GET ${VITE_API_BASE_URL}/api/auth/me`, so the session check runs while the bundle downloads. `getMe()` reuses that response; keep its URL and credentials mode identical or the request is sent twice.
+- **`frontend/vite.config.ts` chunks**: `codeSplitting` puts React, React Router and TanStack Query in a `vendor` chunk whose hash does not change with app code, so returning visitors keep it cached across deploys.
 - **`frontend/src/main.tsx`**:
   - **Stale-chunk reload recovery**: Listens for `vite:preloadError`, prevents default, and reloads once (60s `sessionStorage['chunk-reload-at']` cooldown) when a post-deploy dynamic import hits a deleted hashed asset.
   - **QueryClient defaults**: `retry: 1`, `refetchOnWindowFocus: false`, `staleTime: 30_000`, `gcTime: 10 * 60_000`.
   - **Build stamp**: `markClientBuild()` (`src/buildInfo.ts`) writes `data-qt-client-build="pages-asset-refresh-20260511"` on `<html>` (also stamped on `ReviewSection` and `ReviewPage`).
   - **Provider tree**: `StrictMode` -> outer `ErrorBoundary` -> `QueryClientProvider` -> `BrowserRouter` -> `App` (`Navbar` + `EmailVerificationStatusBanner` + inner `ErrorBoundary resetKey={location.pathname}` + `Suspense` + `Routes` + `footer`).
 - **`frontend/src/App.tsx`**:
-  - All 23 routed views are `React.lazy()` code-split; `<RouteFallback />` reserves `minHeight: '70vh'` to prevent footer CLS during chunk loads, and `RootRoute` preloads both `BrowsePage` and `HomePage` chunks in parallel while `useMe()` resolves.
+  - All 23 routed views are code-split with `lazyPage()` (`src/routing/lazyPage.ts`), a `React.lazy` wrapper with `preload()`. React keeps a Suspense fallback up for at least 300ms, and a page's queries start only once it mounts, so the first page of a visit swaps in through state, and an already loaded page renders at once. Later navigations suspend inside React Router's transition, which keeps the previous page visible.
+  - `<RouteFallback />` reserves `minHeight: '70vh'` to prevent footer CLS during chunk loads, and `RootRoute` preloads both the `BrowsePage` and `HomePage` chunks in parallel while `useMe()` resolves.
+  - `BrowseRoute` and `MediaRoute` start the page's main catalog requests during render (`usePrefetchBrowseCatalog`, `usePrefetchMediaDetail` in `src/catalog/queryHooks.ts`), in parallel with the page chunk. Their arguments must match what `BrowsePage` and `MediaPage` request.
   - Scroll resets to `(0, 0)` on `location.pathname` change.
   - Theme (`'dark'` default, `'light'` optional) persists in `localStorage['qt-theme']` and toggles `data-theme` on `<html>`; OKLCH `--accent` and `--accent-soft` tokens live directly in `index.css` (no JS inline-style writes).
   - Schedules an idle `warmCsrfToken()` call (`requestIdleCallback` / `setTimeout`) when signed in so the first user mutation avoids a cold CSRF round trip.
