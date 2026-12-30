@@ -167,6 +167,7 @@ func main() {
 			SEO:                            seoService,
 			ProfileMedia:                   profileMediaService,
 			TrustForwardedHeaders:          cfg.TrustForwardedHeaders,
+			OriginSecret:                   cfg.OriginSecret,
 			TMDBWatchRegion:                cfg.TMDBWatchRegion,
 			TMDBWatchRegionOverride:        cfg.TMDBWatchRegionOverride,
 			HSTSEnabled:                    cfg.HSTSEnabled,

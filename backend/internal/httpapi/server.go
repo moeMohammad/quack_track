@@ -43,6 +43,7 @@ type ServerConfig struct {
 	SEO                            SEOApp
 	ProfileMedia                   ProfileMediaApp
 	TrustForwardedHeaders          bool
+	OriginSecret                   string
 	TMDBWatchRegion                string
 	TMDBWatchRegionOverride        bool
 	HSTSEnabled                    bool
@@ -132,6 +133,9 @@ func (s *Server) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	defer w.recoverPanic()
 	s.applySecurityHeaders(w, r)
 	s.applyCacheHeaders(w, r)
+	if !s.checkOriginSecret(w, r) {
+		return
+	}
 	if s.handleCORS(w, r) {
 		return
 	}

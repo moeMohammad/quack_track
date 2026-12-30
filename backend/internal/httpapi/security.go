@@ -1,12 +1,15 @@
 package httpapi
 
 import (
+	"crypto/subtle"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 )
+
+const originSecretHeader = "X-Origin-Secret"
 
 func (s *Server) applySecurityHeaders(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -17,6 +20,20 @@ func (s *Server) applySecurityHeaders(w http.ResponseWriter, r *http.Request) {
 	if s.config.HSTSEnabled && s.isSecureRequest(r) {
 		w.Header().Set("Strict-Transport-Security", "max-age="+strconv.FormatInt(s.config.HSTSMaxAgeSeconds, 10)+"; includeSubDomains")
 	}
+}
+
+// checkOriginSecret rejects requests that reached the public Cloud Run URL
+// without passing through Cloudflare, which adds the header. No configured
+// secret means there is no proxy in front, as in local development.
+func (s *Server) checkOriginSecret(w http.ResponseWriter, r *http.Request) bool {
+	if s.config.OriginSecret == "" {
+		return true
+	}
+	if subtle.ConstantTimeCompare([]byte(r.Header.Get(originSecretHeader)), []byte(s.config.OriginSecret)) != 1 {
+		writeError(w, NewHTTPError(http.StatusForbidden, "Forbidden"))
+		return false
+	}
+	return true
 }
 
 func (s *Server) isSecureRequest(r *http.Request) bool {
