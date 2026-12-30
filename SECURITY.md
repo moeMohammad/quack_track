@@ -8,7 +8,7 @@ The `main` branch and the production deployment at [quacktrack.tv](https://quack
 
 Please **do not** open a public GitHub issue for security reports.
 
-Email [support@quacktrack.tv](mailto:support@quacktrack.tv) with:
+Report it privately [on GitHub](https://github.com/moeMohammad/quack_track/security/advisories/new) or email [support@quacktrack.tv](mailto:support@quacktrack.tv) with:
 
 - A description of the issue
 - Steps to reproduce, or a proof of concept
