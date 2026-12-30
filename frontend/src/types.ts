@@ -31,6 +31,12 @@ export interface MediaSummary {
   communityRatingCount?: number | null;
 }
 
+export interface MediaDirector {
+  id: number;
+  name: string;
+  profilePath?: string | null;
+}
+
 export interface MediaCast {
   id: number;
   name: string;
@@ -81,6 +87,7 @@ export interface MediaDetail extends MediaSummary {
   networkOrStudio?: string | null;
   country?: string | null;
   certification?: string | null;
+  directors?: MediaDirector[];
   cast: MediaCast[];
   tags: string[];
   seasons: MediaSeason[];

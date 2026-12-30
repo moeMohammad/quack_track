@@ -30,6 +30,7 @@ const movie: MediaDetail = {
   voteCount: 400,
   communityRating10: 8.6,
   communityRatingCount: 9,
+  directors: [{ id: 10, name: 'Nora Vance', profilePath: null }],
   cast: [{ id: 1, name: 'Ava Finch', character: 'Mara', profilePath: null }],
   tags: [],
   seasons: [],
@@ -83,6 +84,7 @@ describe('JSON-LD builders', () => {
       bestRating: 10,
       worstRating: 1,
     });
+    expect(schema.director).toEqual([{ '@type': 'Person', name: 'Nora Vance' }]);
     expect(schema.actor).toEqual([{ '@type': 'Person', name: 'Ava Finch' }]);
   });
 

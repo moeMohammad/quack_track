@@ -228,6 +228,32 @@ func TestMediaDetailMapsMovieAndTVCatalogFields(t *testing.T) {
 						"character": "Marin Cole",
 						"profile_path": "/elaine.jpg"
 					}
+				],
+				"crew": [
+					{
+						"id": 10,
+						"name": "Nora Vance",
+						"job": "Producer",
+						"profile_path": "/nora.jpg"
+					},
+					{
+						"id": 11,
+						"name": "Anthony Russo",
+						"job": "Director",
+						"profile_path": "/anthony.jpg"
+					},
+					{
+						"id": 11,
+						"name": "Anthony Russo",
+						"job": "Director",
+						"profile_path": "/anthony.jpg"
+					},
+					{
+						"id": 12,
+						"name": "Joe Russo",
+						"job": "Director",
+						"profile_path": "/joe.jpg"
+					}
 				]
 			},
 			"keywords": {
@@ -280,6 +306,14 @@ func TestMediaDetailMapsMovieAndTVCatalogFields(t *testing.T) {
 						"character": "Samuel Reyes",
 						"profile_path": "/jude.jpg"
 					}
+				],
+				"crew": [
+					{
+						"id": 20,
+						"name": "Hana Sato",
+						"job": "Director",
+						"profile_path": "/hana.jpg"
+					}
 				]
 			},
 			"keywords": {
@@ -313,6 +347,9 @@ func TestMediaDetailMapsMovieAndTVCatalogFields(t *testing.T) {
 	if got, want := movie.Tags, []string{"small town"}; !slices.Equal(got, want) {
 		t.Fatalf("movie tags = %#v, want %#v", got, want)
 	}
+	if len(movie.Directors) != 2 || movie.Directors[0].ID != 11 || movie.Directors[0].Name != "Anthony Russo" || movie.Directors[0].ProfilePath == nil || *movie.Directors[0].ProfilePath != "/anthony.jpg" || movie.Directors[1].Name != "Joe Russo" {
+		t.Fatalf("movie directors = %#v, want deduplicated Anthony Russo and Joe Russo", movie.Directors)
+	}
 	if len(movie.Cast) != 1 || movie.Cast[0].Name != "Elaine Vosse" {
 		t.Fatalf("movie cast = %#v, want Elaine Vosse", movie.Cast)
 	}
@@ -328,6 +365,9 @@ func TestMediaDetailMapsMovieAndTVCatalogFields(t *testing.T) {
 	}
 	if tv.Certification == nil || *tv.Certification != "TV-MA" {
 		t.Fatalf("tv certification = %#v, want TV-MA", tv.Certification)
+	}
+	if len(tv.Directors) != 1 || tv.Directors[0].ID != 20 || tv.Directors[0].Name != "Hana Sato" {
+		t.Fatalf("tv directors = %#v, want Hana Sato", tv.Directors)
 	}
 	if len(tv.Seasons) != 1 || tv.Seasons[0].SeasonNumber != 1 || tv.Seasons[0].Rating10 == nil || *tv.Seasons[0].Rating10 != 8.2 {
 		t.Fatalf("tv seasons = %#v, want normal season 1 only with rating", tv.Seasons)
@@ -658,6 +698,61 @@ func TestSpecialsSeasonEpisodesAndPersonDetailAreMapped(t *testing.T) {
 	}
 	if len(person.CombinedCredits) != 1 || person.CombinedCredits[0].Title != "Northwind" {
 		t.Fatalf("person credits = %#v, want Northwind", person.CombinedCredits)
+	}
+
+	directorGateway := &stubGateway{
+		person: json.RawMessage(`{
+			"id": 404,
+			"name": "Nora Vance",
+			"profile_path": "/nora.jpg",
+			"known_for_department": "Directing",
+			"biography": "Director.",
+			"combined_credits": {
+				"cast": [
+					{
+						"id": 101,
+						"media_type": "movie",
+						"title": "The Quiet Hour",
+						"poster_path": "/quiet.jpg",
+						"release_date": "2024-03-01",
+						"vote_average": 7.8
+					}
+				],
+				"crew": [
+					{
+						"id": 101,
+						"media_type": "movie",
+						"title": "The Quiet Hour",
+						"job": "Director",
+						"poster_path": "/quiet.jpg",
+						"release_date": "2024-03-01",
+						"vote_average": 7.8
+					},
+					{
+						"id": 102,
+						"media_type": "movie",
+						"title": "Second Feature",
+						"job": "Director",
+						"poster_path": "/second.jpg",
+						"release_date": "2025-05-01",
+						"vote_average": 8.1
+					},
+					{
+						"id": 103,
+						"media_type": "movie",
+						"title": "Only Produced",
+						"job": "Producer"
+					}
+				]
+			}
+		}`),
+	}
+	director, err := NewService(directorGateway).PersonDetail(context.Background(), 404)
+	if err != nil {
+		t.Fatalf("director PersonDetail returned error: %v", err)
+	}
+	if len(director.CombinedCredits) != 2 || director.CombinedCredits[0].ID != 101 || director.CombinedCredits[1].ID != 102 {
+		t.Fatalf("director combined credits = %#v, want deduplicated directed credits 101 and 102", director.CombinedCredits)
 	}
 }
 

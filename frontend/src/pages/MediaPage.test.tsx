@@ -174,6 +174,65 @@ describe('MediaPage library status release gates', () => {
     expect(screen.getByText('Netflix')).toBeInTheDocument();
     expect(requestedRegions()).toEqual(['US', 'DE']);
   });
+
+  test('renders the director section before cast using the same card layout', async () => {
+    mockWatchProvidersMovieApi([], {
+      directors: [
+        { id: 501, name: 'Christopher Nolan', profilePath: '/nolan.jpg' },
+      ],
+      cast: [
+        { id: 1, name: 'Robert Downey Jr.', character: 'Victor von Doom', profilePath: '/rdj.jpg' },
+      ],
+    });
+
+    renderAt('/movie/101-quiet-hour');
+
+    const directorHeading = await screen.findByRole('heading', { name: 'Director' });
+    const castHeading = screen.getByRole('heading', { name: 'Cast' });
+    expect(Boolean(directorHeading.compareDocumentPosition(castHeading) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+
+    const directorLink = screen.getByRole('link', { name: /Christopher Nolan/i });
+    expect(directorLink).toHaveAttribute('href', '/people/501-christopher-nolan');
+    expect(directorLink).toHaveClass('card');
+    expect(directorLink.parentElement).toHaveClass('media-cast-grid');
+    expect(directorLink).toHaveTextContent('Christopher Nolan');
+    expect(directorLink).toHaveTextContent('Director');
+    expect(directorLink.querySelector('img')).toHaveAttribute('src', 'https://image.tmdb.org/t/p/w92/nolan.jpg');
+  });
+
+  test('renders multiple directors with plural heading before cast', async () => {
+    mockWatchProvidersMovieApi([], {
+      directors: [
+        { id: 501, name: 'Anthony Russo', profilePath: '/anthony.jpg' },
+        { id: 502, name: 'Joe Russo', profilePath: '/joe.jpg' },
+      ],
+      cast: [
+        { id: 1, name: 'Robert Downey Jr.', character: 'Victor von Doom', profilePath: '/rdj.jpg' },
+      ],
+    });
+
+    renderAt('/movie/101-quiet-hour');
+
+    const directorsHeading = await screen.findByRole('heading', { name: 'Directors' });
+    const castHeading = screen.getByRole('heading', { name: 'Cast' });
+    expect(Boolean(directorsHeading.compareDocumentPosition(castHeading) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(screen.getByRole('link', { name: /Anthony Russo/i })).toHaveAttribute('href', '/people/501-anthony-russo');
+    expect(screen.getByRole('link', { name: /Joe Russo/i })).toHaveAttribute('href', '/people/502-joe-russo');
+  });
+
+  test('hides the director section when no directors are returned', async () => {
+    mockWatchProvidersMovieApi([], {
+      directors: [],
+      cast: [
+        { id: 1, name: 'Robert Downey Jr.', character: 'Victor von Doom', profilePath: '/rdj.jpg' },
+      ],
+    });
+
+    renderAt('/movie/101-quiet-hour');
+
+    expect(await screen.findByRole('heading', { name: 'Cast' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /^Directors?$/i })).not.toBeInTheDocument();
+  });
 });
 
 const completedItem = {

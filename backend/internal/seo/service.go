@@ -1250,6 +1250,13 @@ func mediaSchema(kind string, detail catalog.MediaDetail, canonicalPath string, 
 			"worstRating": 1,
 		}
 	}
+	if len(detail.Directors) > 0 {
+		directors := make([]map[string]any, 0, min(len(detail.Directors), 8))
+		for _, person := range detail.Directors[:min(len(detail.Directors), 8)] {
+			directors = append(directors, map[string]any{"@type": "Person", "name": person.Name})
+		}
+		schema["director"] = directors
+	}
 	if len(detail.Cast) > 0 {
 		actors := make([]map[string]any, 0, min(len(detail.Cast), 8))
 		for _, person := range detail.Cast[:min(len(detail.Cast), 8)] {
@@ -1313,8 +1320,19 @@ func mediaSnapshot(kind string, detail catalog.MediaDetail, description string, 
 		ratingFact(detail.CommunityRating10),
 	)
 	sections := communitySections(detail)
-	// Cast is plain text, not links to person pages: those are noindex, and
-	// linking them opened an unbounded crawl path through all of TMDB.
+	// Director and cast are plain text, not links to person pages: those are
+	// noindex, and linking them opened an unbounded crawl path through all of TMDB.
+	if len(detail.Directors) > 0 {
+		directors := make([]string, 0, min(len(detail.Directors), snapshotCastLimit))
+		for _, person := range detail.Directors[:min(len(detail.Directors), snapshotCastLimit)] {
+			directors = append(directors, person.Name)
+		}
+		heading := "Director"
+		if len(directors) > 1 {
+			heading = "Directors"
+		}
+		sections = append(sections, SnapshotSection{Heading: heading, Paragraphs: []string{strings.Join(directors, ", ")}})
+	}
 	if len(detail.Cast) > 0 {
 		cast := make([]string, 0, min(len(detail.Cast), snapshotCastLimit))
 		for _, person := range detail.Cast[:min(len(detail.Cast), snapshotCastLimit)] {

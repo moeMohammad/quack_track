@@ -127,6 +127,8 @@ func TestMediaRenderUsesCatalogAndCanonicalSlug(t *testing.T) {
 		CommunityRating10:    &rating,
 		CommunityRatingCount: 7,
 		Genres:               []string{"Drama"},
+		Directors:            []catalog.MediaDirector{{ID: 11, Name: "Nora Vance"}},
+		Cast:                 []catalog.MediaCast{{ID: 1, Name: "Elaine Vosse"}},
 	}}})
 
 	response := render(t, service, "/movie/101-old-title")
@@ -138,6 +140,23 @@ func TestMediaRenderUsesCatalogAndCanonicalSlug(t *testing.T) {
 	}
 	if response.StructuredData[0]["@type"] != "Movie" || response.Snapshot.Type != "media" {
 		t.Fatalf("response = %#v, want movie schema and media snapshot", response)
+	}
+	directors, ok := response.StructuredData[0]["director"].([]map[string]any)
+	if !ok || len(directors) != 1 || directors[0]["name"] != "Nora Vance" {
+		t.Fatalf("movie schema director = %#v, want Nora Vance", response.StructuredData[0]["director"])
+	}
+	directorSectionIdx := -1
+	castSectionIdx := -1
+	for i, section := range response.Snapshot.Sections {
+		if section.Heading == "Director" {
+			directorSectionIdx = i
+		}
+		if section.Heading == "Cast" {
+			castSectionIdx = i
+		}
+	}
+	if directorSectionIdx < 0 || castSectionIdx < 0 || directorSectionIdx >= castSectionIdx {
+		t.Fatalf("snapshot sections = %#v, want Director before Cast", response.Snapshot.Sections)
 	}
 }
 

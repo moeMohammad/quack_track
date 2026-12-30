@@ -369,6 +369,7 @@ func mapSpecialsDetail(root tmdbMediaDetail) (MediaDetail, bool) {
 		CommunityScore100: communityScore100(rating),
 		VoteCount:         root.VoteCount,
 		Adult:             root.Adult,
+		Directors:         mediaDirectors(root.Credits.Crew),
 		Cast:              mediaCast(root.Credits.Cast),
 		Tags:              mediaTags(root.Keywords, "tv"),
 		Seasons:           []MediaSeason{*special},
@@ -436,21 +437,7 @@ func (s *Service) PersonDetail(ctx context.Context, personID int) (PersonDetail,
 	if err != nil {
 		return PersonDetail{}, err
 	}
-	credits := make([]PersonCredit, 0, len(root.CombinedCredits.Cast))
-	for _, item := range root.CombinedCredits.Cast {
-		if item.MediaType != "movie" && item.MediaType != "tv" {
-			continue
-		}
-		credits = append(credits, PersonCredit{
-			ID:                item.ID,
-			MediaType:         item.MediaType,
-			Title:             mediaItemTitle(item, item.MediaType),
-			ReleaseYear:       mediaItemReleaseYear(item, item.MediaType),
-			PosterPath:        stringPointer(item.PosterPath),
-			Rating10:          item.VoteAverage,
-			CommunityScore100: communityScore100(item.VoteAverage),
-		})
-	}
+	credits := personCombinedCredits(root)
 	return PersonDetail{
 		ID:                 root.ID,
 		Name:               root.Name,
@@ -582,6 +569,7 @@ type tmdbMediaDetail struct {
 	} `json:"content_ratings"`
 	Credits struct {
 		Cast []tmdbCast `json:"cast"`
+		Crew []tmdbCrew `json:"crew"`
 	} `json:"credits"`
 	Keywords struct {
 		Keywords []tmdbName `json:"keywords"`
@@ -611,6 +599,13 @@ type tmdbCast struct {
 	ID          int    `json:"id"`
 	Name        string `json:"name"`
 	Character   string `json:"character"`
+	ProfilePath string `json:"profile_path"`
+}
+
+type tmdbCrew struct {
+	ID          int    `json:"id"`
+	Name        string `json:"name"`
+	Job         string `json:"job"`
 	ProfilePath string `json:"profile_path"`
 }
 
@@ -658,8 +653,14 @@ type tmdbPersonDetail struct {
 	KnownForDepartment string `json:"known_for_department"`
 	Biography          string `json:"biography"`
 	CombinedCredits    struct {
-		Cast []tmdbMediaItem `json:"cast"`
+		Cast []tmdbMediaItem  `json:"cast"`
+		Crew []tmdbPersonCrew `json:"crew"`
 	} `json:"combined_credits"`
+}
+
+type tmdbPersonCrew struct {
+	tmdbMediaItem
+	Job string `json:"job"`
 }
 
 type tmdbCollectionDetail struct {
@@ -734,6 +735,7 @@ func mapMediaDetail(root tmdbMediaDetail, mediaType string) MediaDetail {
 		CommunityScore100: communityScore100(root.VoteAverage),
 		VoteCount:         root.VoteCount,
 		Adult:             root.Adult,
+		Directors:         mediaDirectors(root.Credits.Crew),
 		Cast:              mediaCast(root.Credits.Cast),
 		Tags:              mediaTags(root.Keywords, mediaType),
 		Seasons:           mediaSeasons(root.Seasons),
@@ -854,6 +856,87 @@ func names(items []tmdbName) []string {
 		}
 	}
 	return values
+}
+
+func mediaDirectors(items []tmdbCrew) []MediaDirector {
+	directors := make([]MediaDirector, 0)
+	seenIDs := make(map[int]struct{})
+	seenNames := make(map[string]struct{})
+	for _, item := range items {
+		if !strings.EqualFold(strings.TrimSpace(item.Job), "Director") {
+			continue
+		}
+		name := strings.TrimSpace(item.Name)
+		if name == "" {
+			continue
+		}
+		if item.ID > 0 {
+			if _, ok := seenIDs[item.ID]; ok {
+				continue
+			}
+			seenIDs[item.ID] = struct{}{}
+		} else {
+			key := strings.ToLower(name)
+			if _, ok := seenNames[key]; ok {
+				continue
+			}
+			seenNames[key] = struct{}{}
+		}
+		directors = append(directors, MediaDirector{
+			ID:          item.ID,
+			Name:        name,
+			ProfilePath: stringPointer(item.ProfilePath),
+		})
+		if len(directors) >= 12 {
+			break
+		}
+	}
+	return directors
+}
+
+func personCombinedCredits(root tmdbPersonDetail) []PersonCredit {
+	credits := make([]PersonCredit, 0, len(root.CombinedCredits.Cast)+len(root.CombinedCredits.Crew))
+	seen := make(map[string]struct{})
+	appendItem := func(item tmdbMediaItem) {
+		if item.MediaType != "movie" && item.MediaType != "tv" {
+			return
+		}
+		key := item.MediaType + ":" + strconv.Itoa(item.ID)
+		if _, ok := seen[key]; ok {
+			return
+		}
+		seen[key] = struct{}{}
+		credits = append(credits, PersonCredit{
+			ID:                item.ID,
+			MediaType:         item.MediaType,
+			Title:             mediaItemTitle(item, item.MediaType),
+			ReleaseYear:       mediaItemReleaseYear(item, item.MediaType),
+			PosterPath:        stringPointer(item.PosterPath),
+			Rating10:          item.VoteAverage,
+			CommunityScore100: communityScore100(item.VoteAverage),
+		})
+	}
+	appendDirected := func() {
+		for _, item := range root.CombinedCredits.Crew {
+			if !strings.EqualFold(strings.TrimSpace(item.Job), "Director") {
+				continue
+			}
+			appendItem(item.tmdbMediaItem)
+		}
+	}
+	appendCast := func() {
+		for _, item := range root.CombinedCredits.Cast {
+			appendItem(item)
+		}
+	}
+	if strings.EqualFold(strings.TrimSpace(root.KnownForDepartment), "Directing") {
+		appendDirected()
+		appendCast()
+	} else {
+		appendCast()
+		appendDirected()
+	}
+	return credits
 }
 
 func mediaCast(items []tmdbCast) []MediaCast {

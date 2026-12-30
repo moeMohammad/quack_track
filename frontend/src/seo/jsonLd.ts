@@ -94,6 +94,12 @@ export function buildMediaJsonLd(media: MediaDetail, options: MediaJsonLdOptions
       name: media.country,
     };
   }
+  if (media.directors && media.directors.length > 0) {
+    schema.director = media.directors.slice(0, 8).map((person) => ({
+      '@type': 'Person',
+      name: person.name,
+    }));
+  }
   if (media.cast && media.cast.length > 0) {
     schema.actor = media.cast.slice(0, 12).map((member) => ({
       '@type': 'Person',

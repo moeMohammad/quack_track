@@ -1477,6 +1477,42 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
               </section>
             )}
 
+            {(detail.directors?.length ?? 0) > 0 && (
+              <section style={{ marginBottom: 32 }}>
+                <div className="section-head">
+                  <h2>{detail.directors!.length === 1 ? 'Director' : 'Directors'}</h2>
+                </div>
+                <div className="media-cast-grid">
+                  {detail.directors!.map((person, index) => (
+                    <Link
+                      key={`${person.id}-${person.name}`}
+                      to={getPersonHref(person.id, person.name)}
+                      className="card"
+                      style={{
+                        padding: 12,
+                        display: 'flex',
+                        gap: 10,
+                        alignItems: 'center',
+                        color: 'inherit',
+                        textDecoration: 'none',
+                      }}
+                    >
+                      <Avatar
+                        name={person.name}
+                        hue={(index * 38 + 24) % 360}
+                        size={42}
+                        imageUrl={tmdbImageUrl(person.profilePath, 'w92')}
+                      />
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: 13, fontWeight: 600 }}>{person.name}</div>
+                        <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>Director</div>
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+              </section>
+            )}
+
             {detail.cast.length > 0 && (
               <section style={{ marginBottom: 32 }}>
                 <div className="section-head">

@@ -57,6 +57,7 @@ type MediaDetail struct {
 	Adult                bool              `json:"-"`
 	CommunityRating10    *float64          `json:"communityRating10"`
 	CommunityRatingCount int64             `json:"communityRatingCount"`
+	Directors            []MediaDirector   `json:"directors"`
 	Cast                 []MediaCast       `json:"cast"`
 	Tags                 []string          `json:"tags"`
 	Seasons              []MediaSeason     `json:"seasons"`
@@ -71,6 +72,12 @@ type NextEpisodeToAir struct {
 	SeasonNumber  int     `json:"seasonNumber"`
 	EpisodeNumber int     `json:"episodeNumber"`
 	AirDate       *string `json:"airDate,omitempty"`
+}
+
+type MediaDirector struct {
+	ID          int     `json:"id"`
+	Name        string  `json:"name"`
+	ProfilePath *string `json:"profilePath"`
 }
 
 type MediaCast struct {
