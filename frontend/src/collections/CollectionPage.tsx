@@ -327,7 +327,7 @@ function SearchResultRow({
           ...(imageUrl ? {} : posterHatch(result.mediaType === 'movie' ? 24 : 210)),
         }}
       >
-        <PosterImage path={result.posterPath} size="w92" title={result.title} mediaType={result.mediaType} />
+        <PosterImage path={result.posterPath} size="w92" title={result.title} mediaType={result.mediaType} showTitle={false} />
       </div>
       <div style={{ minWidth: 0 }}>
         <div style={{ fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis' }}>

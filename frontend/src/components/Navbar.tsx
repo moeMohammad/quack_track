@@ -5,10 +5,8 @@ import { useCatalogSearch } from '../catalog/queryHooks';
 import {
   formatRating10,
   isMediaSearchResult,
-  mediaImageAlt,
   searchResultMeta,
   searchResultPosterStyle,
-  tmdbImageDimensions,
   tmdbImageUrl,
 } from '../catalog/utils';
 import { useLogout, useMe } from '../auth/queryHooks';
@@ -30,6 +28,7 @@ import { pathForPage } from '../routes';
 import { buildMediaHref } from '../routing/seoUrls';
 import { DuckMark } from './DuckMark';
 import { Avatar } from './Avatar';
+import { PosterImage } from './PosterImage';
 import { useDebouncedValue } from './useDebouncedValue';
 import { useDismiss } from './useDismiss';
 
@@ -553,7 +552,6 @@ function NavbarSearch({
 
           {visibleResults.map((result) => {
             const imageUrl = tmdbImageUrl(result.posterPath, 'w92');
-            const imageDimensions = tmdbImageDimensions('w92', 'poster');
 
             return (
               <button
@@ -581,17 +579,7 @@ function NavbarSearch({
                     ...(!imageUrl ? searchResultPosterStyle(result) : {}),
                   }}
                 >
-                  {imageUrl ? (
-                    <img
-                      src={imageUrl}
-                      alt={mediaImageAlt(result.title, result.mediaType)}
-                      width={imageDimensions.width}
-                      height={imageDimensions.height}
-                      loading="lazy"
-                      decoding="async"
-                      style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-                    />
-                  ) : null}
+                  <PosterImage path={result.posterPath} size="w92" title={result.title} mediaType={result.mediaType} showTitle={false} />
                 </div>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div

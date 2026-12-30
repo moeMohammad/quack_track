@@ -8,6 +8,8 @@ import {
 } from '../catalog/utils';
 import { buildMediaHref } from '../routing/seoUrls';
 import { posterHatch } from '../utils';
+import { PosterFallback } from './PosterFallback';
+import { RetryImage } from './RetryImage';
 
 interface Props {
   media: MediaSummary;
@@ -21,6 +23,7 @@ export function CatalogPosterCard({ media, rank, reason, onOpen, priority = fals
   const artUrl = tmdbArtworkUrl(media.posterPath, media.backdropPath, 'w342', 'w780');
   const isBackdropFallback = !media.posterPath && Boolean(media.backdropPath);
   const imageDimensions = tmdbImageDimensions(isBackdropFallback ? 'w780' : 'w342', isBackdropFallback ? 'backdrop' : 'poster');
+  const imageAlt = mediaImageAlt(media.title, media.mediaType, isBackdropFallback ? 'backdrop' : 'poster');
 
   return (
     <Link
@@ -56,9 +59,9 @@ export function CatalogPosterCard({ media, rank, reason, onOpen, priority = fals
           }}
         >
           {artUrl ? (
-            <img
+            <RetryImage
               src={artUrl}
-              alt={mediaImageAlt(media.title, media.mediaType, isBackdropFallback ? 'backdrop' : 'poster')}
+              alt={imageAlt}
               width={imageDimensions.width}
               height={imageDimensions.height}
               loading={priority ? 'eager' : 'lazy'}
@@ -71,6 +74,7 @@ export function CatalogPosterCard({ media, rank, reason, onOpen, priority = fals
                 display: 'block',
                 transform: isBackdropFallback ? 'scale(1.08)' : undefined,
               }}
+              fallback={<PosterFallback title={media.title} label={imageAlt} mediaType={media.mediaType} showTitle />}
             />
           ) : (
             <div

@@ -13,6 +13,7 @@ import {
 } from '../catalog/utils';
 import { Avatar } from '../components/Avatar';
 import { PageState } from '../components/PageState';
+import { PosterImage } from '../components/PosterImage';
 import { StarInput } from '../components/StarInput';
 import { alertError, formatShortDate, posterHatch } from '../utils';
 import { useMe } from '../auth/queryHooks';
@@ -284,7 +285,6 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
   const backdropUrl = tmdbImageUrl(detail?.backdropPath, 'w780');
   const posterUrl = tmdbImageUrl(detail?.posterPath, 'w500');
   const backdropDimensions = tmdbImageDimensions('w780', 'backdrop');
-  const posterDimensions = tmdbImageDimensions('w500', 'poster');
   const episodeStillDimensions = tmdbImageDimensions('w185', 'backdrop');
 
   if (!mediaType || !tmdbId) {
@@ -562,15 +562,13 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
                 }}
               >
                 {posterUrl ? (
-                  <img
-                    src={posterUrl}
-                    alt={mediaImageAlt(detail.title, mediaType)}
-                    width={posterDimensions.width}
-                    height={posterDimensions.height}
+                  <PosterImage
+                    path={detail.posterPath}
+                    size="w500"
+                    title={detail.title}
+                    mediaType={mediaType}
                     loading="eager"
                     fetchPriority={backdropUrl ? undefined : 'high'}
-                    decoding="async"
-                    style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
                   />
                 ) : (
                   <div
@@ -1010,17 +1008,13 @@ export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: 
                       ...(!detail.specials.posterPath ? posterHatch(210) : {}),
                     }}
                   >
-                    {detail.specials.posterPath ? (
-                      <img
-                        src={tmdbImageUrl(detail.specials.posterPath, 'w185') || undefined}
-                        alt={mediaImageAlt(`${detail.title}: Specials`, 'tv')}
-                        width={185}
-                        height={278}
-                        loading="lazy"
-                        decoding="async"
-                        style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-                      />
-                    ) : null}
+                    <PosterImage
+                      path={detail.specials.posterPath}
+                      size="w185"
+                      title={`${detail.title}: Specials`}
+                      mediaType="tv"
+                      showTitle={false}
+                    />
                   </div>
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>
