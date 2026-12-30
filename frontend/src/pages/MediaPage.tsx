@@ -104,7 +104,7 @@ interface MediaPageProps {
   mediaVariantOverride?: MediaVariant;
 }
 
-export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: MediaPageProps = {}) {
+export function MediaPage({ mediaTypeOverride, mediaVariantOverride = 'main' }: MediaPageProps) {
   const params = useParams();
   const location = useLocation();
   const [searchParams] = useSearchParams();

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect, useState, type ComponentProps } from 'react';
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import type { PageId, Theme } from './types';
 import { Navbar } from './components/Navbar';
@@ -8,35 +8,34 @@ import { LoadError } from './components/LoadError';
 import type { ProfileTab } from './pages/ProfilePage';
 import { useMe } from './auth/queryHooks';
 import { warmCsrfToken } from './api/client';
-import { buildCollectionHref, buildUserHref, buildUserTabHref } from './routing/seoUrls';
+import { usePrefetchBrowseCatalog, usePrefetchMediaDetail } from './catalog/queryHooks';
+import { lazyPage } from './routing/lazyPage';
+import { buildCollectionHref, buildUserHref, buildUserTabHref, parseIdSlug } from './routing/seoUrls';
 import { pathForPage } from './routes';
 
-const loadHomePage = () => import('./pages/HomePage').then(({ HomePage }) => ({ default: HomePage }));
-const loadBrowsePage = () => import('./pages/BrowsePage').then(({ BrowsePage }) => ({ default: BrowsePage }));
-
-const HomePage = lazy(loadHomePage);
-const ProfilePage = lazy(() => import('./pages/ProfilePage').then(({ ProfilePage }) => ({ default: ProfilePage })));
-const BrowsePage = lazy(loadBrowsePage);
-const SearchResultsPage = lazy(() => import('./pages/SearchResultsPage').then(({ SearchResultsPage }) => ({ default: SearchResultsPage })));
-const MediaPage = lazy(() => import('./pages/MediaPage').then(({ MediaPage }) => ({ default: MediaPage })));
-const EpisodePage = lazy(() => import('./pages/EpisodePage').then(({ EpisodePage }) => ({ default: EpisodePage })));
-const PersonPage = lazy(() => import('./pages/PersonPage').then(({ PersonPage }) => ({ default: PersonPage })));
-const LoginPage = lazy(() => import('./pages/LoginPage').then(({ LoginPage }) => ({ default: LoginPage })));
-const SignupPage = lazy(() => import('./pages/SignupPage').then(({ SignupPage }) => ({ default: SignupPage })));
-const ForgotPasswordPage = lazy(() => import('./pages/ForgotPasswordPage').then(({ ForgotPasswordPage }) => ({ default: ForgotPasswordPage })));
-const ResetPasswordPage = lazy(() => import('./pages/ResetPasswordPage').then(({ ResetPasswordPage }) => ({ default: ResetPasswordPage })));
-const AboutPage = lazy(() => import('./pages/AboutPage').then(({ AboutPage }) => ({ default: AboutPage })));
-const ContactPage = lazy(() => import('./pages/ContactPage').then(({ ContactPage }) => ({ default: ContactPage })));
-const PrivacyPage = lazy(() => import('./pages/PrivacyPage').then(({ PrivacyPage }) => ({ default: PrivacyPage })));
-const TermsPage = lazy(() => import('./pages/TermsPage').then(({ TermsPage }) => ({ default: TermsPage })));
-const AccountSettingsPage = lazy(() => import('./pages/AccountSettingsPage').then(({ AccountSettingsPage }) => ({ default: AccountSettingsPage })));
-const SocialPage = lazy(() => import('./pages/SocialPage').then(({ SocialPage }) => ({ default: SocialPage })));
-const PostPage = lazy(() => import('./pages/PostPage').then(({ PostPage }) => ({ default: PostPage })));
-const ReviewPage = lazy(() => import('./pages/ReviewPage').then(({ ReviewPage }) => ({ default: ReviewPage })));
-const NotificationsPage = lazy(() => import('./pages/NotificationsPage').then(({ NotificationsPage }) => ({ default: NotificationsPage })));
-const CollectionPage = lazy(() => import('./collections/CollectionPage').then(({ CollectionPage }) => ({ default: CollectionPage })));
-const AdminShell = lazy(() => import('./admin/AdminShell').then(({ AdminShell }) => ({ default: AdminShell })));
-const NotFoundPage = lazy(() => import('./pages/NotFoundPage').then(({ NotFoundPage }) => ({ default: NotFoundPage })));
+const HomePage = lazyPage(() => import('./pages/HomePage').then(({ HomePage }) => HomePage), RouteFallback);
+const ProfilePage = lazyPage(() => import('./pages/ProfilePage').then(({ ProfilePage }) => ProfilePage), RouteFallback);
+const BrowsePage = lazyPage(() => import('./pages/BrowsePage').then(({ BrowsePage }) => BrowsePage), RouteFallback);
+const SearchResultsPage = lazyPage(() => import('./pages/SearchResultsPage').then(({ SearchResultsPage }) => SearchResultsPage), RouteFallback);
+const MediaPage = lazyPage(() => import('./pages/MediaPage').then(({ MediaPage }) => MediaPage), RouteFallback);
+const EpisodePage = lazyPage(() => import('./pages/EpisodePage').then(({ EpisodePage }) => EpisodePage), RouteFallback);
+const PersonPage = lazyPage(() => import('./pages/PersonPage').then(({ PersonPage }) => PersonPage), RouteFallback);
+const LoginPage = lazyPage(() => import('./pages/LoginPage').then(({ LoginPage }) => LoginPage), RouteFallback);
+const SignupPage = lazyPage(() => import('./pages/SignupPage').then(({ SignupPage }) => SignupPage), RouteFallback);
+const ForgotPasswordPage = lazyPage(() => import('./pages/ForgotPasswordPage').then(({ ForgotPasswordPage }) => ForgotPasswordPage), RouteFallback);
+const ResetPasswordPage = lazyPage(() => import('./pages/ResetPasswordPage').then(({ ResetPasswordPage }) => ResetPasswordPage), RouteFallback);
+const AboutPage = lazyPage(() => import('./pages/AboutPage').then(({ AboutPage }) => AboutPage), RouteFallback);
+const ContactPage = lazyPage(() => import('./pages/ContactPage').then(({ ContactPage }) => ContactPage), RouteFallback);
+const PrivacyPage = lazyPage(() => import('./pages/PrivacyPage').then(({ PrivacyPage }) => PrivacyPage), RouteFallback);
+const TermsPage = lazyPage(() => import('./pages/TermsPage').then(({ TermsPage }) => TermsPage), RouteFallback);
+const AccountSettingsPage = lazyPage(() => import('./pages/AccountSettingsPage').then(({ AccountSettingsPage }) => AccountSettingsPage), RouteFallback);
+const SocialPage = lazyPage(() => import('./pages/SocialPage').then(({ SocialPage }) => SocialPage), RouteFallback);
+const PostPage = lazyPage(() => import('./pages/PostPage').then(({ PostPage }) => PostPage), RouteFallback);
+const ReviewPage = lazyPage(() => import('./pages/ReviewPage').then(({ ReviewPage }) => ReviewPage), RouteFallback);
+const NotificationsPage = lazyPage(() => import('./pages/NotificationsPage').then(({ NotificationsPage }) => NotificationsPage), RouteFallback);
+const CollectionPage = lazyPage(() => import('./collections/CollectionPage').then(({ CollectionPage }) => CollectionPage), RouteFallback);
+const AdminShell = lazyPage(() => import('./admin/AdminShell').then(({ AdminShell }) => AdminShell), RouteFallback);
+const NotFoundPage = lazyPage(() => import('./pages/NotFoundPage').then(({ NotFoundPage }) => NotFoundPage), RouteFallback);
 
 const STORAGE_THEME = 'qt-theme';
 
@@ -111,19 +110,35 @@ function LegacyCollectionRoute() {
   return <Navigate to={buildCollectionHref(username, collectionSlug)} replace />;
 }
 
+// These two start the page's main API calls while its chunk is still loading.
+function BrowseRoute() {
+  usePrefetchBrowseCatalog();
+  return <BrowsePage />;
+}
+
+function MediaRoute(props: ComponentProps<typeof MediaPage>) {
+  const { mediaSlug } = useParams<{ mediaSlug: string }>();
+  usePrefetchMediaDetail(
+    props.mediaTypeOverride ?? null,
+    parseIdSlug(mediaSlug)?.id ?? null,
+    props.mediaVariantOverride,
+  );
+  return <MediaPage {...props} />;
+}
+
 function RootRoute({ onNav }: { onNav: (page: PageId) => void }) {
   const me = useMe();
   useEffect(() => {
     if (me.isLoading) {
-      void loadBrowsePage();
-      void loadHomePage();
+      void BrowsePage.preload();
+      void HomePage.preload();
     }
   }, [me.isLoading]);
   if (me.isLoading) {
     return <RouteFallback />;
   }
   if (!me.data) {
-    return <BrowsePage />;
+    return <BrowseRoute />;
   }
   return <HomePage onNav={onNav} />;
 }
@@ -218,7 +233,7 @@ function App() {
         <Route path="/u/:username/:tab" element={<LegacyUserProfileRoute />} />
         <Route path="/shows" element={<Navigate to="/profile/shows" replace />} />
         <Route path="/movies" element={<Navigate to="/profile/movies" replace />} />
-        <Route path="/browse" element={<BrowsePage />} />
+        <Route path="/browse" element={<BrowseRoute />} />
         <Route path="/search" element={<SearchResultsPage />} />
         <Route path="/social" element={<SocialPage onNav={nav} />} />
         <Route path="/posts/:postId" element={<PostPage />} />
@@ -247,10 +262,10 @@ function App() {
           path="/tv/:mediaSlug/season/:seasonNumber/episode/:episodeSlug"
           element={<EpisodePage mediaTypeOverride="tv" />}
         />
-        <Route path="/movie/:mediaSlug" element={<MediaPage mediaTypeOverride="movie" />} />
-        <Route path="/tv/:mediaSlug/specials" element={<MediaPage mediaTypeOverride="tv" mediaVariantOverride="specials" />} />
-        <Route path="/tv/:mediaSlug" element={<MediaPage mediaTypeOverride="tv" />} />
-        <Route path="/media/:mediaType/:tmdbId" element={<MediaPage />} />
+        <Route path="/movie/:mediaSlug" element={<MediaRoute mediaTypeOverride="movie" />} />
+        <Route path="/tv/:mediaSlug/specials" element={<MediaRoute mediaTypeOverride="tv" mediaVariantOverride="specials" />} />
+        <Route path="/tv/:mediaSlug" element={<MediaRoute mediaTypeOverride="tv" />} />
+        <Route path="/media/:mediaType/:tmdbId" element={<MediaRoute />} />
         <Route
           path="/media/:mediaType/:tmdbId/seasons/:seasonNumber/episodes/:episodeNumber"
           element={<EpisodePage />}
