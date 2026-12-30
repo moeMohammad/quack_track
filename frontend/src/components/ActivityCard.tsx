@@ -134,7 +134,7 @@ export function ActivityCard({
             }}
             aria-label={`Open ${media.title}`}
           >
-            <PosterImage path={media.posterPath} size="w185" title={media.title} mediaType={media.mediaType} />
+            <PosterImage path={media.posterPath} size="w185" title={media.title} mediaType={media.mediaType} showTitle={false} />
           </Link>
         )}
 

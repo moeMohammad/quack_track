@@ -764,7 +764,7 @@ function PosterThumb({ entry }: { entry: LibraryEntryDetail }) {
         ...(posterUrl ? {} : posterHatch(hue)),
       }}
     >
-      <PosterImage path={entry.posterPath} size="w92" title={entry.title} mediaType={entry.mediaType} />
+      <PosterImage path={entry.posterPath} size="w92" title={entry.title} mediaType={entry.mediaType} showTitle={false} />
     </div>
   );
 }

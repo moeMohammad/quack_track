@@ -111,7 +111,7 @@ function PreviewPoster({ item, index }: { item: CollectionMedia; index: number }
         ...(imageUrl ? {} : posterHatch(item.mediaType === 'movie' ? 24 : 210)),
       }}
     >
-      <PosterImage path={item.posterPath} size="w185" title={item.title} mediaType={item.mediaType} />
+      <PosterImage path={item.posterPath} size="w185" title={item.title} mediaType={item.mediaType} showTitle={false} />
     </div>
   );
 }
