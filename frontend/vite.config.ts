@@ -41,6 +41,10 @@ export default defineConfig({
   build: {
     rolldownOptions: {
       output: {
+        // `name.hash`, not Vite's `name-hash`: browsers may hold the app shell
+        // cached under the old names (see public/assets/404.html).
+        entryFileNames: 'assets/[name].[hash].js',
+        chunkFileNames: 'assets/[name].[hash].js',
         codeSplitting: {
           // Libraries change far less often than the app, so keep them in files
           // that stay cached in visitors' browsers across deploys.

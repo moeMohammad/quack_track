@@ -9,10 +9,9 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { markClientBuild } from './buildInfo';
 
 // After a deploy, hashed chunk URLs referenced by a stale index.html can go
-// missing (the SPA fallback then serves cached HTML under them), so dynamic
-// imports throw and the page renders blank until the user refreshes. Reload
-// once to pick up the new build; the sessionStorage stamp prevents a loop
-// when the failure is persistent.
+// missing, so dynamic imports throw and the page renders blank until the user
+// refreshes. Reload once to pick up the new build; the sessionStorage stamp
+// prevents a loop when the failure is persistent.
 window.addEventListener('vite:preloadError', (event) => {
   if (!markReload('chunk-reload-at')) {
     return;
