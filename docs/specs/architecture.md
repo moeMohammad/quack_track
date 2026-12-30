@@ -98,6 +98,7 @@ Google Cloud Run — Go 1.27 API (quacktrack-api, europe-west3, 512Mi / 1 CPU / 
 | `APP_REDIS_ENABLED` | `false` | `true` | Enables shared Redis rate limiter |
 | `UPSTASH_REDIS_URL` | `""` | Secret `upstash-redis-url` | `rediss://...` Redis protocol URL |
 | `APP_TRUST_FORWARDED_HEADERS` | `false` | `true` | Trusts `X-Forwarded-For` (rightmost entries only), `X-Forwarded-Proto`, `CF-IPCountry` |
+| `APP_ORIGIN_SECRET` | `""` (check off) | Secret `cloudflare-origin-secret` | Must match the `X-Origin-Secret` header, which the Cloudflare Worker `quacktrack-api-proxy` adds, on every request; otherwise `403` |
 | `APP_HSTS_ENABLED` / `APP_HSTS_MAX_AGE_SECONDS` | `false` / `31536000` | `true` / `31536000` | Emitted only on TLS or trusted `X-Forwarded-Proto: https` |
 | `APP_CONTENT_SECURITY_POLICY` | Restrictive self policy | Same | Applied to API responses |
 | `APP_PERMISSIONS_POLICY` | `camera=(), ...` | Same | Applied to API responses |
@@ -105,7 +106,7 @@ Google Cloud Run — Go 1.27 API (quacktrack-api, europe-west3, 512Mi / 1 CPU / 
 | `APP_PASSWORD_RESET_FRONTEND_BASE_URL` | `http://localhost:5173` | `https://quacktrack.tv` | Target for `/reset-password?token=...` |
 | `APP_PASSWORD_RESET_TOKEN_MINUTES` | `30` | `5` | |
 | `APP_EMAIL_VERIFICATION_FRONTEND_BASE_URL` | `http://localhost:5173` | `https://quacktrack.tv` | Redirect target after verify |
-| `APP_EMAIL_VERIFICATION_BACKEND_BASE_URL` | `http://localhost:8080` | Cloud Run URL | Link target in verification email |
+| `APP_EMAIL_VERIFICATION_BACKEND_BASE_URL` | `http://localhost:8080` | `https://api.quacktrack.tv` | Link target in verification email |
 | `APP_EMAIL_VERIFICATION_TOKEN_MINUTES` | `60` | `60` | |
 | `RESEND_API_KEY` | `""` | Secret `resend-api-key` | Optional locally |
 | `RESEND_FROM_EMAIL` | `""` | `QuackTrack <noreply@mail.quacktrack.tv>` | Must be non-blank with `RESEND_API_KEY` to enable email |
@@ -125,7 +126,7 @@ Google Cloud Run — Go 1.27 API (quacktrack-api, europe-west3, 512Mi / 1 CPU / 
 ### Frontend Environment Variables
 - `VITE_API_BASE_URL`: Public Go API base URL (e.g., `http://localhost:8080` locally, `https://api.quacktrack.tv` in prod). When unset, the app calls same-origin `/api`, which the Vite dev server proxies to `http://localhost:8080`.
 - `VITE_PUBLIC_SITE_URL`: Canonical site origin used for Open Graph, canonical `<link>`, and JSON-LD URLs (`http://localhost:5173` locally, `https://quacktrack.tv` in prod).
-- `SEO_BACKEND_ORIGIN` (Cloudflare Pages runtime env, not `VITE_*`): Upstream Go API origin for `frontend/functions/_middleware.js` (defaults to `https://api.quacktrack.tv`).
+- `SEO_BACKEND_ORIGIN` (Cloudflare Pages runtime env, not `VITE_*`): Upstream Go API origin for `frontend/functions/_middleware.js` (defaults to `https://api.quacktrack.tv`). Do not point it at the `run.app` URL: requests that skip the Worker lack `X-Origin-Secret` and get `403`.
 - `VITE_TEST_ENABLE_CSRF` (Vitest only): Opts in to CSRF enforcement inside `apiFetch` during unit tests.
 
 ---

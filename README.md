@@ -185,6 +185,7 @@ Secrets belong in Google Secret Manager (or the equivalent for your host), not i
 - `app-auth-password-pepper`
 - `resend-api-key`
 - `upstash-redis-url`
+- `cloudflare-origin-secret` (the Worker in front of the API must send the same value as `X-Origin-Secret`)
 - `profile-media-r2-access-key-id`
 - `profile-media-r2-secret-access-key`
 

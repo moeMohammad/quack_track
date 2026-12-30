@@ -32,6 +32,7 @@ type Config struct {
 	TMDBWatchRegion                string
 	TMDBWatchRegionOverride        bool
 	TrustForwardedHeaders          bool
+	OriginSecret                   string
 	HSTSEnabled                    bool
 	HSTSMaxAgeSeconds              int64
 	ContentSecurityPolicy          string
@@ -135,6 +136,7 @@ func Load(paths ...string) (Config, error) {
 		TMDBWatchRegion:                cmp.Or(values["TMDB_WATCH_REGION"], "US"),
 		TMDBWatchRegionOverride:        settings.bool("TMDB_WATCH_REGION_OVERRIDE", false),
 		TrustForwardedHeaders:          settings.bool("APP_TRUST_FORWARDED_HEADERS", false),
+		OriginSecret:                   values["APP_ORIGIN_SECRET"],
 		HSTSEnabled:                    settings.bool("APP_HSTS_ENABLED", false),
 		HSTSMaxAgeSeconds:              int64(settings.int("APP_HSTS_MAX_AGE_SECONDS", 31536000)),
 		ContentSecurityPolicy:          cmp.Or(values["APP_CONTENT_SECURITY_POLICY"], "default-src 'self'; base-uri 'self'; frame-ancestors 'none'; object-src 'none'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https:; form-action 'self'"),

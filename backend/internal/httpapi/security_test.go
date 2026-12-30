@@ -128,3 +128,47 @@ func TestCORSHandlesPreflightForConfiguredFrontendOrigin(t *testing.T) {
 		t.Fatalf("Access-Control-Allow-Headers = %q, want X-XSRF-TOKEN", got)
 	}
 }
+
+func TestOriginSecretBlocksRequestsThatSkipCloudflare(t *testing.T) {
+	const secret = "origin-secret"
+	tests := []struct {
+		name       string
+		configured string
+		header     string
+		method     string
+		path       string
+		want       int
+	}{
+		{"check is off without a secret", "", "", http.MethodGet, "/api/auth/csrf", http.StatusOK},
+		{"matching header", secret, secret, http.MethodGet, "/api/auth/csrf", http.StatusOK},
+		{"missing header", secret, "", http.MethodGet, "/api/auth/csrf", http.StatusForbidden},
+		{"wrong header", secret, "origin-secreT", http.MethodGet, "/api/auth/csrf", http.StatusForbidden},
+		{"path outside the API", secret, "", http.MethodGet, "/robots.txt", http.StatusForbidden},
+		{"preflight", secret, "", http.MethodOptions, "/api/auth/csrf", http.StatusForbidden},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			server := NewServer(ServerConfig{OriginSecret: test.configured, CORSAllowedOrigins: []string{"https://quacktrack.tv"}})
+			request := httptest.NewRequest(test.method, test.path, nil)
+			request.Header.Set("Origin", "https://quacktrack.tv")
+			request.Header.Set("Access-Control-Request-Method", http.MethodPost)
+			if test.header != "" {
+				request.Header.Set("X-Origin-Secret", test.header)
+			}
+			response := httptest.NewRecorder()
+			server.ServeHTTP(response, request)
+
+			if response.Code != test.want {
+				t.Fatalf("status = %d, want %d", response.Code, test.want)
+			}
+			if test.want == http.StatusForbidden {
+				if got := response.Header().Get("Cache-Control"); got != "no-store" {
+					t.Fatalf("Cache-Control = %q, want no-store", got)
+				}
+				if strings.Contains(response.Body.String(), secret) {
+					t.Fatal("response body reveals the origin secret")
+				}
+			}
+		})
+	}
+}

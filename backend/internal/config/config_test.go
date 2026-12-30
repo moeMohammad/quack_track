@@ -81,12 +81,16 @@ func TestLoadReadsCloudRunPortAndTMDBAPIKeyFallback(t *testing.T) {
 func TestLoadTrimsEnvironmentValues(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgresql://postgres:secret@db.example.supabase.co:5432/postgres?sslmode=require\n")
 	t.Setenv("TMDB_READ_ACCESS_TOKEN", " tmdb-token\n")
+	t.Setenv("APP_ORIGIN_SECRET", "origin-secret\n")
 
 	cfg, err := Load()
 	if err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
 
+	if cfg.OriginSecret != "origin-secret" {
+		t.Fatalf("OriginSecret = %q, want trimmed value", cfg.OriginSecret)
+	}
 	if cfg.DatabaseURL != "postgresql://postgres:secret@db.example.supabase.co:5432/postgres?sslmode=require" {
 		t.Fatalf("DatabaseURL = %q, want trimmed value", cfg.DatabaseURL)
 	}

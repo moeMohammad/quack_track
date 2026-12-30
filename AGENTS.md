@@ -130,7 +130,7 @@ Violating any of these will cause silent security regressions, SEO de-indexing, 
    - **Never** grant `anon`, `authenticated`, or `PUBLIC` access to app tables, sequences, views, or functions. Every new table MUST enable Row Level Security (`ALTER TABLE ... ENABLE ROW LEVEL SECURITY`), explicitly revoke `PUBLIC`/`anon`/`authenticated`, and add a `quacktrack_app` policy. Every new SQL function MUST set `set search_path = ''`.
 
 2. **Exact HTTP Middleware Order (`backend/internal/httpapi/server.go`)**
-   - `ServeHTTP` runs in strict order: `newRequestWriter` + `defer recoverPanic` -> `applySecurityHeaders` -> `applyCacheHeaders` -> `handleCORS` (preflight short-circuit) -> `checkRateLimit` -> `checkCSRF` -> pooled stdlib `gzipResponseWriter` (when client accepts gzip) -> `mux.ServeHTTP`.
+   - `ServeHTTP` runs in strict order: `newRequestWriter` + `defer recoverPanic` -> `applySecurityHeaders` -> `applyCacheHeaders` -> `checkOriginSecret` (403 for requests that skipped Cloudflare) -> `handleCORS` (preflight short-circuit) -> `checkRateLimit` -> `checkCSRF` -> pooled stdlib `gzipResponseWriter` (when client accepts gzip) -> `mux.ServeHTTP`.
    - Never expose raw internal errors in HTTP responses: domain errors must implement `HTTPStatus() int` and `HTTPMessage() string` (or use `httpapi.NewHTTPError`); everything else becomes HTTP 500 and is logged with `X-Request-ID`.
    - Distinguish **missing records** (`ErrUserNotFound`, `ErrSessionNotFound`, `pgx.ErrNoRows`) from **DB/infrastructure errors** so outages return `500` and get logged rather than masquerading as `401`/`400`/`404`.
    - Never log raw tokens, passwords, query strings, or calendar feed paths (`/api/calendar/*` is redacted to `/api/calendar/[token]` in `logging.go`).
