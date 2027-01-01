@@ -25,6 +25,8 @@ const KNOWN_SPA_ROUTE_PATTERNS = [
 ];
 const PROXIED_REQUEST_HEADERS = ['accept', 'accept-language', 'if-modified-since', 'if-none-match', 'user-agent'];
 const SEO_RENDER_REQUEST_HEADERS = ['accept-language', 'user-agent'];
+// Cloudflare's page challenge rule has its own copy of this list (see
+// docs/specs/seo-and-edge.md); a crawler missing there never gets this far.
 const CRAWLER_USER_AGENT_PATTERN =
   /\b(?:googlebot|google-inspectiontool|googleother|bingbot|bingpreview|duckduckbot|applebot|baiduspider|yandexbot|slurp|oai-searchbot|chatgpt-user|perplexitybot|claudebot|claude-searchbot|facebookexternalhit|twitterbot|linkedinbot|slackbot|discordbot|whatsapp|telegrambot|pinterestbot|redditbot|bluesky|cardyb|mastodon|embedly|snap url preview service)\b/i;
 const URL_FIELD_NAMES = new Set(['@id', 'href', 'image', 'logo', 'url']);
